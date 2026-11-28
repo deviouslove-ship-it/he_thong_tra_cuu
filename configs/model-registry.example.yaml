@@ -1,0 +1,8 @@
+# Reference shape only. Runtime profiles/routes are read from PostgreSQL and
+# edited through Admin Portal; this YAML is not automatically imported.
+# Supported local adapters: ollama_local, vllm_local, llama_cpp_local, openai_compatible.
+# Each endpoint must expose a local or allowlisted LAN /v1 service.
+# No model ID, URL, artifact or token is installed by default.
+version: 1
+profiles: []
+routes: []

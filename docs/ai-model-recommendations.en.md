@@ -1,0 +1,85 @@
+**Language / Ngôn ngữ:** [Tiếng Việt](ai-model-recommendations.md) · English
+
+English counterpart of `docs/ai-model-recommendations.md`. The Vietnamese file is the original.
+
+# Recommended AI models, by configuration item
+
+Updated 2026-11-28 (version `1.6.0` — local/LAN-only AI standardization per [ADR-011](architecture-decisions/ADR-011-local-only-ai-runtime.en.md)). The hardware and model tables below remain a reference snapshot; local speed is an estimate and has not been measured on every target machine (how to measure it is in section 4).
+
+> **Current state of the source code (2026-11-28):**
+> - **All active Model Registry stages (`ACTIVE_STAGES` in `backend/app/model_registry/stages.py`):** `answer`, `summarize` (AI interpretation verified in code), `expand`, `relation`, `label`, `embedding`, `rerank` (optional via LLM or `scripts/local_reranker_server.py`, off by default with `EVIDENCE_RERANK_DEFAULT=false`), and `ocr` (on-demand single-page reading via loopback-only `ollama_local` vision, worker off by default with `EVIDENCE_OCR_AI_ENABLED=false`).
+> - **Local / LAN-only (`LOCAL`):** external cloud APIs, `public` profiles, and `secret_store.py` have been completely removed. If an allowlisted LAN model server (`EVIDENCE_AI_ALLOWED_LAN_ENDPOINTS`) requires Bearer authentication, configure `EVIDENCE_LOCAL_AI_TOKEN` in the backend process environment.
+> - **Vector dimensions (`0012_comprehensive_search.sql`):** `node_embeddings` supports per-model HNSW indexes across dimensions in `embedding_indices` (tested reference configuration uses `qwen3-embedding:0.6b`, 1,024 dimensions via Ollama).
+> - `qwen3.5:4b` was exercised for local text and vision on fictional inputs; the active model remains selected by the Model Registry configuration.
+
+## 1. Which configuration items the app has
+
+| # | Configuration item (where it is set) | Uses a model? | Status |
+|---|---|---|---|
+| 1 | Admin Portal → “Mô hình AI” (`ollama_local`, `vllm_local`, `llama_cpp_local`, local/LAN `openai_compatible`), all active stages | Yes | Usable (`LOCAL` only) |
+| 2 | Intake OCR of a scanned page (`EVIDENCE_OCR_EXECUTABLE`, `EVIDENCE_OCR_LANGUAGES`) | Yes (Tesseract) | Usable; installed separately |
+| 3 | Question analysis, search, evidence check, effectivity, deterministic comparison & conflict screening | No | Handled by app code (rules + PostgreSQL) |
+| 4 | On-demand PDF page OCR via stage `ocr` | Yes | Wired with loopback `ollama_local` vision; worker off by default (`EVIDENCE_OCR_AI_ENABLED=false`) |
+| 5 | LLM `analyze` / `verify` stages | Legacy design | **Not wired** (no Gold per ADR-010); `embedding`, `rerank`, `summarize`, `relation`, `ocr` are wired under item 1 |
+
+The `answer` stage receives at most 8 evidence items (trimmed to 1,200 characters each) and returns JSON `{"evidence_ids":[...]}` choosing at most 3 items. The model does not write citations or prose answers.
+
+## 2. Configure Local / LAN models for text & evidence selection (`answer`, `summarize`, …)
+
+This runs through Ollama (`ollama_local`), vLLM (`vllm_local`), or llama.cpp (`llama_cpp_local`). The endpoint has the form `http://127.0.0.1:<cổng>/v1` (`<cổng>` is the port).
+
+| Machine tier | Minimum configuration | Suggested model | Download size* | Notes |
+|---|---|---|---|---|
+| A. An office machine, no discrete GPU | A CPU with 8 cores or more, 16 GB of RAM (32 GB recommended), an SSD | `gemma4:e2b` or `gemma4:e4b` | 4.6 to 7.5 GB (e2b); 6.6 to 9.5 GB (e4b) | For a trial only. Reading 4,000 tokens on a CPU can exceed 15 seconds (section 5) |
+| B. A GPU with 8 to 12 GB of VRAM | An NVIDIA GPU of 8 GB or more, 16 GB of RAM | `gemma4:e4b` or `gemma4:12b` | 6.6 to 9.5 GB; 7.7 to 8.0 GB | The smallest configuration that should be used by someone trying the system |
+| C. A GPU with 24 GB of VRAM | A 24 GB GPU (RTX 4090/3090 or equivalent), 32 GB of RAM | `gemma4:26b` (MoE, 3.8B active parameters) or `qwen3.6:27b` | 16 to 19 GB; 18 to 19 GB | A balance of quality and speed |
+| D. A GPU of 32 GB or more, or 2 GPUs | 32 GB of VRAM, or 2×24 GB, and 64 GB of RAM | `gemma4:31b`, `qwen3.6:35b` (23 GB) | 19 to 20 GB; 23 GB | Use vLLM if many people ask at the same time |
+
+\* The size of the model file in the Ollama library. Memory use while running is about 2 to 4 GB larger than the file, because of context memory. One GPU has to hold the model file plus this extra amount; otherwise Ollama moves part of the model to the CPU and it becomes markedly slower. Disk set aside for models: the sum of the files of the models that will be kept, plus 10 GB spare.
+
+Reasons for the choice:
+
+- **Gemma 4** (Google, Apache 2.0, according to [this comparison](https://codersera.com/blog/gemma-3-vs-qwen-3-in-depth-comparison-of-two-leading-open-source-llms/)): the [Ollama](https://ollama.com/library/gemma4) page lists an MMMLU score (multilingual) of 88.4% for 31B, 86.3% for 26B-A4B, 76.6% for E4B, and 67.4% for E2B. This is a general multilingual score, **not a score for Vietnamese alone**.
+- **Qwen 3.6** ([Ollama](https://ollama.com/library/qwen3.6)): the 27B and 35B builds, with a 256K context. Many sources place the Qwen line among the leaders for Vietnamese support (for example [SiliconFlow](https://www.siliconflow.com/articles/en/best-open-source-LLM-for-Vietnamese)), but that source is a comparison written by a service provider, not an independent evaluation.
+- Specialized Vietnamese models (Vistral, PhoGPT, SeaLLM, Sailor2) are not the default recommendation, because the standing of the 2026 builds cannot be verified and they do not have JSON support or long-context support of the same kind.
+
+**Make the final choice by measuring on a real set of questions** (20 questions in Vietnamese, each with an evidence (căn cứ) answer chosen by the person who holds the business knowledge): compare the rate of choosing the correct evidence and the time taken. Do not choose from a general score table alone.
+
+Suggested parameters in the Admin Portal: `temperature` from 0 to 0.2; `max_tokens` 512; turn on “Ép đầu ra JSON” (Force JSON output); reasoning level `none` if the server accepts this parameter. Ollama and vLLM can turn thinking mode off; if it cannot be turned off, raise `max_tokens` to 1,024 so the thinking portion does not cut the JSON short. The app strips a `<think>` block when the model emits one on its own.
+
+## 3. OCR of a scanned page
+
+| Tool | Status | Machine configuration | Notes |
+|---|---|---|---|
+| **Tesseract 5 with `vie` + `eng`** | Wired in code | CPU, 4 GB RAM, no GPU needed | Trial 1.3–1.7 s/A4 page (200 dpi) on Ryzen 9 6900HX. Document numbers and seals still need reviewer verification |
+| **Ollama vision via stage `ocr`** | Wired in source; off by default | Depends on local RAM/GPU | Single-page loopback `ollama_local` vision; `qwen3.5:4b` was exercised on fictional scanned PDFs only |
+| PaddleOCR (Vietnamese model) | Not wired in code | — | Not the current OCR backend |
+
+Intake OCR continues using Tesseract. On-demand OCR AI reads one page on request without altering approved text or embeddings automatically.
+
+## 4. How to measure whether a Local model is fast enough
+
+One evidence-selection (căn cứ) turn is about 4,000 input tokens and under 100 output tokens.
+
+- Time ≈ 4,000 ÷ prompt-read speed (tokens/second) + 100 ÷ generation speed (tokens/second).
+- It has to stay under 15 seconds. The prompt-read speed needs to be about 400 tokens/second or higher.
+- Measure with `ollama run <mô hình> --verbose`. Paste a prompt of about 12,000 Vietnamese characters and read `prompt eval rate` and `eval rate`.
+- When a model times out or fails, the app cools it down for 60 seconds and falls back cleanly to deterministic search/diff output.
+
+## 5. Embedding, rerank (Local-only), and unwired stages
+
+| Stage | Suggested Local option | Local machine configuration | Notes |
+|---|---|---|---|
+| `embedding` (**wired in code**) | `qwen3-embedding:0.6b` (1,024 dims); `BAAI/bge-m3`; `Vietnamese_Embedding_v2` | CPU works; 4 GB RAM; GPU speeds up indexing | Migration `0012` supports flexible per-model HNSW indexes in `embedding_indices` |
+| `rerank` (**wired in code**, off by default) | `BAAI/bge-reranker-v2-m3`; [ViRanker](https://arxiv.org/abs/2509.09131) or `scripts/local_reranker_server.py` | 8-core CPU, 4 GB RAM; GPU for >50 candidates | Strictly local/LAN only |
+| `analyze` / `verify` by LLM | Not used | — | Handled deterministically; no Gold set (ADR-010) |
+
+## 6. Suggested starting set (Local / LAN)
+
+| Situation | Suggested text / evidence-selection model (`LOCAL`) |
+|---|---|
+| Quick trial on the machine at hand | `gemma4:e4b` or `qwen3.5:4b` (measure latency first) |
+| LAN trial with 5 to 20 people | `gemma4:26b` on a 24 GB GPU |
+| Operational deployment within agency infrastructure | `gemma4:31b` or `qwen3.6:35b` on vLLM |
+
+Pair each profile with one local fallback in the same data zone (`internal` or `restricted`) and run **Kiểm tra & Lưu** after configuration.

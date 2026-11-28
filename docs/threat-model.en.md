@@ -1,0 +1,44 @@
+**Language / Ngôn ngữ:** [Tiếng Việt](threat-model.md) · English
+
+English counterpart of `docs/threat-model.md`. The Vietnamese file is the original.
+
+# Threat model (P0 baseline)
+
+## Authentication, headers, and CORS
+
+- Bearer Token authentication is required for every user session and every administrator session.
+- The developer identity headers (`X-Principal-Id` and `X-Roles`) may be loaded into the CORS configuration only when the POC flag `DEV_ALLOW_IN_MEMORY_STORE=true` is on. In a standard or production environment, these two headers are removed entirely from the CORS allowlist, so that identity spoofing from the client is prevented absolutely.
+
+## Documents and permissions
+
+- 4-level security classification (`0 = THUONG`, `1 = MAT`, `2 = TOI_MAT`, `3 = TUYET_MAT`) and ACL must be enforced directly in SQL + PostgreSQL Row-Level Security (`ENABLE/FORCE ROW LEVEL SECURITY`, `app_current_user_id()`, `app_document_readable()`) before lexical search, vector search, rerank, cache, and citation (preventing leaks via Oracle probes, deduplication, document-number lookup, or amendment links).
+- Accounts default to `all_categories = true` so lookup follows clearance rank; per-document exceptions use `explicit_acl_only` + `document_acl`. Downgrading `clearance_rank` immediately revokes active sessions and `ResultSetStore` entries.
+- `ALL_AUTHORIZED` is resolved again by the server against the current permissions and security clearance. The client does not send a permission wildcard.
+- `SYS_ADMIN` does not implicitly have `rag.query`, or permission to read content or conversations; conflict admin triage is restricted to `REVIEWER`.
+- Newly stored PDF/original files use `AES-256-GCM` Envelope Encryption (`enc_version = 0` backwards-compatible); sessions touching `>= MAT` documents are forced `ephemeral` (not persisted to DB) and sensitive evidence/prompts are redacted from logs.
+
+## External sources
+
+- An import URL goes only through a verified domain allowlist. DNS and redirects must be checked again, and private or local networks are blocked.
+- An upload is checked for magic bytes, the real MIME type, PDF structure, quota, and SHA-256 before an immutable version is created.
+
+## LLM, runtime, and local/LAN endpoint policy
+
+- The system operates strictly in `LOCAL` mode (`AI_OPERATING_MODE=LOCAL`; `Settings.validate_runtime()` rejects any other value, and privacy zones are limited to `internal` and `restricted`). External cloud AI APIs and remote egress are completely eliminated (`AI_LOCAL_ENDPOINT_DENIED`).
+- Only loopback addresses (`localhost` / `127.0.0.1` / `::1`) or private-LAN URLs explicitly allowlisted in `EVIDENCE_AI_ALLOWED_LAN_ENDPOINTS` on `/v1` are accepted. `localhost` connections resolve directly to `127.0.0.1` to prevent DNS rebinding.
+- No AI API keys are stored in the database, encrypted key files, or entered in the UI. When a local/LAN model server requires Bearer authentication, the backend reads a single optional environment variable `EVIDENCE_LOCAL_AI_TOKEN` (`EndpointPolicy.local_ai_token`, `repr=False`), which never enters prompts, logs, audit records, or API responses.
+- Model-connection error logs are redacted: they record only the error code or exception class name and never expose the endpoint or authentication headers.
+- AI selection of evidence (căn cứ) is protected by its own timeout (70% of the query timeout). On congestion, delay, or a network error, the system degrades gracefully and never crashes or blocks the query flow.
+- PDF content is placed in the data region, not in the instructions.
+
+## Memory and deletion
+
+- Incognito is RAM only, with a configured TTL. Content is not written to a durable database, log, or cache.
+- When the user logs out or navigates away, the frontend sends a session-cancel signal and clears RAM immediately.
+- Deleting one memory item invalidates the older turns, so that context integrity is preserved.
+- When the TTL expires or the session is deleted, the SSE stream sends an explicit error event (`turn_error: SESSION_EXPIRED`) instead of disconnecting silently.
+- Restore must replay the deletion ledger before the service is opened.
+
+## Not yet closed
+
+- There is not yet an integrated attack test on the target Windows machine, an operative firewall rule, a secret scanner, a production CSP, or evidence of a clean restore.
