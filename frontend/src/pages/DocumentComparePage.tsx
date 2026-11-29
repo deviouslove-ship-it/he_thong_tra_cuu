@@ -5,12 +5,11 @@ import {
   ApiRequestError,
   compareDocuments,
   getDocumentVersions,
-  runComprehensiveSearch,
   summarizeComparison,
-  type ComprehensiveDocument,
 } from "../api/client";
 import { CompareDiffView } from "../components/CompareDiffView";
-import { DOC_TYPE_LABELS, formatVnDate } from "../components/documentDisplay";
+import { DocumentBrowser } from "../components/DocumentBrowser";
+import { formatVnDate } from "../components/documentDisplay";
 import { EffectivityBadges } from "../components/EffectivityBadges";
 import type {
   ChangeSignalsView,
@@ -86,121 +85,45 @@ function metaToPick(meta: DocumentMeta): PickedDocument {
   };
 }
 
-function pickFromSearch(document: ComprehensiveDocument): PickedDocument {
-  return {
-    id: document.document_id,
-    title: document.display_title ?? document.title,
-    document_number: document.document_number ?? null,
-    doc_type: document.doc_type,
-    issuing_body: document.issuing_body ?? null,
-    source_format: document.source_format ?? "pdf",
-  };
-}
-
 function errorMessage(caught: unknown): string {
   return caught instanceof Error ? caught.message : "Mất kết nối tới máy chủ. Hãy thử lại.";
 }
 
-/** Search box over the ALLOWED store (exact channel, documents view) for one side. */
-function DocumentPicker({ accessToken, label, docType, onDocTypeChange, onPick, selectedId }: {
+/** Browsable + searchable picker over the ALLOWED store for one comparison side. */
+function DocumentPicker({
+  accessToken,
+  label,
+  docType,
+  onDocTypeChange,
+  onPick,
+  selectedId,
+  relatedSourceId,
+  relatedSourceLabel,
+}: {
   accessToken?: string;
   label: string;
   docType: string;
   onDocTypeChange: (value: string) => void;
   onPick: (document: PickedDocument) => void;
   selectedId?: string;
+  relatedSourceId?: string;
+  relatedSourceLabel?: string;
 }) {
-  const [query, setQuery] = useState("");
-  const [results, setResults] = useState<ComprehensiveDocument[]>();
-  const [searching, setSearching] = useState(false);
-  const [error, setError] = useState<string>();
-
-  async function run() {
-    const trimmed = query.trim();
-    if (!accessToken || !trimmed) return;
-    setSearching(true);
-    setError(undefined);
-    try {
-      const response = await runComprehensiveSearch(accessToken, {
-        q: trimmed,
-        mode: "keywords",
-        channels: ["exact"],
-        display: "all",
-        view: "documents",
-        page_size: 8,
-        clauses_per_document: 1,
-        ...(docType ? { doc_types: [docType] } : {}),
-      });
-      setResults(response.documents ?? []);
-    } catch (caught) {
-      setError(errorMessage(caught));
-    } finally {
-      setSearching(false);
-    }
-  }
-
   return (
     <div className="compare-picker">
-      <form
-        className="compare-picker-form"
-        onSubmit={(event) => {
-          event.preventDefault();
-          void run();
-        }}
-        role="search"
-      >
-        <label className="field-label">
-          {label}
-          <input
-            autoComplete="off"
-            onChange={(event) => setQuery(event.target.value)}
-            placeholder="Số hiệu hoặc từ khóa, ví dụ: 55/2021/TT-BCA"
-            type="search"
-            value={query}
-          />
-        </label>
-        <label className="field-label">
-          Loại văn bản
-          <select onChange={(event) => onDocTypeChange(event.target.value)} value={docType}>
-            <option value="">Tất cả loại văn bản</option>
-            {Object.entries(DOC_TYPE_LABELS).map(([value, text]) => (
-              <option key={value} value={value}>{text}</option>
-            ))}
-          </select>
-        </label>
-        <button
-          className="secondary-button"
-          disabled={searching || !accessToken || !query.trim()}
-          type="submit"
-        >
-          {searching ? "Đang tìm…" : "Tìm văn bản"}
-        </button>
-      </form>
-      {error && <p className="status-pill status-danger" role="alert">{error}</p>}
-      {results && results.length === 0 && (
-        <p className="evidence-meta">Không tìm thấy văn bản phù hợp trong phạm vi được phép.</p>
-      )}
-      {results && results.length > 0 && (
-        <ul className="compare-picker-results">
-          {results.map((document) => (
-            <li key={document.document_id}>
-              <button
-                className="compare-pick-option"
-                data-selected={document.document_id === selectedId ? "true" : undefined}
-                onClick={() => onPick(pickFromSearch(document))}
-                type="button"
-              >
-                <strong>{document.document_number ?? document.title}</strong>
-                <span>{document.display_title ?? document.title}</span>
-                <small>
-                  {DOC_TYPE_LABELS[document.doc_type] ?? document.doc_type}
-                  {document.issuing_body ? ` · ${document.issuing_body}` : ""}
-                </small>
-              </button>
-            </li>
-          ))}
-        </ul>
-      )}
+      <DocumentBrowser
+        accessToken={accessToken}
+        docType={docType}
+        docTypeLabel="Loại văn bản"
+        mode="single"
+        onDocTypeChange={onDocTypeChange}
+        onSelect={onPick}
+        placeholder="Số hiệu hoặc từ khóa, ví dụ: 55/2021/TT-BCA"
+        relatedSourceId={relatedSourceId}
+        relatedSourceLabel={relatedSourceLabel}
+        searchLabel={label}
+        selectedIds={selectedId ? [selectedId] : []}
+      />
     </div>
   );
 }
@@ -792,6 +715,8 @@ export function DocumentComparePage({ accessToken, preset }: DocumentComparePage
               label="Văn bản vế B"
               onDocTypeChange={setRightDocType}
               onPick={pickRight}
+              relatedSourceId={leftPick?.id}
+              relatedSourceLabel="vế A"
               selectedId={rightPick?.id}
             />
           </div>

@@ -1032,6 +1032,35 @@ export interface CreateConflictScanRequest {
   as_of_date?: string | null; // YYYY-MM-DD
   include_expired?: boolean;
   use_ai?: boolean;
+  topic_query?: string | null;
+}
+
+export interface BrowseDocumentItem {
+  id: string;
+  document_number: string | null;
+  title: string;
+  doc_type: string;
+  issuing_body: string | null;
+  publication_date: string | null;
+  effective_from: string | null;
+  classification_level: ClassificationLevel;
+  classification_rank: number;
+  category_ids: string[];
+}
+
+export interface BrowseDocumentsResponse {
+  total: number;
+  items: BrowseDocumentItem[];
+}
+
+export interface RelatedDocumentItem extends BrowseDocumentItem {
+  similarity_score: number | null;
+  relation_reason: string;
+}
+
+export interface RelatedDocumentsResponse {
+  source_document_id: string;
+  items: RelatedDocumentItem[];
 }
 
 export interface CreateConflictScanResponse {
@@ -1054,6 +1083,7 @@ export interface ConflictScanRunView {
     doc_types?: string[];
     taxonomy_codes?: string[];
     include_expired?: boolean;
+    topic_query?: string | null;
     resolved_document_ids?: string[];
   };
   scope_document_count: number;
@@ -1086,6 +1116,18 @@ export interface ConflictScanRunView {
   expires_at: string;
   reference_notice: string;
   deduplicated: boolean;
+  scope_category_names?: string[];
+  scope_document_labels?: string[];
+}
+
+export interface DeleteConflictScanResponse {
+  deleted: boolean;
+  run_id: string;
+}
+
+export interface CleanupConflictScansResponse {
+  deleted_count: number;
+  skipped_linked_count: number;
 }
 
 export interface ConflictScanListResponse {

@@ -1,5 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
+import {
+  buildConflictHighlights,
+  CONFLICT_HIGHLIGHT_LEGEND,
+  extractAiScreenSummary,
+} from "./conflictHighlight";
 import { listAdminConflictFindings, reviewConflictFinding } from "../api/client";
 import type {
   ConflictAmendmentAction,
@@ -73,7 +78,7 @@ function FindingTriageItem({
           ? "Đã xác nhận phát hiện mâu thuẫn."
           : "Đã bỏ qua phát hiện mâu thuẫn.";
       const draftSuffix = result.linked_amendment_id
-        ? ` Đã tạo đề xuất sửa đổi ở trạng thái bản nháp (${result.amendment_review_status ?? "draft"}) để duyệt tại tab Hiệu lực.`
+        ? " Đã tạo đề xuất sửa đổi ở trạng thái bản nháp để duyệt tại mục Hiệu lực."
         : "";
       await onReviewed(baseMsg + draftSuffix);
     } catch (caught) {
@@ -85,10 +90,25 @@ function FindingTriageItem({
 
   const sideATitle =
     [finding.document_a_number, finding.document_a_title].filter(Boolean).join(" · ") ||
-    finding.document_a_id;
+    "Văn bản vế A";
   const sideBTitle =
     [finding.document_b_number, finding.document_b_title].filter(Boolean).join(" · ") ||
-    finding.document_b_id;
+    "Văn bản vế B";
+  const aiSummary = extractAiScreenSummary(finding.signals_json);
+  const highlightA = buildConflictHighlights(
+    finding.node_a_text,
+    finding.signals_json,
+    "a",
+    finding.node_b_text,
+    finding.finding_type,
+  );
+  const highlightB = buildConflictHighlights(
+    finding.node_b_text,
+    finding.signals_json,
+    "b",
+    finding.node_a_text,
+    finding.finding_type,
+  );
 
   return (
     <article className="conflict-finding-card" data-status={finding.review_status}>
@@ -109,6 +129,18 @@ function FindingTriageItem({
 
       <p className="conflict-explanation">{finding.explanation}</p>
 
+      {aiSummary && (
+        <div className="conflict-ai-summary" role="note" aria-label="Phân tích bổ sung từ AI">
+          <div className="conflict-ai-summary-head">
+            <strong>Phân tích từ AI</strong>
+            <span className="tag">
+              {aiSummary.verified ? "Đã kiểm chứng trích dẫn" : "Tham khảo"}
+            </span>
+          </div>
+          <p className="conflict-ai-summary-text">{aiSummary.summary}</p>
+        </div>
+      )}
+
       <div className="conflict-sides">
         <section className="conflict-side" data-side="a" aria-label="Trích dẫn vế A">
           <div className="conflict-side-head">
@@ -118,7 +150,21 @@ function FindingTriageItem({
             </span>
           </div>
           <p className="conflict-node-text">
-            {finding.node_a_text ?? "(Không có nội dung trích dẫn)"}
+            {highlightA.segments.length > 0
+              ? highlightA.segments.map((seg, idx) =>
+                  seg.kind ? (
+                    <mark
+                      className={CONFLICT_HIGHLIGHT_LEGEND[seg.kind].className}
+                      key={idx}
+                      title={seg.label}
+                    >
+                      {seg.text}
+                    </mark>
+                  ) : (
+                    <span key={idx}>{seg.text}</span>
+                  ),
+                )
+              : "(Không có nội dung trích dẫn)"}
           </p>
         </section>
         <section className="conflict-side" data-side="b" aria-label="Trích dẫn vế B">
@@ -129,15 +175,29 @@ function FindingTriageItem({
             </span>
           </div>
           <p className="conflict-node-text">
-            {finding.node_b_text ?? "(Không có nội dung trích dẫn)"}
+            {highlightB.segments.length > 0
+              ? highlightB.segments.map((seg, idx) =>
+                  seg.kind ? (
+                    <mark
+                      className={CONFLICT_HIGHLIGHT_LEGEND[seg.kind].className}
+                      key={idx}
+                      title={seg.label}
+                    >
+                      {seg.text}
+                    </mark>
+                  ) : (
+                    <span key={idx}>{seg.text}</span>
+                  ),
+                )
+              : "(Không có nội dung trích dẫn)"}
           </p>
         </section>
       </div>
 
       {finding.linked_amendment_id && (
         <p className="evidence-meta">
-          Đã liên kết đề xuất sửa đổi mã <code>{finding.linked_amendment_id}</code> (trạng thái{" "}
-          <strong>bản nháp</strong> — xử lý tiếp tại mục Hiệu lực).
+          Đã liên kết đề xuất sửa đổi (trạng thái <strong>bản nháp</strong> — xử lý tiếp tại mục
+          Hiệu lực).
         </p>
       )}
 

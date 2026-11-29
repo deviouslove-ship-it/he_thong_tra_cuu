@@ -60,8 +60,10 @@ EXCLUDED_INACTIVE_STATUSES: frozenset[str] = frozenset(
 
 TAXONOMY_SUBJECT_OVERLAP_THRESHOLD = 0.22
 SEMANTIC_SIMILARITY_THRESHOLD = 0.72
-OVERLAP_SIMILARITY_THRESHOLD = 0.84
-OVERLAP_LEXICAL_THRESHOLD = 0.55
+OVERLAP_SIMILARITY_THRESHOLD = 0.88
+OVERLAP_SUBJECT_THRESHOLD = 0.62
+OVERLAP_BIGRAM_THRESHOLD = 0.40
+OVERLAP_LEXICAL_THRESHOLD = OVERLAP_SUBJECT_THRESHOLD
 LEXICAL_FALLBACK_SUBJECT_THRESHOLD = 0.30
 LEXICAL_FALLBACK_BIGRAM_THRESHOLD = 0.18
 
@@ -70,6 +72,118 @@ AUTHORITY_SUBJECT_OVERLAP_THRESHOLD = 0.25
 
 DEFAULT_MAX_PAIRS = 120
 DEFAULT_MAX_PAIRS_PER_NODE = 3
+
+_LEGAL_GENERIC_STOPWORDS: frozenset[str] = frozenset(
+    {
+        "nghi",
+        "dinh",
+        "thong",
+        "tu",
+        "luat",
+        "quyet",
+        "chi",
+        "thi",
+        "phap",
+        "lenh",
+        "chinh",
+        "phu",
+        "bo",
+        "truong",
+        "quy",
+        "hieu",
+        "luc",
+        "hanh",
+        "ngay",
+        "thang",
+        "nam",
+        "so",
+        "dieu",
+        "khoan",
+        "diem",
+        "chuong",
+        "muc",
+        "ban",
+        "van",
+        "nay",
+        "viet",
+        "cong",
+        "hoa",
+        "xa",
+        "hoi",
+        "chu",
+        "nghia",
+        "doc",
+        "lap",
+        "do",
+        "phuc",
+        "can",
+        "cu",
+        "sua",
+        "doi",
+        "sung",
+        "bai",
+        "thay",
+        "the",
+        "ap",
+        "dung",
+        "huong",
+        "dan",
+        "truong",
+        "hop",
+        "khac",
+        "lien",
+        "quan",
+        "phoi",
+        "trach",
+        "nhiem",
+        "thuc",
+        "hien",
+        "chuc",
+        "nhan",
+        "nha",
+        "nuoc",
+        "nd",
+        "cp",
+        "tt",
+        "qd",
+        "ttg",
+        "vbhn",
+        "qh",
+        "ubtvqh",
+    }
+)
+
+_BOILERPLATE_PATTERNS: tuple[re.Pattern[str], ...] = (
+    re.compile(r"^\s*can cu\b"),
+    re.compile(r"^\s*theo de nghi cua\b"),
+    re.compile(r"^\s*xac thuc van ban hop nhat\b"),
+    re.compile(r"^\s*noi nhan\s*:"),
+    re.compile(
+        r"\bcong hoa xa hoi chu nghia viet nam\b"
+        r".{0,40}\bdoc lap\b.{0,20}\btu do\b.{0,20}\bhanh phuc\b",
+        re.DOTALL,
+    ),
+    re.compile(r"\bvan ban hop nhat\b.*\bduoc hop nhat\b", re.DOTALL),
+    re.compile(r"\bduoc sua doi,\s*bo sung boi\b"),
+    re.compile(
+        r"^\s*(?:nghi dinh|thong tu|quyet dinh|luat|phap lenh)\s+so\s+\S+"
+        r".{0,400}\bco hieu luc(?:\s+thi hanh)?\s+ke tu ngay\b",
+        re.DOTALL,
+    ),
+    re.compile(
+        r"\b(?:nghi dinh|thong tu|quyet dinh|chi thi|luat|phap lenh)\s+nay\s+"
+        r"co hieu luc(?:\s+thi hanh)?\s+ke tu ngay\b"
+    ),
+    re.compile(
+        r"\bchiu trach nhiem thi hanh\s+"
+        r"(?:nghi dinh|thong tu|quyet dinh|chi thi|luat|phap lenh)\s+nay\b"
+    ),
+)
+
+_BOILERPLATE_HEADING_RE = re.compile(
+    r"^(?:dieu\s+\d+[\.:]?\s*)?(?:hieu luc thi hanh|trach nhiem thi hanh|to chuc thuc hien)\b"
+)
+_BARE_ARTICLE_TITLE_RE = re.compile(r"^dieu\s+\d+[a-z]?[\.:]?\s+")
 
 _MONEY_MULTIPLIERS: dict[str, float] = {
     "dong": 1.0,
@@ -83,21 +197,38 @@ _AUTHORITY_VERBS_RE = re.compile(
     r"phe duyet|tham dinh|thu hoi|kiem tra|ban hanh|thanh tra)\b"
 )
 
-_FIXED_AUTHORITY_PATTERNS: tuple[re.Pattern[str], ...] = (
-    re.compile(r"\b(?:uy ban thuong vu quoc hoi|ubtvqh)\b"),
-    re.compile(r"(?<!uy ban thuong vu )\bquoc hoi\b"),
-    re.compile(r"\bchu tich nuoc\b"),
-    re.compile(r"\bthu tuong(?:\s+chinh phu)?\b"),
-    re.compile(r"(?<!thu tuong )\bchinh phu\b"),
-    re.compile(
-        r"\b(?:chu tich\s+)?(?:uy ban nhan dan|ubnd)"
-        r"(?:\s+(?:cap\s+)?(?:tinh|thanh pho|huyen|quan|thi xa|xa|phuong|thi tran))?\b"
+_FIXED_AUTHORITY_PATTERNS: tuple[tuple[re.Pattern[str], str | None], ...] = (
+    (re.compile(r"\b(?:uy ban thuong vu quoc hoi|ubtvqh)\b"), "Ủy ban Thường vụ Quốc hội"),
+    (re.compile(r"(?<!uy ban thuong vu )\bquoc hoi\b"), "Quốc hội"),
+    (re.compile(r"\bchu tich nuoc\b"), "Chủ tịch nước"),
+    (re.compile(r"\bthu tuong(?:\s+chinh phu)?\b"), "Thủ tướng Chính phủ"),
+    (re.compile(r"(?<!thu tuong )\bchinh phu\b"), "Chính phủ"),
+    (
+        re.compile(
+            r"\b(?:chu tich\s+)?(?:uy ban nhan dan|ubnd)"
+            r"(?:\s+(?:cap\s+)?(?:tinh|thanh pho|huyen|quan|thi xa|xa|phuong|thi tran))?\b"
+        ),
+        None,
     ),
-    re.compile(
-        r"\b(?:hoi dong nhan dan|hdnd)"
-        r"(?:\s+(?:cap\s+)?(?:tinh|thanh pho|huyen|quan|thi xa|xa|phuong|thi tran))?\b"
+    (
+        re.compile(
+            r"\b(?:hoi dong nhan dan|hdnd)"
+            r"(?:\s+(?:cap\s+)?(?:tinh|thanh pho|huyen|quan|thi xa|xa|phuong|thi tran))?\b"
+        ),
+        None,
     ),
-    re.compile(r"\bngan hang nha nuoc\b"),
+    (re.compile(r"\bngan hang nha nuoc\b"), "Ngân hàng Nhà nước"),
+)
+
+_LOCAL_LEVEL_VI: tuple[tuple[str, str], ...] = (
+    ("thanh pho", "thành phố"),
+    ("thi tran", "thị trấn"),
+    ("thi xa", "thị xã"),
+    ("phuong", "phường"),
+    ("huyen", "huyện"),
+    ("tinh", "tỉnh"),
+    ("quan", "quận"),
+    ("xa", "xã"),
 )
 
 _AGENCY_TITLE_RE = re.compile(
@@ -123,6 +254,7 @@ class DocumentNodesInput:
     records: Sequence[NodeRecord]
     effective_status_at_date: AmendmentStatus | str = AmendmentStatus.UNKNOWN
     document_number: str | None = None
+    document_title: str | None = None
 
 
 @dataclass(frozen=True)
@@ -133,6 +265,7 @@ class ScopedLogicalNode:
     node: LogicalNode
     effective_status_at_date: str = AmendmentStatus.UNKNOWN.value
     document_number: str | None = None
+    document_title: str | None = None
 
 
 @dataclass(frozen=True)
@@ -191,12 +324,68 @@ class ConflictCandidateFinding:
     explanation: str
 
 
+def _domain_content_words(text: str) -> list[str]:
+    """Filter both Vietnamese function words and generic legislative boilerplate terms."""
+
+    words = _content(_fold_words(text))
+    filtered = [w for w in words if w not in _LEGAL_GENERIC_STOPWORDS]
+    return filtered if filtered else words
+
+
+def is_boilerplate_normative_node(node: LogicalNode) -> bool:
+    """Return True for non-substantive legal preambles, VBHN headers, or closing clauses."""
+
+    stripped = node.text_original.strip()
+    folded = re.sub(r"\s+", " ", node.text_folded).strip()
+    if not folded:
+        return True
+    if (
+        node.node_type.strip().lower() == "article"
+        and "\n" not in stripped
+        and len(stripped) < 65
+        and _BARE_ARTICLE_TITLE_RE.match(folded)
+    ):
+        return True
+    if _BOILERPLATE_HEADING_RE.search(folded) and len(folded) < 420:
+        return True
+    return any(pattern.search(folded) for pattern in _BOILERPLATE_PATTERNS)
+
+
+def filter_nodes_by_topic(
+    scoped_nodes: Sequence[ScopedLogicalNode],
+    topic_query: str | None,
+) -> list[ScopedLogicalNode]:
+    """Restrict candidate nodes to clauses relevant to an optional user ``topic_query``."""
+
+    if not topic_query or not topic_query.strip():
+        return list(scoped_nodes)
+    topic_words = set(_domain_content_words(topic_query))
+    if not topic_words:
+        return list(scoped_nodes)
+    folded_topic = " ".join(_fold_words(topic_query))
+
+    strong: list[ScopedLogicalNode] = []
+    weak: list[ScopedLogicalNode] = []
+    min_strong = 2 if len(topic_words) >= 3 else 1
+    for item in scoped_nodes:
+        clause_words = set(_domain_content_words(item.node.text_original))
+        hits = len(clause_words & topic_words)
+        phrase_hit = bool(folded_topic and folded_topic in item.node.text_folded)
+        if phrase_hit or hits >= min_strong:
+            strong.append(item)
+        elif hits >= 1:
+            weak.append(item)
+    if len(strong) >= 2:
+        return strong
+    return strong + weak
+
+
 def filter_normative_nodes(
     documents: Sequence[DocumentNodesInput],
     *,
     include_expired: bool = False,
 ) -> list[ScopedLogicalNode]:
-    """Stitch ``tiep:N`` segments, drop short structural headings, and filter inactive docs.
+    """Stitch ``tiep:N`` segments, drop boilerplate/short headings, and filter inactive docs.
 
     When ``include_expired=False`` (default), documents whose ``effective_status_at_date``
     is in ``{"repealed", "replaced", "not_yet_effective"}`` are excluded (Ruling P3),
@@ -217,12 +406,15 @@ def filter_normative_nodes(
                 and len(stripped) < MIN_STRUCTURAL_HEADING_CHARS
             ):
                 continue
+            if is_boilerplate_normative_node(logical):
+                continue
             scoped.append(
                 ScopedLogicalNode(
                     document_id=doc.document_id,
                     node=logical,
                     effective_status_at_date=status,
                     document_number=doc.document_number,
+                    document_title=doc.document_title,
                 )
             )
     return scoped
@@ -347,7 +539,7 @@ def generate_candidate_pairs(
     labels_by_id: dict[UUID, set[str]] = {}
     for item in scoped_nodes:
         nid = item.node.primary_node_id
-        content_words = _content(_fold_words(item.node.text_original))
+        content_words = _domain_content_words(item.node.text_original)
         tokens_by_id[nid] = frozenset(content_words)
         bigrams_by_id[nid] = _bigrams(content_words)
         labels_by_id[nid] = set(item.node.taxonomy_codes)
@@ -539,29 +731,70 @@ def _has_deontic_polarity_conflict(sig_a: NormativeSignals, sig_b: NormativeSign
     )
 
 
-def _extract_authority_phrases(node: LogicalNode) -> tuple[str, ...]:
-    found: set[str] = set()
-    for pattern in _FIXED_AUTHORITY_PATTERNS:
+def _format_local_authority_vi(matched_folded: str) -> str:
+    """Format a folded UBND/HĐND authority match back into accented Vietnamese."""
+
+    cleaned = re.sub(r"\s+", " ", matched_folded).strip()
+    prefix = ""
+    if cleaned.startswith("chu tich "):
+        prefix = "Chủ tịch "
+        cleaned = cleaned[len("chu tich ") :].strip()
+    if cleaned.startswith("uy ban nhan dan") or cleaned.startswith("ubnd"):
+        body = "Ủy ban nhân dân"
+        rest = re.sub(r"^(?:uy ban nhan dan|ubnd)\b", "", cleaned).strip()
+    else:
+        body = "Hội đồng nhân dân"
+        rest = re.sub(r"^(?:hoi dong nhan dan|hdnd)\b", "", cleaned).strip()
+    if not rest:
+        return f"{prefix}{body}"
+    cap = ""
+    if rest.startswith("cap "):
+        cap = "cấp "
+        rest = rest[len("cap ") :].strip()
+    level = rest
+    for folded_level, vi_level in _LOCAL_LEVEL_VI:
+        if rest == folded_level:
+            level = vi_level
+            break
+    return f"{prefix}{body} {cap}{level}".strip()
+
+
+def _extract_authority_map(node: LogicalNode) -> dict[str, str]:
+    """Return ``normalized_key -> accented_vietnamese_label`` for authority mentions."""
+
+    found: dict[str, str] = {}
+    for pattern, vi_label in _FIXED_AUTHORITY_PATTERNS:
         for match in pattern.finditer(node.text_folded):
-            norm = normalize_issuing_authority(match.group(0))
-            if norm:
-                found.add(norm)
+            raw_folded = match.group(0)
+            norm = normalize_issuing_authority(raw_folded)
+            if norm and norm not in found:
+                found[norm] = vi_label if vi_label is not None else _format_local_authority_vi(
+                    raw_folded
+                )
 
     normalized_orig = normalize_text(node.text_original)
     for match in _AGENCY_TITLE_RE.finditer(normalized_orig):
         cut = _AGENCY_STOP_SPLIT_RE.split(match.group(0), maxsplit=1)[0]
-        norm = normalize_issuing_authority(cut)
-        if norm and len(norm.split()) >= 2:
-            found.add(norm)
-    return tuple(sorted(found))
+        display = re.sub(r"\s+", " ", cut).strip(" ,;:-–.")
+        norm = normalize_issuing_authority(display)
+        if norm and len(norm.split()) >= 2 and norm not in found:
+            found[norm] = display
+    return found
+
+
+def _extract_authority_phrases(node: LogicalNode) -> tuple[str, ...]:
+    auth_map = _extract_authority_map(node)
+    return tuple(auth_map[k] for k in sorted(auth_map))
 
 
 def _has_authority_divergence(
     pair: CandidatePair,
 ) -> tuple[bool, tuple[str, ...], tuple[str, ...]]:
-    auth_a = _extract_authority_phrases(pair.node_a.node)
-    auth_b = _extract_authority_phrases(pair.node_b.node)
-    if not auth_a or not auth_b or set(auth_a) == set(auth_b):
+    map_a = _extract_authority_map(pair.node_a.node)
+    map_b = _extract_authority_map(pair.node_b.node)
+    auth_a = tuple(map_a[k] for k in sorted(map_a))
+    auth_b = tuple(map_b[k] for k in sorted(map_b))
+    if not map_a or not map_b or set(map_a) == set(map_b):
         return (False, auth_a, auth_b)
 
     has_authority_context = "tham_quyen_trach_nhiem" in pair.shared_labels or (
@@ -677,6 +910,16 @@ def _serialize_quantities(spans: tuple[QuantitySpan, ...]) -> list[dict[str, Any
     ]
 
 
+_EXPLANATION_ACTION_LABELS_VI: dict[str, str] = {
+    "modify": "sửa đổi",
+    "replace": "thay thế",
+    "add": "bổ sung",
+    "repeal": "bãi bỏ",
+    "repeal_partial": "bãi bỏ một phần",
+    "suspend": "tạm đình chỉ",
+}
+
+
 def _build_explanation(
     finding_type: FindingType,
     signals: Sequence[str],
@@ -686,7 +929,10 @@ def _build_explanation(
     auth_b: Sequence[str] = (),
 ) -> str:
     if finding_type == "superseded_already":
-        acts = ", ".join(amendment_actions) or "modify"
+        acts = (
+            ", ".join(_EXPLANATION_ACTION_LABELS_VI.get(a, a) for a in amendment_actions)
+            or "sửa đổi"
+        )
         return (
             f"Cặp điều khoản đã có quan hệ sửa đổi/thay thế được phê duyệt ({acts}) "
             "— không phải mâu thuẫn mới."
@@ -710,7 +956,7 @@ def _build_explanation(
         parts.append("trái ngược tính chất bắt buộc/cấm/cho phép")
     if "authority_divergence" in signals:
         parts.append(
-            f"khác cơ quan có thẩm quyền ({', '.join(auth_a)} vs {', '.join(auth_b)})"
+            f"khác cơ quan có thẩm quyền ({', '.join(auth_a)} và {', '.join(auth_b)})"
         )
     detail = "; ".join(parts) if parts else "có tín hiệu xung đột quy phạm"
     return f"Phát hiện dấu hiệu mâu thuẫn quy phạm trên cùng chủ thể: {detail}."
@@ -841,10 +1087,18 @@ def classify_candidate_pair(
     high_overlap = (
         (
             pair.similarity_score is not None
-            and pair.similarity_score >= OVERLAP_SIMILARITY_THRESHOLD
+            and (
+                pair.similarity_score >= 0.92
+                or (
+                    pair.similarity_score >= OVERLAP_SIMILARITY_THRESHOLD
+                    and pair.subject_overlap >= 0.30
+                )
+            )
         )
-        or pair.subject_overlap >= OVERLAP_LEXICAL_THRESHOLD
-        or pair.lexical_bigram >= OVERLAP_LEXICAL_THRESHOLD
+        or (
+            pair.subject_overlap >= OVERLAP_SUBJECT_THRESHOLD
+            and pair.lexical_bigram >= OVERLAP_BIGRAM_THRESHOLD
+        )
     )
     if co_effective and not cross_ref_matched and high_overlap:
         overlap_signals: tuple[str, ...] = ("scope_overlap_without_link",)

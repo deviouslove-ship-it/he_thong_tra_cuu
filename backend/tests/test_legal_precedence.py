@@ -241,9 +241,12 @@ def test_scenario_1_law_vs_decree_higher_authority_a() -> None:
 
     assert result.precedence_result == "higher_authority_a"
     assert result.preferred_document_id == "doc-law"
-    assert "law_national_assembly" in result.basis
-    assert "decree_government" in result.basis
-    assert "10" in result.basis and "30" in result.basis
+    assert "45/2019/QH14" in result.basis
+    assert "145/2020/NĐ-CP" in result.basis
+    assert "Luật (Quốc hội)" in result.basis
+    assert "Nghị định (Chính phủ)" in result.basis
+    assert "rule_code=" not in result.basis
+    assert "rank=" not in result.basis
     assert result.caveats == ()
 
 
@@ -378,7 +381,8 @@ def test_scenario_8_approved_amendment_replace_b_to_a_supersedes_regardless_of_d
     assert result.precedence_result == "superseded_by_amendment"
     assert result.preferred_document_id == "doc-b"
     assert "doc-b" in result.basis
-    assert "replace" in result.basis
+    assert "thay thế" in result.basis
+    assert "replace" not in result.basis
 
 
 def test_ubtvqh_resolution_matches_priority_10_before_national_assembly_pattern() -> None:
@@ -647,7 +651,8 @@ def test_unidirectional_amendment_fails_closed_when_amending_doc_is_inactive(
     assert result.precedence_result == "undetermined_requires_review"
     assert result.preferred_document_id is None
     assert "doc-b" in result.basis
-    assert amending_status.value in result.basis
+    assert amending_status.value not in result.basis
+    assert "rule_code=" not in result.basis
 
 
 def test_inactive_amending_doc_with_unknown_target_preserves_unknown_caveat() -> None:
@@ -742,3 +747,59 @@ def test_custom_rules_with_vietnamese_abbreviations_match_issuing_body() -> None
         resolve_authority_tier("circular", "Bộ trưởng Bộ Y tế", custom_rules).rule_code
         == "custom_bo_truong_yte"
     )
+
+
+def test_precedence_basis_never_leaks_uuids_or_internal_rule_codes() -> None:
+    doc_a = _doc(
+        "6f6d545d-8718-4995-98eb-1ecf8e885e79",
+        "decree",
+        None,
+        document_number="06/VBHN-BCA",
+    )
+    doc_b = _doc(
+        "6ad5bc43-a7f6-470a-8a33-d51422e0ba2e",
+        "decree",
+        None,
+        document_number="02/VBHN-BCA",
+    )
+
+    result = evaluate_precedence(doc_a, doc_b, SEEDED_0018_RULES)
+
+    assert result.precedence_result == "undetermined_requires_review"
+    assert "06/VBHN-BCA" in result.basis
+    assert "02/VBHN-BCA" in result.basis
+    assert "6f6d545d" not in result.basis
+    assert "6ad5bc43" not in result.basis
+    assert "rule_code=" not in result.basis
+    assert "rank=" not in result.basis
+    assert " vs " not in result.basis
+    assert "cùng bậc và cùng cơ quan ban hành" in result.basis
+    assert "thiếu ngày hiệu lực/ban hành" in result.basis
+
+
+def test_precedence_unknown_issuer_without_suffix_requires_review() -> None:
+    doc_a = _doc("doc-a", "circular", None, document_number="01/2025")
+    doc_b = _doc("doc-b", "circular", None, document_number="02/2025")
+    result = evaluate_precedence(doc_a, doc_b, SEEDED_0018_RULES)
+    assert result.precedence_result == "undetermined_requires_review"
+    assert "chưa đủ thông tin cơ quan ban hành" in result.basis
+
+
+def test_precedence_infers_government_issuer_for_vbhn_decrees_and_applies_lex_posterior() -> None:
+    doc_a = _doc(
+        "doc-a",
+        "decree",
+        None,
+        document_number="02/VBHN-BCA",
+        effective_from=date(2020, 5, 1),
+    )
+    doc_b = _doc(
+        "doc-b",
+        "decree",
+        None,
+        document_number="06/VBHN-BCA",
+        effective_from=date(2024, 3, 1),
+    )
+    result = evaluate_precedence(doc_a, doc_b, SEEDED_0018_RULES)
+    assert result.precedence_result == "same_tier_newer_b"
+    assert result.preferred_document_id == "doc-b"

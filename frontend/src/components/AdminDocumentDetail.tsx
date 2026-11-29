@@ -429,10 +429,19 @@ export function AdminDocumentDetailPanel({
                   onChange={(event) => setMetadata({ ...metadata, [key]: event.target.value })} />}
               </label>)}
               <label className="field-label">Độ mật
-                <select value={editClassification} disabled={unavailable}
+                <select
+                  className={editClassification !== "THUONG" ? "classification-text-secret" : undefined}
+                  value={editClassification}
+                  disabled={unavailable}
                   onChange={(event) => setEditClassification(event.target.value as ClassificationLevel)}>
                   {CLASSIFICATION_OPTIONS.map((opt) => (
-                    <option key={opt.level} value={opt.level}>{opt.label}</option>
+                    <option
+                      className={opt.rank >= 1 ? "classification-text-secret" : undefined}
+                      key={opt.level}
+                      value={opt.level}
+                    >
+                      {opt.label}
+                    </option>
                   ))}
                 </select>
               </label>

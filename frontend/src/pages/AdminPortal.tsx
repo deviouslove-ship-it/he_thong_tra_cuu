@@ -27,7 +27,6 @@ import {
 import {
   ApiRequestError,
   approveAdminDraft,
-  changePassword,
   createAdminCategory,
   deleteAdminCategory,
   deleteAdminUser,
@@ -70,9 +69,22 @@ import { LabelReviewPanel } from "../components/LabelReviewPanel";
 import { ConflictTriagePanel } from "../components/ConflictTriagePanel";
 import { AuthorityRulesPanel } from "../components/AuthorityRulesPanel";
 
+export type AdminTab =
+  | "manage_documents"
+  | "documents"
+  | "effectivity"
+  | "conflicts"
+  | "authority_rules"
+  | "categories"
+  | "users"
+  | "ai_audit";
+
 interface AdminPortalProps {
   accessToken: string;
   currentUser: UserInfo;
+  activeTab?: AdminTab;
+  onTabChange?: (tab: AdminTab) => void;
+  hideHeaderNav?: boolean;
 }
 
 const ALL_ROLES = ["USER", "CURATOR", "REVIEWER", "SYS_ADMIN", "AUDITOR"] as const;
@@ -141,23 +153,28 @@ function draftOutcome(created: Awaited<ReturnType<typeof uploadAdminDraft>>): st
   return `Đã lưu nháp (${created.page_count} trang, ${created.node_count} đoạn). Mã băm: ${created.sha256.slice(0, 12)}… ${notice}`;
 }
 
-export function AdminPortal({ accessToken, currentUser }: AdminPortalProps) {
+export function AdminPortal({
+  accessToken,
+  currentUser,
+  activeTab,
+  onTabChange,
+  hideHeaderNav = false,
+}: AdminPortalProps) {
   const canCurate = currentUser.roles.includes("CURATOR");
   const canReview = currentUser.roles.includes("REVIEWER");
   const isSysAdmin = currentUser.roles.includes("SYS_ADMIN");
   const isAuditor = currentUser.roles.includes("AUDITOR") || isSysAdmin;
 
-  const [tab, setTab] = useState<
-    | "manage_documents"
-    | "documents"
-    | "effectivity"
-    | "conflicts"
-    | "authority_rules"
-    | "categories"
-    | "users"
-    | "ai_audit"
-  >(
-    canCurate || canReview ? "documents" : isSysAdmin ? "categories" : "ai_audit",
+  const [internalTab, setInternalTab] = useState<AdminTab>(
+    activeTab ?? (canCurate || canReview ? "documents" : isSysAdmin ? "categories" : "ai_audit"),
+  );
+  const tab = activeTab ?? internalTab;
+  const setTab = useCallback(
+    (next: AdminTab) => {
+      setInternalTab(next);
+      onTabChange?.(next);
+    },
+    [onTabChange],
   );
   const [drafts, setDrafts] = useState<PdfDraftListItem[]>([]);
   const [categories, setCategories] = useState<AuthorizedCategory[]>([]);
@@ -205,11 +222,7 @@ export function AdminPortal({ accessToken, currentUser }: AdminPortalProps) {
   const [uClearanceRank, setUClearanceRank] = useState(0);
   const [uClearanceExpiresAt, setUClearanceExpiresAt] = useState("");
   const [uClearanceNote, setUClearanceNote] = useState("");
-
-  // Self password change state
-  const [myCurrentPass, setMyCurrentPass] = useState("");
-  const [myNewPass, setMyNewPass] = useState("");
-  const [myConfirmPass, setMyConfirmPass] = useState("");
+  const [userFilter, setUserFilter] = useState("");
 
   // AI Registry state
   const [aiSubTab, setAiSubTab] = useState<"profiles" | "routes" | "embedding" | "audit">(
@@ -551,29 +564,6 @@ export function AdminPortal({ accessToken, currentUser }: AdminPortalProps) {
     }
   }
 
-  async function handleChangeOwnPassword(event: React.FormEvent) {
-    event.preventDefault();
-    setErrorMsg(undefined);
-    setStatusMsg(undefined);
-    if (myNewPass.length < 12) {
-      setErrorMsg("Mật khẩu mới phải có tối thiểu 12 ký tự.");
-      return;
-    }
-    if (myNewPass !== myConfirmPass) {
-      setErrorMsg("Xác nhận mật khẩu mới không khớp.");
-      return;
-    }
-    try {
-      await changePassword(accessToken, myCurrentPass, myNewPass);
-      setMyCurrentPass("");
-      setMyNewPass("");
-      setMyConfirmPass("");
-      setStatusMsg("Đã đổi mật khẩu cá nhân thành công.");
-    } catch (caught) {
-      setErrorMsg(caught instanceof Error ? caught.message : "Không thể đổi mật khẩu cá nhân.");
-    }
-  }
-
   async function runMutation(action: () => Promise<void>) {
     if (mutationPending.current) return;
     mutationPending.current = true;
@@ -584,11 +574,12 @@ export function AdminPortal({ accessToken, currentUser }: AdminPortalProps) {
 
   return (
     <div className="admin-portal" aria-label="Cổng quản trị hệ thống">
-      <header className="admin-header">
-        <div>
-          <h1>Cổng quản trị hệ thống</h1>
-        </div>
-        <nav className="admin-subnav" aria-label="Phân khu quản trị">
+      {!hideHeaderNav && (
+        <header className="admin-header">
+          <div>
+            <h1>Cổng quản trị hệ thống</h1>
+          </div>
+          <nav className="admin-subnav" aria-label="Phân khu quản trị">
           {(canCurate || canReview || isSysAdmin) && (
             <button
               className={tab === "manage_documents" ? "primary-button" : "secondary-button"}
@@ -679,6 +670,7 @@ export function AdminPortal({ accessToken, currentUser }: AdminPortalProps) {
           )}
         </nav>
       </header>
+      )}
 
       {statusMsg && (
         <p className="status-pill status-success admin-alert" role="status">
@@ -753,6 +745,7 @@ export function AdminPortal({ accessToken, currentUser }: AdminPortalProps) {
                     Độ mật văn bản
                     <select
                       aria-label="Độ mật văn bản"
+                      className={docClassification !== "THUONG" ? "classification-text-secret" : undefined}
                       disabled={busy}
                       onChange={(e) => setDocClassification(e.target.value as ClassificationLevel)}
                       value={docClassification}
@@ -760,7 +753,11 @@ export function AdminPortal({ accessToken, currentUser }: AdminPortalProps) {
                       {CLASSIFICATION_OPTIONS.filter(
                         (opt) => opt.rank <= (currentUser.clearance_rank ?? 0),
                       ).map((opt) => (
-                        <option key={opt.level} value={opt.level}>
+                        <option
+                          className={opt.rank >= 1 ? "classification-text-secret" : undefined}
+                          key={opt.level}
+                          value={opt.level}
+                        >
                           {opt.label}
                         </option>
                       ))}
@@ -1088,16 +1085,31 @@ export function AdminPortal({ accessToken, currentUser }: AdminPortalProps) {
         </div>
       )}
 
-      {tab === "users" && isSysAdmin && (
-        <div className="admin-grid">
-          <div className="form-stack">
-            <section className="admin-card" aria-label="Tạo hoặc cập nhật tài khoản">
-              <div className="compact-card-header">
-                <div>
-                  <h2>Thêm / Cập nhật tài khoản & Đặt lại mật khẩu</h2>
-                </div>
+      {tab === "users" && isSysAdmin && (() => {
+        const needle = userFilter.trim().toLowerCase();
+        const filteredUsers = needle
+          ? users.filter((u) =>
+              `${u.display_name} ${u.username} ${formatRoleList(u.roles)}`
+                .toLowerCase()
+                .includes(needle),
+            )
+          : users;
+        return (
+        <div className="admin-users-layout">
+          <section className="admin-card admin-users-table-card" aria-label="Danh sách tài khoản">
+            <div className="admin-table-toolbar">
+              <h2>Tài khoản trong hệ thống ({filteredUsers.length}/{users.length})</h2>
+              <div className="admin-table-tools">
+                <input
+                  aria-label="Lọc nhanh tài khoản"
+                  className="admin-quick-search"
+                  onChange={(e) => setUserFilter(e.target.value)}
+                  placeholder="Lọc theo tên, tài khoản, vai trò…"
+                  type="search"
+                  value={userFilter}
+                />
                 <button
-                  className="secondary-button"
+                  className="secondary-button btn-compact"
                   onClick={() => {
                     setUName("");
                     setUDisplay("");
@@ -1116,268 +1128,255 @@ export function AdminPortal({ accessToken, currentUser }: AdminPortalProps) {
                   Thêm tài khoản mới
                 </button>
               </div>
-              <form className="form-stack" onSubmit={(event) => { event.preventDefault(); void runMutation(() => handleUpsertUser(event)); }}>
-                <div className="compact-form-grid">
-                  <label className="field-label">
-                    Tên đăng nhập
-                    <input
-                      onChange={(e) => setUName(e.target.value)}
-                      placeholder="chuyen_vien_01"
-                      required
-                      type="text"
-                      value={uName}
-                    />
-                  </label>
-                  <label className="field-label">
-                    Họ tên hiển thị
-                    <input
-                      onChange={(e) => setUDisplay(e.target.value)}
-                      placeholder="Nguyễn Văn A"
-                      required
-                      type="text"
-                      value={uDisplay}
-                    />
-                  </label>
-                </div>
+            </div>
+            <div className="ui-table-scroll">
+              <table className="ui-data-table">
+                <thead>
+                  <tr>
+                    <th>Họ tên &amp; Tài khoản</th>
+                    <th>Vai trò hệ thống</th>
+                    <th>Cấp độ mật</th>
+                    <th>Trạng thái</th>
+                    <th aria-label="Thao tác" />
+                  </tr>
+                </thead>
+                <tbody>
+                  {filteredUsers.map((u) => (
+                    <tr key={u.id}>
+                      <td>
+                        <strong>{u.display_name}</strong>
+                        <div className="table-subtext">{u.username}</div>
+                      </td>
+                      <td>{formatRoleList(u.roles)}</td>
+                      <td>
+                        <ClassificationBadge
+                          level={u.clearance_level}
+                          rank={u.clearance_rank}
+                          showNormal
+                        />
+                      </td>
+                      <td>
+                        <span className={u.disabled ? "compact-badge locked" : "compact-badge active"}>
+                          {u.disabled ? "Đã khóa" : "Đang hoạt động"}
+                        </span>
+                      </td>
+                      <td>
+                        <div className="table-row-actions">
+                          <button
+                            className="secondary-button btn-compact"
+                            onClick={() => {
+                              setUName(u.username);
+                              setUDisplay(u.display_name);
+                              setUPass("");
+                              setURoles(u.roles);
+                              setUReviewCats(u.review_category_ids ?? []);
+                              setUMustChange(u.must_change_password);
+                              setUDisabled(u.disabled);
+                              setUClearanceRank(u.clearance_rank ?? 0);
+                              setUClearanceExpiresAt(u.clearance_expires_at ? u.clearance_expires_at.slice(0, 10) : "");
+                              setUClearanceNote(u.clearance_note ?? "");
+                            }}
+                            type="button"
+                          >
+                            <Pencil aria-hidden="true" className="ui-icon" size={14} strokeWidth={1.75} />
+                            Sửa
+                          </button>
+                          <button
+                            className="secondary-button btn-compact"
+                            disabled={u.id === currentUser.id}
+                            onClick={() => void runMutation(() => handleToggleUserLock(u))}
+                            type="button"
+                          >
+                            {u.disabled
+                              ? <Unlock aria-hidden="true" className="ui-icon" size={14} strokeWidth={1.75} />
+                              : <LockKeyhole aria-hidden="true" className="ui-icon" size={14} strokeWidth={1.75} />}
+                            {u.disabled ? "Mở khóa" : "Khóa"}
+                          </button>
+                          <button
+                            className="secondary-button btn-compact"
+                            disabled={u.id === currentUser.id}
+                            onClick={() => void runMutation(() => handleDeleteUser(u.id, u.username))}
+                            title={
+                              u.id === currentUser.id
+                                ? "Không thể tự xóa tài khoản đang đăng nhập"
+                                : "Vô hiệu hóa tài khoản và giữ lịch sử kiểm toán"
+                            }
+                            type="button"
+                          >
+                            <UserX aria-hidden="true" className="ui-icon" size={14} strokeWidth={1.75} />
+                            Vô hiệu hóa
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                  {filteredUsers.length === 0 && (
+                    <tr>
+                      <td className="table-empty-cell" colSpan={5}>
+                        Không tìm thấy tài khoản phù hợp.
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </section>
+
+          <section className="admin-card admin-user-editor-card" aria-label="Tạo hoặc cập nhật tài khoản">
+            <div className="compact-card-header">
+              <h2>{uName ? `Cập nhật: ${uName}` : "Thêm tài khoản mới"}</h2>
+            </div>
+            <form className="form-stack" onSubmit={(event) => { event.preventDefault(); void runMutation(() => handleUpsertUser(event)); }}>
+              <div className="compact-form-grid">
                 <label className="field-label">
-                  Mật khẩu khởi tạo / Đặt lại mật khẩu mới (tối thiểu 12 ký tự — để trống nếu giữ nguyên mật khẩu cũ)
+                  Tên đăng nhập
                   <input
-                    onChange={(e) => setUPass(e.target.value)}
-                    placeholder="Nhập mật khẩu mới (≥ 12 ký tự)"
-                    type="password"
-                    value={uPass}
+                    onChange={(e) => setUName(e.target.value)}
+                    placeholder="chuyen_vien_01"
+                    required
+                    type="text"
+                    value={uName}
                   />
                 </label>
+                <label className="field-label">
+                  Họ tên hiển thị
+                  <input
+                    onChange={(e) => setUDisplay(e.target.value)}
+                    placeholder="Nguyễn Văn A"
+                    required
+                    type="text"
+                    value={uDisplay}
+                  />
+                </label>
+              </div>
+              <label className="field-label">
+                Mật khẩu khởi tạo / Đặt lại mật khẩu mới (≥ 12 ký tự — để trống nếu giữ nguyên)
+                <input
+                  onChange={(e) => setUPass(e.target.value)}
+                  placeholder="Nhập mật khẩu mới (≥ 12 ký tự)"
+                  type="password"
+                  value={uPass}
+                />
+              </label>
+              <fieldset className="field-set">
+                <legend>Vai trò hệ thống</legend>
+                <div className="category-pills">
+                  {ALL_ROLES.map((role) => (
+                    <label className="fact-chip" key={role}>
+                      <input
+                        checked={uRoles.includes(role)}
+                        onChange={() =>
+                          setURoles((prev) => {
+                            const next = prev.includes(role)
+                              ? prev.filter((r) => r !== role)
+                              : [...prev, role];
+                            if (
+                              role === "REVIEWER" &&
+                              next.includes("REVIEWER") &&
+                              uReviewCats.length === 0 &&
+                              categories.length > 0
+                            ) {
+                              setUReviewCats(categories.map((cat) => cat.id));
+                            }
+                            return next;
+                          })
+                        }
+                        type="checkbox"
+                      />
+                      <span>{ROLE_LABELS[role] ?? role}</span>
+                    </label>
+                  ))}
+                </div>
+              </fieldset>
+              {uRoles.includes("REVIEWER") && (
                 <fieldset className="field-set">
-                  <legend>Vai trò hệ thống</legend>
+                  <legend>Danh mục được xác nhận hiệu lực (người duyệt)</legend>
                   <div className="category-pills">
-                    {ALL_ROLES.map((role) => (
-                      <label className="fact-chip" key={role}>
+                    {categories.map((cat) => (
+                      <label className="fact-chip" key={cat.id}>
                         <input
-                          checked={uRoles.includes(role)}
+                          aria-label={`Duyệt hiệu lực ${cat.name}`}
+                          checked={uReviewCats.includes(cat.id)}
                           onChange={() =>
-                            setURoles((prev) => {
-                              const next = prev.includes(role)
-                                ? prev.filter((r) => r !== role)
-                                : [...prev, role];
-                              if (
-                                role === "REVIEWER" &&
-                                next.includes("REVIEWER") &&
-                                uReviewCats.length === 0 &&
-                                categories.length > 0
-                              ) {
-                                setUReviewCats(categories.map((cat) => cat.id));
-                              }
-                              return next;
-                            })
+                            setUReviewCats((prev) =>
+                              prev.includes(cat.id)
+                                ? prev.filter((id) => id !== cat.id)
+                                : [...prev, cat.id],
+                            )
                           }
                           type="checkbox"
                         />
-                        <span>{ROLE_LABELS[role] ?? role}</span>
+                        <span>{cat.name}</span>
                       </label>
                     ))}
                   </div>
                 </fieldset>
-                {uRoles.includes("REVIEWER") && (
-                  <fieldset className="field-set">
-                    <legend>Danh mục được xác nhận hiệu lực (người duyệt)</legend>
-                    <div className="category-pills">
-                      {categories.map((cat) => (
-                        <label className="fact-chip" key={cat.id}>
-                          <input
-                            aria-label={`Duyệt hiệu lực ${cat.name}`}
-                            checked={uReviewCats.includes(cat.id)}
-                            onChange={() =>
-                              setUReviewCats((prev) =>
-                                prev.includes(cat.id)
-                                  ? prev.filter((id) => id !== cat.id)
-                                  : [...prev, cat.id],
-                              )
-                            }
-                            type="checkbox"
-                          />
-                          <span>{cat.name}</span>
-                        </label>
-                      ))}
-                    </div>
-                  </fieldset>
-                )}
-                <div className="compact-form-grid">
-                  <label className="field-label">
-                    Hạn mức độ mật được phép truy cập
-                    <select
-                      aria-label="Hạn mức độ mật"
-                      onChange={(e) => setUClearanceRank(Number(e.target.value))}
-                      value={uClearanceRank}
-                    >
-                      {CLASSIFICATION_OPTIONS.map((opt) => (
-                        <option key={opt.level} value={opt.rank}>
-                          {opt.label} (Mức {opt.rank})
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                  <label className="field-label">
-                    Thời hạn cấp độ mật (để trống = không thời hạn)
-                    <input
-                      onChange={(e) => setUClearanceExpiresAt(e.target.value)}
-                      type="date"
-                      value={uClearanceExpiresAt}
-                    />
-                  </label>
-                </div>
+              )}
+              <div className="compact-form-grid">
                 <label className="field-label">
-                  Ghi chú cấp độ mật / quyết định giao quyền
-                  <input
-                    maxLength={500}
-                    onChange={(e) => setUClearanceNote(e.target.value)}
-                    placeholder="Số quyết định / ghi chú"
-                    type="text"
-                    value={uClearanceNote}
-                  />
+                  Cấp độ mật được phép truy cập
+                  <select
+                    aria-label="Cấp độ mật"
+                    className={uClearanceRank >= 1 ? "classification-text-secret" : undefined}
+                    onChange={(e) => setUClearanceRank(Number(e.target.value))}
+                    value={uClearanceRank}
+                  >
+                    {CLASSIFICATION_OPTIONS.map((opt) => (
+                      <option
+                        className={opt.rank >= 1 ? "classification-text-secret" : undefined}
+                        key={opt.level}
+                        value={opt.rank}
+                      >
+                        {opt.label} (Mức {opt.rank})
+                      </option>
+                    ))}
+                  </select>
                 </label>
-                <label className="checkbox-row">
-                  <input
-                    checked={uMustChange}
-                    onChange={(e) => setUMustChange(e.target.checked)}
-                    type="checkbox"
-                  />
-                  <span>Buộc đổi mật khẩu ở lần đăng nhập kế tiếp</span>
-                </label>
-                <label className="checkbox-row">
-                  <input
-                    checked={uDisabled}
-                    onChange={(e) => setUDisabled(e.target.checked)}
-                    type="checkbox"
-                  />
-                  <span>Khóa tài khoản (tạm ngừng quyền đăng nhập)</span>
-                </label>
-                <div className="form-actions">
-                  <button className="primary-button" disabled={busy} type="submit">
-                    Lưu tài khoản
-                  </button>
-                </div>
-              </form>
-            </section>
-
-            <section className="admin-card" aria-label="Đổi mật khẩu cá nhân">
-              <h2>Đổi mật khẩu cá nhân ({currentUser.username})</h2>
-              <form className="form-stack" onSubmit={(event) => { event.preventDefault(); void runMutation(() => handleChangeOwnPassword(event)); }}>
                 <label className="field-label">
-                  Mật khẩu hiện tại
+                  Thời hạn cấp độ mật (để trống = không thời hạn)
                   <input
-                    onChange={(e) => setMyCurrentPass(e.target.value)}
-                    placeholder="Nhập mật khẩu hiện tại"
-                    required
-                    type="password"
-                    value={myCurrentPass}
+                    onChange={(e) => setUClearanceExpiresAt(e.target.value)}
+                    type="date"
+                    value={uClearanceExpiresAt}
                   />
                 </label>
-                <div className="compact-form-grid">
-                  <label className="field-label">
-                    Mật khẩu mới (≥ 12 ký tự)
-                    <input
-                      onChange={(e) => setMyNewPass(e.target.value)}
-                      placeholder="Nhập mật khẩu mới"
-                      required
-                      type="password"
-                      value={myNewPass}
-                    />
-                  </label>
-                  <label className="field-label">
-                    Xác nhận mật khẩu mới
-                    <input
-                      onChange={(e) => setMyConfirmPass(e.target.value)}
-                      placeholder="Nhập lại mật khẩu mới"
-                      required
-                      type="password"
-                      value={myConfirmPass}
-                    />
-                  </label>
-                </div>
-                <div className="form-actions">
-                  <button className="primary-button" disabled={busy} type="submit">
-                    Cập nhật mật khẩu cá nhân
-                  </button>
-                </div>
-              </form>
-            </section>
-          </div>
-
-          <section className="admin-card" aria-label="Danh sách tài khoản">
-            <h2>Tài khoản trong hệ thống ({users.length})</h2>
-            <div className="admin-list">
-              {users.map((u) => (
-                <div className="compact-admin-item" key={u.id}>
-                  <div className="compact-admin-main">
-                    <div className="compact-admin-title">
-                      <strong>{u.display_name}</strong>
-                      <span className="compact-badge">{u.username}</span>
-                      <ClassificationBadge
-                        level={u.clearance_level}
-                        rank={u.clearance_rank}
-                        showNormal
-                      />
-                      <span className={u.disabled ? "compact-badge locked" : "compact-badge active"}>
-                        {u.disabled ? "Đã khóa" : "Đang hoạt động"}
-                      </span>
-                    </div>
-                    <div className="compact-admin-sub">
-                      Vai trò: <strong>{formatRoleList(u.roles)}</strong>
-                    </div>
-                  </div>
-                  <div className="form-actions">
-                    <button
-                      className="secondary-button"
-                      onClick={() => {
-                        setUName(u.username);
-                        setUDisplay(u.display_name);
-                        setUPass("");
-                        setURoles(u.roles);
-                        setUReviewCats(u.review_category_ids ?? []);
-                        setUMustChange(u.must_change_password);
-                        setUDisabled(u.disabled);
-                        setUClearanceRank(u.clearance_rank ?? 0);
-                        setUClearanceExpiresAt(u.clearance_expires_at ? u.clearance_expires_at.slice(0, 10) : "");
-                        setUClearanceNote(u.clearance_note ?? "");
-                      }}
-                      type="button"
-                    >
-                      <Pencil aria-hidden="true" className="ui-icon" size={15} strokeWidth={1.75} />
-                      Sửa / Đổi mật khẩu
-                    </button>
-                    <button
-                      className="secondary-button"
-                      disabled={u.id === currentUser.id}
-                      onClick={() => void runMutation(() => handleToggleUserLock(u))}
-                      type="button"
-                    >
-                      {u.disabled
-                        ? <Unlock aria-hidden="true" className="ui-icon" size={15} strokeWidth={1.75} />
-                        : <LockKeyhole aria-hidden="true" className="ui-icon" size={15} strokeWidth={1.75} />}
-                      {u.disabled ? "Mở khóa" : "Khóa"}
-                    </button>
-                    <button
-                      className="secondary-button"
-                      disabled={u.id === currentUser.id}
-                      onClick={() => void runMutation(() => handleDeleteUser(u.id, u.username))}
-                      title={
-                        u.id === currentUser.id
-                          ? "Không thể tự xóa tài khoản đang đăng nhập"
-                          : "Vô hiệu hóa tài khoản và giữ lịch sử kiểm toán"
-                      }
-                      type="button"
-                    >
-                      <UserX aria-hidden="true" className="ui-icon" size={15} strokeWidth={1.75} />
-                      Vô hiệu hóa
-                    </button>
-                  </div>
-                </div>
-              ))}
-            </div>
+              </div>
+              <label className="field-label">
+                Ghi chú cấp độ mật / quyết định giao quyền
+                <input
+                  maxLength={500}
+                  onChange={(e) => setUClearanceNote(e.target.value)}
+                  placeholder="Số quyết định / ghi chú"
+                  type="text"
+                  value={uClearanceNote}
+                />
+              </label>
+              <label className="checkbox-row">
+                <input
+                  checked={uMustChange}
+                  onChange={(e) => setUMustChange(e.target.checked)}
+                  type="checkbox"
+                />
+                <span>Buộc đổi mật khẩu ở lần đăng nhập kế tiếp</span>
+              </label>
+              <label className="checkbox-row">
+                <input
+                  checked={uDisabled}
+                  onChange={(e) => setUDisabled(e.target.checked)}
+                  type="checkbox"
+                />
+                <span>Khóa tài khoản (tạm ngừng quyền đăng nhập)</span>
+              </label>
+              <div className="form-actions">
+                <button className="primary-button" disabled={busy} type="submit">
+                  Lưu tài khoản
+                </button>
+              </div>
+            </form>
           </section>
         </div>
-      )}
+        );
+      })()}
 
       {tab === "ai_audit" && (
         <div className="admin-ai-section">

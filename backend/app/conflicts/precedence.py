@@ -41,16 +41,38 @@ AMENDMENT_PRECEDENCE_ACTIONS: frozenset[str] = frozenset(
 )
 
 UNKNOWN_STATUS_CAVEAT = (
-    "Trạng thái hiệu lực tại ngày đối chiếu chưa được xác minh (unknown) "
+    "Trạng thái hiệu lực tại ngày đối chiếu chưa được xác minh "
     "— kết quả thứ bậc chỉ mang tính tham khảo cấu trúc."
 )
 LEX_SPECIALIS_CAVEAT = (
-    "Kiểm tra nguyên tắc văn bản chuyên ngành (lex specialis): nếu văn bản ban hành trước "
-    "là quy định chuyên ngành cụ thể, văn bản sau không tự động thay thế nếu không có điều "
-    "khoản bãi bỏ/sửa đổi."
+    "Cần kiểm tra nguyên tắc văn bản chuyên ngành: nếu văn bản ban hành trước "
+    "là quy định chuyên ngành cụ thể, văn bản sau không tự động thay thế khi chưa có điều "
+    "khoản bãi bỏ hoặc sửa đổi."
 )
 AMBIGUOUS_ISSUER_REASON = "Loại văn bản cần xác định rõ cơ quan ban hành"
 REFERENCE_NOTICE = "Gợi ý tự động — cần chuyên viên thẩm định trước khi áp dụng"
+
+_UUID_RE = re.compile(
+    r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+    re.IGNORECASE,
+)
+_ACTION_LABELS_VI: dict[str, str] = {
+    "modify": "sửa đổi",
+    "replace": "thay thế",
+    "add": "bổ sung",
+    "repeal": "bãi bỏ",
+    "repeal_partial": "bãi bỏ một phần",
+    "suspend": "tạm đình chỉ",
+}
+_STATUS_LABELS_VI: dict[str, str] = {
+    AmendmentStatus.ACTIVE.value: "đang có hiệu lực",
+    AmendmentStatus.MODIFIED.value: "đang có hiệu lực (đã sửa đổi)",
+    AmendmentStatus.REPEALED.value: "đã bị bãi bỏ",
+    AmendmentStatus.REPLACED.value: "đã bị thay thế",
+    AmendmentStatus.SUSPENDED.value: "đang tạm đình chỉ",
+    AmendmentStatus.NOT_YET_EFFECTIVE.value: "chưa có hiệu lực",
+    AmendmentStatus.UNKNOWN.value: "chưa rõ trạng thái hiệu lực",
+}
 
 _PUNCTUATION_RE = re.compile(r"[.,;:/()\-–—]+")
 _WHITESPACE_RE = re.compile(r"\s+")
@@ -61,6 +83,48 @@ _AGENCY_PREFIX_REPLACEMENTS: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"\btp\b"), "thanh pho"),
     (re.compile(r"\bbo truong\s+(?=bo\s)"), ""),
 )
+_NUMBER_SUFFIX_ISSUERS: tuple[tuple[re.Pattern[str], str], ...] = (
+    (re.compile(r"/QH\d*$", re.IGNORECASE), "Quốc hội"),
+    (re.compile(r"/UBTVQH\d*$", re.IGNORECASE), "Ủy ban Thường vụ Quốc hội"),
+    (re.compile(r"-TTg$", re.IGNORECASE), "Thủ tướng Chính phủ"),
+    (re.compile(r"-CP$", re.IGNORECASE), "Chính phủ"),
+    (re.compile(r"-BCA$", re.IGNORECASE), "Bộ Công an"),
+    (re.compile(r"-BTC$", re.IGNORECASE), "Bộ Tài chính"),
+    (re.compile(r"-BTP$", re.IGNORECASE), "Bộ Tư pháp"),
+    (re.compile(r"-BQP$", re.IGNORECASE), "Bộ Quốc phòng"),
+    (re.compile(r"-BNV$", re.IGNORECASE), "Bộ Nội vụ"),
+    (re.compile(r"-BYT$", re.IGNORECASE), "Bộ Y tế"),
+    (re.compile(r"-BGDĐT$", re.IGNORECASE), "Bộ Giáo dục và Đào tạo"),
+    (re.compile(r"-BGTVT$", re.IGNORECASE), "Bộ Giao thông vận tải"),
+    (re.compile(r"-BCT$", re.IGNORECASE), "Bộ Công Thương"),
+    (re.compile(r"-BTNMT$", re.IGNORECASE), "Bộ Tài nguyên và Môi trường"),
+    (re.compile(r"-BNNPTNT$", re.IGNORECASE), "Bộ Nông nghiệp và Phát triển nông thôn"),
+    (re.compile(r"-BTTTT$", re.IGNORECASE), "Bộ Thông tin và Truyền thông"),
+    (re.compile(r"-BXD$", re.IGNORECASE), "Bộ Xây dựng"),
+    (re.compile(r"-BLĐTBXH$", re.IGNORECASE), "Bộ Lao động - Thương binh và Xã hội"),
+    (re.compile(r"-NHNN$", re.IGNORECASE), "Ngân hàng Nhà nước"),
+)
+
+
+def infer_issuing_body(
+    doc_type: str,
+    document_number: str | None,
+    issuing_body: str | None,
+) -> str | None:
+    """Infer issuing authority from explicit metadata or standard Vietnamese number suffix."""
+    if issuing_body and issuing_body.strip():
+        return issuing_body.strip()
+    if document_number and document_number.strip():
+        cleaned = document_number.strip()
+        for pattern, label in _NUMBER_SUFFIX_ISSUERS:
+            if pattern.search(cleaned):
+                # Consolidated decrees (VBHN-BCA) still represent Government decrees.
+                if doc_type.strip().lower() == "decree" and "VBHN" in cleaned.upper():
+                    return "Chính phủ"
+                return label
+    return None
+
+
 _PARTIAL_AMENDMENT_ACTIONS = frozenset({"modify", "repeal_partial"})
 
 
@@ -87,6 +151,7 @@ class DocumentAuthorityMeta:
     doc_type: str
     issuing_body: str | None = None
     document_number: str | None = None
+    title: str | None = None
     effective_from: date | None = None
     publication_date: date | None = None
     effective_status_at_date: AmendmentStatus | str = AmendmentStatus.UNKNOWN
@@ -280,9 +345,26 @@ def _normalize_status(status: AmendmentStatus | str | None) -> str:
 
 
 def _doc_label(doc: DocumentAuthorityMeta) -> str:
-    if doc.document_number:
-        return f"{doc.document_id} ({doc.document_number})"
-    return doc.document_id
+    if doc.document_number and doc.document_number.strip():
+        return doc.document_number.strip()
+    if doc.title and doc.title.strip():
+        return doc.title.strip()
+    if doc.document_id and not _UUID_RE.match(doc.document_id.strip()):
+        return doc.document_id.strip()
+    return "văn bản chưa có số hiệu"
+
+
+def _format_actions_vi(actions: Sequence[str]) -> str:
+    labels = [_ACTION_LABELS_VI.get(action, action) for action in actions]
+    return ", ".join(labels) if labels else "sửa đổi"
+
+
+def _format_status_vi(status: str) -> str:
+    return _STATUS_LABELS_VI.get(status, "chưa rõ trạng thái hiệu lực")
+
+
+def _format_date_vi(value: date) -> str:
+    return value.strftime("%d/%m/%Y")
 
 
 def _effective_date_with_source(doc: DocumentAuthorityMeta) -> tuple[date | None, str]:
@@ -330,10 +412,7 @@ def _active_amendments_between(
 
 
 def _format_tier_summary(label: str, tier: AuthorityRule) -> str:
-    return (
-        f"{label}: {tier.authority_tier_label} "
-        f"[rule_code={tier.rule_code}, rank={tier.authority_rank}]"
-    )
+    return f"{label}: {tier.authority_tier_label}"
 
 
 def _evaluate_amendment_step(
@@ -370,7 +449,7 @@ def _evaluate_amendment_step(
             else (doc_a, status_a, doc_b, status_b, a_amends_b)
         )
         actions = sorted({rel.action.strip().lower() for rel in relations})
-        actions_text = ", ".join(actions)
+        actions_text = _format_actions_vi(actions)
         if amending_status in INACTIVE_STATUSES:
             inactive_caveats: tuple[str, ...] = (
                 (UNKNOWN_STATUS_CAVEAT,)
@@ -382,8 +461,9 @@ def _evaluate_amendment_step(
                 basis=(
                     f"Văn bản {_doc_label(amending_doc)} có quan hệ sửa đổi/thay thế đã duyệt "
                     f"({actions_text}) lên {_doc_label(target_doc)}, nhưng bản thân "
-                    f"{_doc_label(amending_doc)} đang ở trạng thái không còn/chưa có hiệu lực "
-                    f"({amending_status}) tại ngày đối chiếu — cần chuyên viên thẩm định."
+                    f"{_doc_label(amending_doc)} đang ở trạng thái "
+                    f"{_format_status_vi(amending_status)} tại ngày đối chiếu "
+                    "— cần chuyên viên thẩm định."
                 ),
                 caveats=inactive_caveats,
                 tier_a=tier_a.tier,
@@ -429,9 +509,9 @@ def _evaluate_amendment_step(
         return PrecedenceAssessment(
             precedence_result="superseded_by_amendment",
             basis=(
-                f"Văn bản {_doc_label(in_force_doc)} đang có hiệu lực ({in_force_st}) trong khi "
-                f"{_doc_label(inactive_doc)} ở trạng thái không còn/chưa có hiệu lực "
-                f"({inactive_st}); ưu tiên văn bản {_doc_label(in_force_doc)}."
+                f"Văn bản {_doc_label(in_force_doc)} {_format_status_vi(in_force_st)} trong khi "
+                f"{_doc_label(inactive_doc)} {_format_status_vi(inactive_st)}; "
+                f"ưu tiên văn bản {_doc_label(in_force_doc)}."
             ),
             tier_a=tier_a.tier,
             tier_b=tier_b.tier,
@@ -445,7 +525,8 @@ def _evaluate_amendment_step(
             precedence_result="undetermined_requires_review",
             basis=(
                 f"Cả hai văn bản đều không ở trạng thái đang có hiệu lực "
-                f"({_doc_label(doc_a)}: {status_a}; {_doc_label(doc_b)}: {status_b}) "
+                f"({_doc_label(doc_a)}: {_format_status_vi(status_a)}; "
+                f"{_doc_label(doc_b)}: {_format_status_vi(status_b)}) "
                 "— cần chuyên viên thẩm định."
             ),
             tier_a=tier_a.tier,
@@ -461,9 +542,10 @@ def _evaluate_amendment_step(
         return PrecedenceAssessment(
             precedence_result="undetermined_requires_review",
             basis=(
-                f"Một văn bản không còn/chưa có hiệu lực ({_doc_label(doc_a)}: {status_a}; "
-                f"{_doc_label(doc_b)}: {status_b}) trong khi văn bản còn lại chưa rõ trạng thái "
-                "hiệu lực — cần chuyên viên thẩm định."
+                f"Một văn bản không còn/chưa có hiệu lực "
+                f"({_doc_label(doc_a)}: {_format_status_vi(status_a)}; "
+                f"{_doc_label(doc_b)}: {_format_status_vi(status_b)}) trong khi văn bản còn lại "
+                "chưa rõ trạng thái hiệu lực — cần chuyên viên thẩm định."
             ),
             caveats=(UNKNOWN_STATUS_CAVEAT,),
             tier_a=tier_a.tier,
@@ -497,8 +579,10 @@ def evaluate_precedence(
 
     status_a = _normalize_status(doc_a.effective_status_at_date)
     status_b = _normalize_status(doc_b.effective_status_at_date)
-    tier_a = resolve_authority_tier(doc_a.doc_type, doc_a.issuing_body, rules)
-    tier_b = resolve_authority_tier(doc_b.doc_type, doc_b.issuing_body, rules)
+    eff_issuer_a = infer_issuing_body(doc_a.doc_type, doc_a.document_number, doc_a.issuing_body)
+    eff_issuer_b = infer_issuing_body(doc_b.doc_type, doc_b.document_number, doc_b.issuing_body)
+    tier_a = resolve_authority_tier(doc_a.doc_type, eff_issuer_a, rules)
+    tier_b = resolve_authority_tier(doc_b.doc_type, eff_issuer_b, rules)
 
     # Step 1: Effectivity & approved amendments
     step1 = _evaluate_amendment_step(
@@ -563,16 +647,31 @@ def evaluate_precedence(
         )
 
     # Step 4: Same authority rank
-    if not same_issuing_authority(doc_a.issuing_body, doc_b.issuing_body):
-        issuer_a = doc_a.issuing_body or "chưa rõ"
-        issuer_b = doc_b.issuing_body or "chưa rõ"
+    if not same_issuing_authority(eff_issuer_a, eff_issuer_b):
+        raw_issuer_a = (eff_issuer_a or "").strip()
+        raw_issuer_b = (eff_issuer_b or "").strip()
+        if not raw_issuer_a and not raw_issuer_b:
+            same_rank_basis = (
+                "Hai văn bản cùng bậc nhưng chưa đủ thông tin cơ quan ban hành "
+                f"— cần chuyên viên đối chiếu phạm vi quản lý ({tier_summary})."
+            )
+        elif not raw_issuer_a or not raw_issuer_b:
+            issuer_a = raw_issuer_a or "chưa rõ cơ quan ban hành"
+            issuer_b = raw_issuer_b or "chưa rõ cơ quan ban hành"
+            same_rank_basis = (
+                "Hai văn bản cùng bậc nhưng thiếu thông tin cơ quan ban hành "
+                f"({_doc_label(doc_a)}: {issuer_a}; {_doc_label(doc_b)}: {issuer_b}) "
+                f"— cần chuyên viên đối chiếu phạm vi quản lý ({tier_summary})."
+            )
+        else:
+            same_rank_basis = (
+                f"Hai văn bản ngang bậc từ hai cơ quan khác nhau ({raw_issuer_a} và "
+                f"{raw_issuer_b}) — cần chuyên viên/cơ quan có thẩm quyền đối chiếu phạm vi "
+                f"quản lý ({tier_summary})."
+            )
         return PrecedenceAssessment(
             precedence_result="undetermined_requires_review",
-            basis=(
-                "Hai văn bản ngang bậc từ hai cơ quan khác nhau — cần chuyên viên/cơ quan có "
-                f"thẩm quyền đối chiếu phạm vi quản lý ({tier_summary}; cơ quan: "
-                f"{issuer_a} vs {issuer_b})."
-            ),
+            basis=same_rank_basis,
             caveats=tuple(base_caveats),
             tier_a=resolved_a,
             tier_b=resolved_b,
@@ -605,7 +704,8 @@ def evaluate_precedence(
             precedence_result="undetermined_requires_review",
             basis=(
                 f"Hai văn bản cùng bậc, cùng cơ quan ban hành và cùng mốc thời gian "
-                f"{date_a.isoformat()} ({tier_summary}) — không thể tự động phân định văn bản sau."
+                f"{_format_date_vi(date_a)} ({tier_summary}) "
+                "— không thể tự động phân định văn bản sau."
             ),
             caveats=tuple(base_caveats),
             tier_a=resolved_a,
@@ -626,9 +726,9 @@ def evaluate_precedence(
         precedence_result=same_tier_result,
         basis=(
             f"Hai văn bản cùng bậc và cùng cơ quan ban hành ({tier_summary}); theo nguyên tắc "
-            f"văn bản ban hành sau (lex posterior), {_doc_label(newer_doc)} có mốc mới hơn "
-            f"({_doc_label(doc_a)}: {date_a.isoformat()} [{date_a_src}] vs "
-            f"{_doc_label(doc_b)}: {date_b.isoformat()} [{date_b_src}])."
+            f"văn bản ban hành sau, {_doc_label(newer_doc)} có mốc thời gian mới hơn "
+            f"({_doc_label(doc_a)}: {_format_date_vi(date_a)} [{date_a_src}] so với "
+            f"{_doc_label(doc_b)}: {_format_date_vi(date_b)} [{date_b_src}])."
         ),
         caveats=caveats,
         tier_a=resolved_a,

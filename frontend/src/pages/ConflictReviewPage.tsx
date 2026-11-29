@@ -1,16 +1,19 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Eye, Scale, XCircle } from "lucide-react";
+import { ChevronDown, ChevronUp, Eye, Scale, Trash2, XCircle } from "lucide-react";
 
 import {
+  browseDocuments,
   cancelConflictScan,
+  cleanupConflictScans,
   createConflictScan,
+  deleteConflictScan,
   getConflictScan,
   listAuthorizedCategories,
   listConflictScans,
   runComprehensiveSearch,
-  type ComprehensiveDocument,
 } from "../api/client";
 import { ConflictFindingCard } from "../components/ConflictFindingCard";
+import { DocumentBrowser, type SelectedBrowserDoc } from "../components/DocumentBrowser";
 import { DOC_TYPE_LABELS, formatVnDate } from "../components/documentDisplay";
 import type {
   AuthorizedCategory,
@@ -37,12 +40,16 @@ interface PickedScopeDocument {
   doc_type: string;
 }
 
-type ScopeMode = "documents" | "category";
+type ScopeMode = "documents" | "topic" | "category";
 type FindingTypeFilter = "all" | ConflictFindingType;
 
 const MAX_PICKED_DOCUMENTS = 20;
 const MIN_PICKED_DOCUMENTS = 2;
 const POLL_INTERVAL_MS = 2000;
+
+const DOC_TYPE_LABEL_SET = new Set(
+  Object.values(DOC_TYPE_LABELS).map((label) => label.trim().toLowerCase()),
+);
 
 const FINDING_FILTER_OPTIONS: Array<{ value: FindingTypeFilter; label: string }> = [
   { value: "all", label: "Tất cả" },
@@ -74,6 +81,58 @@ function isActiveScanStatus(status: ConflictScanRunView["status"]): boolean {
   return status === "queued" || status === "running";
 }
 
+const DEFAULT_RECENT_VISIBLE = 5;
+
+function formatScanTimestamp(iso: string | null | undefined): string | null {
+  if (!iso) return null;
+  const parsed = new Date(iso);
+  if (Number.isNaN(parsed.getTime())) return null;
+  const hh = String(parsed.getHours()).padStart(2, "0");
+  const mm = String(parsed.getMinutes()).padStart(2, "0");
+  const dd = String(parsed.getDate()).padStart(2, "0");
+  const mo = String(parsed.getMonth() + 1).padStart(2, "0");
+  const yyyy = parsed.getFullYear();
+  return `${hh}:${mm} ${dd}/${mo}/${yyyy}`;
+}
+
+function resolveCategoryNames(
+  scan: ConflictScanRunView,
+  categories: AuthorizedCategory[],
+): string[] {
+  if (Array.isArray(scan.scope_category_names) && scan.scope_category_names.length > 0) {
+    return scan.scope_category_names;
+  }
+  const ids = scan.scope_json?.category_ids ?? [];
+  if (ids.length === 0) return [];
+  const byId = new Map(categories.map((c) => [c.id, c.name]));
+  return ids.map((id) => byId.get(id)).filter((name): name is string => Boolean(name));
+}
+
+function buildScanScopeHeadline(
+  scan: ConflictScanRunView,
+  categories: AuthorizedCategory[],
+): string {
+  const parts: string[] = [];
+  const catNames = resolveCategoryNames(scan, categories);
+  if (catNames.length > 0) {
+    parts.push(`Danh mục: ${catNames.join(", ")}`);
+  }
+  const topic = scan.scope_json?.topic_query?.trim();
+  if (topic) {
+    parts.push(`Chủ đề: "${topic}"`);
+  }
+  const docLabels = scan.scope_document_labels ?? [];
+  if (catNames.length === 0 && docLabels.length > 0) {
+    const shown = docLabels.slice(0, 3).join(", ");
+    const extra = Math.max(0, scan.scope_document_count - Math.min(3, docLabels.length));
+    parts.push(extra > 0 ? `Văn bản: ${shown} (+${extra})` : `Văn bản: ${shown}`);
+  }
+  if (parts.length === 0) {
+    parts.push(`Phạm vi ${scan.scope_document_count} văn bản`);
+  }
+  return parts.join(" · ");
+}
+
 export function ConflictReviewPage({
   accessToken,
   onOpenCompare,
@@ -81,13 +140,15 @@ export function ConflictReviewPage({
   const [scopeMode, setScopeMode] = useState<ScopeMode>("documents");
   const [categories, setCategories] = useState<AuthorizedCategory[]>([]);
   const [selectedCategoryId, setSelectedCategoryId] = useState("");
+  const [browserCategoryPreset, setBrowserCategoryPreset] = useState("");
   const [pickedDocs, setPickedDocs] = useState<PickedScopeDocument[]>([]);
 
-  const [searchQuery, setSearchQuery] = useState("");
-  const [searchDocType, setSearchDocType] = useState("");
-  const [searchResults, setSearchResults] = useState<ComprehensiveDocument[]>();
-  const [searching, setSearching] = useState(false);
-  const [searchError, setSearchError] = useState<string>();
+  const [topicQuery, setTopicQuery] = useState("");
+  const [topicSearching, setTopicSearching] = useState(false);
+  const [topicSearchError, setTopicSearchError] = useState<string>();
+
+  const [categoryDocCount, setCategoryDocCount] = useState<number | null>(null);
+  const [categoryCountLoading, setCategoryCountLoading] = useState(false);
 
   const [docTypes, setDocTypes] = useState<string[]>([]);
   const [taxonomyCodes, setTaxonomyCodes] = useState<string[]>([]);
@@ -96,6 +157,11 @@ export function ConflictReviewPage({
   const [useAi, setUseAi] = useState(false);
 
   const [recentScans, setRecentScans] = useState<ConflictScanRunView[]>([]);
+  const [recentExpanded, setRecentExpanded] = useState(false);
+  const [recentCollapsed, setRecentCollapsed] = useState(false);
+  const [deletingRunId, setDeletingRunId] = useState<string | null>(null);
+  const [cleaningHistory, setCleaningHistory] = useState(false);
+  const [historyNotice, setHistoryNotice] = useState<string>();
   const [activeScan, setActiveScan] = useState<ConflictScanDetailResponse>();
   const [findingFilter, setFindingFilter] = useState<FindingTypeFilter>("all");
   const [pollTick, setPollTick] = useState(0);
@@ -235,6 +301,42 @@ export function ConflictReviewPage({
     };
   }, [accessToken, activeScan, pollTick, refreshRecentScans]);
 
+  const selectedCategory = categories.find((cat) => cat.id === selectedCategoryId);
+  const categoryMatchesDocType = Boolean(
+    selectedCategory && DOC_TYPE_LABEL_SET.has(selectedCategory.name.trim().toLowerCase()),
+  );
+
+  // Live document count preview for category mode so users see >20 warnings before submitting.
+  useEffect(() => {
+    if (!accessToken || scopeMode !== "category" || !selectedCategoryId) {
+      setCategoryDocCount(null);
+      setCategoryCountLoading(false);
+      return undefined;
+    }
+    const controller = new AbortController();
+    setCategoryCountLoading(true);
+    void browseDocuments(accessToken, {
+      category_id: [selectedCategoryId],
+      doc_type: !categoryMatchesDocType && docTypes.length > 0 ? docTypes : undefined,
+      limit: 1,
+      offset: 0,
+      signal: controller.signal,
+    })
+      .then((res) => {
+        if (controller.signal.aborted) return;
+        setCategoryDocCount(typeof res?.total === "number" ? res.total : null);
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setCategoryDocCount(null);
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setCategoryCountLoading(false);
+      });
+    return () => {
+      controller.abort();
+    };
+  }, [accessToken, scopeMode, selectedCategoryId, docTypes, categoryMatchesDocType]);
+
   if (!accessToken) {
     return (
       <section className="conflict-page" aria-label="Rà soát mâu thuẫn">
@@ -248,41 +350,62 @@ export function ConflictReviewPage({
     );
   }
 
-  async function handleSearchDocuments(event: React.FormEvent) {
+  async function handleSearchByTopic(event: React.FormEvent) {
     event.preventDefault();
-    const trimmed = searchQuery.trim();
+    const trimmed = topicQuery.trim();
     if (!accessToken || !trimmed) return;
-    setSearching(true);
-    setSearchError(undefined);
+    setTopicSearching(true);
+    setTopicSearchError(undefined);
     try {
       const response = await runComprehensiveSearch(accessToken, {
         q: trimmed,
-        mode: "keywords",
-        channels: ["exact"],
+        mode: "auto",
+        channels: ["exact", "semantic"],
         display: "all",
         view: "documents",
-        page_size: 8,
+        page_size: 12,
         clauses_per_document: 1,
-        ...(searchDocType ? { doc_types: [searchDocType] } : {}),
       });
-      setSearchResults(response.documents ?? []);
+      const docs = (response.documents ?? []).slice(0, MAX_PICKED_DOCUMENTS).map((doc) => ({
+        id: doc.document_id,
+        title: doc.display_title ?? doc.title,
+        document_number: doc.document_number ?? null,
+        doc_type: doc.doc_type,
+      }));
+      if (docs.length > 0) {
+        setPickedDocs(docs);
+      } else {
+        const browsed = await browseDocuments(accessToken, { q: trimmed, limit: 12, offset: 0 });
+        const fallbackDocs = Array.isArray(browsed?.items)
+          ? browsed.items.slice(0, MAX_PICKED_DOCUMENTS).map((item) => ({
+              id: item.id,
+              title: item.title,
+              document_number: item.document_number,
+              doc_type: item.doc_type,
+            }))
+          : [];
+        setPickedDocs(fallbackDocs);
+        if (fallbackDocs.length === 0) {
+          setTopicSearchError("Không tìm thấy văn bản phù hợp với chủ đề này.");
+        }
+      }
     } catch (caught) {
-      setSearchError(errorMessage(caught, "Không tìm kiếm được văn bản."));
+      setTopicSearchError(errorMessage(caught, "Không tìm kiếm được văn bản theo chủ đề."));
     } finally {
-      setSearching(false);
+      setTopicSearching(false);
     }
   }
 
-  function addPickedDocument(doc: ComprehensiveDocument) {
+  function addPickedDocument(doc: SelectedBrowserDoc) {
     setError(undefined);
     setPickedDocs((prev) => {
-      if (prev.some((item) => item.id === doc.document_id)) return prev;
+      if (prev.some((item) => item.id === doc.id)) return prev;
       if (prev.length >= MAX_PICKED_DOCUMENTS) return prev;
       return [
         ...prev,
         {
-          id: doc.document_id,
-          title: doc.display_title ?? doc.title,
+          id: doc.id,
+          title: doc.title,
           document_number: doc.document_number ?? null,
           doc_type: doc.doc_type,
         },
@@ -298,11 +421,16 @@ export function ConflictReviewPage({
     return list.includes(value) ? list.filter((item) => item !== value) : [...list, value];
   }
 
+  const categoryOverLimit =
+    scopeMode === "category" &&
+    categoryDocCount !== null &&
+    categoryDocCount > MAX_PICKED_DOCUMENTS;
+
   const canStartScan =
     !submitting &&
-    (scopeMode === "documents"
-      ? pickedDocs.length >= MIN_PICKED_DOCUMENTS && pickedDocs.length <= MAX_PICKED_DOCUMENTS
-      : Boolean(selectedCategoryId));
+    (scopeMode === "category"
+      ? Boolean(selectedCategoryId) && !categoryOverLimit
+      : pickedDocs.length >= MIN_PICKED_DOCUMENTS && pickedDocs.length <= MAX_PICKED_DOCUMENTS);
 
   async function handleStartScan(event: React.FormEvent) {
     event.preventDefault();
@@ -314,14 +442,18 @@ export function ConflictReviewPage({
     setSubmitting(true);
     setError(undefined);
 
+    const cleanedTopic = topicQuery.trim();
+    const effectiveDocTypes =
+      scopeMode === "category" && !categoryMatchesDocType ? docTypes : [];
     const payload: CreateConflictScanRequest = {
       request_id: generateRequestId(),
-      ...(scopeMode === "documents"
-        ? { document_ids: pickedDocs.map((item) => item.id) }
-        : { category_id: selectedCategoryId }),
-      ...(docTypes.length > 0 ? { doc_types: docTypes } : {}),
+      ...(scopeMode === "category"
+        ? { category_id: selectedCategoryId }
+        : { document_ids: pickedDocs.map((item) => item.id) }),
+      ...(effectiveDocTypes.length > 0 ? { doc_types: effectiveDocTypes } : {}),
       ...(taxonomyCodes.length > 0 ? { taxonomy_codes: taxonomyCodes } : {}),
       ...(asOfDate ? { as_of_date: asOfDate } : {}),
+      ...(cleanedTopic ? { topic_query: cleanedTopic } : {}),
       include_expired: includeExpired,
       use_ai: useAi,
     };
@@ -424,11 +556,88 @@ export function ConflictReviewPage({
     }
   }
 
+  async function handleDeleteScan(scan: ConflictScanRunView) {
+    if (!accessToken || deletingRunId || isActiveScanStatus(scan.status)) return;
+    setDeletingRunId(scan.run_id);
+    setError(undefined);
+    setHistoryNotice(undefined);
+    try {
+      await deleteConflictScan(accessToken, scan.run_id);
+      setRecentScans((prev) => prev.filter((item) => item.run_id !== scan.run_id));
+      if (activeScan?.run_id === scan.run_id) {
+        setActiveScan(undefined);
+      }
+      setHistoryNotice("Đã xóa lượt rà soát khỏi lịch sử.");
+    } catch (caught) {
+      setError(errorMessage(caught, "Không thể xóa lượt rà soát này."));
+    } finally {
+      setDeletingRunId(null);
+    }
+  }
+
+  async function handleCleanupHistory(includeCompleted: boolean) {
+    if (!accessToken || cleaningHistory) return;
+    if (
+      includeCompleted &&
+      typeof window !== "undefined" &&
+      typeof window.confirm === "function" &&
+      !window.confirm(
+        "Xóa toàn bộ các lượt rà soát đã kết thúc trong lịch sử của bạn? (Các lượt đã gắn đề xuất sửa đổi sẽ được giữ lại.)",
+      )
+    ) {
+      return;
+    }
+    setCleaningHistory(true);
+    setError(undefined);
+    setHistoryNotice(undefined);
+    try {
+      const result = await cleanupConflictScans(accessToken, {
+        include_completed: includeCompleted,
+      });
+      await refreshRecentScans(accessToken);
+      if (
+        activeScan &&
+        !isActiveScanStatus(activeScan.status) &&
+        (includeCompleted ||
+          activeScan.status === "cancelled" ||
+          activeScan.status === "failed" ||
+          activeScan.status === "expired")
+      ) {
+        setActiveScan(undefined);
+      }
+      if (result.deleted_count === 0 && result.skipped_linked_count === 0) {
+        setHistoryNotice("Không có lượt rà soát nào cần dọn dẹp.");
+      } else if (result.skipped_linked_count > 0) {
+        setHistoryNotice(
+          `Đã xóa ${result.deleted_count} lượt quét (giữ lại ${result.skipped_linked_count} lượt có liên kết đề xuất sửa đổi).`,
+        );
+      } else {
+        setHistoryNotice(`Đã dọn sạch ${result.deleted_count} lượt quét khỏi lịch sử.`);
+      }
+    } catch (caught) {
+      setError(errorMessage(caught, "Không thể dọn lịch sử lượt quét."));
+    } finally {
+      setCleaningHistory(false);
+    }
+  }
+
   const visibleFindings = activeScan
     ? activeScan.findings.filter(
         (item) => findingFilter === "all" || item.finding_type === findingFilter,
       )
     : [];
+  const inactiveScanCount = recentScans.filter(
+    (s) => s.status === "cancelled" || s.status === "failed" || s.status === "expired",
+  ).length;
+  const deletableScanCount = recentScans.filter((s) => !isActiveScanStatus(s.status)).length;
+  const displayedRecentScans = recentExpanded
+    ? recentScans
+    : recentScans.slice(0, DEFAULT_RECENT_VISIBLE);
+  const activeCategoryNames = activeScan ? resolveCategoryNames(activeScan, categories) : [];
+  const activeDocLabels = activeScan?.scope_document_labels ?? [];
+  const activeTopicQuery = activeScan?.scope_json?.topic_query?.trim() || "";
+  const activeDocTypes = activeScan?.scope_json?.doc_types ?? [];
+  const activeTaxonomies = activeScan?.scope_json?.taxonomy_codes ?? [];
 
   return (
     <div className="conflict-page">
@@ -452,6 +661,15 @@ export function ConflictReviewPage({
           </label>
           <label className="compare-mode-option">
             <input
+              checked={scopeMode === "topic"}
+              name="conflict-scope-mode"
+              onChange={() => setScopeMode("topic")}
+              type="radio"
+            />
+            <span>Tìm nhanh theo chủ đề</span>
+          </label>
+          <label className="compare-mode-option">
+            <input
               checked={scopeMode === "category"}
               name="conflict-scope-mode"
               onChange={() => setScopeMode("category")}
@@ -461,80 +679,27 @@ export function ConflictReviewPage({
           </label>
         </fieldset>
 
-        {scopeMode === "documents" ? (
+        {scopeMode === "documents" && (
           <div className="conflict-doc-picker">
-            <form className="compare-picker-form" onSubmit={handleSearchDocuments} role="search">
-              <label className="field-label">
-                Tìm văn bản để thêm vào phạm vi
-                <input
-                  autoComplete="off"
-                  onChange={(event) => setSearchQuery(event.target.value)}
-                  placeholder="Số hiệu hoặc từ khóa, ví dụ: 10/2024/NĐ-CP"
-                  type="search"
-                  value={searchQuery}
-                />
-              </label>
-              <label className="field-label">
-                Loại văn bản tìm kiếm
-                <select
-                  onChange={(event) => setSearchDocType(event.target.value)}
-                  value={searchDocType}
-                >
-                  <option value="">Tất cả loại văn bản</option>
-                  {Object.entries(DOC_TYPE_LABELS).map(([value, label]) => (
-                    <option key={value} value={value}>
-                      {label}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <button
-                className="secondary-button"
-                disabled={searching || !searchQuery.trim()}
-                type="submit"
-              >
-                {searching ? "Đang tìm…" : "Tìm văn bản"}
-              </button>
-            </form>
-
-            {searchError && (
-              <p className="status-pill status-danger" role="alert">
-                {searchError}
-              </p>
-            )}
-            {searchResults && searchResults.length === 0 && (
-              <p className="evidence-meta">Không tìm thấy văn bản phù hợp trong phạm vi được phép.</p>
-            )}
-            {searchResults && searchResults.length > 0 && (
-              <ul className="compare-picker-results">
-                {searchResults.map((doc) => {
-                  const alreadyAdded = pickedDocs.some((item) => item.id === doc.document_id);
-                  const limitReached = pickedDocs.length >= MAX_PICKED_DOCUMENTS;
-                  return (
-                    <li key={doc.document_id}>
-                      <button
-                        className="compare-pick-option"
-                        data-selected={alreadyAdded ? "true" : undefined}
-                        disabled={alreadyAdded || limitReached}
-                        onClick={() => addPickedDocument(doc)}
-                        type="button"
-                      >
-                        <strong>
-                          {doc.document_number ?? doc.title}
-                          {alreadyAdded ? " (Đã chọn)" : ""}
-                        </strong>
-                        <span>{doc.display_title ?? doc.title}</span>
-                        <small>{DOC_TYPE_LABELS[doc.doc_type] ?? doc.doc_type}</small>
-                      </button>
-                    </li>
-                  );
-                })}
-              </ul>
-            )}
+            <DocumentBrowser
+              accessToken={accessToken}
+              categories={categories}
+              docTypeLabel="Loại văn bản tìm kiếm"
+              initialCategoryId={browserCategoryPreset}
+              maxSelection={MAX_PICKED_DOCUMENTS}
+              mode="multi"
+              onSelect={addPickedDocument}
+              placeholder="Số hiệu, tiêu đề hoặc từ khóa (vd: 10/2024/NĐ-CP, trục xuất)"
+              relatedSourceId={pickedDocs[0]?.id}
+              relatedSourceLabel={pickedDocs[0]?.document_number ?? pickedDocs[0]?.title}
+              searchLabel="Tìm văn bản để thêm vào phạm vi"
+              selectedIds={pickedDocs.map((item) => item.id)}
+            />
 
             <div className="conflict-picked-list" aria-label="Văn bản đã chọn">
               <p className="evidence-meta">
-                Đã chọn {pickedDocs.length}/{MAX_PICKED_DOCUMENTS} văn bản (cần tối thiểu {MIN_PICKED_DOCUMENTS}).
+                Đã chọn {pickedDocs.length}/{MAX_PICKED_DOCUMENTS} văn bản (cần tối thiểu{" "}
+                {MIN_PICKED_DOCUMENTS}).
               </p>
               {pickedDocs.length > 0 && (
                 <div className="conflict-chip-group">
@@ -555,15 +720,79 @@ export function ConflictReviewPage({
               )}
             </div>
           </div>
-        ) : (
-          <div className="conflict-category-picker">
+        )}
+
+        {scopeMode === "topic" && (
+          <div className="conflict-doc-picker">
+            <form
+              className="compare-picker-form"
+              onSubmit={(event) => void handleSearchByTopic(event)}
+              role="search"
+            >
+              <label className="field-label">
+                Chủ đề / nội dung cần rà soát
+                <input
+                  autoComplete="off"
+                  onChange={(event) => setTopicQuery(event.target.value)}
+                  placeholder="Ví dụ: trục xuất người nước ngoài, thời hạn xử phạt vi phạm hành chính"
+                  type="search"
+                  value={topicQuery}
+                />
+              </label>
+              <button
+                className="secondary-button"
+                disabled={topicSearching || !topicQuery.trim()}
+                type="submit"
+              >
+                {topicSearching ? "Đang tìm văn bản…" : "Tìm văn bản liên quan"}
+              </button>
+            </form>
+            {topicSearchError && (
+              <p className="status-pill status-danger" role="alert">
+                {topicSearchError}
+              </p>
+            )}
+            <div className="conflict-picked-list" aria-label="Văn bản tìm được theo chủ đề">
+              <p className="evidence-meta">
+                Đã chọn {pickedDocs.length}/{MAX_PICKED_DOCUMENTS} văn bản liên quan (bấm × để bỏ
+                bớt văn bản không thuộc chủ đề cần rà soát).
+              </p>
+              {pickedDocs.length > 0 && (
+                <div className="conflict-chip-group">
+                  {pickedDocs.map((doc) => (
+                    <span className="conflict-chip" key={doc.id}>
+                      <span>
+                        {doc.document_number
+                          ? `${doc.document_number} — ${doc.title}`
+                          : doc.title}
+                      </span>
+                      <button
+                        aria-label={`Bỏ ${doc.document_number ?? doc.title}`}
+                        className="conflict-chip-remove"
+                        onClick={() => removePickedDocument(doc.id)}
+                        type="button"
+                      >
+                        ×
+                      </button>
+                    </span>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+
+        {scopeMode === "category" && (
+          <div className="conflict-category-picker form-stack">
             <label className="field-label">
               Danh mục rà soát
               <select
                 onChange={(event) => setSelectedCategoryId(event.target.value)}
                 value={selectedCategoryId}
               >
-                {categories.length === 0 && <option value="">Chưa có danh mục được cấp quyền</option>}
+                {categories.length === 0 && (
+                  <option value="">Chưa có danh mục được cấp quyền</option>
+                )}
                 {categories.map((cat) => (
                   <option key={cat.id} value={cat.id}>
                     {cat.name} ({cat.code})
@@ -571,11 +800,60 @@ export function ConflictReviewPage({
                 ))}
               </select>
             </label>
+
+            {selectedCategoryId && (
+              <div
+                aria-live="polite"
+                className="conflict-scope-count"
+                data-over-limit={categoryOverLimit ? "true" : undefined}
+              >
+                {categoryCountLoading ? (
+                  <span>Đang kiểm tra số lượng văn bản trong danh mục…</span>
+                ) : categoryDocCount !== null ? (
+                  categoryOverLimit ? (
+                    <>
+                      <span>
+                        Danh mục này hiện có <strong>{categoryDocCount} văn bản</strong> (vượt quá
+                        giới hạn tối đa {MAX_PICKED_DOCUMENTS} văn bản/lượt quét). Hãy chọn trực
+                        tiếp nhóm văn bản cùng chủ đề để kết quả chính xác hơn.
+                      </span>
+                      <button
+                        className="secondary-button"
+                        onClick={() => {
+                          setBrowserCategoryPreset(selectedCategoryId);
+                          setScopeMode("documents");
+                        }}
+                        type="button"
+                      >
+                        Chọn trực tiếp từ danh mục này
+                      </button>
+                    </>
+                  ) : (
+                    <span>
+                      Phạm vi hiện tại: <strong>{categoryDocCount} văn bản</strong> (tối đa{" "}
+                      {MAX_PICKED_DOCUMENTS} văn bản/lượt quét).
+                    </span>
+                  )
+                ) : null}
+              </div>
+            )}
           </div>
         )}
 
         <form className="form-stack" onSubmit={handleStartScan}>
           <div className="conflict-filter-grid">
+            {scopeMode !== "topic" && (
+              <label className="field-label">
+                Chủ đề trọng tâm (tùy chọn)
+                <input
+                  autoComplete="off"
+                  onChange={(event) => setTopicQuery(event.target.value)}
+                  placeholder="Để trống để rà soát toàn văn, hoặc nhập chủ đề cần tập trung"
+                  type="text"
+                  value={topicQuery}
+                />
+              </label>
+            )}
             <label className="field-label">
               Hiệu lực tại ngày
               <input
@@ -594,21 +872,28 @@ export function ConflictReviewPage({
             </label>
           </div>
 
-          <fieldset className="field-set">
-            <legend>Lọc loại văn bản (tùy chọn)</legend>
-            <div className="category-pills">
-              {Object.entries(DOC_TYPE_LABELS).map(([value, label]) => (
-                <label className="fact-chip" key={value}>
-                  <input
-                    checked={docTypes.includes(value)}
-                    onChange={() => setDocTypes((prev) => toggleStringItem(prev, value))}
-                    type="checkbox"
-                  />
-                  <span>{label}</span>
-                </label>
-              ))}
-            </div>
-          </fieldset>
+          {scopeMode === "category" && !categoryMatchesDocType && (
+            <fieldset className="field-set">
+              <legend>Lọc loại văn bản (tùy chọn)</legend>
+              <div className="category-pills">
+                {Object.entries(DOC_TYPE_LABELS).map(([value, label]) => (
+                  <label className="fact-chip" key={value}>
+                    <input
+                      checked={docTypes.includes(value)}
+                      onChange={() => setDocTypes((prev) => toggleStringItem(prev, value))}
+                      type="checkbox"
+                    />
+                    <span>{label}</span>
+                  </label>
+                ))}
+              </div>
+            </fieldset>
+          )}
+          {scopeMode === "category" && categoryMatchesDocType && (
+            <p className="evidence-meta">
+              Danh mục &ldquo;{selectedCategory?.name}&rdquo; đã phân loại sẵn theo loại văn bản.
+            </p>
+          )}
 
           <fieldset className="field-set">
             <legend>Lọc nhóm nội dung (tùy chọn)</legend>
@@ -656,35 +941,141 @@ export function ConflictReviewPage({
       )}
 
       {recentScans.length > 0 && (
-        <section className="admin-card" aria-label="Lượt quét gần đây">
-          <h2>Lượt quét gần đây ({recentScans.length})</h2>
-          <div className="conflict-recent-list">
-            {recentScans.map((scan) => (
-              <div className="conflict-recent-item" key={scan.run_id}>
-                <div>
-                  <strong>
-                    {CONFLICT_RUN_STATUS_LABELS[scan.status] ?? scan.status}
-                  </strong>
-                  <span className="evidence-meta">
-                    {" · "}
-                    {scan.scope_document_count} văn bản · Ngày đối chiếu{" "}
-                    {formatVnDate(scan.as_of_date) ?? scan.as_of_date}
-                    {scan.progress_total > 0
-                      ? ` · ${scan.progress_done}/${scan.progress_total} cặp`
-                      : ""}
-                  </span>
-                </div>
+        <section className="admin-card conflict-recent-card" aria-label="Lượt quét gần đây">
+          <div className="conflict-recent-header">
+            <div className="conflict-recent-title-group">
+              <h2>Lượt quét gần đây ({recentScans.length})</h2>
+              <button
+                aria-expanded={!recentCollapsed}
+                className="link-button"
+                onClick={() => setRecentCollapsed((prev) => !prev)}
+                type="button"
+              >
+                {recentCollapsed ? (
+                  <>
+                    <ChevronDown aria-hidden="true" className="ui-icon" size={14} />
+                    Mở danh sách
+                  </>
+                ) : (
+                  <>
+                    <ChevronUp aria-hidden="true" className="ui-icon" size={14} />
+                    Thu gọn
+                  </>
+                )}
+              </button>
+            </div>
+            <div className="conflict-recent-bulk-actions">
+              {inactiveScanCount > 0 && (
                 <button
                   className="secondary-button"
-                  onClick={() => void handleSelectScan(scan.run_id)}
+                  disabled={cleaningHistory}
+                  onClick={() => void handleCleanupHistory(false)}
                   type="button"
                 >
-                  <Eye aria-hidden="true" className="ui-icon" size={15} strokeWidth={1.75} />
-                  Xem kết quả
+                  Dọn lượt lỗi/hủy/hết hạn ({inactiveScanCount})
                 </button>
-              </div>
-            ))}
+              )}
+              {deletableScanCount > 0 && (
+                <button
+                  className="secondary-button"
+                  disabled={cleaningHistory}
+                  onClick={() => void handleCleanupHistory(true)}
+                  type="button"
+                >
+                  <Trash2 aria-hidden="true" className="ui-icon" size={14} strokeWidth={1.75} />
+                  Xóa lịch sử đã xong
+                </button>
+              )}
+            </div>
           </div>
+
+          {historyNotice && (
+            <p className="evidence-meta" aria-live="polite">
+              {historyNotice}
+            </p>
+          )}
+
+          {!recentCollapsed && (
+            <>
+              <div className="conflict-recent-list">
+                {displayedRecentScans.map((scan) => {
+                  const isCurrent = activeScan?.run_id === scan.run_id;
+                  const canDelete = !isActiveScanStatus(scan.status);
+                  const createdLabel = formatScanTimestamp(scan.created_at);
+                  const findingsCount = scan.summary_json?.total_findings;
+                  return (
+                    <div
+                      className="conflict-recent-item"
+                      data-active={isCurrent ? "true" : undefined}
+                      key={scan.run_id}
+                    >
+                      <div className="conflict-recent-meta">
+                        <div className="conflict-recent-headline">
+                          <span className="tag">
+                            {CONFLICT_RUN_STATUS_LABELS[scan.status] ?? scan.status}
+                          </span>
+                          <strong>{buildScanScopeHeadline(scan, categories)}</strong>
+                          {scan.use_ai && <span className="tag">AI</span>}
+                        </div>
+                        <span className="evidence-meta">
+                          {scan.scope_document_count} văn bản · Ngày đối chiếu{" "}
+                          {formatVnDate(scan.as_of_date) ?? scan.as_of_date}
+                          {createdLabel ? ` · Quét lúc ${createdLabel}` : ""}
+                          {typeof findingsCount === "number"
+                            ? ` · ${findingsCount} phát hiện`
+                            : scan.progress_total > 0
+                              ? ` · ${scan.progress_done}/${scan.progress_total} cặp`
+                              : ""}
+                        </span>
+                      </div>
+                      <div className="conflict-recent-actions">
+                        <button
+                          className="secondary-button"
+                          onClick={() => void handleSelectScan(scan.run_id)}
+                          type="button"
+                        >
+                          <Eye aria-hidden="true" className="ui-icon" size={15} strokeWidth={1.75} />
+                          {isCurrent ? "Đang xem" : "Xem kết quả"}
+                        </button>
+                        {canDelete && (
+                          <button
+                            aria-label={`Xóa lượt quét ${buildScanScopeHeadline(scan, categories)}`}
+                            className="secondary-button conflict-delete-btn"
+                            disabled={deletingRunId === scan.run_id || cleaningHistory}
+                            onClick={() => void handleDeleteScan(scan)}
+                            title="Xóa lượt quét khỏi lịch sử"
+                            type="button"
+                          >
+                            <Trash2
+                              aria-hidden="true"
+                              className="ui-icon"
+                              size={14}
+                              strokeWidth={1.75}
+                            />
+                            Xóa
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+
+              {recentScans.length > DEFAULT_RECENT_VISIBLE && (
+                <div className="conflict-recent-footer">
+                  <button
+                    className="link-button"
+                    onClick={() => setRecentExpanded((prev) => !prev)}
+                    type="button"
+                  >
+                    {recentExpanded
+                      ? `Thu gọn về ${DEFAULT_RECENT_VISIBLE} lượt gần nhất`
+                      : `Xem tất cả ${recentScans.length} lượt quét gần đây`}
+                  </button>
+                </div>
+              )}
+            </>
+          )}
         </section>
       )}
 
@@ -709,6 +1100,39 @@ export function ConflictReviewPage({
                 {activeScan.scope_document_count} văn bản · Tại ngày{" "}
                 {formatVnDate(activeScan.as_of_date) ?? activeScan.as_of_date}
               </p>
+              <div className="conflict-scope-banner" aria-label="Phạm vi đã quét">
+                {activeCategoryNames.length > 0 && (
+                  <span className="tag">
+                    Danh mục: {activeCategoryNames.join(", ")}
+                  </span>
+                )}
+                {activeTopicQuery && (
+                  <span className="tag">Chủ đề: &ldquo;{activeTopicQuery}&rdquo;</span>
+                )}
+                {activeDocTypes.length > 0 && (
+                  <span className="tag">
+                    Loại văn bản:{" "}
+                    {activeDocTypes.map((dt) => DOC_TYPE_LABELS[dt] ?? dt).join(", ")}
+                  </span>
+                )}
+                {activeTaxonomies.length > 0 && (
+                  <span className="tag">
+                    Nhóm nội dung:{" "}
+                    {activeTaxonomies.map((code) => CONTENT_TAXONOMY_LABELS[code] ?? code).join(", ")}
+                  </span>
+                )}
+                <span className="tag">
+                  {activeScan.use_ai ? "Quy tắc + AI" : "Quy tắc xác định"}
+                </span>
+                {activeDocLabels.length > 0 && (
+                  <span className="evidence-meta">
+                    Văn bản: {activeDocLabels.slice(0, 6).join(", ")}
+                    {activeScan.scope_document_count > activeDocLabels.slice(0, 6).length
+                      ? ` (+${activeScan.scope_document_count - activeDocLabels.slice(0, 6).length} văn bản khác)`
+                      : ""}
+                  </span>
+                )}
+              </div>
             </div>
             {isActiveScanStatus(activeScan.status) && (
               <button

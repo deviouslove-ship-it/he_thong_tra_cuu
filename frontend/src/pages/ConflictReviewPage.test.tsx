@@ -341,7 +341,8 @@ describe("ConflictReviewPage & Phase 2 UI", () => {
     expect(
       screen.getByText(/Chưa xác định tự động — cần chuyên viên thẩm định/),
     ).toBeInTheDocument();
-    expect(screen.getByText(/lex specialis/)).toBeInTheDocument();
+    expect(screen.getByText(/nguyên tắc văn bản chuyên ngành/)).toBeInTheDocument();
+    expect(screen.queryByText(/lex specialis/)).not.toBeInTheDocument();
     expect(screen.queryByText(/Gợi ý tự động — cần chuyên viên thẩm định/)).not.toBeInTheDocument();
 
     // Further timer advancement must NOT poll again once completed.
@@ -545,7 +546,8 @@ describe("ConflictReviewPage & Phase 2 UI", () => {
     expect(await screen.findByText(/20\/2024\/TT-BTC/)).toBeInTheDocument();
 
     // Logout resets view back to chat and unmounts compare/conflicts state
-    fireEvent.click(screen.getByRole("button", { name: "Đăng xuất" }));
+    fireEvent.click(screen.getByRole("button", { name: "Chuyên viên" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Đăng xuất" }));
     await waitFor(() =>
       expect(screen.getByRole("button", { name: "Hỏi đáp" })).toHaveAttribute("aria-current", "page"),
     );
@@ -621,8 +623,9 @@ describe("ConflictReviewPage & Phase 2 UI", () => {
       source_side: "a",
     });
     expect(
-      await screen.findByText(/Đã tạo đề xuất sửa đổi ở trạng thái bản nháp \(draft\)/),
+      await screen.findByText(/Đã tạo đề xuất sửa đổi ở trạng thái bản nháp để duyệt tại mục Hiệu lực/),
     ).toBeInTheDocument();
+    expect(screen.queryByText(/\(draft\)/)).not.toBeInTheDocument();
   });
 
   it("lists, creates, and updates authority rules in AdminPortal AuthorityRulesPanel", async () => {
@@ -1088,5 +1091,218 @@ describe("ConflictReviewPage & Phase 2 UI", () => {
     await waitFor(() =>
       expect(screen.getByRole("button", { name: "Bắt đầu rà soát mâu thuẫn" })).not.toBeDisabled(),
     );
+  });
+
+  it("strips legacy UUIDs, rule_code, rank, and 'chưa rõ vs chưa rõ' from saved findings", async () => {
+    const legacyFinding: ConflictFindingView = {
+      ...TEST_FINDING_UNDETERMINED,
+      precedence_basis_json: {
+        basis:
+          "Hai văn bản ngang bậc từ hai cơ quan khác nhau — cần chuyên viên/cơ quan có thẩm quyền đối chiếu phạm vi quản lý (6f6d545d-8718-4995-98eb-1ecf8e885e79 (06/VBHN-BCA): Nghị định (Chính phủ) [rule_code=decree_government, rank=30]; 6ad5bc43-a7f6-470a-8a33-d51422e0ba2e (02/VBHN-BCA): Nghị định (Chính phủ) [rule_code=decree_government, rank=30]; cơ quan: chưa rõ vs chưa rõ).",
+        tier_a: {
+          rule_code: "decree_government",
+          doc_type: "decree",
+          authority_rank: 30,
+          authority_tier_label: "Nghị định (Chính phủ)",
+        },
+        tier_b: {
+          rule_code: "decree_government",
+          doc_type: "decree",
+          authority_rank: 30,
+          authority_tier_label: "Nghị định (Chính phủ)",
+        },
+        status_a: "unknown",
+        status_b: "unknown",
+        caveats: ["Trạng thái hiệu lực tại ngày đối chiếu chưa được xác minh (unknown) — kết quả thứ bậc chỉ mang tính tham khảo cấu trúc."],
+      },
+    };
+    const detail = makeScanDetail({ findings: [legacyFinding], total_findings: 1 });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockImplementation((url: string) => {
+        if (url.endsWith("/api/v1/categories")) return Promise.resolve(new Response("[]", { status: 200 }));
+        if (url.includes("/api/v1/conflicts/scans?")) {
+          return Promise.resolve(new Response(JSON.stringify({ total: 1, items: [detail] }), { status: 200 }));
+        }
+        if (url.endsWith("/api/v1/conflicts/scans/run-1")) {
+          return Promise.resolve(new Response(JSON.stringify(detail), { status: 200 }));
+        }
+        return Promise.resolve(new Response("{}", { status: 200 }));
+      }),
+    );
+
+    render(<ConflictReviewPage accessToken="tok-clean" />);
+    fireEvent.click(await screen.findByRole("button", { name: "Xem kết quả" }));
+
+    expect(
+      await screen.findByText(/Hai văn bản cùng bậc nhưng chưa đủ thông tin cơ quan ban hành/),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/6f6d545d|rule_code=|rank=|chưa rõ vs chưa rõ|\(unknown\)|bậc 30/)).not.toBeInTheDocument();
+  });
+
+  it("renders AI summary box and color-coded conflict highlights on finding cards", async () => {
+    const aiFinding: ConflictFindingView = {
+      ...TEST_FINDING_UNDETERMINED,
+      detection_method: "rule_plus_ai",
+      ai_confidence: 0.91,
+      ai_verified: true,
+      signals_json: {
+        signals: ["deadline_divergence"],
+        deadlines_a: [{ value_num: 10, unit: "ngay", raw_text: "10 ngày làm việc" }],
+        deadlines_b: [{ value_num: 20, unit: "ngay", raw_text: "20 ngày làm việc" }],
+        ai_screen: {
+          summary_vi: "Vế A quy định thời hạn 10 ngày làm việc, trong khi Vế B quy định 20 ngày làm việc.",
+          verified: true,
+          confidence: 0.91,
+          quote_a: "10 ngày làm việc",
+          quote_b: "20 ngày làm việc",
+        },
+      },
+    };
+    const detail = makeScanDetail({ findings: [aiFinding], total_findings: 1 });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockImplementation((url: string) => {
+        if (url.endsWith("/api/v1/categories")) return Promise.resolve(new Response("[]", { status: 200 }));
+        if (url.includes("/api/v1/conflicts/scans?")) {
+          return Promise.resolve(new Response(JSON.stringify({ total: 1, items: [detail] }), { status: 200 }));
+        }
+        if (url.endsWith("/api/v1/conflicts/scans/run-1")) {
+          return Promise.resolve(new Response(JSON.stringify(detail), { status: 200 }));
+        }
+        return Promise.resolve(new Response("{}", { status: 200 }));
+      }),
+    );
+
+    render(<ConflictReviewPage accessToken="tok-ai" />);
+    fireEvent.click(await screen.findByRole("button", { name: "Xem kết quả" }));
+
+    expect(await screen.findByText("Phân tích từ AI")).toBeInTheDocument();
+    expect(
+      screen.getByText(/Vế A quy định thời hạn 10 ngày làm việc, trong khi Vế B quy định 20 ngày làm việc/),
+    ).toBeInTheDocument();
+    const marks = document.querySelectorAll("mark.conflict-hl");
+    expect(marks.length).toBeGreaterThanOrEqual(2);
+  });
+
+  it("shows pre-scan category count warning over 20 and hides redundant doc_type filter", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockImplementation((url: string) => {
+        if (url.endsWith("/api/v1/categories")) {
+          return Promise.resolve(
+            new Response(
+              JSON.stringify([{ id: "cat-nd", code: "ND", name: "Nghị định" }]),
+              { status: 200 },
+            ),
+          );
+        }
+        if (url.includes("/api/v1/documents/browse")) {
+          return Promise.resolve(
+            new Response(JSON.stringify({ total: 25, items: [] }), { status: 200 }),
+          );
+        }
+        if (url.includes("/api/v1/conflicts/scans?")) {
+          return Promise.resolve(new Response(JSON.stringify({ total: 0, items: [] }), { status: 200 }));
+        }
+        return Promise.resolve(new Response("{}", { status: 200 }));
+      }),
+    );
+
+    render(<ConflictReviewPage accessToken="tok-cat" />);
+    fireEvent.click(await screen.findByLabelText("Quét theo 1 danh mục"));
+
+    expect(await screen.findByText(/25 văn bản/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Chọn trực tiếp từ danh mục này" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Bắt đầu rà soát mâu thuẫn" })).toBeDisabled();
+    expect(screen.queryByText("Lọc loại văn bản (tùy chọn)")).not.toBeInTheDocument();
+  });
+
+  it("shows scanned category/documents in history & detail, limits visible rows to 5, and supports deleting/cleaning runs", async () => {
+    const deletedUrls: string[] = [];
+    const cleanupBodies: Array<Record<string, unknown>> = [];
+    const runs = Array.from({ length: 7 }, (_, idx) =>
+      makeScanDetail({
+        id: `run-${idx + 1}`,
+        run_id: `run-${idx + 1}`,
+        status: idx === 1 ? "cancelled" : "completed",
+        scope_json: {
+          category_ids: ["cat-nd"],
+          topic_query: idx === 0 ? "trục xuất người nước ngoài" : null,
+          resolved_document_ids: ["doc-a", "doc-b"],
+        },
+        scope_category_names: ["Nghị định"],
+        scope_document_labels: ["02/VBHN-BCA", "05/VBHN-BCA"],
+        scope_document_count: 2,
+      }),
+    );
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockImplementation((url: string, init?: RequestInit) => {
+        if (url.endsWith("/api/v1/categories")) {
+          return Promise.resolve(
+            new Response(
+              JSON.stringify([{ id: "cat-nd", code: "ND", name: "Nghị định" }]),
+              { status: 200 },
+            ),
+          );
+        }
+        if (url.includes("/api/v1/conflicts/scans?") && (!init?.method || init.method === "GET")) {
+          return Promise.resolve(
+            new Response(JSON.stringify({ total: runs.length, items: runs }), { status: 200 }),
+          );
+        }
+        if (url.endsWith("/api/v1/conflicts/scans/run-1") && (!init?.method || init.method === "GET")) {
+          return Promise.resolve(new Response(JSON.stringify(runs[0]), { status: 200 }));
+        }
+        if (url.endsWith("/api/v1/conflicts/scans/run-1") && init?.method === "DELETE") {
+          deletedUrls.push(url);
+          return Promise.resolve(
+            new Response(JSON.stringify({ deleted: true, run_id: "run-1" }), { status: 200 }),
+          );
+        }
+        if (url.endsWith("/api/v1/conflicts/scans/cleanup") && init?.method === "POST") {
+          cleanupBodies.push(JSON.parse(String(init.body)) as Record<string, unknown>);
+          return Promise.resolve(
+            new Response(
+              JSON.stringify({ deleted_count: 1, skipped_linked_count: 0 }),
+              { status: 200 },
+            ),
+          );
+        }
+        return Promise.resolve(new Response("{}", { status: 200 }));
+      }),
+    );
+
+    render(<ConflictReviewPage accessToken="tok-hist" />);
+
+    const historySection = await screen.findByRole("region", { name: "Lượt quét gần đây" });
+    // Default caps to 5 rows and shows expand toggle for all 7.
+    expect(within(historySection).getAllByRole("button", { name: "Xem kết quả" })).toHaveLength(5);
+    expect(
+      within(historySection).getByRole("button", { name: "Xem tất cả 7 lượt quét gần đây" }),
+    ).toBeInTheDocument();
+    expect(within(historySection).getAllByText(/Danh mục: Nghị định/).length).toBeGreaterThanOrEqual(1);
+
+    // Open run-1 and verify scope banner inside Chi tiết lượt quét
+    fireEvent.click(within(historySection).getAllByRole("button", { name: "Xem kết quả" })[0]);
+    const detailSection = await screen.findByRole("region", { name: "Kết quả rà soát mâu thuẫn" });
+    const scopeBanner = within(detailSection).getByLabelText("Phạm vi đã quét");
+    expect(scopeBanner).toHaveTextContent("Danh mục: Nghị định");
+    expect(scopeBanner).toHaveTextContent("trục xuất người nước ngoài");
+    expect(scopeBanner).toHaveTextContent("02/VBHN-BCA, 05/VBHN-BCA");
+
+    // Delete run-1 directly from history
+    const deleteBtn = within(historySection).getAllByRole("button", { name: /^Xóa lượt quét/ })[0];
+    fireEvent.click(deleteBtn);
+    await waitFor(() => expect(deletedUrls).toHaveLength(1));
+    expect(screen.queryByRole("region", { name: "Kết quả rà soát mâu thuẫn" })).not.toBeInTheDocument();
+
+    // Cleanup cancelled/failed/expired runs
+    fireEvent.click(
+      within(historySection).getByRole("button", { name: /Dọn lượt lỗi\/hủy\/hết hạn/ }),
+    );
+    await waitFor(() => expect(cleanupBodies).toEqual([{ include_completed: false }]));
   });
 });

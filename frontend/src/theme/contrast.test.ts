@@ -14,12 +14,27 @@ interface Rgba {
   a: number;
 }
 
-const TOKENS = new Map<string, string>();
-for (const match of tokensCss.matchAll(/--([A-Za-z0-9-]+)\s*:\s*([^;]+);/g)) {
-  TOKENS.set(`--${match[1]}`, match[2].trim());
+function parseBlockTokens(source: string, marker: string): Map<string, string> {
+  const start = source.indexOf(marker);
+  if (start < 0) throw new Error(`Thiếu khối theme ${marker} trong src/theme/tokens.css`);
+  const open = source.indexOf("{", start);
+  const close = source.indexOf("}", open);
+  if (open < 0 || close < 0) throw new Error(`Khối theme ${marker} không đóng đúng`);
+  const map = new Map<string, string>();
+  for (const match of source.slice(open + 1, close).matchAll(/--([A-Za-z0-9-]+)\s*:\s*([^;]+);/g)) {
+    map.set(`--${match[1]}`, match[2].trim());
+  }
+  return map;
 }
 
-/** Every token the badge and mark colours below are declared with. */
+const CIVIC_TOKENS = parseBlockTokens(tokensCss, '[data-theme="civic"]');
+const ARCHIVAL_TOKENS = parseBlockTokens(tokensCss, '[data-theme="archival"]');
+const THEME_SETS: ReadonlyArray<{ name: string; tokens: Map<string, string> }> = [
+  { name: "civic", tokens: CIVIC_TOKENS },
+  { name: "archival", tokens: ARCHIVAL_TOKENS },
+];
+
+/** Every token the badge, sidebar, classification and mark colours are declared with. */
 const REQUIRED_TOKENS = [
   "--color-text-primary",
   "--color-text-secondary",
@@ -34,12 +49,24 @@ const REQUIRED_TOKENS = [
   "--color-surface",
   "--color-surface-muted",
   "--color-highlight-fill",
+  "--color-sidebar-bg",
+  "--color-sidebar-text",
+  "--color-sidebar-active-bg",
+  "--color-sidebar-active-text",
+  "--color-cls-thuong-text",
+  "--color-cls-thuong-bg",
+  "--color-cls-mat-text",
+  "--color-cls-mat-bg",
+  "--color-cls-toi-mat-text",
+  "--color-cls-toi-mat-bg",
+  "--color-cls-tuyet-mat-text",
+  "--color-cls-tuyet-mat-bg",
 ] as const;
 
 const NORMAL_TEXT_MIN = 4.5;
 
-function token(name: string): string {
-  const value = TOKENS.get(name);
+function tokenFrom(tokens: Map<string, string>, name: string): string {
+  const value = tokens.get(name);
   if (!value) throw new Error(`Thiếu biến màu ${name} trong src/theme/tokens.css`);
   return value;
 }
@@ -136,20 +163,58 @@ function assertContrast(label: string, foreground: Rgba, background: Rgba): void
   ).toBeGreaterThanOrEqual(NORMAL_TEXT_MIN);
 }
 
-/** Reads the actual text/background token pair declared for a CSS selector. */
+/** Reads the actual text/background token pair declared for a CSS selector across every theme. */
 function assertCssPair(label: string, selector: string, textProperty: string): void {
   const block = cssBlock(selector);
   const textToken = varToken(declarationValue(block, textProperty));
   const backgroundToken = varToken(declarationValue(block, "background"));
-  assertContrast(label, parseColor(token(textToken)), parseColor(token(backgroundToken)));
+  for (const theme of THEME_SETS) {
+    assertContrast(
+      `[${theme.name}] ${label}`,
+      parseColor(tokenFrom(theme.tokens, textToken)),
+      parseColor(tokenFrom(theme.tokens, backgroundToken)),
+    );
+  }
 }
 
-it("declares every colour token used by the search badges and the mark fill", () => {
-  for (const name of REQUIRED_TOKENS) {
-    expect(TOKENS.has(name), `Thiếu biến ${name} trong tokens.css`).toBe(true);
-    expect(() => parseColor(token(name))).not.toThrow();
+it("declares every colour token across both Civic and Archival themes", () => {
+  for (const theme of THEME_SETS) {
+    for (const name of REQUIRED_TOKENS) {
+      expect(theme.tokens.has(name), `[${theme.name}] Thiếu biến ${name} trong tokens.css`).toBe(true);
+      expect(() => parseColor(tokenFrom(theme.tokens, name))).not.toThrow();
+    }
+    expect(theme.tokens.size).toBeGreaterThan(30);
   }
-  expect(TOKENS.size).toBeGreaterThan(20);
+});
+
+it("keeps sidebar navigation readable in both themes", () => {
+  for (const theme of THEME_SETS) {
+    assertContrast(
+      `[${theme.name}] sidebar text`,
+      parseColor(tokenFrom(theme.tokens, "--color-sidebar-text")),
+      parseColor(tokenFrom(theme.tokens, "--color-sidebar-bg")),
+    );
+    assertContrast(
+      `[${theme.name}] sidebar active text`,
+      parseColor(tokenFrom(theme.tokens, "--color-sidebar-active-text")),
+      parseColor(tokenFrom(theme.tokens, "--color-sidebar-active-bg")),
+    );
+  }
+});
+
+it("uses accessible red text for MAT, TOI_MAT, and TUYET_MAT classification badges", () => {
+  assertCssPair("classification THUONG", ".classification-badge", "color");
+  assertCssPair("classification MAT", '.classification-badge[data-classification="MAT"]', "color");
+  assertCssPair("classification TOI_MAT", '.classification-badge[data-classification="TOI_MAT"]', "color");
+  assertCssPair("classification TUYET_MAT", '.classification-badge[data-classification="TUYET_MAT"]', "color");
+
+  for (const theme of THEME_SETS) {
+    for (const key of ["--color-cls-mat-text", "--color-cls-toi-mat-text", "--color-cls-tuyet-mat-text"]) {
+      const rgb = parseColor(tokenFrom(theme.tokens, key));
+      expect(rgb.r, `[${theme.name}] ${key} phải là tông đỏ`).toBeGreaterThan(rgb.g * 2);
+      expect(rgb.r, `[${theme.name}] ${key} phải là tông đỏ`).toBeGreaterThan(rgb.b * 2);
+    }
+  }
 });
 
 it("keeps the match labels readable for every match type", () => {
@@ -176,16 +241,17 @@ it("keeps the highlighted snippet readable over the translucent mark fill", () =
   const block = cssBlock(".search-clause-snippet mark");
   const textToken = varToken(declarationValue(block, "color"));
   const fillToken = varToken(declarationValue(block, "background"));
-  const fill = parseColor(token(fillToken));
-  const surface = parseColor(token("--color-surface"));
-  // The mark fill is translucent: composite it over the surface before measuring.
-  const background = fill.a < 1 ? composite(fill, surface) : fill;
-  assertContrast("mark", parseColor(token(textToken)), background);
+  for (const theme of THEME_SETS) {
+    const fill = parseColor(tokenFrom(theme.tokens, fillToken));
+    const surface = parseColor(tokenFrom(theme.tokens, "--color-surface"));
+    const background = fill.a < 1 ? composite(fill, surface) : fill;
+    assertContrast(`[${theme.name}] mark`, parseColor(tokenFrom(theme.tokens, textToken)), background);
+  }
 });
 
 it("parses the colour declarations directly from tokens.css", () => {
-  // Guard against a silently empty parse: the raw import must contain declarations.
   expect(tokensCss).toContain("--color-text-primary");
   expect(tokensCss).toContain("--color-highlight-fill");
-  expect(TOKENS.size).toBeGreaterThan(0);
+  expect(CIVIC_TOKENS.size).toBeGreaterThan(0);
+  expect(ARCHIVAL_TOKENS.size).toBeGreaterThan(0);
 });

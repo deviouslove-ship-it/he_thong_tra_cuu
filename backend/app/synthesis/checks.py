@@ -376,3 +376,18 @@ def clean_text(text: str) -> str:
     if value[-1] not in ".!?…”\"":
         value += "."
     return value
+
+
+_LATIN_LETTER_RE = re.compile(r"[A-Za-zÀ-ỹĐđ]")
+_VI_ACCENTED_RE = re.compile(r"[À-ỹĐđ]")
+
+
+def has_valid_vietnamese_diacritics(text: str) -> bool:
+    """Return False when a >=20-letter Vietnamese prose string is missing diacritics."""
+
+    cleaned = _DOC_NUMBER.sub(" ", text or "")
+    letters = _LATIN_LETTER_RE.findall(cleaned)
+    if len(letters) < 20:
+        return True
+    accented = _VI_ACCENTED_RE.findall(cleaned)
+    return len(accented) >= 2 and (len(accented) / len(letters)) >= 0.05

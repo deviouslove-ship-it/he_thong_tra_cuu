@@ -236,8 +236,15 @@ it("removes redundant ABAC category lookup UI and shows Vietnamese roles and aud
   fireEvent.click(screen.getByRole("button", { name: /Tài khoản & Phân quyền/ }));
   expect(screen.queryByText(/Danh mục được phép tra cứu/)).not.toBeInTheDocument();
   expect(screen.queryByText(/Phạm vi cũ theo danh mục/)).not.toBeInTheDocument();
+  expect(screen.queryByRole("region", { name: "Đổi mật khẩu cá nhân" })).not.toBeInTheDocument();
   expect(screen.queryByText(/RBAC|ABAC|\(USER\)|\(CURATOR\)/)).not.toBeInTheDocument();
   expect(screen.getByText("Người tra cứu, Biên tập nguồn")).toBeInTheDocument();
+
+  const quickFilter = screen.getByRole("searchbox", { name: "Lọc nhanh tài khoản" });
+  fireEvent.change(quickFilter, { target: { value: "canbo_cu" } });
+  expect(screen.getByText("Cán bộ cũ")).toBeInTheDocument();
+  expect(screen.queryByText("Cán bộ 1")).not.toBeInTheDocument();
+  fireEvent.change(quickFilter, { target: { value: "" } });
 
   const createForm = screen.getByRole("region", { name: "Tạo hoặc cập nhật tài khoản" });
   fireEvent.change(within(createForm).getByLabelText("Tên đăng nhập"), { target: { value: "canbo2" } });

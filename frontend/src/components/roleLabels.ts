@@ -35,7 +35,7 @@ export const AUDIT_ACTION_LABELS: Record<string, string> = {
   "admin.probe_model": "Thăm dò kết nối mô hình AI",
   "admin.embedding_preflight": "Kiểm tra trước khi tạo vector",
   "admin.embedding_job_create": "Tạo tác vụ chỉ mục vector",
-  "security.clearance_updated": "Cập nhật hạn mức độ mật",
+  "security.clearance_updated": "Cập nhật cấp độ mật",
   "security.classification_updated": "Cập nhật độ mật văn bản",
   "security.acl_updated": "Cập nhật phân quyền đích danh",
   "document.create_draft": "Nhập văn bản nháp",

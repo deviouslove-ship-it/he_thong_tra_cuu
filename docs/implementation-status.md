@@ -2,9 +2,16 @@
 
 > **[Không triển khai – xem ADR-010]** Mọi nội dung về bộ câu hỏi Gold, trap set, calibration và held-out trong tài liệu này không được triển khai theo [ADR-010](architecture-decisions/ADR-010-khong-trien-khai-bo-cau-hoi-gold.md). Phần còn lại giữ nguyên.
 
-Cập nhật 28/11/2026. Tài liệu này chỉ ghi trạng thái **hiện hành**; diễn biến từng đợt nằm
+Cập nhật 29/11/2026. Tài liệu này chỉ ghi trạng thái **hiện hành**; diễn biến từng đợt nằm
 trong các báo cáo ở mục “Lịch sử”. Không coi ứng dụng là đã nghiệm thu: chưa có văn bản
 nghiệp vụ được duyệt, chưa có Gold [Không triển khai – xem ADR-010]; model thật mới chỉ được thử trên DB tạm (G1–G5).
+
+## Cải tiến giao diện đồng nhất, 2 bộ màu tùy chọn & chữ đỏ cho độ mật (29/11/2026)
+
+- **2 chủ đề màu sắc tùy chọn (`tokens.css`, `themeStore.ts`):** người dùng tự chuyển đổi 1 chạm giữa **Xanh Công Vụ (`civic`, mặc định)** và **Xanh Ngọc & Giấy Ngà (`archival`)** ngay trong Menu tài khoản (hoặc nút đổi màu trước khi đăng nhập), lưu qua `localStorage` không chớp màu khi tải lại.
+- **Chữ màu đỏ nhất quán cho độ mật:** toàn bộ nhãn, badge, banner, bộ lọc và hộp chọn `Mật`, `Tối mật`, `Tuyệt mật` dùng chữ màu đỏ (`#b91c1c` / `#991b1b` / `#7f1d1d`) đạt chuẩn tương phản WCAG AA/AAA (`contrast.test.ts` kiểm tra tự động cả 2 theme).
+- **Bố cục Sidebar trái thu gọn được + Topbar tối giản:** hợp nhất điều hướng *Tra cứu & Phân tích* và *Quản trị & Kiểm duyệt* theo đúng vai trò vào Sidebar trái (`248px`/`68px`); Topbar `58px` gọn sạch kèm Menu tài khoản thả xuống (*Đổi màu giao diện*, *Đổi mật khẩu cá nhân*, *Đăng xuất*); trang *Tìm kiếm văn bản* có cột lọc cố định trái `272px` + thanh chọn chế độ 1 chạm; trang *Tài khoản & Phân quyền* dạng bảng lọc nhanh bên trái + khung chỉnh sửa cố định phải (bỏ form đổi mật khẩu trùng lặp).
+- **Kiểm chứng Frontend (29/11/2026):** `npm run lint` (`0` lỗi/cảnh báo), `npm test` đạt **26 file / 136 passed**, `npm run build` thành công (`index-D94H7qh9.js` `484.29 kB`), `validate_no_literal_runtime_paths.py` sạch.
 
 ## Bảo mật 4 cấp độ mật, RLS, chuẩn hóa tiếng Việt & nâng cấp icon (28/11/2026)
 

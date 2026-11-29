@@ -1,0 +1,502 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import { Sparkles } from "lucide-react";
+
+import {
+  browseDocuments,
+  listRelatedDocuments,
+  runComprehensiveSearch,
+  type ComprehensiveDocument,
+} from "../api/client";
+import type {
+  AuthorizedCategory,
+  BrowseDocumentItem,
+  RelatedDocumentItem,
+} from "../types";
+import { DOC_TYPE_LABELS, formatVnDate } from "./documentDisplay";
+
+export interface SelectedBrowserDoc {
+  id: string;
+  title: string;
+  document_number: string | null;
+  doc_type: string;
+  issuing_body: string | null;
+  source_format: string;
+}
+
+export interface DocumentBrowserProps {
+  accessToken?: string;
+  mode: "single" | "multi";
+  searchLabel: string;
+  docTypeLabel?: string;
+  placeholder?: string;
+  categories?: AuthorizedCategory[];
+  initialCategoryId?: string;
+  docType?: string;
+  onDocTypeChange?: (value: string) => void;
+  selectedIds: string[];
+  maxSelection?: number;
+  relatedSourceId?: string;
+  relatedSourceLabel?: string;
+  onSelect: (doc: SelectedBrowserDoc) => void;
+}
+
+const BROWSE_PAGE_SIZE = 15;
+
+function errorMessage(caught: unknown, fallback: string): string {
+  return caught instanceof Error ? caught.message : fallback;
+}
+
+function isAbortError(caught: unknown): boolean {
+  return caught instanceof DOMException
+    ? caught.name === "AbortError"
+    : caught instanceof Error && caught.name === "AbortError";
+}
+
+function fromBrowseItem(item: BrowseDocumentItem): SelectedBrowserDoc {
+  return {
+    id: item.id,
+    title: item.title,
+    document_number: item.document_number ?? null,
+    doc_type: item.doc_type,
+    issuing_body: item.issuing_body ?? null,
+    source_format: "pdf",
+  };
+}
+
+function fromComprehensiveDoc(doc: ComprehensiveDocument): SelectedBrowserDoc {
+  return {
+    id: doc.document_id,
+    title: doc.display_title ?? doc.title,
+    document_number: doc.document_number ?? null,
+    doc_type: doc.doc_type,
+    issuing_body: doc.issuing_body ?? null,
+    source_format: doc.source_format ?? "pdf",
+  };
+}
+
+export function DocumentBrowser({
+  accessToken,
+  mode,
+  searchLabel,
+  docTypeLabel = "Loại văn bản",
+  placeholder = "Số hiệu, tiêu đề hoặc từ khóa (vd: trục xuất, 55/2021/TT-BCA)",
+  categories,
+  initialCategoryId = "",
+  docType: controlledDocType,
+  onDocTypeChange,
+  selectedIds,
+  maxSelection = 20,
+  relatedSourceId,
+  relatedSourceLabel,
+  onSelect,
+}: DocumentBrowserProps) {
+  const [query, setQuery] = useState("");
+  const [localDocType, setLocalDocType] = useState("");
+  const [categoryId, setCategoryId] = useState(initialCategoryId);
+
+  const [browseItems, setBrowseItems] = useState<BrowseDocumentItem[] | null>(null);
+  const [browseTotal, setBrowseTotal] = useState(0);
+  const [browseLoading, setBrowseLoading] = useState(false);
+
+  const [searchResults, setSearchResults] = useState<ComprehensiveDocument[] | undefined>();
+  const [searching, setSearching] = useState(false);
+  const [searchError, setSearchError] = useState<string>();
+
+  const [relatedItems, setRelatedItems] = useState<RelatedDocumentItem[] | null>(null);
+  const [relatedLoading, setRelatedLoading] = useState(false);
+  const [relatedError, setRelatedError] = useState<string>();
+
+  const browseControllerRef = useRef<AbortController | null>(null);
+  const relatedControllerRef = useRef<AbortController | null>(null);
+
+  const effectiveDocType = controlledDocType !== undefined ? controlledDocType : localDocType;
+
+  useEffect(() => {
+    if (initialCategoryId !== undefined) {
+      setCategoryId(initialCategoryId);
+    }
+  }, [initialCategoryId]);
+
+  const setDocTypeValue = (next: string) => {
+    if (onDocTypeChange) {
+      onDocTypeChange(next);
+    } else {
+      setLocalDocType(next);
+    }
+  };
+
+  const loadBrowsePage = useCallback(
+    async (offset: number, append: boolean) => {
+      if (!accessToken) return;
+      browseControllerRef.current?.abort();
+      const controller = new AbortController();
+      browseControllerRef.current = controller;
+      setBrowseLoading(true);
+      try {
+        const res = await browseDocuments(accessToken, {
+          q: query.trim() || undefined,
+          category_id: categoryId ? [categoryId] : undefined,
+          doc_type: effectiveDocType ? [effectiveDocType] : undefined,
+          limit: BROWSE_PAGE_SIZE,
+          offset,
+          signal: controller.signal,
+        });
+        if (controller.signal.aborted) return;
+        if (!Array.isArray(res?.items)) {
+          // Graceful no-op when running against minimal mock backends without /documents/browse.
+          if (!append) {
+            setBrowseItems(null);
+            setBrowseTotal(0);
+          }
+          return;
+        }
+        setBrowseTotal(typeof res.total === "number" ? res.total : res.items.length);
+        setBrowseItems((prev) => (append && prev ? [...prev, ...res.items] : res.items));
+      } catch (caught) {
+        if (controller.signal.aborted || isAbortError(caught)) return;
+        if (!append) {
+          setBrowseItems(null);
+          setBrowseTotal(0);
+        }
+      } finally {
+        if (browseControllerRef.current === controller) {
+          browseControllerRef.current = null;
+          setBrowseLoading(false);
+        }
+      }
+    },
+    [accessToken, categoryId, effectiveDocType, query],
+  );
+
+  // Auto-load browsable document catalog on mount and filter changes (debounced for typing).
+  useEffect(() => {
+    if (!accessToken) {
+      setBrowseItems(null);
+      setBrowseTotal(0);
+      return undefined;
+    }
+    const timer = window.setTimeout(() => {
+      void loadBrowsePage(0, false);
+    }, query.trim() ? 220 : 0);
+    return () => {
+      window.clearTimeout(timer);
+      browseControllerRef.current?.abort();
+    };
+  }, [accessToken, categoryId, effectiveDocType, query, loadBrowsePage]);
+
+  useEffect(() => {
+    setRelatedItems(null);
+    setRelatedError(undefined);
+    return () => {
+      relatedControllerRef.current?.abort();
+    };
+  }, [relatedSourceId]);
+
+  async function handleSearchSubmit(event: React.FormEvent) {
+    event.preventDefault();
+    const trimmed = query.trim();
+    if (!accessToken || !trimmed) return;
+    setSearching(true);
+    setSearchError(undefined);
+    try {
+      const response = await runComprehensiveSearch(accessToken, {
+        q: trimmed,
+        mode: "keywords",
+        channels: ["exact"],
+        display: "all",
+        view: "documents",
+        page_size: 12,
+        clauses_per_document: 1,
+        ...(effectiveDocType ? { doc_types: [effectiveDocType] } : {}),
+        ...(categoryId ? { category_ids: [categoryId] } : {}),
+      });
+      setSearchResults(response.documents ?? []);
+    } catch (caught) {
+      setSearchError(errorMessage(caught, "Không tìm kiếm được văn bản."));
+    } finally {
+      setSearching(false);
+    }
+  }
+
+  async function handleLoadRelated() {
+    if (!accessToken || !relatedSourceId) return;
+    relatedControllerRef.current?.abort();
+    const controller = new AbortController();
+    relatedControllerRef.current = controller;
+    setRelatedLoading(true);
+    setRelatedError(undefined);
+    try {
+      const res = await listRelatedDocuments(accessToken, relatedSourceId, {
+        limit: 10,
+        signal: controller.signal,
+      });
+      if (controller.signal.aborted) return;
+      setRelatedItems(Array.isArray(res?.items) ? res.items : []);
+    } catch (caught) {
+      if (controller.signal.aborted || isAbortError(caught)) return;
+      setRelatedError(errorMessage(caught, "Không tải được danh sách văn bản liên quan."));
+    } finally {
+      if (relatedControllerRef.current === controller) {
+        relatedControllerRef.current = null;
+        setRelatedLoading(false);
+      }
+    }
+  }
+
+  const limitReached = mode === "multi" && selectedIds.length >= maxSelection;
+  const showingSearchResults = searchResults !== undefined;
+
+  return (
+    <div className="doc-browser">
+      <form
+        className="compare-picker-form"
+        onSubmit={(event) => {
+          void handleSearchSubmit(event);
+        }}
+        role="search"
+      >
+        <label className="field-label">
+          {searchLabel}
+          <input
+            autoComplete="off"
+            onChange={(event) => {
+              setQuery(event.target.value);
+              if (!event.target.value.trim()) {
+                setSearchResults(undefined);
+                setSearchError(undefined);
+              }
+            }}
+            placeholder={placeholder}
+            type="search"
+            value={query}
+          />
+        </label>
+        <label className="field-label">
+          {docTypeLabel}
+          <select
+            onChange={(event) => {
+              setDocTypeValue(event.target.value);
+              setSearchResults(undefined);
+            }}
+            value={effectiveDocType}
+          >
+            <option value="">Tất cả loại văn bản</option>
+            {Object.entries(DOC_TYPE_LABELS).map(([value, label]) => (
+              <option key={value} value={value}>
+                {label}
+              </option>
+            ))}
+          </select>
+        </label>
+        {categories && categories.length > 0 && (
+          <label className="field-label">
+            Danh mục
+            <select
+              onChange={(event) => {
+                setCategoryId(event.target.value);
+                setSearchResults(undefined);
+              }}
+              value={categoryId}
+            >
+              <option value="">Tất cả danh mục</option>
+              {categories.map((cat) => (
+                <option key={cat.id} value={cat.id}>
+                  {cat.name}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
+        <button
+          className="secondary-button"
+          disabled={searching || !accessToken || !query.trim()}
+          type="submit"
+        >
+          {searching ? "Đang tìm…" : "Tìm văn bản"}
+        </button>
+      </form>
+
+      {searchError && (
+        <p className="status-pill status-danger" role="alert">
+          {searchError}
+        </p>
+      )}
+
+      {relatedSourceId && (
+        <div className="doc-browser-related">
+          <div className="doc-browser-related-head">
+            <span>
+              Gợi ý các văn bản cùng chủ đề / có dẫn chiếu với{" "}
+              <strong>{relatedSourceLabel || "văn bản đã chọn"}</strong>
+            </span>
+            <button
+              className="secondary-button"
+              disabled={relatedLoading || !accessToken}
+              onClick={() => void handleLoadRelated()}
+              type="button"
+            >
+              <Sparkles aria-hidden="true" className="ui-icon" size={14} strokeWidth={1.75} />
+              {relatedLoading ? "Đang gợi ý…" : "Gợi ý văn bản liên quan"}
+            </button>
+          </div>
+          {relatedError && (
+            <p className="status-pill status-danger" role="alert">
+              {relatedError}
+            </p>
+          )}
+          {relatedItems && relatedItems.length === 0 && (
+            <p className="evidence-meta">Chưa tìm thấy văn bản liên quan khác trong phạm vi được phép.</p>
+          )}
+          {relatedItems && relatedItems.length > 0 && (
+            <ul className="compare-picker-results">
+              {relatedItems.map((item) => {
+                const isSelected = selectedIds.includes(item.id);
+                const disabled = mode === "multi" && (isSelected || limitReached);
+                return (
+                  <li key={item.id}>
+                    <button
+                      className="compare-pick-option"
+                      data-selected={isSelected ? "true" : undefined}
+                      disabled={disabled}
+                      onClick={() => onSelect(fromBrowseItem(item))}
+                      type="button"
+                    >
+                      <strong>
+                        {item.document_number ?? item.title}
+                        {isSelected ? " (Đã chọn)" : ""}
+                      </strong>
+                      <span>{item.title}</span>
+                      <small>
+                        {DOC_TYPE_LABELS[item.doc_type] ?? item.doc_type}
+                        {item.relation_reason ? ` · ${item.relation_reason}` : ""}
+                      </small>
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </div>
+      )}
+
+      {showingSearchResults && (
+        <>
+          <div className="doc-browser-toolbar">
+            <span>Kết quả tìm kiếm theo nội dung &amp; số hiệu ({searchResults.length})</span>
+            <button
+              className="link-button"
+              onClick={() => setSearchResults(undefined)}
+              type="button"
+            >
+              Quay lại danh sách kho văn bản
+            </button>
+          </div>
+          {searchResults.length === 0 ? (
+            <p className="evidence-meta">
+              Không tìm thấy văn bản phù hợp trong phạm vi được phép.
+            </p>
+          ) : (
+            <ul className="compare-picker-results">
+              {searchResults.map((doc) => {
+                const isSelected = selectedIds.includes(doc.document_id);
+                const disabled = mode === "multi" && (isSelected || limitReached);
+                return (
+                  <li key={doc.document_id}>
+                    <button
+                      className="compare-pick-option"
+                      data-selected={isSelected ? "true" : undefined}
+                      disabled={disabled}
+                      onClick={() => onSelect(fromComprehensiveDoc(doc))}
+                      type="button"
+                    >
+                      <strong>
+                        {doc.document_number ?? doc.title}
+                        {isSelected ? " (Đã chọn)" : ""}
+                      </strong>
+                      <span>{doc.display_title ?? doc.title}</span>
+                      <small>
+                        {DOC_TYPE_LABELS[doc.doc_type] ?? doc.doc_type}
+                        {doc.issuing_body ? ` · ${doc.issuing_body}` : ""}
+                      </small>
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </>
+      )}
+
+      {!showingSearchResults && browseItems !== null && (
+        <>
+          <div className="doc-browser-toolbar">
+            <span>
+              {browseLoading && browseItems.length === 0
+                ? "Đang tải danh sách văn bản…"
+                : `Kho văn bản được phép: hiển thị ${browseItems.length}/${browseTotal} văn bản`}
+            </span>
+          </div>
+          {browseItems.length === 0 ? (
+            <p className="evidence-meta">
+              Không có văn bản nào khớp bộ lọc hiện tại. Hãy thử từ khóa hoặc bấm &ldquo;Tìm văn bản&rdquo; để tìm sâu theo nội dung điều khoản.
+            </p>
+          ) : (
+            <div className="doc-browser-list" role="region" aria-label="Danh sách văn bản có thể chọn">
+              {browseItems.map((item) => {
+                const isSelected = selectedIds.includes(item.id);
+                const disabled = mode === "multi" && (isSelected || limitReached);
+                return (
+                  <button
+                    className="doc-browser-item"
+                    data-selected={isSelected ? "true" : undefined}
+                    disabled={disabled}
+                    key={item.id}
+                    onClick={() => onSelect(fromBrowseItem(item))}
+                    type="button"
+                  >
+                    <span className="doc-browser-item-main">
+                      <span className="doc-browser-item-head">
+                        <strong>
+                          {item.document_number ?? item.title}
+                          {isSelected ? " (Đã chọn)" : ""}
+                        </strong>
+                        <span className="tag">
+                          {DOC_TYPE_LABELS[item.doc_type] ?? item.doc_type}
+                        </span>
+                      </span>
+                      <span className="doc-browser-item-title">{item.title}</span>
+                      <span className="doc-browser-item-meta">
+                        {[
+                          item.issuing_body,
+                          item.publication_date
+                            ? `Ban hành ${formatVnDate(item.publication_date)}`
+                            : null,
+                        ]
+                          .filter(Boolean)
+                          .join(" · ")}
+                      </span>
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+          {browseItems.length < browseTotal && (
+            <div>
+              <button
+                className="secondary-button"
+                disabled={browseLoading}
+                onClick={() => void loadBrowsePage(browseItems.length, true)}
+                type="button"
+              >
+                {browseLoading
+                  ? "Đang tải thêm…"
+                  : `Tải thêm (${browseTotal - browseItems.length} văn bản còn lại)`}
+              </button>
+            </div>
+          )}
+        </>
+      )}
+    </div>
+  );
+}

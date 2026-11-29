@@ -27,6 +27,7 @@ from .detector import (
     DocumentNodesInput,
     classify_candidate_pair,
     fetch_pgvector_candidate_similarities,
+    filter_nodes_by_topic,
     filter_normative_nodes,
     generate_candidate_pairs,
 )
@@ -526,6 +527,7 @@ class ConflictScanWorker:
                 doc_type=drow["doc_type"],
                 issuing_body=drow["issuing_body"],
                 document_number=drow["document_number"],
+                title=drow["title"],
                 effective_from=drow["effective_from"],
                 publication_date=drow["publication_date"],
                 effective_status_at_date=eff_status,
@@ -536,12 +538,16 @@ class ConflictScanWorker:
                     records=records_by_doc.get(doc_id, []),
                     effective_status_at_date=eff_status,
                     document_number=drow["document_number"],
+                    document_title=drow["title"],
                 )
             )
 
         # Ruling P7: read stored pgvector similarities only; never call embedding model.
         include_expired = bool(scope.get("include_expired", False))
         scoped_nodes = filter_normative_nodes(doc_inputs, include_expired=include_expired)
+        topic_query = str(scope.get("topic_query") or "").strip()
+        if topic_query:
+            scoped_nodes = filter_nodes_by_topic(scoped_nodes, topic_query)
         taxonomy_filter = {
             str(code).strip()
             for code in scope.get("taxonomy_codes") or ()
@@ -711,6 +717,7 @@ class ConflictScanWorker:
         ai_fallback_count = 0
 
         for idx, pair in enumerate(pairs):
+            ai_called_this_pair = False
             candidate = classify_candidate_pair(
                 pair,
                 approved_amendments=inputs["approved_amendments"],
@@ -747,6 +754,7 @@ class ConflictScanWorker:
                     and ai_calls_used < max_ai_pairs
                 ):
                     ai_calls_used += 1
+                    ai_called_this_pair = True
                     screen = await screen_conflict_finding(
                         candidate,
                         pair.node_a,
@@ -800,7 +808,11 @@ class ConflictScanWorker:
                         }
                     )
 
-            if (idx + 1) % _PROGRESS_BATCH_SIZE == 0 or (idx + 1) == len(pairs):
+            if (
+                ai_called_this_pair
+                or (idx + 1) % _PROGRESS_BATCH_SIZE == 0
+                or (idx + 1) == len(pairs)
+            ):
                 state, _ = await self._checkpoint(run, progress_done=idx + 1)
                 if state != "ok":
                     return True

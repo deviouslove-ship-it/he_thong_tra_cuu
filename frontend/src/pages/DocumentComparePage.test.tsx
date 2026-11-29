@@ -819,7 +819,8 @@ describe("DocumentComparePage", () => {
     await screen.findByRole("region", { name: "Kết quả so sánh" });
 
     // Logout returns to chat and clears comparePreset
-    fireEvent.click(screen.getByRole("button", { name: "Đăng xuất" }));
+    fireEvent.click(screen.getByRole("button", { name: "Chuyên viên" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Đăng xuất" }));
     await waitFor(() => expect(screen.queryByRole("heading", { name: "So sánh văn bản" })).not.toBeInTheDocument());
 
     // Log back in and open Compare tab -> clean slate, no old preset or result

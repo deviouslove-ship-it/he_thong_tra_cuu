@@ -1280,9 +1280,7 @@ export function EvidenceChat({
 
   return (
     <div className="chat-page chat-split-page">
-      <header className="chat-header chat-header-compact">
-        <h1>Hỏi đáp có căn cứ</h1>
-      </header>
+      <h1 className="sr-only">Hỏi đáp có căn cứ</h1>
       {narrow && (
         <div aria-label="Chọn khung hiển thị" className="chat-tabs" role="tablist">
           <button

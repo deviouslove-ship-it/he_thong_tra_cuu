@@ -13,8 +13,10 @@ from ...auth_acl.policy import Permission, Principal
 from ...conflicts.store import (
     ConflictStoreError,
     cancel_conflict_run,
+    cleanup_conflict_runs,
     create_authority_rule,
     create_conflict_run,
+    delete_conflict_run,
     get_conflict_run,
     list_admin_conflict_findings,
     list_authority_rules,
@@ -73,6 +75,7 @@ class CreateConflictScanRequest(BaseModel):
     as_of_date: date | None = None
     include_expired: bool = False
     use_ai: bool = False
+    topic_query: str | None = Field(default=None, max_length=200)
 
 
 class CreateConflictScanResponse(BaseModel):
@@ -106,6 +109,24 @@ class ConflictScanRunView(BaseModel):
     expires_at: datetime
     reference_notice: str
     deduplicated: bool = False
+    scope_category_names: list[str] = Field(default_factory=list)
+    scope_document_labels: list[str] = Field(default_factory=list)
+
+
+class DeleteConflictScanResponse(BaseModel):
+    deleted: bool
+    run_id: UUID
+
+
+class CleanupConflictScansRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    include_completed: bool = False
+
+
+class CleanupConflictScansResponse(BaseModel):
+    deleted_count: int
+    skipped_linked_count: int
 
 
 class ConflictScanListResponse(BaseModel):
@@ -272,6 +293,7 @@ async def create_conflict_scan_route(
             as_of_date=body.as_of_date,
             use_ai=body.use_ai,
             include_expired=body.include_expired,
+            topic_query=body.topic_query,
             settings=settings,
             operating_mode=operating_mode,
         )
@@ -354,6 +376,34 @@ async def cancel_conflict_scan_route(
     except ConflictStoreError as exc:
         raise api_error(exc.status_code, exc.code, details=exc.details) from exc
     return _run_view_payload(run)
+
+
+@router.delete("/conflicts/scans/{run_id}", response_model=DeleteConflictScanResponse)
+async def delete_conflict_scan_route(
+    request: Request,
+    run_id: UUID,
+    principal: Annotated[Principal, Depends(require_user_or_admin)],
+) -> dict[str, Any]:
+    try:
+        return await delete_conflict_run(database_pool(request), principal, run_id)
+    except ConflictStoreError as exc:
+        raise api_error(exc.status_code, exc.code, details=exc.details) from exc
+
+
+@router.post("/conflicts/scans/cleanup", response_model=CleanupConflictScansResponse)
+async def cleanup_conflict_scans_route(
+    request: Request,
+    body: CleanupConflictScansRequest,
+    principal: Annotated[Principal, Depends(require_user_or_admin)],
+) -> dict[str, Any]:
+    try:
+        return await cleanup_conflict_runs(
+            database_pool(request),
+            principal,
+            include_completed=body.include_completed,
+        )
+    except ConflictStoreError as exc:
+        raise api_error(exc.status_code, exc.code, details=exc.details) from exc
 
 
 @router.get("/admin/conflicts/findings", response_model=AdminConflictFindingsResponse)

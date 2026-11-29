@@ -134,7 +134,7 @@ export function SearchPage({
 }: SearchPageProps) {
   const [form, setForm] = useState<SearchForm>(() => readForm(initialQuery));
   const [categories, setCategories] = useState<AuthorizedCategory[]>([]);
-  const [filtersOpen, setFiltersOpen] = useState(false);
+  const [filtersOpen, setFiltersOpen] = useState(true);
   const [statusFilter, setStatusFilter] = useState("");
   const [verificationFilter, setVerificationFilter] = useState("");
   const [excluded, setExcluded] = useState<string[]>([]);
@@ -343,186 +343,258 @@ export function SearchPage({
 
   return (
     <div className="search-page">
-      <header className="search-header">
-        <h1>Tìm kiếm văn bản</h1>
-      </header>
+      <h1 className="sr-only">Tìm kiếm văn bản</h1>
 
-      <form
-        className="search-form"
-        onSubmit={(event) => {
-          event.preventDefault();
-          void search();
-        }}
-        role="search"
-      >
-        <div className="search-query-row">
-          <label className="field-label search-query-field">
-            Nội dung cần tìm
-            <input
-              autoComplete="off"
-              className="search-input"
-              maxLength={QUERY_MAX_CHARS}
-              onChange={(event) => update({ q: event.target.value })}
-              placeholder="Ví dụ: bổ nhiệm, miễn nhiệm; báo cáo định kỳ; 55/2021/TT-BCA"
-              type="search"
-              value={form.q}
-            />
-          </label>
-          <button className="primary-button" disabled={busy || !accessToken || !form.q.trim()}
-                  type="submit">
-            <Search aria-hidden="true" className="ui-icon" size={15} strokeWidth={1.75} />
-            {busy ? "Đang tìm…" : "Tìm kiếm"}
-          </button>
-        </div>
-        <fieldset className="search-kind">
-          <legend>Cách tìm</legend>
-          {KIND_OPTIONS.map((option) => (
-            <label className="search-kind-option" key={option.value}>
-              <input
-                checked={form.kind === option.value}
-                name="search-kind"
-                onChange={() => update({ kind: option.value })}
-                type="radio"
-              />
-              <span>{option.label}</span>
-            </label>
-          ))}
-          {kindHint && <small className="evidence-meta">{kindHint}</small>}
-        </fieldset>
-        <button
-          aria-controls="search-filters"
-          aria-expanded={filtersOpen}
-          className="secondary-button search-filter-toggle"
-          onClick={() => setFiltersOpen((value) => !value)}
-          type="button"
-        >
-          <SlidersHorizontal aria-hidden="true" className="ui-icon" size={15} strokeWidth={1.75} />
-          {filtersOpen ? "Ẩn bộ lọc" : "Bộ lọc"}
-        </button>
+      <div className={filtersOpen ? "search-workspace" : "search-workspace filters-hidden"}>
         {filtersOpen && (
-          <div aria-label="Bộ lọc tìm kiếm" className="search-filters" id="search-filters"
-               role="group">
-            {categories.length > 0 && (
-              <fieldset className="search-filter-field search-filter-categories">
-                <legend>Danh mục</legend>
-                <div className="category-pills">
-                  {categories.map((category) => (
-                    <label className="fact-chip" key={category.id}>
-                      <input
-                        checked={form.categoryIds.includes(category.id)}
-                        onChange={() => update({
-                          categoryIds: form.categoryIds.includes(category.id)
-                            ? form.categoryIds.filter((id) => id !== category.id)
-                            : [...form.categoryIds, category.id],
-                        })}
-                        type="checkbox"
-                      />
-                      <span>{category.name}</span>
-                    </label>
-                  ))}
-                </div>
-              </fieldset>
-            )}
-            {userClearanceRank >= 1 && (
-              <fieldset className="search-filter-field search-filter-classification">
-                <legend>Độ mật</legend>
-                <div className="category-pills">
-                  {CLASSIFICATION_OPTIONS.filter((opt) => opt.rank <= userClearanceRank).map(
-                    (option) => (
-                      <label className="fact-chip" key={option.level}>
+          <aside aria-label="Bộ lọc tìm kiếm" className="search-filter-rail" id="search-filters">
+            <div className="search-filter-rail-head">
+              <h2>Bộ lọc tra cứu</h2>
+              <button
+                aria-controls="search-filters"
+                aria-expanded={filtersOpen}
+                className="secondary-button btn-compact"
+                onClick={() => setFiltersOpen(false)}
+                type="button"
+              >
+                Ẩn bộ lọc
+              </button>
+            </div>
+            <div className="search-filters" role="group">
+              {userClearanceRank >= 1 && (
+                <fieldset className="search-filter-field search-filter-classification">
+                  <legend>Độ mật</legend>
+                  <div className="category-pills">
+                    {CLASSIFICATION_OPTIONS.filter((opt) => opt.rank <= userClearanceRank).map(
+                      (option) => (
+                        <label className="fact-chip" key={option.level}>
+                          <input
+                            checked={form.classificationLevels.includes(option.level)}
+                            onChange={() => update({
+                              classificationLevels: form.classificationLevels.includes(option.level)
+                                ? form.classificationLevels.filter((item) => item !== option.level)
+                                : [...form.classificationLevels, option.level],
+                            })}
+                            type="checkbox"
+                          />
+                          <span className={option.rank >= 1 ? "classification-text-secret" : undefined}>
+                            {option.label}
+                          </span>
+                        </label>
+                      ),
+                    )}
+                  </div>
+                </fieldset>
+              )}
+              {categories.length > 0 && (
+                <fieldset className="search-filter-field search-filter-categories">
+                  <legend>Danh mục</legend>
+                  <div className="category-pills">
+                    {categories.map((category) => (
+                      <label className="fact-chip" key={category.id}>
                         <input
-                          checked={form.classificationLevels.includes(option.level)}
+                          checked={form.categoryIds.includes(category.id)}
                           onChange={() => update({
-                            classificationLevels: form.classificationLevels.includes(option.level)
-                              ? form.classificationLevels.filter((item) => item !== option.level)
-                              : [...form.classificationLevels, option.level],
+                            categoryIds: form.categoryIds.includes(category.id)
+                              ? form.categoryIds.filter((id) => id !== category.id)
+                              : [...form.categoryIds, category.id],
                           })}
                           type="checkbox"
                         />
-                        <span>{option.label}</span>
+                        <span>{category.name}</span>
                       </label>
-                    ),
-                  )}
-                </div>
-              </fieldset>
-            )}
-            <label className="field-label">
-              Loại văn bản
-              <select onChange={(event) => update({ docType: event.target.value })}
-                      value={form.docType}>
-                <option value="">Tất cả loại văn bản</option>
-                {DOC_TYPE_OPTIONS.map((value) => (
-                  <option key={value} value={value}>{DOC_TYPE_LABELS[value]}</option>
-                ))}
-              </select>
-            </label>
-            <label className="field-label">
-              Hiệu lực tại ngày
-              <input onChange={(event) => update({ asOfDate: event.target.value })} type="date"
-                     value={form.asOfDate} />
-            </label>
-            <label className="field-label">
-              Phạm vi thời gian
-              <select
-                onChange={(event) => update({ display: event.target.value as SearchForm["display"] })}
-                value={form.display}
-              >
-                <option value="default">Ưu tiên văn bản còn hiệu lực, chưa xác minh</option>
-                <option value="all">Tất cả văn bản, kể cả hết hiệu lực</option>
-                <option value="history">Đối chiếu lịch sử</option>
-              </select>
-            </label>
-            {result && (
-              <>
-                <label className="field-label">
-                  Trạng thái hiệu lực
-                  <select onChange={(event) => {
-                    setStatusFilter(event.target.value);
-                    void goTo(1, event.target.value, verificationFilter);
-                  }} value={statusFilter}>
-                    <option value="">Tất cả</option>
-                    {Object.entries(STATUS_LABELS).map(([key, label]) => (
-                      <option key={key} value={key}>{label}</option>
                     ))}
-                  </select>
-                </label>
-                <label className="field-label">
-                  Trạng thái xác minh
-                  <select onChange={(event) => {
-                    setVerificationFilter(event.target.value);
-                    void goTo(1, statusFilter, event.target.value);
-                  }} value={verificationFilter}>
-                    <option value="">Tất cả</option>
-                    {Object.entries(VERIFICATION_LABELS).map(([key, label]) => (
-                      <option key={key} value={key}>{label}</option>
-                    ))}
-                  </select>
-                </label>
-              </>
-            )}
-          </div>
+                  </div>
+                </fieldset>
+              )}
+              <label className="field-label">
+                Loại văn bản
+                <select onChange={(event) => update({ docType: event.target.value })}
+                        value={form.docType}>
+                  <option value="">Tất cả loại văn bản</option>
+                  {DOC_TYPE_OPTIONS.map((value) => (
+                    <option key={value} value={value}>{DOC_TYPE_LABELS[value]}</option>
+                  ))}
+                </select>
+              </label>
+              <label className="field-label">
+                Hiệu lực tại ngày
+                <input onChange={(event) => update({ asOfDate: event.target.value })} type="date"
+                       value={form.asOfDate} />
+              </label>
+              <label className="field-label">
+                Phạm vi thời gian
+                <select
+                  onChange={(event) => update({ display: event.target.value as SearchForm["display"] })}
+                  value={form.display}
+                >
+                  <option value="default">Ưu tiên văn bản còn hiệu lực, chưa xác minh</option>
+                  <option value="all">Tất cả văn bản, kể cả hết hiệu lực</option>
+                  <option value="history">Đối chiếu lịch sử</option>
+                </select>
+              </label>
+              {result && (
+                <>
+                  <label className="field-label">
+                    Trạng thái hiệu lực
+                    <select onChange={(event) => {
+                      setStatusFilter(event.target.value);
+                      void goTo(1, event.target.value, verificationFilter);
+                    }} value={statusFilter}>
+                      <option value="">Tất cả</option>
+                      {Object.entries(STATUS_LABELS).map(([key, label]) => (
+                        <option key={key} value={key}>{label}</option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className="field-label">
+                    Trạng thái xác minh
+                    <select onChange={(event) => {
+                      setVerificationFilter(event.target.value);
+                      void goTo(1, statusFilter, event.target.value);
+                    }} value={verificationFilter}>
+                      <option value="">Tất cả</option>
+                      {Object.entries(VERIFICATION_LABELS).map(([key, label]) => (
+                        <option key={key} value={key}>{label}</option>
+                      ))}
+                    </select>
+                  </label>
+                </>
+              )}
+            </div>
+          </aside>
         )}
-      </form>
 
-      {!accessToken && (
-        <p className="status-pill status-warning" role="status">
-          Đăng nhập để tìm kiếm trong văn bản đã duyệt.
-        </p>
-      )}
-      {error && <p className="status-pill status-danger" role="alert">{error}</p>}
-      {busy && !result && <p className="chat-progress" role="status">Đang tìm…</p>}
+        <div className="search-main-col">
+          <form
+            className="search-form"
+            onSubmit={(event) => {
+              event.preventDefault();
+              void search();
+            }}
+            role="search"
+          >
+            <div className="search-query-row">
+              <label className="field-label search-query-field">
+                Nội dung cần tìm
+                <input
+                  autoComplete="off"
+                  className="search-input"
+                  maxLength={QUERY_MAX_CHARS}
+                  onChange={(event) => update({ q: event.target.value })}
+                  placeholder="Ví dụ: bổ nhiệm, miễn nhiệm; báo cáo định kỳ; 55/2021/TT-BCA"
+                  type="search"
+                  value={form.q}
+                />
+              </label>
+              <button className="primary-button" disabled={busy || !accessToken || !form.q.trim()}
+                      type="submit">
+                <Search aria-hidden="true" className="ui-icon" size={15} strokeWidth={1.75} />
+                {busy ? "Đang tìm…" : "Tìm kiếm"}
+              </button>
+            </div>
+            <div className="search-mode-bar">
+              <fieldset className="search-kind">
+                <legend className="sr-only">Cách tìm</legend>
+                <div className="search-segmented">
+                  {KIND_OPTIONS.map((option) => (
+                    <label
+                      className={
+                        form.kind === option.value
+                          ? "search-kind-option active"
+                          : "search-kind-option"
+                      }
+                      key={option.value}
+                    >
+                      <input
+                        checked={form.kind === option.value}
+                        name="search-kind"
+                        onChange={() => update({ kind: option.value })}
+                        type="radio"
+                      />
+                      <span>{option.label}</span>
+                    </label>
+                  ))}
+                </div>
+                {kindHint && <small className="evidence-meta">{kindHint}</small>}
+              </fieldset>
+              {!filtersOpen && (
+                <button
+                  aria-controls="search-filters"
+                  aria-expanded={filtersOpen}
+                  className="secondary-button search-filter-toggle"
+                  onClick={() => setFiltersOpen(true)}
+                  type="button"
+                >
+                  <SlidersHorizontal aria-hidden="true" className="ui-icon" size={15} strokeWidth={1.75} />
+                  Bộ lọc
+                </button>
+              )}
+            </div>
+          </form>
 
-      {result && (
-        <section aria-label="Kết quả tìm kiếm" className="search-result-area" aria-live="polite">
-          <ClassificationBanner
-            rank={Math.max(0, ...documents.map((item) => item.classificationRank ?? 0))}
-          />
-          <div className="search-summary-box">
-            <p className="search-summary">
-              {result.total_documents ?? 0} văn bản có điều khoản liên quan
-              {" "}({tiers.direct ?? 0} điều khoản khớp trực tiếp, {tiers.related ?? 0} có liên
-              quan{tiers.unscored ? `, ${tiers.unscored} chưa phân loại` : ""})
-              {weakCount > 0 ? `; ${weakCount} điều khoản chỉ khớp một phần` : ""}.
+          {!accessToken && (
+            <p className="status-pill status-warning" role="status">
+              Đăng nhập để tìm kiếm trong văn bản đã duyệt.
+            </p>
+          )}
+          {error && <p className="status-pill status-danger" role="alert">{error}</p>}
+          {busy && !result && <p className="chat-progress" role="status">Đang tìm…</p>}
+
+          {accessToken && !result && !busy && !error && (
+            <section aria-label="Gợi ý tra cứu nhanh" className="search-welcome-panel">
+              <div className="search-welcome-block">
+                <h2 className="search-welcome-title">Gợi ý cụm từ tra cứu nhanh</h2>
+                <div className="search-quick-chips">
+                  {[
+                    "báo cáo định kỳ",
+                    "bổ nhiệm, miễn nhiệm",
+                    "xử lý tố cáo",
+                    "khen thưởng, kỷ luật",
+                  ].map((sample) => (
+                    <button
+                      className="ai-prompt-chip"
+                      key={sample}
+                      onClick={() => {
+                        const next = { ...form, q: sample };
+                        setForm(next);
+                        void search(next);
+                      }}
+                      type="button"
+                    >
+                      {sample}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <div className="search-mode-cards">
+                <div className="search-mode-card">
+                  <strong>Tìm theo nghĩa (toàn diện)</strong>
+                  <p>Kết hợp từ khóa, cụm từ, diễn đạt tương đương và văn bản liên quan.</p>
+                </div>
+                <div className="search-mode-card">
+                  <strong>Tìm đủ các từ</strong>
+                  <p>Chỉ lấy các khoản có chứa đầy đủ mọi từ khóa đã nhập trong ô tìm kiếm.</p>
+                </div>
+                <div className="search-mode-card">
+                  <strong>Tìm chính xác cụm từ / Số hiệu</strong>
+                  <p>Khớp nguyên văn cụm từ hoặc nhập trực tiếp số hiệu văn bản (ví dụ: 55/2021/TT-BCA).</p>
+                </div>
+              </div>
+            </section>
+          )}
+
+          {result && (
+            <section aria-label="Kết quả tìm kiếm" className="search-result-area" aria-live="polite">
+              <ClassificationBanner
+                rank={Math.max(0, ...documents.map((item) => item.classificationRank ?? 0))}
+              />
+              <div className="search-summary-box">
+                <p className="search-summary">
+                  {result.total_documents ?? 0} văn bản có điều khoản liên quan
+                  {" "}({tiers.direct ?? 0} điều khoản khớp trực tiếp, {tiers.related ?? 0} có liên
+                  quan{tiers.unscored ? `, ${tiers.unscored} chưa phân loại` : ""})
+                  {weakCount > 0 ? `; ${weakCount} điều khoản chỉ khớp một phần` : ""}.
             </p>
             <p className="evidence-meta">
               Đã tìm trong {result.scope.documents_in_scope} văn bản được phép
@@ -688,6 +760,8 @@ export function SearchPage({
           )}
         </section>
       )}
+        </div>
+      </div>
     </div>
   );
 }

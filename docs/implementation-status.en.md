@@ -6,7 +6,14 @@ English counterpart of `docs/implementation-status.md`. The Vietnamese file is t
 
 > **[Not implemented — see ADR-010]** Every passage in this document about the Gold question set, trap set, calibration and held-out is not implemented, per [ADR-010](architecture-decisions/ADR-010-khong-trien-khai-bo-cau-hoi-gold.md). The rest remains unchanged.
 
-Updated 2026-11-28. This document records only the **current** status; the course of each round is in the reports under “History”. Do not treat the application as having passed acceptance: no business administrative document (văn bản) has been approved, and there is no Gold [Not implemented — see ADR-010]; real models have so far only been tried on a temporary database (G1–G5).
+Updated 2026-11-29. This document records only the **current** status; the course of each round is in the reports under “History”. Do not treat the application as having passed acceptance: no business administrative document (văn bản) has been approved, and there is no Gold [Not implemented — see ADR-010]; real models have so far only been tried on a temporary database (G1–G5).
+
+## Unified UI Redesign, 2 Selectable Themes & Red Secret-Level Text (2026-11-29)
+
+- **2 user-selectable themes (`tokens.css`, `themeStore.ts`):** users can switch live between **Xanh Công Vụ (`civic`, default)** and **Xanh Ngọc & Giấy Ngà (`archival`)** from the Topbar account menu (or pre-login toggle), persisted in `localStorage` with zero flash on load.
+- **Consistent red text for classified levels:** all badges, banners, filter chips, and selectors for `Mật`, `Tối mật`, and `Tuyệt mật` use red text (`#b91c1c` / `#991b1b` / `#7f1d1d`) verified for WCAG `>= 4.5:1` across both themes (`contrast.test.ts`).
+- **Collapsible left Sidebar + minimal Topbar:** consolidates *Tra cứu & Phân tích* and RBAC-scoped *Quản trị & Kiểm duyệt* into one collapsible Sidebar (`248px`/`68px`); `58px` sticky Topbar houses the page breadcrumb, clearance badge, and account dropdown (theme switcher, self password change, logout); Search uses a sticky `272px` left filter rail + segmented mode control; Admin Users uses a filterable table + sticky right editor card (duplicate self-password form removed).
+- **Frontend verification (2026-11-29):** `npm run lint` (`0` errors/warnings), `npm test` (**26 files / 136 passed**), `npm run build` (`vite build` passing, `484.29 kB`), and `validate_no_literal_runtime_paths.py` clean.
 
 ## 4-Level Classification Security, RLS, Vietnamese UI Localization & Icon Upgrade (2026-11-28)
 

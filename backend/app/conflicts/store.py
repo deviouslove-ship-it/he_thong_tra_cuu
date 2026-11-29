@@ -117,7 +117,72 @@ def _serialize_run(row: Any, *, deduplicated: bool = False) -> dict[str, Any]:
         "expires_at": _iso(row["expires_at"]),
         "reference_notice": REFERENCE_NOTICE,
         "deduplicated": deduplicated,
+        "scope_category_names": [],
+        "scope_document_labels": [],
     }
+
+
+def _safe_uuid(value: Any) -> UUID | None:
+    try:
+        return UUID(str(value))
+    except (TypeError, ValueError):
+        return None
+
+
+async def _enrich_runs_scope_labels(conn: Any, runs: Sequence[dict[str, Any]]) -> None:
+    """Populate human-readable category names and ACL-safe document labels on serialized runs."""
+    if not runs:
+        return
+    cat_ids: set[UUID] = set()
+    doc_ids: set[UUID] = set()
+    for run in runs:
+        scope = run.get("scope_json") or {}
+        for raw_cid in scope.get("category_ids") or ():
+            parsed = _safe_uuid(raw_cid)
+            if parsed is not None:
+                cat_ids.add(parsed)
+        raw_docs = scope.get("document_ids") or scope.get("resolved_document_ids") or ()
+        for raw_did in list(raw_docs)[:8]:
+            parsed = _safe_uuid(raw_did)
+            if parsed is not None:
+                doc_ids.add(parsed)
+
+    cat_names: dict[str, str] = {}
+    if cat_ids:
+        cat_rows = await conn.fetch(
+            "SELECT id, name FROM categories WHERE id = ANY($1::uuid[])",
+            list(cat_ids),
+        )
+        for row in cat_rows:
+            cat_names[str(row["id"])] = str(row["name"])
+
+    doc_labels: dict[str, str] = {}
+    if doc_ids:
+        doc_rows = await conn.fetch(
+            f"""SELECT d.id,
+                       COALESCE(NULLIF(trim(d.document_number), ''), d.title) AS label
+                FROM documents d
+                JOIN ({ALLOWED_DOCUMENTS_SQL}) allowed ON allowed.document_id = d.id
+                WHERE d.id = ANY($1::uuid[])""",
+            list(doc_ids),
+        )
+        for row in doc_rows:
+            if row["label"]:
+                doc_labels[str(row["id"])] = str(row["label"]).strip()
+
+    for run in runs:
+        scope = run.get("scope_json") or {}
+        run["scope_category_names"] = [
+            cat_names[str(cid)]
+            for cid in (scope.get("category_ids") or ())
+            if str(cid) in cat_names
+        ]
+        raw_docs = scope.get("document_ids") or scope.get("resolved_document_ids") or ()
+        run["scope_document_labels"] = [
+            doc_labels[str(did)]
+            for did in list(raw_docs)[:8]
+            if str(did) in doc_labels
+        ]
 
 
 def _serialize_finding(row: Any) -> dict[str, Any]:
@@ -249,6 +314,7 @@ async def create_conflict_run(
     as_of_date: date | None = None,
     use_ai: bool = False,
     include_expired: bool = False,
+    topic_query: str | None = None,
     settings: Settings | None = None,
     operating_mode: str | None = None,
 ) -> dict[str, Any]:
@@ -273,13 +339,16 @@ async def create_conflict_run(
     unique_cat_ids = _unique_sorted_uuids(category_ids)
     unique_doc_types = _unique_sorted_texts(doc_types)
     unique_taxonomy_codes = _unique_sorted_texts(taxonomy_codes)
-    requested_scope = {
+    cleaned_topic = (topic_query or "").strip() or None
+    requested_scope: dict[str, Any] = {
         "document_ids": [str(item) for item in unique_doc_ids],
         "category_ids": [str(item) for item in unique_cat_ids],
         "doc_types": unique_doc_types,
         "taxonomy_codes": unique_taxonomy_codes,
         "include_expired": bool(include_expired),
     }
+    if cleaned_topic is not None:
+        requested_scope["topic_query"] = cleaned_topic
 
     async with pool.acquire() as conn, conn.transaction():
         await set_user_security_context(conn, principal.id)
@@ -301,6 +370,7 @@ async def create_conflict_run(
                 != requested_scope["taxonomy_codes"]
                 or bool(existing_scope.get("include_expired", False))
                 != requested_scope["include_expired"]
+                or (existing_scope.get("topic_query") or None) != cleaned_topic
                 or existing["as_of_date"] != effective_date
                 or bool(existing["use_ai"]) != bool(use_ai)
             ):
@@ -440,9 +510,11 @@ async def get_conflict_run(
             "SELECT * FROM conflict_review_runs WHERE id = $1",
             run_id,
         )
-    if row is None or not _can_view_run(row, principal):
-        raise ConflictStoreError("CONFLICT_RUN_NOT_FOUND", 404)
-    return _serialize_run(row)
+        if row is None or not _can_view_run(row, principal):
+            raise ConflictStoreError("CONFLICT_RUN_NOT_FOUND", 404)
+        serialized = _serialize_run(row)
+        await _enrich_runs_scope_labels(conn, [serialized])
+    return serialized
 
 
 async def list_conflict_runs(
@@ -474,9 +546,11 @@ async def list_conflict_runs(
             max(1, min(limit, 100)),
             max(0, offset),
         )
+        items = [_serialize_run(row) for row in rows]
+        await _enrich_runs_scope_labels(conn, items)
     return {
         "total": int(total or 0),
-        "items": [_serialize_run(row) for row in rows],
+        "items": items,
     }
 
 
@@ -524,6 +598,120 @@ async def cancel_conflict_run(
             metadata={"previous_status": row["status"]},
         )
     return _serialize_run(updated)
+
+
+_DELETABLE_SCAN_STATUSES: tuple[str, ...] = ("completed", "cancelled", "failed", "expired")
+_CLEANUP_INACTIVE_STATUSES: tuple[str, ...] = ("cancelled", "failed", "expired")
+
+
+async def delete_conflict_run(
+    pool: Any, principal: Principal, run_id: UUID
+) -> dict[str, Any]:
+    """Delete one terminal conflict scan run owned by ``principal`` (or Admin)."""
+    if not principal.has(Permission.QUERY) and not principal.has(Permission.ADMIN):
+        raise ConflictStoreError("QUERY_REQUIRED", 403)
+    actor = UUID(principal.id)
+    async with pool.acquire() as conn, conn.transaction():
+        await set_system_security_context(conn)
+        await expire_conflict_runs(conn)
+        row = await conn.fetchrow(
+            "SELECT * FROM conflict_review_runs WHERE id = $1 FOR UPDATE",
+            run_id,
+        )
+        if row is None or (
+            row["requested_by"] != actor and not principal.has(Permission.ADMIN)
+        ):
+            raise ConflictStoreError("CONFLICT_RUN_NOT_FOUND", 404)
+        if row["status"] not in _DELETABLE_SCAN_STATUSES:
+            raise ConflictStoreError(
+                "CONFLICT_SCAN_INVALID_STATE",
+                409,
+                details={"status": row["status"]},
+            )
+        has_linked = await conn.fetchval(
+            """SELECT EXISTS(
+                   SELECT 1 FROM conflict_findings
+                   WHERE run_id = $1 AND linked_amendment_id IS NOT NULL
+               )""",
+            run_id,
+        )
+        if has_linked:
+            raise ConflictStoreError("CONFLICT_SCAN_HAS_LINKED_AMENDMENTS", 409)
+        await conn.execute("DELETE FROM conflict_review_runs WHERE id = $1", run_id)
+        await append_audit(
+            conn,
+            principal_id=actor,
+            action="conflict_scan.delete",
+            target_type="conflict_review_run",
+            target_id=str(run_id),
+            metadata={"previous_status": row["status"]},
+        )
+    return {"deleted": True, "run_id": str(run_id)}
+
+
+async def cleanup_conflict_runs(
+    pool: Any,
+    principal: Principal,
+    *,
+    include_completed: bool = False,
+) -> dict[str, Any]:
+    """Delete finished conflict scan runs owned by ``principal``, skipping linked runs."""
+    if not principal.has(Permission.QUERY) and not principal.has(Permission.ADMIN):
+        raise ConflictStoreError("QUERY_REQUIRED", 403)
+    actor = UUID(principal.id)
+    target_statuses = (
+        list(_DELETABLE_SCAN_STATUSES)
+        if include_completed
+        else list(_CLEANUP_INACTIVE_STATUSES)
+    )
+    async with pool.acquire() as conn, conn.transaction():
+        await set_system_security_context(conn)
+        await expire_conflict_runs(conn)
+        skipped_linked = int(
+            await conn.fetchval(
+                """SELECT count(*)
+                   FROM conflict_review_runs r
+                   WHERE r.requested_by = $1
+                     AND r.status = ANY($2::text[])
+                     AND EXISTS (
+                         SELECT 1 FROM conflict_findings f
+                         WHERE f.run_id = r.id AND f.linked_amendment_id IS NOT NULL
+                     )""",
+                actor,
+                target_statuses,
+            )
+            or 0
+        )
+        deleted_rows = await conn.fetch(
+            """DELETE FROM conflict_review_runs r
+               WHERE r.requested_by = $1
+                 AND r.status = ANY($2::text[])
+                 AND NOT EXISTS (
+                     SELECT 1 FROM conflict_findings f
+                     WHERE f.run_id = r.id AND f.linked_amendment_id IS NOT NULL
+                 )
+               RETURNING r.id""",
+            actor,
+            target_statuses,
+        )
+        deleted_count = len(deleted_rows)
+        if deleted_count > 0:
+            await append_audit(
+                conn,
+                principal_id=actor,
+                action="conflict_scan.cleanup",
+                target_type="conflict_review_run",
+                target_id=str(actor),
+                metadata={
+                    "deleted_count": deleted_count,
+                    "skipped_linked_count": skipped_linked,
+                    "include_completed": bool(include_completed),
+                },
+            )
+    return {
+        "deleted_count": deleted_count,
+        "skipped_linked_count": skipped_linked,
+    }
 
 
 _FINDINGS_SELECT_COLS = """

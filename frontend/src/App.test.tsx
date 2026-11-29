@@ -162,9 +162,19 @@ it("keeps Admin Portal hidden for a pure USER and exposes it for SYS_ADMIN", asy
   fireEvent.change(screen.getByLabelText("Mật khẩu"), { target: { value: "AdminPassword!2026" } });
   fireEvent.click(screen.getByRole("button", { name: "Đăng nhập" }));
 
-  const adminBtn = await screen.findByRole("button", { name: "Cổng quản trị" });
-  fireEvent.click(adminBtn);
+  const adminNav = await screen.findByRole("navigation", { name: "Cổng quản trị" });
+  fireEvent.click(within(adminNav).getByRole("button", { name: "Danh mục" }));
   await waitFor(() =>
     expect(screen.getByRole("region", { name: "Tạo danh mục" })).toBeInTheDocument(),
   );
+
+  // Clearance badge lives inside account dropdown with label "Cấp độ mật"
+  expect(screen.queryByText(/Cấp độ mật:/)).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: /Quản trị viên/ }));
+  const menu = await screen.findByRole("menu", { name: "Menu tài khoản" });
+  expect(within(menu).getByText("Cấp độ mật: Thường")).toBeInTheDocument();
+  fireEvent.click(within(menu).getByRole("menuitemradio", { name: "Xanh Ngọc & Giấy Ngà" }));
+  expect(document.documentElement.getAttribute("data-theme")).toBe("archival");
+  fireEvent.click(within(menu).getByRole("menuitemradio", { name: "Xanh Công Vụ" }));
+  expect(document.documentElement.getAttribute("data-theme")).toBe("civic");
 });

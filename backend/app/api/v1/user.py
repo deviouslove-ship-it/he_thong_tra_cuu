@@ -11,16 +11,51 @@ from typing import Annotated, cast
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query, Request, status
+from pydantic import BaseModel, Field
 
 from ...auth_acl.policy import Permission, Principal, require_permission
+from ...documents.browse import (
+    BrowseError,
+    browse_authorized_documents,
+    list_related_documents,
+)
 from ...schemas import AnalyzeRequest, AnalyzeResponse, QueryResponse, SearchResponse
 from ...storage.lookup_visibility import lookup_revision
 from ...storage.search import SearchQueryError, SearchService
 from ...workflow.fixed_pipeline import FixedPipeline
 from .dependencies import get_principal, no_store
 from .errors import api_error
+from .guards import database_pool
 
 router = APIRouter(prefix="/api/v1", tags=["user"])
+
+
+class BrowseDocumentItem(BaseModel):
+    id: UUID
+    document_number: str | None = None
+    title: str
+    doc_type: str
+    issuing_body: str | None = None
+    publication_date: str | None = None
+    effective_from: str | None = None
+    classification_level: str = "THUONG"
+    classification_rank: int = 0
+    category_ids: list[str] = Field(default_factory=list)
+
+
+class BrowseDocumentsResponse(BaseModel):
+    total: int
+    items: list[BrowseDocumentItem]
+
+
+class RelatedDocumentItem(BrowseDocumentItem):
+    similarity_score: float | None = None
+    relation_reason: str = ""
+
+
+class RelatedDocumentsResponse(BaseModel):
+    source_document_id: UUID
+    items: list[RelatedDocumentItem]
 
 
 def require_user(
@@ -163,4 +198,54 @@ async def approximate_search(
             clause_page_size=clause_page_size,
         )
     except SearchQueryError as exc:
+        raise api_error(exc.status_code, exc.code) from exc
+
+
+@router.get(
+    "/documents/browse",
+    response_model=BrowseDocumentsResponse,
+    dependencies=[Depends(no_store)],
+)
+async def browse_documents_route(
+    http_request: Request,
+    principal: Annotated[Principal, Depends(require_user)],
+    q: Annotated[str | None, Query(max_length=200)] = None,
+    category_id: Annotated[list[UUID] | None, Query()] = None,
+    doc_type: Annotated[list[str] | None, Query()] = None,
+    limit: Annotated[int, Query(ge=1, le=100)] = 20,
+    offset: Annotated[int, Query(ge=0)] = 0,
+) -> dict[str, object]:
+    try:
+        return await browse_authorized_documents(
+            database_pool(http_request),
+            principal,
+            q=q,
+            category_ids=category_id or (),
+            doc_types=doc_type or (),
+            limit=limit,
+            offset=offset,
+        )
+    except BrowseError as exc:
+        raise api_error(exc.status_code, exc.code) from exc
+
+
+@router.get(
+    "/documents/{document_id}/related",
+    response_model=RelatedDocumentsResponse,
+    dependencies=[Depends(no_store)],
+)
+async def related_documents_route(
+    document_id: UUID,
+    http_request: Request,
+    principal: Annotated[Principal, Depends(require_user)],
+    limit: Annotated[int, Query(ge=1, le=25)] = 12,
+) -> dict[str, object]:
+    try:
+        return await list_related_documents(
+            database_pool(http_request),
+            principal,
+            document_id,
+            limit=limit,
+        )
+    except BrowseError as exc:
         raise api_error(exc.status_code, exc.code) from exc

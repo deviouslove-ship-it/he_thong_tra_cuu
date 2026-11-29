@@ -225,6 +225,9 @@ _MESSAGES = {
     "CONFLICT_AMENDMENT_ACTION_REQUIRED": (
         "Cần chọn hành động sửa đổi (amendment_action) khi tạo đề xuất sửa đổi."
     ),
+    "CONFLICT_SCAN_HAS_LINKED_AMENDMENTS": (
+        "Lượt rà soát có phát hiện đã liên kết đề xuất sửa đổi nên không thể xóa."
+    ),
 }
 
 

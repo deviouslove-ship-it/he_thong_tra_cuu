@@ -1,3 +1,8 @@
+import {
+  buildConflictHighlights,
+  CONFLICT_HIGHLIGHT_LEGEND,
+  extractAiScreenSummary,
+} from "./conflictHighlight";
 import { EffectivityBadges } from "./EffectivityBadges";
 import { OpenOriginalButton } from "./OpenOriginalButton";
 import type {
@@ -69,10 +74,30 @@ function buildMinimalEffectivity(rawStatus: unknown, asOfDate: unknown): Effecti
 
 function formatTierText(sideLabel: string, tier: PrecedenceTierInfo | undefined): string | undefined {
   if (!tier?.authority_tier_label) return undefined;
-  if (typeof tier.authority_rank === "number") {
-    return `${sideLabel}: ${tier.authority_tier_label} (bậc ${tier.authority_rank})`;
-  }
   return `${sideLabel}: ${tier.authority_tier_label}`;
+}
+
+/** Clean up any legacy technical tokens (UUIDs, [rule_code=..., rank=...], vs) from saved findings. */
+function sanitizeBasisText(raw: string): string {
+  const unknownBoth = /cơ quan:\s*chưa rõ\s+vs\s+chưa rõ/i.test(raw);
+  let cleaned = raw
+    .replace(/\s*\[rule_code=[^\]]+\]/g, "")
+    .replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\s*\(([^)]+)\)/gi, "$1")
+    .replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi, "văn bản này")
+    .replace(/;\s*cơ quan:\s*chưa rõ\s+vs\s+chưa rõ/gi, "")
+    .replace(/\s*\(unknown\)/gi, "")
+    .replace(/\s*\(lex posterior\)/gi, "")
+    .replace(/\s*\(lex specialis\)/gi, "")
+    .replace(/\s+vs\s+/gi, " và ")
+    .replace(/\s{2,}/g, " ")
+    .trim();
+  if (unknownBoth) {
+    cleaned = cleaned.replace(
+      "Hai văn bản ngang bậc từ hai cơ quan khác nhau — cần chuyên viên/cơ quan có thẩm quyền đối chiếu phạm vi quản lý",
+      "Hai văn bản cùng bậc nhưng chưa đủ thông tin cơ quan ban hành — cần chuyên viên đối chiếu phạm vi quản lý",
+    );
+  }
+  return cleaned;
 }
 
 export function ConflictFindingCard({
@@ -88,9 +113,14 @@ export function ConflictFindingCard({
   const effectivityB = buildMinimalEffectivity(basisJson.status_b, asOfDate);
   const tierA = parseTierInfo(basisJson.tier_a);
   const tierB = parseTierInfo(basisJson.tier_b);
-  const basisText = typeof basisJson.basis === "string" ? basisJson.basis : undefined;
+  const basisText =
+    typeof basisJson.basis === "string" && basisJson.basis.trim()
+      ? sanitizeBasisText(basisJson.basis)
+      : undefined;
   const caveats = Array.isArray(basisJson.caveats)
-    ? basisJson.caveats.filter((item): item is string => typeof item === "string" && item.trim().length > 0)
+    ? basisJson.caveats
+        .filter((item): item is string => typeof item === "string" && item.trim().length > 0)
+        .map(sanitizeBasisText)
     : [];
   const showWarning =
     finding.precedence_result === "undetermined_requires_review" || caveats.length > 0;
@@ -100,10 +130,27 @@ export function ConflictFindingCard({
 
   const sideAHeading =
     [finding.document_a_number, finding.document_a_title].filter(Boolean).join(" · ") ||
-    finding.document_a_id;
+    "Văn bản vế A";
   const sideBHeading =
     [finding.document_b_number, finding.document_b_title].filter(Boolean).join(" · ") ||
-    finding.document_b_id;
+    "Văn bản vế B";
+
+  const aiSummary = extractAiScreenSummary(finding.signals_json);
+  const highlightA = buildConflictHighlights(
+    finding.node_a_text,
+    finding.signals_json,
+    "a",
+    finding.node_b_text,
+    finding.finding_type,
+  );
+  const highlightB = buildConflictHighlights(
+    finding.node_b_text,
+    finding.signals_json,
+    "b",
+    finding.node_a_text,
+    finding.finding_type,
+  );
+  const legendKinds = Array.from(new Set([...highlightA.kindsUsed, ...highlightB.kindsUsed]));
 
   return (
     <article
@@ -144,7 +191,24 @@ export function ConflictFindingCard({
 
       <p className="conflict-explanation">{finding.explanation}</p>
 
-      {(finding.ai_confidence !== null || finding.ai_verified !== null) && (
+      {aiSummary && (
+        <div className="conflict-ai-summary" role="note" aria-label="Phân tích bổ sung từ AI">
+          <div className="conflict-ai-summary-head">
+            <strong>Phân tích từ AI</strong>
+            <span className="tag">
+              {aiSummary.verified ? "Đã kiểm chứng trích dẫn" : "Tham khảo"}
+            </span>
+            {aiSummary.confidence !== null && (
+              <span className="evidence-meta">
+                Độ tin cậy: {Math.round(aiSummary.confidence * 100)}%
+              </span>
+            )}
+          </div>
+          <p className="conflict-ai-summary-text">{aiSummary.summary}</p>
+        </div>
+      )}
+
+      {!aiSummary && (finding.ai_confidence !== null || finding.ai_verified !== null) && (
         <p className="evidence-meta">
           {finding.ai_verified !== null && (
             <>Kiểm chứng AI: {finding.ai_verified ? "Đã đối chiếu" : "Cần kiểm tra lại"}</>
@@ -156,6 +220,19 @@ export function ConflictFindingCard({
             </>
           )}
         </p>
+      )}
+
+      {legendKinds.length > 0 && (
+        <div className="conflict-hl-legend" aria-label="Chú giải màu đánh dấu mâu thuẫn">
+          <span className="conflict-hl-legend-title">Đánh dấu điểm khác biệt:</span>
+          {legendKinds.map((kind) => (
+            <span className="conflict-hl-legend-item" key={kind}>
+              <mark className={CONFLICT_HIGHLIGHT_LEGEND[kind].className}>
+                {CONFLICT_HIGHLIGHT_LEGEND[kind].label}
+              </mark>
+            </span>
+          ))}
+        </div>
       )}
 
       <div className="conflict-sides">
@@ -171,7 +248,21 @@ export function ConflictFindingCard({
             <EffectivityBadges compact view={effectivityA} />
           </div>
           <p className="conflict-node-text">
-            {finding.node_a_text ?? "(Không có nội dung trích dẫn)"}
+            {highlightA.segments.length > 0
+              ? highlightA.segments.map((seg, idx) =>
+                  seg.kind ? (
+                    <mark
+                      className={CONFLICT_HIGHLIGHT_LEGEND[seg.kind].className}
+                      key={idx}
+                      title={seg.label}
+                    >
+                      {seg.text}
+                    </mark>
+                  ) : (
+                    <span key={idx}>{seg.text}</span>
+                  ),
+                )
+              : "(Không có nội dung trích dẫn)"}
           </p>
           <div className="conflict-side-actions">
             <OpenOriginalButton
@@ -202,7 +293,21 @@ export function ConflictFindingCard({
             <EffectivityBadges compact view={effectivityB} />
           </div>
           <p className="conflict-node-text">
-            {finding.node_b_text ?? "(Không có nội dung trích dẫn)"}
+            {highlightB.segments.length > 0
+              ? highlightB.segments.map((seg, idx) =>
+                  seg.kind ? (
+                    <mark
+                      className={CONFLICT_HIGHLIGHT_LEGEND[seg.kind].className}
+                      key={idx}
+                      title={seg.label}
+                    >
+                      {seg.text}
+                    </mark>
+                  ) : (
+                    <span key={idx}>{seg.text}</span>
+                  ),
+                )
+              : "(Không có nội dung trích dẫn)"}
           </p>
           <div className="conflict-side-actions">
             <OpenOriginalButton

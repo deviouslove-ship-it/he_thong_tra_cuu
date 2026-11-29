@@ -13,7 +13,9 @@ import type {
   AuthorityRuleListResponse,
   AuthorityRuleView,
   AuthorizedCategory,
+  BrowseDocumentsResponse,
   ClassificationLevel,
+  CleanupConflictScansResponse,
   CompareRequest,
   CompareResponse,
   ConflictFindingType,
@@ -25,6 +27,7 @@ import type {
   CreateAuthorityRuleRequest,
   CreateConflictScanRequest,
   CreateConflictScanResponse,
+  DeleteConflictScanResponse,
   DocumentAclResponse,
   DocumentVersionsResponse,
   EmbeddingJob,
@@ -37,6 +40,7 @@ import type {
   PageTextResponse,
   PdfDraftListItem,
   QueryResponse,
+  RelatedDocumentsResponse,
   ReviewFindingRequest,
   SearchMode,
   SearchResponse,
@@ -1745,6 +1749,30 @@ export function cancelConflictScan(
   );
 }
 
+export function deleteConflictScan(
+  accessToken: string,
+  runId: string,
+  options: { signal?: AbortSignal } = {},
+): Promise<DeleteConflictScanResponse> {
+  return request<DeleteConflictScanResponse>(
+    `/api/v1/conflicts/scans/${encodeURIComponent(runId)}`,
+    { method: "DELETE", headers: bearerHeader(accessToken), signal: options.signal },
+  );
+}
+
+export function cleanupConflictScans(
+  accessToken: string,
+  payload: { include_completed?: boolean } = {},
+  options: { signal?: AbortSignal } = {},
+): Promise<CleanupConflictScansResponse> {
+  return request<CleanupConflictScansResponse>("/api/v1/conflicts/scans/cleanup", {
+    method: "POST",
+    headers: bearerHeader(accessToken),
+    body: JSON.stringify({ include_completed: Boolean(payload.include_completed) }),
+    signal: options.signal,
+  });
+}
+
 export function listAdminConflictFindings(
   accessToken: string,
   options: {
@@ -1828,5 +1856,50 @@ export function updateAuthorityRule(
       body: JSON.stringify(payload),
       signal: options.signal,
     },
+  );
+}
+
+/**
+ * ACL-safe browsable catalog & related-document recommendations.
+ */
+export function browseDocuments(
+  accessToken: string,
+  options: {
+    q?: string;
+    category_id?: string[];
+    doc_type?: string[];
+    limit?: number;
+    offset?: number;
+    signal?: AbortSignal;
+  } = {},
+): Promise<BrowseDocumentsResponse> {
+  const params = new URLSearchParams();
+  if (options.q && options.q.trim()) params.set("q", options.q.trim());
+  for (const cid of options.category_id ?? []) {
+    if (cid) params.append("category_id", cid);
+  }
+  for (const dt of options.doc_type ?? []) {
+    if (dt) params.append("doc_type", dt);
+  }
+  if (options.limit !== undefined) params.set("limit", String(options.limit));
+  if (options.offset !== undefined) params.set("offset", String(options.offset));
+  const query = params.toString();
+  return request<BrowseDocumentsResponse>(
+    `/api/v1/documents/browse${query ? `?${query}` : ""}`,
+    { method: "GET", headers: bearerHeader(accessToken), signal: options.signal },
+  );
+}
+
+export function listRelatedDocuments(
+  accessToken: string,
+  documentId: string,
+  options: { limit?: number; signal?: AbortSignal } = {},
+): Promise<RelatedDocumentsResponse> {
+  const params = new URLSearchParams();
+  if (options.limit !== undefined) params.set("limit", String(options.limit));
+  const query = params.toString();
+  return request<RelatedDocumentsResponse>(
+    `/api/v1/documents/${encodeURIComponent(documentId)}/related${query ? `?${query}` : ""}`,
+    { method: "GET", headers: bearerHeader(accessToken), signal: options.signal },
   );
 }
