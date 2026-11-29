@@ -2,7 +2,7 @@
 
 **Language / Ngôn ngữ:** [Tiếng Việt](../HUONG_DAN_SU_DUNG_VA_CAU_HINH_AI.md) · English
 
-English counterpart of `docs/HUONG_DAN_SU_DUNG_VA_CAU_HINH_AI.md` (the Vietnamese original). Checked against the interface and source on 2026-11-28 (version `1.6.0` — local/LAN-only AI). Button names below follow the Vietnamese interface in the current source, given in English with the Vietnamese label in quotes where it helps; a running package may be a different build. See the [system description](SYSTEM_DESCRIPTION.md) for architecture and limits. Perform administration, model changes, restore or configuration changes only with the right permission and after understanding their effect on the system.
+English counterpart of `docs/HUONG_DAN_SU_DUNG_VA_CAU_HINH_AI.md` (the Vietnamese original). Checked against the interface and source on 2026-11-29 (version `1.6.0` — local/LAN-only AI). Button names below follow the Vietnamese interface in the current source, given in English with the Vietnamese label in quotes where it helps; a running package may be a different build. See the [system description](SYSTEM_DESCRIPTION.md) for architecture and limits. Perform administration, model changes, restore or configuration changes only with the right permission and after understanding their effect on the system.
 
 ## Contents
 
@@ -26,18 +26,21 @@ English counterpart of `docs/HUONG_DAN_SU_DUNG_VA_CAU_HINH_AI.md` (the Vietnames
 ### Document comparison
 
 1. Open the **So sánh văn bản** (Document comparison) tab in the navigation bar, click **So sánh** (Compare) on a search result card, or click **So sánh chi tiết 2 văn bản này** (Compare these 2 documents in detail) from a conflict finding card.
-2. Choose one of three modes: **So sánh phiên bản** (Compare versions of the same document), **So sánh gốc – sửa đổi/bổ sung** (Base vs. amending/supplementing document), or **So sánh 2 văn bản cùng chủ đề** (Two documents on the same topic). Optionally set **Hiệu lực tại ngày** (Effective as of date) and click **So sánh** (Compare).
+2. Choose one of three modes: **So sánh phiên bản** (Compare versions of the same document), **So sánh gốc – sửa đổi/bổ sung** (Base vs. amending/supplementing document), or **So sánh 2 văn bản cùng chủ đề** (Two documents on the same topic). Pick documents directly from the live browsable catalog (with instant keyword/type filtering, pagination, and **Gợi ý văn bản liên quan** suggestions for Side B), optionally set **Hiệu lực tại ngày** (Effective as of date), and click **So sánh** (Compare).
 3. Filter with **Chỉ xem điểm thay đổi** (Show changes only) and **Mức tác động** (Impact level), switch between **Song song (2 cột)** (Side-by-side) and **Gộp dòng (Inline)**, open either side's original file at its page via **Mở gốc vế A** / **Mở gốc vế B**, or copy the Markdown report with **Sao chép báo cáo đối chiếu (Markdown)**.
-4. Optionally click **Tóm tắt bằng AI** (AI summary). Every AI point is verified against the underlying clauses; unverified points are marked **Cần thẩm định** (Needs review), and all outputs remain reference suggestions only.
+4. Optionally click **Tóm tắt bằng AI** (AI summary). Every AI point is validated for proper Vietnamese diacritics and verified against the underlying clauses; unverified points are marked **Cần thẩm định** (Needs review), and all outputs remain reference suggestions only.
 
 ### Conflict review
 
 1. Open the **Rà soát mâu thuẫn** (Conflict review) tab in the navigation bar.
-2. Choose the scan scope: **Chọn trực tiếp 2–20 văn bản** (Pick 2–20 documents directly via exact search) or **Quét theo 1 danh mục** (Scan 1 authorized category).
-3. Optionally narrow the scan by document type, the 11 content taxonomy groups, **Hiệu lực tại ngày** (As-of date), or **Bao gồm văn bản đã hết hiệu lực / bị thay thế** (Include expired/replaced documents).
-4. **Bổ sung phân tích AI** (Add AI analysis) is off by default so deterministic results return promptly; when enabled, the scan runs in the background queue using configured local/LAN AI models.
-5. Click **Bắt đầu rà soát mâu thuẫn** (Start conflict scan). Status polls automatically every 2 seconds until completion; use **Hủy lượt quét** (Cancel scan) while queued/running, or inspect past runs under **Lượt quét gần đây** (Recent scans).
-6. Filter findings by type (**Tất cả**, **Trái ngược tiềm ẩn**, **Chồng chéo**, **Ngoại lệ / chi tiết hóa**, **Đã có quan hệ sửa đổi**). Each finding card displays the fixed disclaimer *“Gợi ý tự động — cần chuyên viên thẩm định trước khi áp dụng”*, side-by-side verbatim quotes with original file links and effectivity badges, the **Đánh giá thứ bậc hiệu lực tham khảo** (Reference precedence assessment) block (with a yellow warning box for `undetermined_requires_review` or *lex specialis* caveats), and the shortcut button **So sánh chi tiết 2 văn bản này**.
+2. Choose one of three scan scope modes:
+   - **Chọn trực tiếp 2–20 văn bản** (Direct 2–20 documents): browse authorized documents directly without memorizing document numbers, filter by keyword/type/category, or use **Gợi ý văn bản liên quan** after picking the first document.
+   - **Tìm nhanh theo chủ đề** (Quick topic search): enter a legal topic to auto-populate related documents and restrict clause comparison to that topic (`topic_query`).
+   - **Quét theo 1 danh mục** (Scan 1 category): previews the live document count before scanning; when over 20 documents, click **Chọn trực tiếp từ danh mục này** to narrow the selection.
+3. Optionally narrow by **Chủ đề trọng tâm** (Focus topic), the 11 content taxonomy groups, **Hiệu lực tại ngày** (As-of date), or **Bao gồm văn bản đã hết hiệu lực / bị thay thế** (redundant document-type filters hide automatically when matching the selected category or in manual mode).
+4. **Bổ sung phân tích AI** (Add AI analysis) is off by default so deterministic results return promptly; when enabled, the scan runs in the background queue using configured local/LAN AI models and checkpoints progress after every AI-screened pair.
+5. Click **Bắt đầu rà soát mâu thuẫn** (Start conflict scan). Use **Hủy lượt quét** while queued/running. **Lượt quét gần đây** (Recent scans) stays compact (5 latest runs in a scrollable box with collapse/expand), displays each run's *Category / Topic / Documents* scope, and provides safe **Xóa** (Delete) and bulk **Dọn lượt lỗi/hủy/hết hạn** / **Xóa lịch sử đã xong** controls (preserving runs linked to amendment drafts).
+6. Filter findings by type (**Tất cả**, **Trái ngược tiềm ẩn**, **Chồng chéo**, **Ngoại lệ / chi tiết hóa**, **Đã có quan hệ sửa đổi**). Each card shows the **Phân tích từ AI** callout (when available), color-coded conflict highlights directly inside Side A / Side B with a legend, original file links, effectivity badges, **Đánh giá thứ bậc hiệu lực tham khảo**, and **So sánh chi tiết 2 văn bản này**.
 
 ### Read one PDF page from Q&A
 

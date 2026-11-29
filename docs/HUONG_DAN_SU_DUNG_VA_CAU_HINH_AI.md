@@ -2,7 +2,7 @@
 
 **Ngôn ngữ / Language:** Tiếng Việt · [English](en/USER_ADMIN_AND_AI_GUIDE.md)
 
-Đối chiếu giao diện và source ngày 28/11/2026 (phiên bản `1.6.0` — chỉ dùng AI cục bộ/LAN). Tên nút dưới đây thuộc source hiện tại; gói đang chạy có thể là bản khác. Xem [mô tả hệ thống](TAI_LIEU_MO_TA_HE_THONG.md) để hiểu kiến trúc và giới hạn. Chỉ thực hiện các thao tác quản trị, thay model, phục hồi hoặc thay cấu hình khi có quyền và sau khi hiểu ảnh hưởng tới hệ thống.
+Đối chiếu giao diện và source ngày 29/11/2026 (phiên bản `1.6.0` — chỉ dùng AI cục bộ/LAN). Tên nút dưới đây thuộc source hiện tại; gói đang chạy có thể là bản khác. Xem [mô tả hệ thống](TAI_LIEU_MO_TA_HE_THONG.md) để hiểu kiến trúc và giới hạn. Chỉ thực hiện các thao tác quản trị, thay model, phục hồi hoặc thay cấu hình khi có quyền và sau khi hiểu ảnh hưởng tới hệ thống.
 
 ## Mục lục
 
@@ -26,18 +26,21 @@
 ### So sánh văn bản
 
 1. Mở tab **So sánh văn bản** trên thanh điều hướng, hoặc bấm nút **So sánh** trên thẻ kết quả ở **Tìm kiếm văn bản**, hoặc bấm **So sánh chi tiết 2 văn bản này** trên một thẻ phát hiện mâu thuẫn.
-2. Chọn một trong ba chế độ: **So sánh phiên bản** (cùng một văn bản giữa hai phiên bản đã duyệt), **So sánh gốc – sửa đổi/bổ sung** (gợi ý văn bản liên quan hoặc chọn thủ công), hoặc **So sánh 2 văn bản cùng chủ đề**. Có thể đặt **Hiệu lực tại ngày** rồi bấm **So sánh**.
+2. Chọn một trong ba chế độ: **So sánh phiên bản** (cùng một văn bản giữa hai phiên bản đã duyệt), **So sánh gốc – sửa đổi/bổ sung** (gợi ý văn bản liên quan hoặc chọn thủ công), hoặc **So sánh 2 văn bản cùng chủ đề**. Chọn trực tiếp văn bản từ danh sách kho sẵn có (có lọc tức thời theo từ khóa/loại văn bản, phân trang **Tải thêm** và nút **Gợi ý văn bản liên quan** cho Vế B), đặt **Hiệu lực tại ngày** nếu cần rồi bấm **So sánh**.
 3. Dùng bộ lọc **Chỉ xem điểm thay đổi**, **Mức tác động**, chuyển đổi hiển thị **Song song (2 cột)** / **Gộp dòng (Inline)**, bấm **Mở gốc vế A** / **Mở gốc vế B** để mở đúng trang tệp nguồn, hoặc **Sao chép báo cáo đối chiếu (Markdown)**.
-4. Khi cần tổng hợp ngắn, bấm **Tóm tắt bằng AI**. Các ý AI sinh ra đều được đối chiếu lại với căn cứ; ý nào không đủ đối chiếu được gắn nhãn **Cần thẩm định**, và mọi kết quả đều là gợi ý tham khảo.
+4. Khi cần tổng hợp ngắn, bấm **Tóm tắt bằng AI**. Các ý AI sinh ra đều được kiểm tra tiếng Việt đủ dấu và đối chiếu lại với căn cứ; ý nào không đủ đối chiếu được gắn nhãn **Cần thẩm định**, và mọi kết quả đều là gợi ý tham khảo.
 
 ### Rà soát mâu thuẫn
 
 1. Mở tab **Rà soát mâu thuẫn** trên thanh điều hướng.
-2. Chọn phạm vi rà soát: **Chọn trực tiếp 2–20 văn bản** (tìm kiếm theo số hiệu/từ khóa và thêm vào danh sách đã chọn) hoặc **Quét theo 1 danh mục** trong các danh mục được cấp quyền.
-3. Có thể thu hẹp bằng bộ lọc **Loại văn bản**, **Nhóm nội dung** (11 nhóm), **Hiệu lực tại ngày**, hoặc bật **Bao gồm văn bản đã hết hiệu lực / bị thay thế**.
-4. Tùy chọn **Bổ sung phân tích AI** mặc định tắt để trả kết quả xác định tức thời; khi bật, lượt quét chạy nền theo hàng đợi bằng mô hình AI cục bộ / LAN đã cấu hình.
-5. Bấm **Bắt đầu rà soát mâu thuẫn**. Trạng thái lượt quét tự động cập nhật mỗi 2 giây cho đến khi hoàn tất; có thể bấm **Hủy lượt quét** khi đang chờ hoặc đang xử lý, hoặc mở lại kết quả cũ trong **Lượt quét gần đây**.
-6. Dùng bộ lọc loại phát hiện (**Tất cả**, **Trái ngược tiềm ẩn**, **Chồng chéo**, **Ngoại lệ / chi tiết hóa**, **Đã có quan hệ sửa đổi**). Mỗi thẻ luôn hiển thị cảnh báo *“Gợi ý tự động — cần chuyên viên thẩm định trước khi áp dụng”*, nguyên văn vế A / vế B kèm nút mở tệp gốc, khối **Đánh giá thứ bậc hiệu lực tham khảo** (có khung cảnh báo vàng khi chưa đủ căn cứ hoặc cần lưu ý *lex specialis*), và nút tắt **So sánh chi tiết 2 văn bản này**.
+2. Chọn một trong 3 chế độ phạm vi:
+   - **Chọn trực tiếp 2–20 văn bản:** duyệt trực tiếp kho văn bản được phép (không cần nhớ số hiệu), lọc theo từ khóa/loại văn bản/danh mục, hoặc bấm **Gợi ý văn bản liên quan** sau khi chọn văn bản đầu tiên.
+   - **Tìm nhanh theo chủ đề:** nhập chủ đề cần rà soát để hệ thống gợi ý sẵn nhóm văn bản liên quan và tự động tập trung đối chiếu các điều khoản cùng chủ đề (`topic_query`).
+   - **Quét theo 1 danh mục:** hiển thị ngay tổng số văn bản trong danh mục trước khi quét; nếu vượt quá 20 văn bản, bấm **Chọn trực tiếp từ danh mục này** để thu hẹp đúng nhóm cần rà soát.
+3. Có thể thu hẹp bằng **Chủ đề trọng tâm**, **Nhóm nội dung** (11 nhóm), **Hiệu lực tại ngày**, hoặc bật **Bao gồm văn bản đã hết hiệu lực / bị thay thế** (bộ lọc *Loại văn bản* tự động ẩn khi không cần thiết hoặc trùng tên danh mục).
+4. Tùy chọn **Bổ sung phân tích AI** mặc định tắt để trả kết quả xác định tức thời; khi bật, lượt quét chạy nền theo hàng đợi bằng mô hình AI cục bộ / LAN đã cấu hình và cập nhật tiến độ sau từng cặp có gọi AI.
+5. Bấm **Bắt đầu rà soát mâu thuẫn**. Có thể bấm **Hủy lượt quét** khi đang chờ/đang xử lý. Khung **Lượt quét gần đây** hiển thị gọn 5 lượt mới nhất (có cuộn, nút **Thu gọn / Xem tất cả**), ghi rõ *Danh mục / Chủ đề / Văn bản* đã quét, kèm nút **Xóa** từng lượt đã kết thúc và **Dọn lượt lỗi/hủy/hết hạn** hoặc **Xóa lịch sử đã xong** (tự bảo vệ lượt đã gắn đề xuất sửa đổi).
+6. Dùng bộ lọc loại phát hiện (**Tất cả**, **Trái ngược tiềm ẩn**, **Chồng chéo**, **Ngoại lệ / chi tiết hóa**, **Đã có quan hệ sửa đổi**). Mỗi thẻ hiển thị khối **Phân tích từ AI** (khi có), đánh dấu màu trực tiếp các đoạn xung đột trên Vế A / Vế B kèm chú giải màu, nút mở tệp gốc, khối **Đánh giá thứ bậc hiệu lực tham khảo** và nút tắt **So sánh chi tiết 2 văn bản này**.
 
 ### Đọc riêng một trang PDF trong Hỏi đáp
 
