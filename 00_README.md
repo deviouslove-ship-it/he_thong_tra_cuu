@@ -11,7 +11,7 @@ hành ghi tại `docs/implementation-status.md`; cách chạy và cấu trúc re
 2. `docs/SRS_v1.3.md` — kỹ thuật hiện hành; §25 đồng bộ hợp đồng cho 8 góp ý, LLM
    API/Local và desktop; §26 là hợp đồng Search v1 (cập nhật owner 05/11 ở §26.8).
 3. `docs/architecture-decisions/ADR-000.md` — quyết định, mặc định kỹ thuật và ranh giới
-   nghiệm thu; ADR-001…011 ghi các quyết định triển khai sau đó (xem `ADR-011` cho chuẩn hóa v1.6.0 chỉ dùng AI cục bộ/LAN).
+   nghiệm thu; ADR-001…012 ghi các quyết định triển khai sau đó (xem `ADR-011` cho chuẩn hóa v1.6.0 chỉ dùng AI cục bộ/LAN và `ADR-012` cho bắt buộc HTTPS mạng LAN, chặn nội dung chủ động PDF và gỡ bỏ hoàn toàn bản desktop Tauri).
 4. `docs/PROMPT_KHOI_DONG.md` — prompt chung và phân công đủ 56 WP.
 5. `docs/KE_HOACH_TRIEN_KHAI_TIM_KIEM_V1_Evidence_RAG.md` — kế hoạch Search v1 owner chốt.
 6. `docs/TAI_LIEU_MO_TA_HE_THONG.md` và `docs/HUONG_DAN_SU_DUNG_VA_CAU_HINH_AI.md` —
@@ -26,15 +26,13 @@ duyệt.
 
 ## Ý định sản phẩm đã đối chiếu lịch sử
 
-- USER mở app Windows và đăng nhập trong app; sau đó dùng Orb tròn góc phải desktop, bấm
-  mở/thu chat, mở PDF/workspace cùng phiên, có stop/retry/tray/logout/exit.
+- Từ `ADR-012` (29/11/2026), hệ thống vận hành **100% qua trình duyệt Web** trên mạng LAN với **HTTPS bắt buộc (TLS 1.2+)**; vỏ desktop Windows Tauri (`src-tauri/`) và cửa sổ Orb nổi đã được gỡ bỏ hoàn toàn để thống nhất triển khai và bảo mật đường truyền.
 - Admin Portal riêng cho tài liệu, danh mục, ingestion, tài khoản/quyền, AI Configuration,
   monitoring/audit và evaluation; USER chỉ thấy chức năng sử dụng trong quyền.
-- Desktop/web/admin dùng chung authentication, backend, PostgreSQL, kho tài liệu và RAG;
+- User Portal và Admin Portal dùng chung authentication, backend, PostgreSQL, kho tài liệu và RAG;
   không chatbot hoặc DB riêng trên từng máy USER.
 - Từ phiên bản `1.6.0` (28/11/2026, ADR-011), hệ thống **chỉ cấu hình AI cục bộ / mạng nội bộ LAN (`LOCAL`)** qua Model Registry (`ollama_local`, `vllm_local`, `llama_cpp_local`, `openai_compatible` trên `/v1`), loại bỏ hoàn toàn AI API ngoài và kho khóa API; không hardcode provider/model/endpoint/path. Nếu máy chủ LAN yêu cầu token, cấu hình qua biến `EVIDENCE_LOCAL_AI_TOKEN` ở backend.
-- Giữ theme Navy/Blue và tokens; chữ đọc được trên toàn app, Orb không nền vuông/bóng dư,
-  login/panel nền đục, drag/resize không đè nội dung.
+- Hỗ trợ 2 chủ đề màu sắc tùy chọn (**Xanh Công Vụ** và **Xanh Ngọc & Giấy Ngà**); chữ đọc được trên toàn app, nhãn độ mật dùng chữ màu đỏ đạt chuẩn tương phản WCAG AA/AAA.
 - Lịch sử chỉ dùng hiểu yêu cầu; không chuyển tài khoản test, secret, đường dẫn máy hoặc
   kết quả test cũ sang bộ mới.
 

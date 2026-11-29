@@ -254,8 +254,8 @@ async def preview_document(
             raise api_error(status.HTTP_413_REQUEST_ENTITY_TOO_LARGE, code) from exc
         if code == "PDF_PARSE_TIMEOUT":
             raise api_error(504, code) from exc
-        if code in {"INVALID_PDF_MAGIC", "INVALID_PDF_STRUCTURE", "PDF_PARSE_FAILED",
-                    *_CONVERSION_ERRORS}:
+        if code in {"INVALID_PDF_MAGIC", "INVALID_PDF_STRUCTURE", "PDF_ACTIVE_CONTENT_FORBIDDEN",
+                    "PDF_PARSE_FAILED", *_CONVERSION_ERRORS}:
             raise api_error(status.HTTP_422_UNPROCESSABLE_ENTITY, code) from exc
         raise
 
@@ -387,8 +387,8 @@ async def create_document_draft(
             raise api_error(status.HTTP_413_REQUEST_ENTITY_TOO_LARGE, code) from exc
         if code == "PDF_PARSE_TIMEOUT":
             raise api_error(504, code) from exc
-        if code in {"INVALID_PDF_MAGIC", "INVALID_PDF_STRUCTURE", "INVALID_SOURCE_URL",
-                    "PDF_PARSE_FAILED"}:
+        if code in {"INVALID_PDF_MAGIC", "INVALID_PDF_STRUCTURE", "PDF_ACTIVE_CONTENT_FORBIDDEN",
+                    "INVALID_SOURCE_URL", "PDF_PARSE_FAILED"}:
             raise api_error(status.HTTP_422_UNPROCESSABLE_ENTITY, code) from exc
         raise
 
@@ -431,7 +431,8 @@ async def reextract_document_draft(
             raise api_error(504, code) from exc
         if code in {"PDF_PAGE_LIMIT_EXCEEDED", "PDF_RESOURCE_LIMIT_EXCEEDED"}:
             raise api_error(413, code) from exc
-        if code in {"INVALID_PDF_MAGIC", "INVALID_PDF_STRUCTURE", "PDF_PARSE_FAILED"}:
+        if code in {"INVALID_PDF_MAGIC", "INVALID_PDF_STRUCTURE", "PDF_ACTIVE_CONTENT_FORBIDDEN",
+                    "PDF_PARSE_FAILED"}:
             raise api_error(422, code) from exc
         raise
     except pdfium.PdfiumError as exc:
@@ -504,12 +505,15 @@ async def draft_pdf(
         raise api_error(status.HTTP_404_NOT_FOUND, "DRAFT_NOT_FOUND") from exc
     except ValueError as exc:
         raise api_error(status.HTTP_503_SERVICE_UNAVAILABLE, "DRAFT_PDF_UNAVAILABLE") from exc
+    from ...documents.provenance import PDF_CONTENT_SECURITY_POLICY
+
     return Response(
         content=content,
         media_type="application/pdf",
         headers={
             "Cache-Control": "no-store",
             "X-Content-Type-Options": "nosniff",
+            "Content-Security-Policy": PDF_CONTENT_SECURITY_POLICY,
             "Content-Disposition": 'inline; filename="document.pdf"',
         },
     )
@@ -1307,12 +1311,18 @@ async def admin_document_original(
         )
     except ReviewError as exc:
         raise api_error(exc.status_code, exc.code) from exc
+    from ...documents.provenance import PDF_CONTENT_SECURITY_POLICY
+
     disposition = "inline" if pdf else "attachment"
     safe_name = quote(filename, safe="")
-    return Response(content, media_type=_SOURCE_MIME[source_format], headers={
-        "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff",
+    headers = {
+        "Cache-Control": "no-store",
+        "X-Content-Type-Options": "nosniff",
         "Content-Disposition": f"{disposition}; filename*=UTF-8''{safe_name}",
-    })
+    }
+    if _SOURCE_MIME[source_format] == "application/pdf":
+        headers["Content-Security-Policy"] = PDF_CONTENT_SECURITY_POLICY
+    return Response(content, media_type=_SOURCE_MIME[source_format], headers=headers)
 
 
 @router.patch(_MANAGED_VERSION)
@@ -1380,7 +1390,8 @@ async def admin_reprocess_document(
             raise api_error(504, code) from exc
         if code in {"PDF_PAGE_LIMIT_EXCEEDED", "PDF_RESOURCE_LIMIT_EXCEEDED"}:
             raise api_error(413, code) from exc
-        if code in {"INVALID_PDF_MAGIC", "INVALID_PDF_STRUCTURE", "PDF_PARSE_FAILED"}:
+        if code in {"INVALID_PDF_MAGIC", "INVALID_PDF_STRUCTURE", "PDF_ACTIVE_CONTENT_FORBIDDEN",
+                    "PDF_PARSE_FAILED"}:
             raise api_error(422, code) from exc
         raise
     except pdfium.PdfiumError as exc:

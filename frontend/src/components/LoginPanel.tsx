@@ -1,6 +1,5 @@
 import { useState } from "react";
 import { changePassword, loginWithPassword } from "../api/client";
-import { isTauriDesktop } from "../desktop/bridge";
 import type { LoginResponse, UserInfo } from "../types";
 
 interface LoginPanelProps {
@@ -26,7 +25,7 @@ export function LoginPanel({ onAuthenticated, onCancel }: LoginPanelProps) {
       const response = await loginWithPassword(
         username.trim(),
         password,
-        isTauriDesktop() ? "desktop" : "web",
+        "web",
       );
       if (response.user.must_change_password) {
         setPendingSession(response);

@@ -218,7 +218,7 @@ Copy-Tree $modelsSource (Join-Path $package 'models\ollama')
 # ---- 6. launcher, config, guides -----------------------------------------------------------------
 Say 'Writing launcher, configuration and guide...'
 foreach ($file in 'Start-Server.bat', 'Stop-Server.bat', 'Backup-Data.bat', 'Restore-Data.bat') { Write-TextAsset (Join-Path $templates $file) (Join-Path $package $file) $false }
-foreach ($file in 'Allow-LAN-Firewall.bat', 'Verify-Package.bat', 'Status.bat') { Write-TextAsset (Join-Path $templates "tools\$file") (Join-Path $package "tools\$file") $false }
+foreach ($file in 'Allow-LAN-Firewall.bat', 'Trust-LAN-CA.bat', 'Verify-Package.bat', 'Status.bat') { Write-TextAsset (Join-Path $templates "tools\$file") (Join-Path $package "tools\$file") $false }
 foreach ($file in 'portable.ps1', 'portable-lib.ps1') { Write-TextAsset (Join-Path $templates "tools\$file") (Join-Path $package "tools\$file") $true }
 Write-TextAsset (Join-Path $templates 'config\evidence.env') (Join-Path $package 'config\evidence.env') $true
 Copy-Item -LiteralPath (Join-Path $templates 'config\ocr-probe.png') -Destination (Join-Path $package 'config\ocr-probe.png')
@@ -232,7 +232,7 @@ Say 'Checking the staged package...'
 $python = Join-Path $package 'runtime\python\python.exe'
 $cleanEnv = @{ PYTHONPATH = ((Join-Path $package 'runtime\site-packages') + ';' + (Join-Path $package 'app\backend')); PYTHONNOUSERSITE = '1'
     PYTHONPYCACHEPREFIX = (Join-Path $work 'pycache-check'); DATABASE_URL = '' }
-$rc = Invoke-Tool -Exe $python -Arguments @('-s', '-c', 'import app.main, asyncpg, fastapi, uvicorn, pypdfium2, httpx, yaml, pydantic, PIL, fpdf, olefile, defusedxml, multipart, httptools, websockets, sys; print("imports ok", sys.version.split()[0])') `
+$rc = Invoke-Tool -Exe $python -Arguments @('-s', '-c', 'import app.main, app.tls, asyncpg, fastapi, uvicorn, pypdfium2, httpx, yaml, pydantic, PIL, fpdf, olefile, defusedxml, multipart, httptools, websockets, sys; print("imports ok", sys.version.split()[0])') `
     -OutFile (Join-Path $work 'py-check.out.txt') -ErrFile (Join-Path $work 'py-check.err.txt') -Environment $cleanEnv -TimeoutSeconds 120
 if ($rc -ne 0 -or (Read-TextOrEmpty (Join-Path $work 'py-check.out.txt')) -notmatch 'imports ok') { throw "Packaged Python cannot load the app: $(Read-TextOrEmpty (Join-Path $work 'py-check.err.txt'))" }
 $pythonVersion = ((Read-TextOrEmpty (Join-Path $work 'py-check.out.txt')).Trim() -split '\s+')[-1]
@@ -381,7 +381,7 @@ $manifest = [ordered]@{
             excluded_table_data = @('auth_sessions (login sessions are never shipped)') }
     }
     excluded   = @('source code of tests, dev tools, caches, mypy/ruff/pytest', 'Qwen3-Reranker cross-encoder model and its PyTorch environment (optional, off by default: EVIDENCE_RERANK_BACKEND=llm)',
-        'Node.js / pnpm / Rust / Tauri build tools', 'development backups, logs, secrets, API keys, login sessions', 'PostgreSQL headers, docs, pgAdmin, stack builder')
+        'Node.js / pnpm build tools', 'development backups, logs, secrets, API keys, login sessions', 'PostgreSQL headers, docs, pgAdmin, stack builder')
     checksums  = [ordered]@{ file = 'checksums.sha256'; files = $sums.Count; algorithm = 'SHA-256'; excludes = 'config/, logs/, run/, backups/, secrets/ (changeable at run time)' }
     totals     = [ordered]@{ files = $files.Count; size_bytes = [int64](($files | Measure-Object Length -Sum).Sum) }
 }

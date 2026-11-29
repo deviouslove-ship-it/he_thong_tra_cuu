@@ -3,7 +3,7 @@
 **Language / Ngôn ngữ:** [Tiếng Việt](README.md) · English  
 **Version:** `1.6.0 (28/11/2026)` · `© 2026 Tuấn Anh. Licensed under Apache-2.0.`
 
-Grounded lookup, synthesis, regulation comparison, conflict review, and consistency verification for Vietnamese administrative and legal documents. One FastAPI backend, one PostgreSQL database, and a SHA-256-immutable document store serve the **User Portal** (Q&A with **Trợ lý phân tích văn bản**, document search, document comparison, conflict and overlap review), the **Admin Portal**, and the **Windows USER app (Tauri 2)**. All AI runs strictly in **local / allowlisted private-LAN (`LOCAL`) mode** — external cloud AI APIs have been completely removed. Current state: [`docs/implementation-status.en.md`](docs/implementation-status.en.md) (Vietnamese: [`docs/implementation-status.md`](docs/implementation-status.md)).
+Grounded lookup, synthesis, regulation comparison, conflict review, and consistency verification for Vietnamese administrative and legal documents. One FastAPI backend, one PostgreSQL database, and a SHA-256-immutable document store serve the browser-based **User Portal** (Q&A, document search, document comparison, conflict and overlap review) and **Admin Portal** (the Windows Tauri desktop shell has been completely removed per [ADR-012](docs/architecture-decisions/ADR-012-mandatory-lan-https-pdf-safety-and-web-only.en.md)). All AI runs strictly in **local / allowlisted private-LAN (`LOCAL`) mode**, and LAN deployments enforce **mandatory HTTPS (TLS 1.2+)**. Current state: [`docs/implementation-status.en.md`](docs/implementation-status.en.md) (Vietnamese: [`docs/implementation-status.md`](docs/implementation-status.md)).
 
 This is the English counterpart of `README.md`. The Vietnamese file is the original.
 
@@ -61,7 +61,7 @@ If you only need to try the public demo, use the **Live demo for judges** sectio
 2. Double-click `Start-Server.bat` (no other command to type). It checks the runtime, models, database, ports and configuration, starts the package's own PostgreSQL + pgvector, Ollama and the web/API server, checks readiness and prints the access address through the LAN IP, for example `http://192.168.1.15:8800/`.
 3. The first run takes 1-3 more minutes: the package builds its own database from the original data copy in `seed\` and compares every table with the original. Documents are not re-imported, not re-OCR'd, and vectors are not recreated. Later runs start in a few tens of seconds.
 4. Open the printed address (or `http://127.0.0.1:8800/` on the same machine) in a browser. Other machines on the LAN only need a browser.
-5. Stop with `Stop-Server.bat`. If other machines cannot connect, the package does not change Windows Firewall by itself: see section 4 of the README, `tools\Allow-LAN-Firewall.bat`. The connection is plain HTTP: use it only on a trusted network.
+5. Stop with `Stop-Server.bat`. If other machines cannot connect, the package does not change Windows Firewall by itself: see section 4 of the README, `tools\Allow-LAN-Firewall.bat`. *(Note: the historical `r4` package from 2026-11-11 used plain HTTP; packages built from the current source enforce mandatory HTTPS `https://<server IP>:8800/` per ADR-012.)*
 
 Complete guides inside the package: `USER_GUIDE.en.md` (English) and `HUONG_DAN_SU_DUNG.vi.md` (Vietnamese).
 
@@ -81,10 +81,10 @@ Tools, runtimes and development data live under `E:\Programs\EvidenceRAG` (pass 
 
 ```powershell
 $env:EVIDENCE_BOOTSTRAP_PASSWORD = "<bootstrap password, needed on the first run only>"
-.\scripts\start-local-stack.ps1 -ProgramsRoot E:\Programs -LaunchDesktop
+.\scripts\start-local-stack.ps1 -ProgramsRoot E:\Programs
 ```
 
-The script starts PostgreSQL on `127.0.0.1:55432`, the backend on `127.0.0.1:8000` (`/health`), the web app on `127.0.0.1:1420` and, optionally, the desktop app.
+The script starts PostgreSQL on `127.0.0.1:55432`, the backend on `127.0.0.1:8000` (`/health`), and the web app on `127.0.0.1:1420`.
 
 On the first run against an empty database, `scripts/seed_local_runtime.py` creates a trial category and four accounts that use the password `EVIDENCE_BOOTSTRAP_PASSWORD`; a password change is forced at first login:
 
@@ -107,9 +107,9 @@ Copy the folder (or zip) to the target machine and run `start.cmd`. On first run
 
 For the offline package with local models see [`deploy/lan-portable/README.en.txt`](deploy/lan-portable/README.en.txt) and [`deploy/windows/README.en.md`](deploy/windows/README.en.md).
 
-### Let others test over the LAN from the development machine (web)
+### Let others test over the LAN from the development machine (mandatory HTTPS web)
 
-The simplest way for the test phase is to let users open a **browser**: nothing to install on their machines. The desktop app connects only to `127.0.0.1`, so it does not apply here.
+Users only need a **browser**: nothing to install on client machines.
 
 ```powershell
 # First time, open PowerShell "Run as administrator" to open the firewall port (local network only):
@@ -118,7 +118,7 @@ The simplest way for the test phase is to let users open a **browser**: nothing 
 .\scripts\start-local-stack.ps1 -ProgramsRoot E:\Programs -Lan
 ```
 
-The script prints addresses like `http://<server IP>:8000/` to send to testers. The backend also serves the built web app (`frontend/dist`) on the same port, so no CORS or API address setup is needed; PostgreSQL still listens on `127.0.0.1` only. Build the web app first if `frontend/dist` is missing. Paths come from the script location and `-ProgramsRoot`/`EVIDENCE_PROGRAMS_ROOT`; none is hard-coded. This uses unencrypted HTTP: trusted networks only.
+The script provisions/rotates a local LAN CA and ECDSA P-256 server certificate matching the host's LAN IPs, enforces mandatory HTTPS (`EVIDENCE_REQUIRE_HTTPS=true`), and prints addresses like `https://<server IP>:8000/` plus the local CA path. The backend serves the built web app (`frontend/dist`) on the same origin; PostgreSQL stays on `127.0.0.1` only. Build the web app first if `frontend/dist` is missing. Paths come from the script location and `-ProgramsRoot`/`EVIDENCE_PROGRAMS_ROOT`; none is hard-coded.
 
 The seed does not approve any document and creates no model profile. Re-running it does not reset passwords, permissions or approval state.
 
@@ -130,10 +130,10 @@ The seed does not approve any document and creates no model profile. Re-running 
 - **Document & version comparison**: 3 modes — two approved versions of the same document (including retired historical versions), bidirectional base vs. amending/supplementing document via `node_amendments` (`GET /api/v1/nodes/{node_id}/diff`), and two same-topic documents; provides deterministic diff and normative signals (quantities, deadlines, penalties, obligations/prohibitions), side-by-side or inline views, per-page original file access (`GET /api/v1/compare/nodes/{node_id}/original`), Markdown report export, and optional evidence-checked AI summary (`POST /api/v1/compare/summarize`).
 - **Conflict, overlap & authority hierarchy review**: scans 2–20 selected documents or one authorized category; detects potential contradictions, overlaps, exceptions/elaborations and recorded amendment relations; computes advisory authority hierarchy from `legal_authority_rules` (23 seeded VBQPPL rules plus internal agency rules) with *lex superior / posterior / specialis* explanations; optional background AI screening (`ConflictScanWorker`) runs strictly through configured local/LAN AI models. Findings are advisory only and require human review. (Comparison, conflict review, and the v1.6.0 local-only overhaul are on source; the downloadable `r4` package has not been rebuilt and does not include them.)
 - **Admin Portal**: [Document management](docs/en/USER_ADMIN_AND_AI_GUIDE.md#document-management) supports search/filter, detail, version history, OCR edits, suspension and soft delete by permission. The portal also has source intake and review, categories, RBAC/ABAC accounts, **Conflict review** (CURATOR/REVIEWER confirm/dismiss findings and optionally create `draft` amendment proposals requiring separate **Hiệu lực** approval), **Authority rules** (SYS_ADMIN manages `legal_authority_rules`), **AI models & Audit** (local/LAN profiles, per-stage assignment, connection checks, embeddings, hash-chained audit log).
-- **Document intake**: PDF, Word (`.docx`, `.doc`) and TXT. Word/TXT are rendered into a text-layer PDF (same content, same result each time) so one citation path serves all formats; the original file is kept with its own hash (`document_versions.source_format`, `source_file_sha256`). Scanned PDFs need OCR (Tesseract). Bulk import by folder tree: `scripts/import_official_corpus.py` (see [`test-data/README.md`](test-data/README.md)).
+- **Document intake & PDF safety**: PDF, Word (`.docx`, `.doc`) and TXT. Word/TXT are rendered into a text-layer PDF (same content, same result each time) so one citation path serves all formats; the original file is kept with its own hash (`document_versions.source_format`, `source_file_sha256`). Uploaded PDFs undergo a read-only structural scan that blocks active/executable constructs (`/JavaScript`, `/JS`, `/Launch`, `/RichMedia`, `/SubmitForm`, `/ImportData`, `/XFA`, dangerous `/OpenAction`/`/AA` targets) without rewriting original bytes (preserving `SHA-256`, digital signatures, and embedded `Tr=3` OCR layers); all PDF responses carry a script-blocking `Content-Security-Policy`. Scanned PDFs need OCR (Tesseract). Bulk import by folder tree: `scripts/import_official_corpus.py` (see [`test-data/README.md`](test-data/README.md)).
 - **AI (Local / LAN only)**: runs exclusively in `LOCAL` mode (Ollama, vLLM, llama.cpp, or OpenAI-compatible `/v1` services on loopback or LAN hosts allowlisted in `EVIDENCE_AI_ALLOWED_LAN_ENDPOINTS`, with optional `EVIDENCE_LOCAL_AI_TOKEN` Bearer auth in server env), routed per stage (`answer`, `summarize`, `expand`, `relation`, `label`, `embedding`, `rerank`, `ocr`). Cloud AI APIs and API key stores have been removed. Stage `ocr` uses a local Ollama vision profile only (loopback) and its worker is disabled by default. The source was tested with `qwen3.5:4b` for text and vision and `qwen3-embedding:0.6b` (1,024 dimensions) for embeddings; active models remain configured in the Registry. In Q&A, the model picks at most 3 evidence items from verified evidence; in optional "Diễn giải AI" (`summarize`), each statement is verified in code against attached evidence; the model never writes verbatim quotes or citations. If the model fails or is slow, a chat turn still returns original evidence. Recommended models and hardware sizing: [`docs/ai-model-recommendations.en.md`](docs/ai-model-recommendations.en.md).
 - **Article/Clause/Point effectivity relations**: supports proposed replacements, amendments, additions and repeals. An authorized reviewer confirms each relation and its item-level effective date. A replacement may carry an earlier effective date; as-of lookup applies that date. Yellow warning notes appear when node-level effectivity is unverified or the query date is later than the store's data date.
-- **Windows desktop**: floating Orb (**Hệ thống tra cứu, tổng hợp và phân tích — Trợ lý**), drag-and-drop across multi-monitor/DPI work areas, system tray.
+- **Mandatory LAN HTTPS & 100% Web (`ADR-012`)**: all LAN deployments enforce HTTPS (TLS 1.2+) with HSTS and reject plaintext HTTP (`426 HTTPS_REQUIRED`), using either the auto-managed local LAN CA (`tools\Trust-LAN-CA.bat`) or an institutional PEM certificate pair; the Windows Tauri desktop shell (`src-tauri/`) has been completely removed.
 
 ## Testing
 
@@ -153,7 +153,7 @@ Original files are Vietnamese unless stated; English counterparts are listed.
 |---|---|---|
 | `00_README.md` | Handoff index and specification priority | [`00_README.en.md`](00_README.en.md) |
 | `docs/HOSO_BAN_GIAO.md`, `docs/SRS_v1.3.md` | Main handoff file and current technical specification | [`HOSO_BAN_GIAO.en.md`](docs/HOSO_BAN_GIAO.en.md), [`SRS_v1.3.en.md`](docs/SRS_v1.3.en.md). Historical SRS: [`docs/history/SRS_v1.2.1.en.md`](docs/history/SRS_v1.2.1.en.md). Extracts: `parts/*.en.md` |
-| `docs/architecture-decisions/ADR-000…011` | Architecture decisions | Sibling `ADR-*.en.md` in the same directory |
+| `docs/architecture-decisions/ADR-000…012` | Architecture decisions | Sibling `ADR-*.en.md` in the same directory |
 | `docs/TAI_LIEU_MO_TA_HE_THONG.md` | System description and document lifecycle | [`docs/en/SYSTEM_DESCRIPTION.md`](docs/en/SYSTEM_DESCRIPTION.md) |
 | `docs/HUONG_DAN_SU_DUNG_VA_CAU_HINH_AI.md` | User and administrator guide, including Document management | [`docs/en/USER_ADMIN_AND_AI_GUIDE.md`](docs/en/USER_ADMIN_AND_AI_GUIDE.md) |
 | `deploy/lan-portable/README.txt` | Windows LAN Portable operator guide | [`README.en.txt`](deploy/lan-portable/README.en.txt) |
@@ -170,9 +170,8 @@ Original files are Vietnamese unless stated; English counterparts are listed.
 ## Layout
 
 ```text
-backend/          FastAPI: authentication, RBAC/ABAC, source review, search, pipeline, migrations
-frontend/         React + TypeScript: User Portal, Admin Portal, Orb UI (#/orb)
-src-tauri/        Tauri 2 shell for Windows USER
+backend/          FastAPI: authentication, RBAC/RLS, LAN TLS, source review, search, pipeline, migrations
+frontend/         React + TypeScript: User Portal and Admin Portal (100% web)
 evaluation/       Public corpus, search evaluation harness (FICTIONAL cases)
 configs/          Configuration templates
 deploy/           Windows notes, portable and LAN portable package sources

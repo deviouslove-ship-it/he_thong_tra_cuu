@@ -3,11 +3,10 @@ param(
     [string]$BootstrapPassword = $env:EVIDENCE_BOOTSTRAP_PASSWORD,
     [string]$DatabaseName = 'postgres',
     [switch]$SeedTestCorpus,
-    [switch]$LaunchDesktop,
     [switch]$KeepAlive,
-    # LAN test mode: the backend listens on all interfaces and serves the built web app
-    # (frontend/dist) on the same port, so other machines only open http://<server>:<Port>.
-    # PostgreSQL stays on loopback. Plain HTTP: use on a trusted test network only.
+    # LAN test mode: the backend listens on all interfaces over mandatory HTTPS (TLS 1.2+)
+    # and serves the built web app (frontend/dist) on the same port: https://<server>:<Port>.
+    # PostgreSQL stays on loopback.
     [switch]$Lan,
     [int]$Port = 8000,
     # Needs an elevated shell: allows inbound TCP on -Port from the local subnet only.
@@ -25,11 +24,11 @@ $pgBin = Join-Path $eragRoot 'postgresql/18.6/bin'
 $pgData = Join-Path $eragRoot 'data/postgres-dev'
 $pgLog = Join-Path $eragRoot 'audit/postgres-dev.log'
 $pwFile = Join-Path $eragRoot 'secrets/postgres-dev.password'
+$tlsDir = Join-Path $eragRoot 'secrets/tls'
 $docStore = Join-Path $eragRoot 'data/document-store'
 $pythonExe = Join-Path $eragRoot 'backend-venv/Scripts/python.exe'
 $nodeExe = Join-Path $eragRoot 'runtimes/node/node.exe'
 $pnpmCjs = Join-Path $eragRoot 'tools/pnpm/node_modules/pnpm/bin/pnpm.cjs'
-$desktopExe = Join-Path $eragRoot 'cache/cargo-target/release/vietnamese-evidence-desktop.exe'
 
 New-Item -ItemType Directory -Force $docStore | Out-Null
 New-Item -ItemType Directory -Force (Join-Path $eragRoot 'audit') | Out-Null
@@ -79,7 +78,26 @@ $env:DEV_ALLOW_IN_MEMORY_STORE = 'false'
 if ([string]::IsNullOrWhiteSpace($env:AI_OPERATING_MODE)) { $env:AI_OPERATING_MODE = 'LOCAL' }
 $env:PYTHONPATH = (Join-Path $projectRoot 'backend')
 $env:PYTHONIOENCODING = 'utf-8'
-if ($Lan) { $env:EVIDENCE_WEB_ROOT = $webRoot } else { Remove-Item Env:EVIDENCE_WEB_ROOT -ErrorAction SilentlyContinue }
+$tlsMaterial = $null
+if ($Lan) {
+    $env:EVIDENCE_WEB_ROOT = $webRoot
+    $lanIps = @(Get-NetIPAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue |
+        Where-Object { $_.IPAddress -notmatch '^(127\.|169\.254\.)' -and $_.PrefixOrigin -ne 'WellKnown' } |
+        Select-Object -ExpandProperty IPAddress)
+    $tlsArgs = @('-m', 'app.tls', 'ensure', '--tls-dir', $tlsDir, '--host', $env:COMPUTERNAME)
+    foreach ($ip in $lanIps) { $tlsArgs += @('--ip', $ip) }
+    $tlsJson = & $pythonExe @tlsArgs
+    if ($LASTEXITCODE -ne 0) { throw 'Mandatory LAN HTTPS certificate provisioning failed.' }
+    $tlsMaterial = $tlsJson | ConvertFrom-Json
+    $env:EVIDENCE_REQUIRE_HTTPS = 'true'
+    $env:EVIDENCE_TLS_CERTFILE = [string]$tlsMaterial.certfile
+    $env:EVIDENCE_TLS_KEYFILE = [string]$tlsMaterial.keyfile
+} else {
+    Remove-Item Env:EVIDENCE_WEB_ROOT -ErrorAction SilentlyContinue
+    Remove-Item Env:EVIDENCE_REQUIRE_HTTPS -ErrorAction SilentlyContinue
+    Remove-Item Env:EVIDENCE_TLS_CERTFILE -ErrorAction SilentlyContinue
+    Remove-Item Env:EVIDENCE_TLS_KEYFILE -ErrorAction SilentlyContinue
+}
 
 & $pythonExe (Join-Path $projectRoot 'scripts/seed_local_runtime.py') | Out-Host
 if ($LASTEXITCODE -ne 0) { throw 'Runtime bootstrap failed. No application was launched.' }
@@ -93,8 +111,12 @@ if ($Lan -and $backendConn.Count -gt 0 -and -not ($backendConn | Where-Object { 
 if (-not $backendConn) {
     $backendOut = Join-Path $eragRoot 'audit/backend-server.out.log'
     $backendErr = Join-Path $eragRoot 'audit/backend-server.err.log'
+    $uvicornArgs = @('-m', 'uvicorn', 'app.main:create_app', '--factory', '--host', $listenHost, '--port', "$Port")
+    if ($Lan) {
+        $uvicornArgs += @('--ssl-certfile', [string]$tlsMaterial.certfile, '--ssl-keyfile', [string]$tlsMaterial.keyfile)
+    }
     Start-Process -FilePath $pythonExe `
-        -ArgumentList @('-m', 'uvicorn', 'app.main:create_app', '--factory', '--host', $listenHost, '--port', $Port) `
+        -ArgumentList $uvicornArgs `
         -WorkingDirectory (Join-Path $projectRoot 'backend') `
         -WindowStyle Hidden `
         -RedirectStandardOutput $backendOut `
@@ -116,24 +138,29 @@ if (-not $Lan -and -not $uiConn) {
 
 $stackReady = $false
 for ($i = 0; $i -lt 20; $i++) {
-    $backendHealth = try { Invoke-RestMethod -Uri "http://127.0.0.1:$Port/health" -TimeoutSec 2 } catch { $null }
-    $uiUrl = if ($Lan) { "http://127.0.0.1:$Port/" } else { 'http://127.0.0.1:1420' }
-    $uiHealth = try { Invoke-WebRequest -Uri $uiUrl -UseBasicParsing -TimeoutSec 2 } catch { $null }
-    if ($backendHealth.status -eq 'ok' -and $backendHealth.service -eq 'evidence-rag' -and $uiHealth.StatusCode -eq 200) {
-        $stackReady = $true
-        break
+    if ($Lan) {
+        $caFile = if ($tlsMaterial.ca_certfile) { [string]$tlsMaterial.ca_certfile } else { [string]$tlsMaterial.certfile }
+        $probeRaw = & $pythonExe -m app.tls probe --url "https://127.0.0.1:$Port/health" --cafile $caFile --timeout 2 2>$null
+        $uiRaw = & $pythonExe -m app.tls probe --url "https://127.0.0.1:$Port/" --cafile $caFile --timeout 2 2>$null
+        if ($probeRaw -and $uiRaw) {
+            $pObj = $probeRaw | ConvertFrom-Json
+            $uObj = $uiRaw | ConvertFrom-Json
+            if ($pObj.status -eq 200 -and $pObj.body -match '"service"\s*:\s*"evidence-rag"' -and $uObj.status -eq 200) {
+                $stackReady = $true
+                break
+            }
+        }
+    } else {
+        $backendHealth = try { Invoke-RestMethod -Uri "http://127.0.0.1:$Port/health" -TimeoutSec 2 } catch { $null }
+        $uiHealth = try { Invoke-WebRequest -Uri 'http://127.0.0.1:1420' -UseBasicParsing -TimeoutSec 2 } catch { $null }
+        if ($backendHealth.status -eq 'ok' -and $backendHealth.service -eq 'evidence-rag' -and $uiHealth.StatusCode -eq 200) {
+            $stackReady = $true
+            break
+        }
     }
     Start-Sleep -Milliseconds 500
 }
 if (-not $stackReady) { throw 'Application health check failed; inspect backend/UI logs.' }
-
-if ($LaunchDesktop) {
-    if (-not (Test-Path -LiteralPath $desktopExe)) { throw 'Build the desktop executable first.' }
-    $existingDesktop = Get-Process -Name 'vietnamese-evidence-desktop' -ErrorAction SilentlyContinue
-    if (-not $existingDesktop) {
-        Start-Process -FilePath $desktopExe -WorkingDirectory (Split-Path $desktopExe) -WindowStyle Hidden | Out-Null
-    }
-}
 
 if ($Lan) {
     $ruleName = "Evidence RAG test (TCP $Port)"
@@ -147,11 +174,12 @@ if ($Lan) {
     } elseif (-not (Get-NetFirewallRule -DisplayName $ruleName -ErrorAction SilentlyContinue)) {
         Write-Host "No firewall rule for TCP $Port. Other machines may be blocked; run once from an elevated shell with -Lan -OpenFirewall."
     }
-    Write-Host 'LAN test mode. Give testers one of these addresses:'
+    Write-Host 'LAN mode (mandatory HTTPS / TLS 1.2+). Give users one of these addresses:'
     Get-NetIPAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue |
         Where-Object { $_.IPAddress -notmatch '^(127\.|169\.254\.)' -and $_.PrefixOrigin -ne 'WellKnown' } |
-        ForEach-Object { Write-Host ("  http://{0}:{1}/   ({2})" -f $_.IPAddress, $Port, $_.InterfaceAlias) }
-    Write-Host "PostgreSQL stays on 127.0.0.1:55432. Traffic is plain HTTP; use on a trusted network."
+        ForEach-Object { Write-Host ("  https://{0}:{1}/   ({2})" -f $_.IPAddress, $Port, $_.InterfaceAlias) }
+    Write-Host "Local LAN CA: $($tlsMaterial.ca_certfile)"
+    Write-Host 'PostgreSQL stays on 127.0.0.1:55432. Plaintext HTTP is disabled.'
 } else {
     Write-Host "Stack started: Backend=http://127.0.0.1:$Port | WebPortal=http://127.0.0.1:1420 | PostgreSQL=127.0.0.1:55432"
 }

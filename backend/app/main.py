@@ -16,7 +16,9 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import Response, StreamingResponse
 from starlette.concurrency import run_in_threadpool
+from starlette.datastructures import MutableHeaders
 from starlette.staticfiles import StaticFiles
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from .admin_services import list_authorized_categories
 from .api.v1.admin import router as admin_router
@@ -42,6 +44,7 @@ from .conflicts.worker import ConflictScanWorker
 from .documents.encryption import configured_key_provider
 from .documents.ocr_ai_jobs import OcrAiWorker
 from .documents.provenance import (
+    PDF_CONTENT_SECURITY_POLICY,
     read_immutable_pdf,
     verify_immutable_pdf,
 )
@@ -240,6 +243,7 @@ def create_app() -> FastAPI:
         limit=cors_settings.search_rate_limit_per_minute
     )
     app.state.search_service = None
+    app.add_middleware(_TransportSecurityMiddleware, app_ref=app)
 
     @app.get("/health")
     async def health() -> dict[str, str]:
@@ -830,6 +834,7 @@ def create_app() -> FastAPI:
             headers={
                 "Cache-Control": "no-store",
                 "X-Content-Type-Options": "nosniff",
+                "Content-Security-Policy": PDF_CONTENT_SECURITY_POLICY,
                 "Content-Disposition": 'inline; filename="document.pdf"',
             },
         )
@@ -877,6 +882,48 @@ def create_app() -> FastAPI:
     return app
 
 
+class _TransportSecurityMiddleware:
+    """Pure ASGI middleware (safe for SSE streams) enforcing mandatory HTTPS and headers."""
+
+    def __init__(self, app: ASGIApp, *, app_ref: FastAPI) -> None:
+        self.app = app
+        self.app_ref = app_ref
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        active_settings: Settings = self.app_ref.state.settings
+        scheme = str(scope.get("scheme") or "http")
+        if active_settings.require_https and scheme != "https":
+            request = Request(scope, receive=receive)
+            response = await api_error_handler(
+                request,
+                api_error(
+                    status.HTTP_426_UPGRADE_REQUIRED,
+                    "HTTPS_REQUIRED",
+                    headers={"Upgrade": "TLS/1.2"},
+                ),
+            )
+            await response(scope, receive, send)
+            return
+
+        add_hsts = scheme == "https" or active_settings.require_https
+
+        async def send_with_headers(message: Message) -> None:
+            if message["type"] == "http.response.start":
+                headers = MutableHeaders(scope=message)
+                headers.setdefault("x-content-type-options", "nosniff")
+                headers.setdefault("referrer-policy", "no-referrer")
+                if add_hsts:
+                    headers.setdefault(
+                        "strict-transport-security", "max-age=31536000; includeSubDomains"
+                    )
+            await send(message)
+
+        await self.app(scope, receive, send_with_headers)
+
+
 class _WebFiles(StaticFiles):
     """Built web app: hashed assets are cached for a year, everything else revalidates."""
 
@@ -888,6 +935,7 @@ class _WebFiles(StaticFiles):
             "public, max-age=31536000, immutable" if hashed else "no-cache"
         )
         response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["X-Frame-Options"] = "SAMEORIGIN"
         return response
 
 

@@ -2,20 +2,19 @@
 
 **Ngôn ngữ / Language:** Tiếng Việt · [English](../en/ARCHITECTURE_OVERVIEW.md)
 
-Tóm tắt kiến trúc cập nhật ngày 28/11/2026 (phiên bản `1.6.0` — chuẩn hóa chỉ dùng AI cục bộ/LAN theo [ADR-011](../architecture-decisions/ADR-011-local-only-ai-runtime.md)) từ mã nguồn và tài liệu trong repository; bổ sung phân hệ So sánh 2 văn bản và Rà soát mâu thuẫn & thứ bậc hiệu lực. Chi tiết: [Mô tả hệ thống](../TAI_LIEU_MO_TA_HE_THONG.md), các ADR trong `docs/architecture-decisions/` và các spec trong `.kiro/specs/` (tiếng Anh; bản dịch ở [`docs/vi/kiro/`](kiro/README.vi.md)).
+Tóm tắt kiến trúc cập nhật ngày 29/11/2026 (phiên bản `1.6.0` — chuẩn hóa chỉ dùng AI cục bộ/LAN theo [ADR-011](../architecture-decisions/ADR-011-local-only-ai-runtime.md); bắt buộc HTTPS mạng LAN, kiểm soát PDF chủ động và loại bỏ vỏ desktop Tauri theo [ADR-012](../architecture-decisions/ADR-012-mandatory-lan-https-pdf-safety-and-web-only.md)) từ mã nguồn và tài liệu trong repository; bao gồm phân hệ So sánh 2 văn bản và Rà soát mâu thuẫn & thứ bậc hiệu lực. Chi tiết: [Mô tả hệ thống](../TAI_LIEU_MO_TA_HE_THONG.md), các ADR trong `docs/architecture-decisions/` và các spec trong `.kiro/specs/` (tiếng Anh; bản dịch ở [`docs/vi/kiro/`](kiro/README.vi.md)).
 
 ## Thành phần
 
 ```mermaid
 flowchart TB
-  subgraph Clients["Máy trạm"]
+  subgraph Clients["Máy trạm (100% Web)"]
     W[Trình duyệt: User Portal và Admin Portal]
-    D[Vỏ Tauri 2 cho Windows USER]
   end
   subgraph Server["Backend FastAPI (backend/app)"]
-    API[api/v1]
-    AUTH[auth_acl: RBAC/ABAC]
-    DOC[documents: nhập, OCR, duyệt, quản lý]
+    API[api/v1 + TLS/HSTS middleware]
+    AUTH[auth_acl: RBAC/RLS/4 bậc mật]
+    DOC[documents: nhập, kiểm PDF chủ động, OCR, duyệt, quản lý]
     SRCH[storage: tìm kiếm, toàn diện, trích dẫn]
     EFF[effectivity]
     SYN[synthesis]
@@ -24,8 +23,7 @@ flowchart TB
     REG[model_registry: hồ sơ Local/LAN, giai đoạn, chính sách LAN]
     AUD[audit: chuỗi băm]
   end
-  W --> API
-  D --> API
+  W -->|HTTPS bắt buộc, Bearer| API
   API --> AUTH
   API --> DOC
   API --> SRCH
@@ -76,7 +74,8 @@ flowchart TB
 |---|---|
 | Phân quyền trước khi truy xuất | `storage/authorized_search.py` |
 | Trích dẫn lấy từ văn bản đã lưu | `storage/citations.py`, `evidence/validators.py`, `synthesis/checks.py` |
-| Tệp gốc bất biến theo mã băm | `documents/provenance.py` |
+| Tệp gốc bất biến theo mã băm, chặn nội dung PDF chủ động & CSP | `documents/provenance.py`, `api/v1/original_response.py`, ADR-012 |
+| Bắt buộc HTTPS (TLS 1.2+) mạng LAN & HSTS (100% Web) | `tls.py`, `main.py`, `deploy/lan-portable/`, ADR-012 |
 | Tách biệt nhiệm vụ khi duyệt | `documents/review.py`, `documents/management_access.py` |
 | Hiệu lực hai trục; "đã xác minh" chỉ do người | `effectivity/resolver.py`, ADR-008 |
 | Chỉ AI cục bộ/LAN (loopback hoặc allowlist LAN `/v1`); không có API ngoài | `model_registry/runtime.py`, `stages.py`, ADR-011 |
@@ -87,11 +86,11 @@ flowchart TB
 
 ## Dạng triển khai
 
-- Stack phát triển: `scripts/start-local-stack.ps1` (tùy chọn `-Lan`).
-- Gói portable sạch: `deploy/portable/`.
-- Gói LAN offline kèm model local: `deploy/lan-portable/`.
+- Stack phát triển: `scripts/start-local-stack.ps1` (chế độ `-Lan` bắt buộc HTTPS).
+- Gói portable sạch (HTTPS bắt buộc): `deploy/portable/`.
+- Gói LAN offline kèm model local (HTTPS bắt buộc): `deploy/lan-portable/`.
 
-Source hiện có luồng OCR AI từng trang (đã kiểm thử với model `qwen3.5:4b`), phân hệ So sánh 2 văn bản, Rà soát mâu thuẫn & thứ bậc hiệu lực và bản chuẩn hóa v1.6.0 chỉ AI cục bộ/LAN (28/11/2026); cấu hình model thực tế vẫn do Model Registry quyết định. Gói Portable r4 chưa được đóng gói lại từ source này. Xem [báo cáo rà soát 17/11](../evidence/qwen35-upgrade/REVIEW_FIXES_2026-11-17.md), [ADR-011](../architecture-decisions/ADR-011-local-only-ai-runtime.md) và [trạng thái triển khai](../implementation-status.md).
+Source hiện có luồng OCR AI từng trang (đã kiểm thử với model `qwen3.5:4b`), phân hệ So sánh 2 văn bản, Rà soát mâu thuẫn & thứ bậc hiệu lực, bản chuẩn hóa v1.6.0 chỉ AI cục bộ/LAN (28/11/2026) và bản siết bảo mật HTTPS LAN bắt buộc / chặn PDF chủ động / 100% Web (29/11/2026); cấu hình model thực tế vẫn do Model Registry quyết định. Gói Portable r4 chưa được đóng gói lại từ source này. Xem [báo cáo rà soát 17/11](../evidence/qwen35-upgrade/REVIEW_FIXES_2026-11-17.md), [ADR-011](../architecture-decisions/ADR-011-local-only-ai-runtime.md), [ADR-012](../architecture-decisions/ADR-012-mandatory-lan-https-pdf-safety-and-web-only.md) và [trạng thái triển khai](../implementation-status.md).
 
 ## Vị trí của Kiro
 

@@ -10,6 +10,7 @@ from starlette.concurrency import run_in_threadpool
 
 from ...documents.encryption import configured_key_provider
 from ...documents.provenance import (
+    PDF_CONTENT_SECURITY_POLICY,
     SOURCE_MEDIA,
     content_disposition,
     read_original_source_bytes,
@@ -44,16 +45,15 @@ async def original_file_response(
     media_type, disposition = SOURCE_MEDIA.get(
         source.source_format, ("application/octet-stream", "attachment")
     )
-    return Response(
-        content=content,
-        media_type=media_type,
-        headers={
-            "Cache-Control": "no-store",
-            "X-Content-Type-Options": "nosniff",
-            "Content-Disposition": content_disposition(
-                disposition, source.original_filename, source.source_format
-            ),
-            "X-Source-Format": source.source_format,
-            "X-Source-SHA256": digest,
-        },
-    )
+    headers = {
+        "Cache-Control": "no-store",
+        "X-Content-Type-Options": "nosniff",
+        "Content-Disposition": content_disposition(
+            disposition, source.original_filename, source.source_format
+        ),
+        "X-Source-Format": source.source_format,
+        "X-Source-SHA256": digest,
+    }
+    if media_type == "application/pdf":
+        headers["Content-Security-Policy"] = PDF_CONTENT_SECURITY_POLICY
+    return Response(content=content, media_type=media_type, headers=headers)

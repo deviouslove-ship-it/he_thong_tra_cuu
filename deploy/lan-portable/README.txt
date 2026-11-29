@@ -22,12 +22,12 @@ YÊU CẦU MÁY CHẠY
 
 1. KHỞI ĐỘNG
   Bấm đúp  Start-Server.bat  (không cần gõ lệnh nào khác). Chương trình lần lượt:
-    [1] kiểm tra runtime, model, cơ sở dữ liệu, cổng mạng, cấu hình;
+    [1] kiểm tra runtime, model, chứng chỉ HTTPS (tự tạo/xoay vòng Local LAN CA hoặc nạp PEM riêng), cơ sở dữ liệu, cổng mạng, cấu hình;
     [2] khởi động PostgreSQL + pgvector riêng của gói (dữ liệu trong data\postgres);
     [3] khởi động Ollama của gói (chỉ nghe 127.0.0.1, model ở models\ollama);
-    [4] khởi động máy chủ web/API (FastAPI);
-    [5] kiểm tra sẵn sàng (web, API, model embedding và model sinh văn bản chạy offline);
-    [6] in địa chỉ truy cập qua IP LAN, ví dụ  http://192.168.1.15:8800/
+    [4] khởi động máy chủ web/API qua HTTPS bắt buộc (TLS 1.2+, không hỗ trợ HTTP);
+    [5] kiểm tra sẵn sàng qua HTTPS (web, API, model embedding và model sinh văn bản chạy offline);
+    [6] in địa chỉ truy cập qua IP LAN, ví dụ  https://192.168.1.15:8800/
   Lần chạy ĐẦU TIÊN mất thêm 1-3 phút: gói tự khởi tạo cơ sở dữ liệu riêng từ bản dữ liệu gốc
   (thư mục seed\), rồi đối chiếu nội dung từng bảng với bản gốc trước khi dùng. Dữ liệu, vector
   và chỉ mục được khôi phục nguyên trạng, KHÔNG nạp lại tài liệu, KHÔNG OCR lại, KHÔNG tạo lại
@@ -36,7 +36,10 @@ YÊU CẦU MÁY CHẠY
   Nếu có lỗi, cửa sổ ghi rõ thành phần nào thiếu hoặc lỗi; chi tiết ở  logs\launcher.log.
 
 2. NGƯỜI DÙNG TRONG LAN
-  Gửi địa chỉ http://<IP máy chủ>:8800/ cho người dùng; họ mở bằng trình duyệt.
+  Gửi địa chỉ https://<IP máy chủ>:8800/ cho người dùng; họ mở bằng trình duyệt.
+  Lần đầu máy trạm truy cập nếu dùng CA nội bộ tự tạo: cài tệp secrets\tls\evidence-local-ca.crt
+  (hoặc chạy tools\Trust-LAN-CA.bat với quyền Administrator trên máy trạm / triển khai qua GPO)
+  để trình duyệt tin cậy hoàn toàn không hiện cảnh báo chứng chỉ.
   Tài khoản, vai trò, quyền theo danh mục (ACL) và nhật ký kiểm toán được giữ trong cơ sở dữ liệu của gói.
   Tài khoản demo: xem file tài khoản ở thư mục gốc nếu gói thử nghiệm có kèm; không sao chép mật khẩu vào tài liệu công khai.
   Đổi mật khẩu sau khi nhận (xem HUONG_DAN_SU_DUNG.vi.md, mục 0).
@@ -54,7 +57,8 @@ YÊU CẦU MÁY CHẠY
       Private/Domain. Gỡ bằng:  tools\Allow-LAN-Firewall.bat remove
     - Hoặc khi Windows hỏi "cho phép python.exe truy cập mạng", chọn mạng Private.
   PostgreSQL (55433) và Ollama (21434) chỉ nghe 127.0.0.1, không cần và không nên mở ra mạng.
-  Kết nối là HTTP không mã hóa: chỉ dùng trong mạng nội bộ tin cậy.
+  Kết nối bắt buộc HTTPS (TLS 1.2+), không hỗ trợ HTTP không mã hóa. Để thay bằng chứng chỉ CA cơ quan,
+  khai báo đồng thời EVIDENCE_TLS_CERTFILE và EVIDENCE_TLS_KEYFILE trong config\evidence.env.
 
 5. SAO LƯU VÀ KHÔI PHỤC
   Backup-Data.bat [thư mục đích]
@@ -102,7 +106,7 @@ YÊU CẦU MÁY CHẠY
   - Log: logs\launcher.log (khởi động/dừng), logs\backend.err.log, logs\postgres.log, logs\ollama.err.log.
 
 10. BẢO MẬT
-  - Chỉ máy chủ web lắng nghe LAN; PostgreSQL và Ollama chỉ nghe 127.0.0.1.
-  - Mật khẩu cơ sở dữ liệu do máy này tự sinh ngẫu nhiên khi khởi tạo, lưu trong secrets\ (không chia sẻ
-    thư mục này). Khóa API (nếu dùng chế độ API) được mã hóa DPAPI theo tài khoản Windows chạy máy chủ.
+  - Chỉ máy chủ web HTTPS lắng nghe LAN; PostgreSQL và Ollama chỉ nghe 127.0.0.1.
+  - Bắt buộc HTTPS (TLS 1.2+) kèm HSTS; khóa riêng TLS và mật khẩu cơ sở dữ liệu lưu trong secrets\
+    (không chia sẻ thư mục secrets\; chỉ phát hành tệp công khai secrets\tls\evidence-local-ca.crt cho máy trạm).
   - Gói không chứa API key, token hay phiên đăng nhập.

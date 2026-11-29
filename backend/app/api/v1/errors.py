@@ -97,6 +97,10 @@ _MESSAGES = {
         "Tệp không phải PDF hợp lệ. Hãy chọn tệp PDF, Word (.doc, .docx) hoặc TXT."
     ),
     "INVALID_PDF_STRUCTURE": "Tệp PDF bị cắt hoặc hỏng.",
+    "PDF_ACTIVE_CONTENT_FORBIDDEN": (
+        "Tệp PDF chứa thành phần thực thi hoặc hành động chủ động không được phép "
+        "(JavaScript, Launch, XFA, RichMedia hoặc gửi dữ liệu ngoài)."
+    ),
     "PDF_PARSE_FAILED": "Không đọc được nội dung tệp PDF.",
     "UNSUPPORTED_FILE_TYPE": (
         "Định dạng tệp chưa được hỗ trợ. Hãy dùng PDF, Word (.doc, .docx) hoặc TXT."
@@ -228,6 +232,7 @@ _MESSAGES = {
     "CONFLICT_SCAN_HAS_LINKED_AMENDMENTS": (
         "Lượt rà soát có phát hiện đã liên kết đề xuất sửa đổi nên không thể xóa."
     ),
+    "HTTPS_REQUIRED": "Hệ thống bắt buộc truy cập qua kết nối HTTPS (TLS 1.2 trở lên).",
 }
 
 

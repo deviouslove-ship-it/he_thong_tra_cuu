@@ -4,10 +4,11 @@ English counterpart of `docs/threat-model.md`. The Vietnamese file is the origin
 
 # Threat model (P0 baseline)
 
-## Authentication, headers, and CORS
+## Authentication, Mandatory HTTPS Transport, Headers, and CORS
 
 - Bearer Token authentication is required for every user session and every administrator session.
-- The developer identity headers (`X-Principal-Id` and `X-Roles`) may be loaded into the CORS configuration only when the POC flag `DEV_ALLOW_IN_MEMORY_STORE=true` is on. In a standard or production environment, these two headers are removed entirely from the CORS allowlist, so that identity spoofing from the client is prevented absolutely.
+- All LAN deployments enforce **mandatory HTTPS (TLS 1.2+)** (`EVIDENCE_REQUIRE_HTTPS=true`, with no plaintext HTTP fallback): launchers auto-provision/rotate a server certificate signed by a local LAN CA (`secrets\tls\evidence-local-ca.crt`) or validate a custom PEM pair; the backend rejects non-HTTPS requests with `426 HTTPS_REQUIRED` and sets `Strict-Transport-Security`, `X-Content-Type-Options: nosniff`, and `Referrer-Policy: no-referrer`.
+- The developer identity headers (`X-Principal-Id` and `X-Roles`) may be loaded into the CORS configuration only when the POC flag `DEV_ALLOW_IN_MEMORY_STORE=true` is on. In a standard or production environment, these two headers are removed entirely from the CORS allowlist, so that identity spoofing from the client is prevented absolutely. Default `tauri://` origins have been removed alongside the Tauri desktop shell (ADR-012).
 
 ## Documents and permissions
 
@@ -17,10 +18,11 @@ English counterpart of `docs/threat-model.md`. The Vietnamese file is the origin
 - `SYS_ADMIN` does not implicitly have `rag.query`, or permission to read content or conversations; conflict admin triage is restricted to `REVIEWER`.
 - Newly stored PDF/original files use `AES-256-GCM` Envelope Encryption (`enc_version = 0` backwards-compatible); sessions touching `>= MAT` documents are forced `ephemeral` (not persisted to DB) and sensitive evidence/prompts are redacted from logs.
 
-## External sources
+## External sources and PDF active-content control
 
 - An import URL goes only through a verified domain allowlist. DNS and redirects must be checked again, and private or local networks are blocked.
-- An upload is checked for magic bytes, the real MIME type, PDF structure, quota, and SHA-256 before an immutable version is created.
+- An upload is checked for magic bytes, real MIME type, PDF structure, quota, **active/executable PDF constructs** (`/JavaScript`, `/JS`, `/Launch`, `/RichMedia`, `/SubmitForm`, `/ImportData`, `/XFA`, dangerous `/OpenAction`/`/AA` targets — including `#XX` hex-escape decoding and bounded `/ObjStm` `FlateDecode` inspection), and SHA-256 before an immutable version is created (without altering original bytes so SHA-256, digital signatures, and `Tr=3` OCR layers stay intact).
+- Every `application/pdf` response carries `Content-Security-Policy: default-src 'none'; script-src 'none'; object-src 'self'; frame-ancestors 'self'` and `X-Content-Type-Options: nosniff`.
 
 ## LLM, runtime, and local/LAN endpoint policy
 

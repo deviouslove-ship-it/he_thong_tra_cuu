@@ -2,20 +2,19 @@
 
 **Language / Ngôn ngữ:** [Tiếng Việt](../vi/ARCHITECTURE_OVERVIEW.md) · English
 
-A short architecture overview updated on 2026-11-28 (version `1.6.0` — local/LAN-only AI standardization per [ADR-011](../architecture-decisions/ADR-011-local-only-ai-runtime.en.md)) from the repository code and documents; includes one-page OCR AI, Document Comparison, and Conflict & Authority Review. Details: [System description](SYSTEM_DESCRIPTION.md), the ADRs in `docs/architecture-decisions/` (English siblings `ADR-*.en.md`) and the specs in `.kiro/specs/`.
+A short architecture overview updated on 2026-11-29 (version `1.6.0` — local/LAN-only AI standardization per [ADR-011](../architecture-decisions/ADR-011-local-only-ai-runtime.en.md); mandatory LAN HTTPS, PDF active-content blocking, and removal of the Tauri desktop shell per [ADR-012](../architecture-decisions/ADR-012-mandatory-lan-https-pdf-safety-and-web-only.en.md)) from the repository code and documents; includes one-page OCR AI, Document Comparison, and Conflict & Authority Review. Details: [System description](SYSTEM_DESCRIPTION.md), the ADRs in `docs/architecture-decisions/` (English siblings `ADR-*.en.md`) and the specs in `.kiro/specs/`.
 
 ## Components
 
 ```mermaid
 flowchart TB
-  subgraph Clients
+  subgraph Clients["Clients (100% Web)"]
     W[Browser: User Portal and Admin Portal]
-    D[Tauri 2 Windows USER shell]
   end
   subgraph Server["FastAPI backend (backend/app)"]
-    API[api/v1]
-    AUTH[auth_acl: RBAC/ABAC]
-    DOC[documents: intake, OCR, review, management]
+    API[api/v1 + TLS/HSTS middleware]
+    AUTH[auth_acl: RBAC/RLS/4 clearance levels]
+    DOC[documents: intake, PDF active scan, OCR, review, management]
     SRCH[storage: search, comprehensive, citations]
     EFF[effectivity]
     SYN[synthesis]
@@ -24,8 +23,7 @@ flowchart TB
     REG[model_registry: Local/LAN profiles, stages, LAN policy]
     AUD[audit: hash chain]
   end
-  W --> API
-  D --> API
+  W -->|Mandatory HTTPS, Bearer| API
   API --> AUTH
   API --> DOC
   API --> SRCH
@@ -76,7 +74,8 @@ flowchart TB
 |---|---|
 | Permission before retrieval | `storage/authorized_search.py` |
 | Quotes come from stored text | `storage/citations.py`, `evidence/validators.py`, `synthesis/checks.py` |
-| Immutable, hashed originals | `documents/provenance.py` |
+| Immutable, hashed originals + PDF active-content scan & CSP | `documents/provenance.py`, `api/v1/original_response.py`, ADR-012 |
+| Mandatory LAN HTTPS (TLS 1.2+) & HSTS (100% Web) | `tls.py`, `main.py`, `deploy/lan-portable/`, ADR-012 |
 | Separation of duties in approval | `documents/review.py`, `documents/management_access.py` |
 | Two-axis effectivity; human-only "verified" | `effectivity/resolver.py`, ADR-008 |
 | Local/LAN-only AI (loopback or allowlisted LAN `/v1`); external APIs removed | `model_registry/runtime.py`, `stages.py`, ADR-011 |
@@ -87,11 +86,11 @@ flowchart TB
 
 ## Deployment shapes
 
-- Development stack: `scripts/start-local-stack.ps1` (optionally `-Lan`).
-- Clean portable package: `deploy/portable/`.
-- Offline LAN package with local models: `deploy/lan-portable/`.
+- Development stack: `scripts/start-local-stack.ps1` (`-Lan` mode enforces mandatory HTTPS).
+- Clean portable package (mandatory HTTPS): `deploy/portable/`.
+- Offline LAN package with local models (mandatory HTTPS): `deploy/lan-portable/`.
 
-The source includes a one-page OCR AI flow (tested with `qwen3.5:4b`), Document & Version Comparison, Conflict & Authority Review, and the v1.6.0 local/LAN-only overhaul (2026-11-28); the active model remains a Model Registry setting. Portable r4 has not been rebuilt from this source. See the [2026-11-17 review report](../evidence/qwen35-upgrade/REVIEW_FIXES_2026-11-17.md), [ADR-011](../architecture-decisions/ADR-011-local-only-ai-runtime.en.md) and [implementation status](../implementation-status.en.md).
+The source includes a one-page OCR AI flow (tested with `qwen3.5:4b`), Document & Version Comparison, Conflict & Authority Review, the v1.6.0 local/LAN-only overhaul (2026-11-28), and mandatory LAN HTTPS / PDF active-content blocking / 100% Web hardening (2026-11-29); the active model remains a Model Registry setting. Portable r4 has not been rebuilt from this source. See the [2026-11-17 review report](../evidence/qwen35-upgrade/REVIEW_FIXES_2026-11-17.md), [ADR-011](../architecture-decisions/ADR-011-local-only-ai-runtime.en.md), [ADR-012](../architecture-decisions/ADR-012-mandatory-lan-https-pdf-safety-and-web-only.en.md) and [implementation status](../implementation-status.en.md).
 
 ## How Kiro fits
 

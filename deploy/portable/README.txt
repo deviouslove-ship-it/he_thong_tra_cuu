@@ -13,9 +13,10 @@ Yêu cầu máy chạy
   - Lần đầu: tự tạo cơ sở dữ liệu trống (mất vài chục giây), rồi in ra mật khẩu của 4 tài
     khoản khởi tạo và lưu tại secrets\first-login.txt. Mỗi tài khoản bị buộc đổi mật khẩu ở
     lần đăng nhập đầu. Sau khi đổi xong hãy xóa tệp first-login.txt.
-  - Cuối lệnh start, chương trình in các địa chỉ dạng http://<IP-máy-này>:8000/ . Gửi địa
-    chỉ đó cho người dùng cùng mạng để mở bằng trình duyệt. Địa chỉ được dò lúc chạy, không
-    ghi cứng.
+  - Cuối lệnh start, chương trình in các địa chỉ dạng https://<IP-máy-này>:8000/ (bắt buộc HTTPS /
+    TLS 1.2+; không hỗ trợ HTTP). Gửi địa chỉ đó cho người dùng cùng mạng để mở bằng trình duyệt.
+    Địa chỉ được dò lúc chạy, không ghi cứng. Nếu dùng CA nội bộ tự tạo, cài tệp
+    secrets\tls\evidence-local-ca.crt trên máy trạm để trình duyệt tin cậy.
 
 2. Tài khoản khởi tạo (cùng một mật khẩu ban đầu)
   admin       quản trị hệ thống, danh mục, tài khoản, cấu hình AI, nhật ký kiểm toán
@@ -33,7 +34,8 @@ Yêu cầu máy chạy
   - Nếu máy khác không mở được địa chỉ: bấm chuột phải open-firewall.cmd > Run as
     administrator (chạy một lần). Quy tắc chỉ cho phép từ cùng mạng con và các mạng
     Private/Domain. Gỡ bằng close-firewall.cmd (cũng cần Administrator).
-  - Chỉ dùng trong mạng tin cậy: kết nối là HTTP, chưa mã hóa.
+  - Kết nối bắt buộc HTTPS (TLS 1.2+); có thể dùng chứng chỉ PEM riêng qua EVIDENCE_TLS_CERTFILE và
+    EVIDENCE_TLS_KEYFILE trong config\evidence.env.
   - Chỉ cho máy này truy cập: đặt EVIDENCE_LISTEN_HOST=127.0.0.1 trong config\evidence.env.
 
 5. Cấu hình
@@ -61,7 +63,7 @@ Yêu cầu máy chạy
 
 7. Gặp sự cố
   - Xem logs\backend.err.log, logs\postgres.log, logs\seed.err.log.
-  - Báo "port in use": đổi EVIDENCE_HTTP_PORT hoặc EVIDENCE_PG_PORT trong config\evidence.env.
+  - Báo "port in use": đổi EVIDENCE_HTTPS_PORT hoặc EVIDENCE_PG_PORT trong config\evidence.env.
   - Diệt phần mềm/antivirus chặn: cho phép thư mục runtime\ chạy.
   - Gói tải từ internet/email về bị Windows chặn (SmartScreen, "blocked"): mở PowerShell trong
     thư mục gói rồi chạy: Get-ChildItem -Recurse | Unblock-File . Chép qua ổ USB/mạng nội bộ thì

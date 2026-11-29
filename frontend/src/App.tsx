@@ -17,7 +17,6 @@ import {
   MessageSquareText,
   PanelLeftClose,
   PanelLeftOpen,
-  Pin,
   Scale,
   Search,
   Tags,
@@ -26,20 +25,12 @@ import {
 
 import { changePassword, getSystemMode, logoutSession } from "./api/client";
 import { ClassificationBadge } from "./components/ClassificationBadge";
-import { DesktopOrb } from "./components/DesktopOrb";
 import { LoginPanel } from "./components/LoginPanel";
 import { formatRoleList } from "./components/roleLabels";
-import {
-  invokeDesktop,
-  isOrbDesktopWindow,
-  isTauriDesktop,
-  listenDesktopLogout,
-  listenOrbWorkspaceSync,
-} from "./desktop/bridge";
 import { AdminPortal, type AdminTab } from "./pages/AdminPortal";
 import { ConflictReviewPage } from "./pages/ConflictReviewPage";
 import { DocumentComparePage } from "./pages/DocumentComparePage";
-import { EvidenceChat, type ExternalWorkspaceSync } from "./pages/EvidenceChat";
+import { EvidenceChat } from "./pages/EvidenceChat";
 import { SearchPage } from "./pages/SearchPage";
 import {
   THEME_OPTIONS,
@@ -47,7 +38,7 @@ import {
   useAppTheme,
   writeSidebarCollapsed,
 } from "./theme/themeStore";
-import type { ComparePreset, QueryResponse, UserInfo } from "./types";
+import type { ComparePreset, UserInfo } from "./types";
 
 const ADMIN_ROLES = new Set(["CURATOR", "REVIEWER", "SYS_ADMIN", "AUDITOR"]);
 
@@ -83,33 +74,6 @@ function userInitials(displayName: string, username: string): string {
   return (displayName.trim().slice(0, 2) || username.slice(0, 2) || "ND").toUpperCase();
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null;
-}
-
-function isQueryResponsePayload(value: unknown): value is QueryResponse {
-  if (!isRecord(value) || !Array.isArray(value.evidence) || !Array.isArray(value.claims)) {
-    return false;
-  }
-  const evidenceValid = value.evidence.every(
-    (item) =>
-      isRecord(item) &&
-      typeof item.evidence_id === "string" &&
-      typeof item.title === "string" &&
-      typeof item.label === "string" &&
-      typeof item.quote_exact === "string" &&
-      typeof item.viewer_url === "string",
-  );
-  const claimsValid = value.claims.every(
-    (item) =>
-      isRecord(item) &&
-      typeof item.text === "string" &&
-      Array.isArray(item.evidence_ids) &&
-      item.evidence_ids.every((evidenceId) => typeof evidenceId === "string"),
-  );
-  return evidenceValid && claimsValid;
-}
-
 /** A shared search link (?q=…) opens the search page; everything else starts in Hỏi đáp. */
 function initialUserView(): "chat" | "search" {
   if (typeof window === "undefined") return "chat";
@@ -127,9 +91,6 @@ export default function App() {
   const [userMenuOpen, setUserMenuOpen] = useState(false);
   const userMenuRef = useRef<HTMLDivElement | null>(null);
 
-  const [hash, setHash] = useState(() =>
-    typeof window !== "undefined" ? window.location.hash : "",
-  );
   const [session, setSession] = useState<{ accessToken: string; user: UserInfo }>();
   const [showLogin, setShowLogin] = useState(false);
   const [showChangePassword, setShowChangePassword] = useState(false);
@@ -145,15 +106,6 @@ export default function App() {
   const [adminTab, setAdminTab] = useState<AdminTab>("categories");
   const [searchQuery, setSearchQuery] = useState<string>();
   const [comparePreset, setComparePreset] = useState<ComparePreset>();
-  const [alwaysOnTop, setAlwaysOnTop] = useState(false);
-  const [externalSync, setExternalSync] = useState<ExternalWorkspaceSync>();
-  const [desktopError, setDesktopError] = useState<string>();
-
-  useEffect(() => {
-    const onHash = () => setHash(window.location.hash);
-    window.addEventListener("hashchange", onHash);
-    return () => window.removeEventListener("hashchange", onHash);
-  }, []);
 
   useEffect(() => {
     if (!userMenuOpen) return undefined;
@@ -173,25 +125,9 @@ export default function App() {
     };
   }, [userMenuOpen]);
 
-  const isOrbWindow = hash === "#/orb" || isOrbDesktopWindow();
-
   useEffect(() => {
-    if (isOrbWindow) {
-      document.documentElement.classList.add("orb-window");
-      document.body.classList.add("orb-window");
-      return () => {
-        document.documentElement.classList.remove("orb-window");
-        document.body.classList.remove("orb-window");
-      };
-    }
-    return undefined;
-  }, [isOrbWindow]);
-
-  useEffect(() => {
-    if (isOrbWindow) return undefined;
     void getSystemMode().catch(() => undefined);
-    return undefined;
-  }, [isOrbWindow]);
+  }, []);
 
   const handleLogout = useCallback(async () => {
     const token = session?.accessToken;
@@ -203,9 +139,6 @@ export default function App() {
     setShowLogin(false);
     setUserMenuOpen(false);
     setMobileNavOpen(false);
-    setExternalSync(undefined);
-    setDesktopError(undefined);
-    await invokeDesktop("session_ended");
     if (token) {
       try {
         await logoutSession(token);
@@ -256,42 +189,6 @@ export default function App() {
     });
   }, []);
 
-  useEffect(() => {
-    if (isOrbWindow) return undefined;
-    return listenDesktopLogout(() => {
-      void handleLogout();
-    });
-  }, [handleLogout, isOrbWindow]);
-
-  useEffect(() => {
-    if (isOrbWindow || !session) return undefined;
-    return listenOrbWorkspaceSync((payload) => {
-      const response = payload.response;
-      if (!isQueryResponsePayload(response)) return;
-      const payloadUserId = typeof payload.userId === "string" ? payload.userId : undefined;
-      if (!payloadUserId || payloadUserId !== session.user.id) return;
-      const selectedId =
-        isRecord(payload.selected) && typeof payload.selected.evidence_id === "string"
-          ? payload.selected.evidence_id
-          : undefined;
-      const selected = response.evidence.find((item) => item.evidence_id === selectedId);
-      const question = typeof payload.question === "string" ? payload.question : undefined;
-      setSurface("user");
-      setUserView("chat");
-      setExternalSync((prev) => ({
-        response,
-        selected,
-        question,
-        accessToken: undefined,
-        seq: (prev?.seq ?? 0) + 1,
-      }));
-    });
-  }, [isOrbWindow, session]);
-
-  if (isOrbWindow) {
-    return <DesktopOrb />;
-  }
-
   const roles = session?.user.roles ?? [];
   const canOpenAdmin = Boolean(session && roles.some((role) => ADMIN_ROLES.has(role)));
   const canQuery = !session || roles.includes("USER");
@@ -300,7 +197,7 @@ export default function App() {
   const isSysAdmin = roles.includes("SYS_ADMIN");
   const isAuditor = roles.includes("AUDITOR") || isSysAdmin;
 
-  async function onAuthenticated(next: { accessToken: string; user: UserInfo }) {
+  function onAuthenticated(next: { accessToken: string; user: UserInfo }) {
     setSession(next);
     setShowLogin(false);
     setUserMenuOpen(false);
@@ -308,23 +205,9 @@ export default function App() {
     setAdminTab(defaultAdminTabForUser(next.user));
     setSearchQuery(undefined);
     setComparePreset(undefined);
-    setExternalSync(undefined);
-    setDesktopError(undefined);
     const hasAdmin = next.user.roles.some((r) => ADMIN_ROLES.has(r));
     const hasUser = next.user.roles.includes("USER");
     setSurface(!hasUser && hasAdmin ? "admin" : "user");
-    if (!(await invokeDesktop("session_started"))) {
-      setDesktopError("Không thể khởi tạo cửa sổ desktop cho phiên hiện tại.");
-    }
-  }
-
-  async function toggleAlwaysOnTop(next: boolean) {
-    setDesktopError(undefined);
-    if (await invokeDesktop("set_always_on_top", { alwaysOnTop: next })) {
-      setAlwaysOnTop(next);
-    } else {
-      setDesktopError("Không thể cập nhật tùy chọn ghim nổi.");
-    }
   }
 
   async function handleTopbarChangePassword(event: React.FormEvent) {
@@ -630,18 +513,6 @@ export default function App() {
           </div>
 
           <div className="topbar-controls">
-            {isTauriDesktop() && (
-              <label className="topbar-toggle">
-                <input
-                  checked={alwaysOnTop}
-                  onChange={(e) => void toggleAlwaysOnTop(e.target.checked)}
-                  type="checkbox"
-                />
-                <Pin aria-hidden="true" className="ui-icon" size={14} strokeWidth={1.75} />
-                <span>Ghim nổi</span>
-              </label>
-            )}
-
             {session ? (
               <div className="session-bar">
                 <div className="user-menu-wrap" ref={userMenuRef}>
@@ -774,11 +645,6 @@ export default function App() {
         </header>
 
         <main className="app-main">
-          {desktopError && (
-            <p className="status-pill status-danger admin-alert" role="alert">
-              {desktopError}
-            </p>
-          )}
           {showLogin && !session && (
             <div
               className="login-backdrop"
@@ -789,7 +655,7 @@ export default function App() {
               }}
             >
               <LoginPanel
-                onAuthenticated={(next) => void onAuthenticated(next)}
+                onAuthenticated={onAuthenticated}
                 onCancel={() => setShowLogin(false)}
               />
             </div>
@@ -864,7 +730,6 @@ export default function App() {
               <div className="user-view" hidden={userView !== "chat"}>
                 <EvidenceChat
                   accessToken={session?.accessToken}
-                  externalSync={externalSync}
                   onViewAllResults={openSearch}
                 />
               </div>

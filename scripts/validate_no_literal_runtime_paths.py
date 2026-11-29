@@ -12,7 +12,6 @@ ROOT = Path(__file__).resolve().parents[1]
 SOURCE_DIRS = (
     "backend",
     "frontend",
-    "src-tauri",
     "tools",
     "evaluation",
     "configs",

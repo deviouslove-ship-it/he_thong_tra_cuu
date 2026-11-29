@@ -70,6 +70,10 @@ class Settings:
     secret_auth_ttl_seconds: int = 4 * 60 * 60
     document_encryption_enabled: bool = True
     document_kek_secret: str | None = field(default=None, repr=False)
+    # Mandatory transport security for LAN deployments (no plaintext HTTP fallback).
+    require_https: bool = False
+    tls_certfile: str | None = None
+    tls_keyfile: str | None = None
 
     @classmethod
     def from_env(cls) -> Settings:
@@ -77,7 +81,7 @@ class Settings:
             item.strip()
             for item in os.getenv(
                 "EVIDENCE_ALLOWED_ORIGINS",
-                "http://127.0.0.1:1420,http://localhost:1420,http://127.0.0.1:8000,http://tauri.localhost,https://tauri.localhost,tauri://localhost",
+                "http://127.0.0.1:1420,http://localhost:1420,http://127.0.0.1:8000",
             ).split(",")
             if item.strip()
         )
@@ -154,6 +158,10 @@ class Settings:
                 "EVIDENCE_DOCUMENT_ENCRYPTION_ENABLED", "true"
             ).strip().lower() not in {"0", "false", "no"},
             document_kek_secret=os.getenv("EVIDENCE_DOCUMENT_KEK") or None,
+            require_https=os.getenv("EVIDENCE_REQUIRE_HTTPS", "false").strip().lower()
+            in {"1", "true", "yes"},
+            tls_certfile=os.getenv("EVIDENCE_TLS_CERTFILE") or None,
+            tls_keyfile=os.getenv("EVIDENCE_TLS_KEYFILE") or None,
         )
 
     def validate_runtime(self) -> None:
@@ -222,6 +230,19 @@ class Settings:
                 raise ValueError(
                     "EVIDENCE_WEB_ROOT must be an absolute directory containing index.html"
                 )
+        if bool(self.tls_certfile) != bool(self.tls_keyfile):
+            raise ValueError(
+                "EVIDENCE_TLS_CERTFILE and EVIDENCE_TLS_KEYFILE must both be set together"
+            )
+        if self.require_https and (not self.tls_certfile or not self.tls_keyfile):
+            raise ValueError(
+                "EVIDENCE_REQUIRE_HTTPS=true requires "
+                "EVIDENCE_TLS_CERTFILE and EVIDENCE_TLS_KEYFILE"
+            )
+        if self.tls_certfile and self.tls_keyfile:
+            from .tls import validate_tls_pair
+
+            validate_tls_pair(Path(self.tls_certfile), Path(self.tls_keyfile))
         if not self.database_url and not self.dev_allow_in_memory_store:
             raise RuntimeError(
                 "DATABASE_URL is required; set DEV_ALLOW_IN_MEMORY_STORE=true only for a local POC"

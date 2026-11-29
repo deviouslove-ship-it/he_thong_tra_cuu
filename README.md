@@ -3,7 +3,7 @@
 **Ngôn ngữ / Language:** Tiếng Việt · [English](README.en.md)  
 **Phiên bản:** `1.6.0 (28/11/2026)` · `© 2026 Tuấn Anh. Phát hành theo giấy phép Apache-2.0.`
 
-Nền tảng tổng hợp dữ liệu, đối chiếu quy định, rà soát mâu thuẫn và kiểm chứng tính thống nhất của văn bản bằng tiếng Việt, có căn cứ nguồn. Một backend FastAPI, một PostgreSQL và một kho tài liệu bất biến theo SHA-256 phục vụ **User Portal** (hỏi đáp cùng **Trợ lý phân tích văn bản**, tìm kiếm văn bản, so sánh văn bản, rà soát mâu thuẫn, chồng chéo), **Admin Portal** và **ứng dụng Windows USER (Tauri 2)**. Mọi xử lý AI đều chạy **cục bộ / mạng nội bộ LAN (`LOCAL`)**; đã loại bỏ hoàn toàn AI API ngoài. Trạng thái hiện hành: [`docs/implementation-status.md`](docs/implementation-status.md).
+Nền tảng tổng hợp dữ liệu, đối chiếu quy định, rà soát mâu thuẫn và kiểm chứng tính thống nhất của văn bản bằng tiếng Việt, có căn cứ nguồn. Một backend FastAPI, một PostgreSQL và một kho tài liệu bất biến theo SHA-256 phục vụ hoàn toàn qua trình duyệt web gồm **User Portal** (hỏi đáp, tìm kiếm văn bản, so sánh văn bản, rà soát mâu thuẫn, chồng chéo) và **Admin Portal** (đã gỡ bỏ hoàn toàn bản desktop Windows Tauri theo [ADR-012](docs/architecture-decisions/ADR-012-mandatory-lan-https-pdf-safety-and-web-only.md)). Mọi xử lý AI đều chạy **cục bộ / mạng nội bộ LAN (`LOCAL`)**; triển khai mạng LAN **bắt buộc HTTPS (TLS 1.2+)**. Trạng thái hiện hành: [`docs/implementation-status.md`](docs/implementation-status.md).
 
 ## Demo trực tuyến cho giám khảo
 
@@ -51,7 +51,7 @@ Nếu chỉ cần thử bản demo công khai, dùng phần **Demo trực tuyế
 - **SHA-256:** `989848708e2c1cd3be0d4a0e8978737bc03201f6c75415a37f2a434806636ed8` (kiểm: `Get-FileHash .\Evidence-RAG-Portable-20261111-r4.zip -Algorithm SHA256`)
 - **Cấu hình tối thiểu:** Windows 10 / Server 2016 trở lên (x64), RAM khoảng 8 GB, trống 6 GB đĩa (theo `deploy/lan-portable/README.txt`; model AI chạy bằng CPU).
 - **Khuyến nghị (đã thử):** Intel Core i3, RAM DDR4 32 GB, SSD 512 GB.
-- **Khởi động:** giải nén TOÀN BỘ gói bằng WinRAR hoặc 7-Zip vào thư mục có đường dẫn ngắn (không chạy trong tệp nén), bấm đúp `Start-Server.bat`, chờ cửa sổ in địa chỉ dạng `http://<IP LAN>:8800/` rồi mở bằng trình duyệt. Lần đầu mất thêm 1-3 phút. Dừng bằng `Stop-Server.bat`. Chi tiết: [`deploy/lan-portable/README.txt`](deploy/lan-portable/README.txt) (tiếng Anh: [`README.en.txt`](deploy/lan-portable/README.en.txt)).
+- **Khởi động (gói r4 lịch sử):** giải nén TOÀN BỘ gói bằng WinRAR hoặc 7-Zip vào thư mục có đường dẫn ngắn (không chạy trong tệp nén), bấm đúp `Start-Server.bat`, chờ cửa sổ in địa chỉ rồi mở bằng trình duyệt. Lần đầu mất thêm 1-3 phút. Dừng bằng `Stop-Server.bat`. *(Lưu ý: gói `r4` ngày 11/11 dùng HTTP cũ; mọi gói đóng mới từ source hiện tại bắt buộc HTTPS `https://<IP LAN>:8800/` theo ADR-012.)* Chi tiết: [`deploy/lan-portable/README.txt`](deploy/lan-portable/README.txt) (tiếng Anh: [`README.en.txt`](deploy/lan-portable/README.en.txt)).
 - **Tài khoản thử:** thông tin đăng nhập demo nằm trong file tài khoản `Acount_Demo.md` ở thư mục gốc của gói zip. `chuyenvien` tra cứu được ngay. Để thử quy trình đầy đủ, admin cấp cho `curator` các danh mục tra cứu, cấp cho `reviewer` cả danh mục tra cứu và danh mục xác nhận hiệu lực (**Tài khoản & Phân quyền**). Gói r4 đã cấp sẵn cả 9 danh mục cho hai tài khoản này; admin có thể sửa tại đó. Người dùng không thể tự duyệt bản do chính mình gửi duyệt.
 ## Phát triển bằng Kiro (Kiroween 2026)
 
@@ -69,11 +69,11 @@ Công cụ, runtime và dữ liệu dev nằm dưới `E:\Programs\EvidenceRAG` 
 
 ```powershell
 $env:EVIDENCE_BOOTSTRAP_PASSWORD = "<mật khẩu khởi tạo, chỉ cần ở lần chạy đầu>"
-.\scripts\start-local-stack.ps1 -ProgramsRoot E:\Programs -LaunchDesktop
+.\scripts\start-local-stack.ps1 -ProgramsRoot E:\Programs
 ```
 
 Script khởi động PostgreSQL `127.0.0.1:55432`, backend `127.0.0.1:8000`
-(`/health`), web `127.0.0.1:1420` và (tùy chọn) ứng dụng desktop.
+(`/health`) và web `127.0.0.1:1420`.
 
 Lần chạy đầu trên DB trống, `scripts/seed_local_runtime.py` tạo một danh mục thử và bốn
 tài khoản dùng mật khẩu `EVIDENCE_BOOTSTRAP_PASSWORD`, bắt buộc đổi ở lần đăng nhập đầu:
@@ -101,10 +101,9 @@ khoản (in ra màn hình, lưu ở `secrets\first-login.txt`, buộc đổi ở
 `config\evidence.env`. Hướng dẫn cho người vận hành: `README.txt` trong gói
 (nguồn: `deploy/portable/`). Gói không chứa dữ liệu hay mật khẩu của máy phát triển.
 
-### Chạy cho người khác test qua mạng LAN từ máy phát triển (web)
+### Chạy cho người khác test qua mạng LAN từ máy phát triển (web HTTPS bắt buộc)
 
-Cách đơn giản nhất cho giai đoạn test là để người dùng mở **trình duyệt**: không phải cài
-gì trên máy họ. Ứng dụng desktop chỉ kết nối `127.0.0.1` nên không dùng cho trường hợp này.
+Người dùng chỉ cần mở **trình duyệt**: không phải cài đặt gì trên máy trạm.
 
 ```powershell
 # Lần đầu, mở PowerShell "Run as administrator" để mở cổng tường lửa (chỉ mạng nội bộ):
@@ -113,11 +112,7 @@ gì trên máy họ. Ứng dụng desktop chỉ kết nối `127.0.0.1` nên kh�
 .\scripts\start-local-stack.ps1 -ProgramsRoot E:\Programs -Lan
 ```
 
-Script in các địa chỉ dạng `http://<IP máy chủ>:8000/` để gửi cho người test. Backend phục
-vụ luôn bản web đã build (`frontend/dist`) trên cùng cổng nên không cần cấu hình CORS hay
-địa chỉ API; PostgreSQL vẫn chỉ nghe `127.0.0.1`. Cần build web trước nếu `frontend/dist`
-chưa có. Đường dẫn lấy từ vị trí script và `-ProgramsRoot`/`EVIDENCE_PROGRAMS_ROOT`; không
-đặt cứng trong mã. Dùng HTTP không mã hóa: chỉ dành cho mạng tin cậy.
+Script tự tạo/xoay vòng chứng chỉ TLS nội bộ (CA cục bộ + chứng chỉ máy chủ ECDSA P-256 theo IP LAN hiện tại), bật bắt buộc HTTPS (`EVIDENCE_REQUIRE_HTTPS=true`) và in các địa chỉ dạng `https://<IP máy chủ>:8000/` kèm đường dẫn chứng chỉ CA để gửi cho người dùng. Backend phục vụ luôn bản web đã build (`frontend/dist`) trên cùng cổng nên không cần cấu hình CORS hay địa chỉ API; PostgreSQL vẫn chỉ nghe `127.0.0.1`. Cần build web trước nếu `frontend/dist` chưa có. Đường dẫn lấy từ vị trí script và `-ProgramsRoot`/`EVIDENCE_PROGRAMS_ROOT`; không đặt cứng trong mã.
 
 Seed không tự duyệt văn bản và không tạo hồ sơ model. Chạy lại không đặt lại mật khẩu,
 quyền hay trạng thái duyệt.
@@ -161,18 +156,21 @@ quyền hay trạng thái duyệt.
   sửa đổi luôn ở trạng thái `draft` trước khi qua quy trình **Hiệu lực**), **Thứ bậc văn bản**
   (SYS_ADMIN quản lý `legal_authority_rules`), **Mô hình AI & Kiểm toán** (hồ sơ Local/LAN, định tuyến theo giai đoạn,
   kiểm tra kết nối, Embedding, nhật ký kiểm toán chuỗi băm).
-- **Nạp tài liệu**: PDF, Word (`.docx`, `.doc`) và TXT. Word/TXT được vẽ thành một PDF có
+- **Nạp tài liệu & bảo vệ PDF**: PDF, Word (`.docx`, `.doc`) và TXT. Word/TXT được vẽ thành một PDF có
   lớp chữ (cùng nội dung, cùng kết quả mỗi lần) để dùng chung một đường trích dẫn; tệp gốc
   được lưu cùng mã băm riêng (`document_versions.source_format`, `source_file_sha256`). PDF
-  scan cần OCR (Tesseract). Nạp hàng loạt theo cây thư mục: `scripts/import_official_corpus.py`
-  (xem [`test-data/README.md`](test-data/README.md)).
+  khi nạp được quét chỉ đọc để chặn thành phần thực thi/chủ động (`/JavaScript`, `/JS`, `/Launch`,
+  `/RichMedia`, `/SubmitForm`, `/ImportData`, `/XFA`, hành động `/OpenAction`/`/AA` nguy hiểm)
+  mà không sửa byte gốc (bảo toàn `SHA-256`, chữ ký số và lớp chữ OCR `Tr=3`); mọi endpoint trả
+  PDF đều gắn `Content-Security-Policy` cấm script. PDF scan cần OCR (Tesseract). Nạp hàng loạt
+  theo cây thư mục: `scripts/import_official_corpus.py` (xem [`test-data/README.md`](test-data/README.md)).
 - **AI (chỉ Local / LAN)**: hệ thống chạy duy nhất ở chế độ `LOCAL` (Ollama, vLLM, llama.cpp hoặc endpoint tương thích OpenAI `/v1` trên loopback hoặc IP LAN được phép qua `EVIDENCE_AI_ALLOWED_LAN_ENDPOINTS`, kèm biến tùy chọn `EVIDENCE_LOCAL_AI_TOKEN` nếu máy chủ LAN yêu cầu Bearer token), định tuyến theo giai đoạn (`answer`, `summarize`, `expand`, `relation`, `label`, `embedding`, `rerank`, `ocr`). Đã loại bỏ hoàn toàn AI API đám mây và kho khóa API. Stage `ocr` chỉ dùng hồ sơ Ollama vision cục bộ (loopback) và worker mặc định tắt. Trong hỏi đáp, model chỉ chọn tối đa 3 căn cứ trong số căn cứ đã kiểm nguồn; ở "Diễn giải AI" (`summarize`), mỗi ý được kiểm bằng mã trên căn cứ đính kèm; model không bao giờ sinh trích dẫn nguyên văn. Source đã thử `qwen3.5:4b` cho text/vision và `qwen3-embedding:0.6b` (1.024 chiều) cho embedding; model thực tế vẫn do Registry cấu hình. Model lỗi/chậm thì hệ thống vẫn trả căn cứ gốc. Mô hình đề xuất và cấu hình máy: [`docs/ai-model-recommendations.md`](docs/ai-model-recommendations.md).
 - **Quan hệ hiệu lực cấp Điều/Khoản/Điểm**: hỗ trợ đề xuất thay thế, sửa đổi, bổ sung và bãi bỏ;
   người có quyền duyệt xác nhận quan hệ và ngày áp dụng riêng của từng mục. Quan hệ thay thế có
   thể mang ngày hiệu lực lùi về trước; tra cứu theo thời điểm dùng ngày áp dụng đó. Ghi chú cảnh
   báo màu vàng xuất hiện khi hiệu lực cấp nút chưa được xác minh hoặc ngày tra cứu vượt ngày dữ
   liệu của kho.
-- **Desktop Windows**: Orb nổi (**Hệ thống tra cứu, tổng hợp và phân tích — Trợ lý**), kéo thả theo vùng làm việc đa màn hình/DPI, khay hệ thống.
+- **Bảo mật truyền tải & 100% Web LAN (`ADR-012`)**: mọi bản triển khai mạng LAN bắt buộc HTTPS (TLS 1.2+) kèm HSTS và chặn truy cập HTTP (`426 HTTPS_REQUIRED`), hỗ trợ CA nội bộ tự tạo (`tools\Trust-LAN-CA.bat`) hoặc chứng chỉ PEM cơ quan; đã gỡ bỏ hoàn toàn vỏ desktop Windows Tauri (`src-tauri/`).
 
 ## Kiểm thử
 
@@ -195,7 +193,7 @@ skip chúng. Đo hiệu năng: `scripts/benchmark_search.py`; smoke HTTP:
 |---|---|
 | `00_README.md` | Chỉ mục hồ sơ bàn giao và thứ tự ưu tiên đặc tả |
 | `docs/HOSO_BAN_GIAO.md`, `docs/SRS_v1.3.md` | Hồ sơ chính và đặc tả kỹ thuật hiện hành |
-| `docs/architecture-decisions/ADR-000…011` | Quyết định kiến trúc |
+| `docs/architecture-decisions/ADR-000…012` | Quyết định kiến trúc |
 | `docs/TAI_LIEU_MO_TA_HE_THONG.md` | Mô tả hệ thống và vòng đời văn bản (bản tiếng Anh: `docs/en/SYSTEM_DESCRIPTION.md`) |
 | `docs/HUONG_DAN_SU_DUNG_VA_CAU_HINH_AI.md` | Hướng dẫn sử dụng và quản trị, gồm Quản lý văn bản (bản tiếng Anh: `docs/en/USER_ADMIN_AND_AI_GUIDE.md`) |
 | `docs/vi/ARCHITECTURE_OVERVIEW.md` | Tổng quan kiến trúc (bản tiếng Anh: `docs/en/ARCHITECTURE_OVERVIEW.md`) |
@@ -210,9 +208,8 @@ skip chúng. Đo hiệu năng: `scripts/benchmark_search.py`; smoke HTTP:
 ## Cấu trúc thư mục
 
 ```text
-backend/          FastAPI: xác thực, RBAC/ABAC, duyệt nguồn, tìm kiếm, pipeline, migrations
-frontend/         React + TypeScript: User Portal, Admin Portal, giao diện Orb (#/orb)
-src-tauri/        Tauri 2 shell cho Windows USER
+backend/          FastAPI: xác thực, RBAC/RLS, TLS LAN, duyệt nguồn, tìm kiếm, pipeline, migrations
+frontend/         React + TypeScript: User Portal và Admin Portal (100% web)
 evaluation/       Corpus công khai, harness đánh giá tìm kiếm (case HƯ CẤU)
 configs/          Mẫu cấu hình
 deploy/           Hướng dẫn Windows, nguồn gói portable và LAN portable

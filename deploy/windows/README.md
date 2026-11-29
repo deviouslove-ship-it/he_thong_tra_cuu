@@ -36,24 +36,21 @@ gói của backend (không dùng venv vì venv ghi cứng đường dẫn), Post
   chuỗi kiểm toán); dừng sạch 1 s; chạy lại 4 s và giữ dữ liệu; đổi cổng/địa chỉ nghe có
   tác dụng. **Chưa kiểm:** máy Windows thật sự trống (chưa từng cài Visual C++/cập nhật hệ
   thống), Windows Server, antivirus của máy đích, truy cập từ máy khác qua tường lửa.
-- Giới hạn: HTTP không mã hóa; một process; chưa là Windows service; không có OCR
-  (Tesseract) trong gói; chưa có ứng dụng desktop trong gói (web qua trình duyệt).
+- Giới hạn: một process; chưa là Windows service; không có OCR (Tesseract) trong gói portable tối giản; vận hành 100% qua trình duyệt web (đã gỡ bỏ bản desktop Tauri theo ADR-012). Kể từ ADR-012, `deploy/portable/evidence.ps1` **bắt buộc HTTPS (TLS 1.2+)** thông qua Local LAN CA tự tạo trong `secrets\tls\` hoặc cặp PEM riêng (`EVIDENCE_TLS_CERTFILE`/`EVIDENCE_TLS_KEYFILE`).
 
 ## Chạy thử qua LAN từ máy phát triển (giai đoạn test)
 
 `scripts/start-local-stack.ps1 -Lan [-Port 8000] [-OpenFirewall]` cho phép máy khác trong
-mạng nội bộ dùng web qua `http://<IP máy chủ>:<Port>/`:
+mạng nội bộ dùng web qua **HTTPS bắt buộc** `https://<IP máy chủ>:<Port>/`:
 
-- Backend nghe `0.0.0.0` và phục vụ `frontend/dist` (biến `EVIDENCE_WEB_ROOT`, đường dẫn
-  tuyệt đối tới thư mục có `index.html`, script tự đặt) cùng origin với API; không dùng
-  `pnpm dev` và không cần Node trên máy chủ khi đã có `dist`.
+- Backend nghe `0.0.0.0`, tự tạo/xoay vòng chứng chỉ TLS nội bộ (ECDSA P-256 ký bởi Local LAN CA), bật `EVIDENCE_REQUIRE_HTTPS=true` và phục vụ `frontend/dist` (biến `EVIDENCE_WEB_ROOT`, đường dẫn tuyệt đối tới thư mục có `index.html`, script tự đặt) cùng origin với API; không dùng `pnpm dev` và không cần Node trên máy chủ khi đã có `dist`.
 - PostgreSQL vẫn chỉ nghe `127.0.0.1`.
 - `-OpenFirewall` (cần PowerShell quyền quản trị) tạo quy tắc “Evidence RAG test (TCP port)”
   cho profile Private/Domain, chỉ từ mạng con cục bộ. Gỡ: `Remove-NetFirewallRule -DisplayName "Evidence RAG test (TCP 8000)"`.
-- HTTP không mã hóa, chưa có TLS hay reverse proxy; không dùng ngoài mạng test tin cậy.
+- HTTPS (TLS 1.2+) kèm HSTS là bắt buộc; HTTP không mã hóa bị từ chối (`426 HTTPS_REQUIRED`).
 - Giới hạn hiện có: một process, tối đa 64 phiên bộ nhớ (8 mỗi người), 8 lượt hỏi đồng thời,
   4 lượt tìm kiếm DB đồng thời; thừa thì chờ hoặc nhận mã `*_BUSY`.
 
 Chưa có service wrapper hoặc bằng chứng cài sạch trên máy đích; không coi tài liệu này là bằng chứng WP 0.2/4.3.
 
-Để kiểm tra POC trên môi trường dev đã cấp, đặt `EVIDENCE_PROGRAMS_ROOT` hoặc truyền `-ProgramsRoot` rồi chạy `scripts/verify.ps1` từ root repo. Log và giới hạn lần chạy 22/10/2026 ở `docs/evidence/2026-10-22-takeover/REPORT.md`. Script này không triển khai database/service hay đóng gói Tauri.
+Để kiểm tra POC trên môi trường dev đã cấp, đặt `EVIDENCE_PROGRAMS_ROOT` hoặc truyền `-ProgramsRoot` rồi chạy `scripts/verify.ps1` từ root repo. Log và giới hạn lần chạy 22/10/2026 ở `docs/evidence/2026-10-22-takeover/REPORT.md`. Script này không triển khai database/service.

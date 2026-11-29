@@ -49,6 +49,7 @@ $secretDir = Join-Path $root 'secrets'
 $runDir = Join-Path $root 'run'
 $cacheDir = Join-Path $root 'cache\pycache'
 $configFile = Join-Path $root 'config\evidence.env'
+$tlsDir = Join-Path $secretDir 'tls'
 $pgPassFile = Join-Path $secretDir 'postgres.password'
 $firstLoginFile = Join-Path $secretDir 'first-login.txt'
 $bootFlag = Join-Path $dataDir '.bootstrapped'
@@ -60,7 +61,7 @@ $dbUser = 'evidence_admin'
 $reservedKeys = @(
     'DATABASE_URL', 'EVIDENCE_DOCUMENT_STORE_ROOT', 'EVIDENCE_WEB_ROOT', 'EVIDENCE_BOOTSTRAP_PASSWORD',
     'EVIDENCE_PROGRAMS_ROOT', 'EVIDENCE_CORPUS_DIR', 'DEV_ALLOW_IN_MEMORY_STORE',
-    'PYTHONPATH', 'PYTHONHOME', 'PGPASSWORD'
+    'EVIDENCE_REQUIRE_HTTPS', 'PYTHONPATH', 'PYTHONHOME', 'PGPASSWORD'
 )
 
 function Quote-Arg([string]$Value) {
@@ -169,16 +170,54 @@ function Get-LanAddresses {
     }
 }
 
-function Write-Addresses([string]$ListenHost, [int]$Port) {
+function Resolve-PackagePath([string]$Raw) {
+    if ([string]::IsNullOrWhiteSpace($Raw)) { return '' }
+    if ([IO.Path]::IsPathRooted($Raw)) { return [IO.Path]::GetFullPath($Raw) }
+    return [IO.Path]::GetFullPath((Join-Path $root $Raw))
+}
+
+function Ensure-TlsMaterial($Settings) {
+    New-Item -ItemType Directory -Force $tlsDir | Out-Null
+    $customCert = Resolve-PackagePath (Get-Setting $Settings 'EVIDENCE_TLS_CERTFILE' '')
+    $customKey = Resolve-PackagePath (Get-Setting $Settings 'EVIDENCE_TLS_KEYFILE' '')
+    if (($customCert -ne '') -xor ($customKey -ne '')) {
+        throw 'Both EVIDENCE_TLS_CERTFILE and EVIDENCE_TLS_KEYFILE must be set together (HTTPS is mandatory).'
+    }
+    $env:PYTHONPATH = "$sitePackages;$backendDir"
+    $env:PYTHONNOUSERSITE = '1'
+    $env:PYTHONUTF8 = '1'
+    $args = @('-s', '-m', 'app.tls', 'ensure', '--tls-dir', $tlsDir, '--host', $env:COMPUTERNAME)
+    foreach ($item in (Get-LanAddresses)) { $args += @('--ip', $item.Address) }
+    if ($customCert) { $args += @('--cert', $customCert, '--key', $customKey) }
+    $rc = Invoke-Tool $python $args 'tls-ensure'
+    if ($rc -ne 0) { Show-LogTail 'tls-ensure'; throw 'Failed to provision or validate mandatory HTTPS certificate.' }
+    return ((Get-Content -LiteralPath (Join-Path $logDir 'tls-ensure.out.log') -Raw -Encoding UTF8) | ConvertFrom-Json)
+}
+
+function Test-HttpsHealth([string]$Url, [string]$CaFile = '') {
+    $env:PYTHONPATH = "$sitePackages;$backendDir"
+    $env:PYTHONNOUSERSITE = '1'
+    $env:PYTHONUTF8 = '1'
+    $args = @('-s', '-m', 'app.tls', 'probe', '--url', $Url, '--timeout', '3')
+    if ($CaFile) { $args += @('--cafile', $CaFile) }
+    $rc = Invoke-Tool $python $args 'tls-probe'
+    if ($rc -ne 0) { return $null }
+    try { return ((Get-Content -LiteralPath (Join-Path $logDir 'tls-probe.out.log') -Raw -Encoding UTF8) | ConvertFrom-Json) } catch { return $null }
+}
+
+function Write-Addresses([string]$ListenHost, [int]$Port, $Tls = $null) {
     if ($ListenHost -eq '0.0.0.0' -or $ListenHost -eq '::') {
-        Write-Host 'Give testers one of these addresses (same network):'
+        Write-Host 'Give testers one of these HTTPS addresses (same network):'
         foreach ($item in (Get-LanAddresses)) {
-            Write-Host ("  http://{0}:{1}/   {2}" -f $item.Address, $Port, $item.Interface)
+            Write-Host ("  https://{0}:{1}/   {2}" -f $item.Address, $Port, $item.Interface)
         }
-        Write-Host ("  http://{0}:{1}/   (by computer name)" -f $env:COMPUTERNAME, $Port)
-        Write-Host ("  http://127.0.0.1:{0}/   (this computer)" -f $Port)
+        Write-Host ("  https://{0}:{1}/   (by computer name)" -f $env:COMPUTERNAME, $Port)
+        Write-Host ("  https://127.0.0.1:{0}/   (this computer)" -f $Port)
     } else {
-        Write-Host ("Listening on http://{0}:{1}/" -f $ListenHost, $Port)
+        Write-Host ("Listening on https://{0}:{1}/" -f $ListenHost, $Port)
+    }
+    if ($Tls -and $Tls.mode -eq 'local_ca' -and $Tls.ca_certfile) {
+        Write-Host ("Local LAN CA certificate: {0}" -f $Tls.ca_certfile)
     }
 }
 
@@ -198,24 +237,26 @@ function Start-Stack {
     Assert-Package
     $settings = Read-Settings
     $listenHost = Get-Setting $settings 'EVIDENCE_LISTEN_HOST' '0.0.0.0'
-    $httpPort = [int](Get-Setting $settings 'EVIDENCE_HTTP_PORT' '8000')
+    $httpPort = [int](Get-Setting $settings 'EVIDENCE_HTTPS_PORT' (Get-Setting $settings 'EVIDENCE_HTTP_PORT' '8000'))
     $pgPort = [int](Get-Setting $settings 'EVIDENCE_PG_PORT' '55432')
     foreach ($port in $httpPort, $pgPort) {
         if ($port -lt 1024 -or $port -gt 65535) { throw "Port $port is outside 1024-65535." }
     }
     $healthHost = if ($listenHost -eq '0.0.0.0' -or $listenHost -eq '::') { '127.0.0.1' } else { $listenHost }
 
-    foreach ($dir in $dataDir, $docStore, $logDir, $secretDir, $runDir, $cacheDir) {
+    foreach ($dir in $dataDir, $docStore, $logDir, $secretDir, $tlsDir, $runDir, $cacheDir) {
         New-Item -ItemType Directory -Force $dir | Out-Null
     }
+    $tls = Ensure-TlsMaterial $settings
+    $caProbe = if ($tls.ca_certfile) { [string]$tls.ca_certfile } else { [string]$tls.certfile }
 
     $existing = Get-BackendProcess
     if ($existing) {
         Write-Host "Already running (process $($existing.Id))."
-        Write-Addresses $listenHost $httpPort
+        Write-Addresses $listenHost $httpPort $tls
         return
     }
-    if (Test-PortListening $httpPort) { throw "Port $httpPort is already in use by another program. Change EVIDENCE_HTTP_PORT in config\evidence.env." }
+    if (Test-PortListening $httpPort) { throw "Port $httpPort is already in use by another program. Change EVIDENCE_HTTPS_PORT in config\evidence.env." }
 
     # ---- PostgreSQL: create a clean cluster on first run ----
     $firstRun = -not (Test-Path -LiteralPath (Join-Path $pgData 'PG_VERSION'))
@@ -318,39 +359,41 @@ function Start-Stack {
         }
     }
 
-    # ---- Backend + web ----
+    # ---- Backend + web (mandatory HTTPS) ----
+    $env:EVIDENCE_REQUIRE_HTTPS = 'true'
+    $env:EVIDENCE_TLS_CERTFILE = [string]$tls.certfile
+    $env:EVIDENCE_TLS_KEYFILE = [string]$tls.keyfile
     $proc = Start-Process -FilePath $python -WorkingDirectory $backendDir -WindowStyle Hidden -PassThru `
         -RedirectStandardOutput (Join-Path $logDir 'backend.out.log') `
         -RedirectStandardError (Join-Path $logDir 'backend.err.log') `
         -ArgumentList ((@('-s', '-m', 'uvicorn', 'app.main:create_app', '--factory', '--no-access-log',
-                    '--host', $listenHost, '--port', "$httpPort") | ForEach-Object { Quote-Arg $_ }) -join ' ')
+                    '--host', $listenHost, '--port', "$httpPort",
+                    '--ssl-certfile', [string]$tls.certfile, '--ssl-keyfile', [string]$tls.keyfile) | ForEach-Object { Quote-Arg $_ }) -join ' ')
     $null = $proc.Handle
     Write-TextFile $backendPidFile "$($proc.Id)"
 
     $ready = $false
     for ($i = 0; $i -lt 180; $i++) {
         if ($proc.HasExited) { break }
-        try {
-            $health = Invoke-RestMethod -Uri "http://${healthHost}:${httpPort}/health" -TimeoutSec 2
-            if ($health.status -eq 'ok') { $ready = $true; break }
-        } catch { }
+        $probe = Test-HttpsHealth "https://${healthHost}:${httpPort}/health" $caProbe
+        if ($probe -and $probe.status -eq 200 -and $probe.body -match '"status"\s*:\s*"ok"') { $ready = $true; break }
         Start-Sleep -Milliseconds 500
     }
     if (-not $ready) {
         Show-LogTail 'backend' 25
         Remove-Item -LiteralPath $backendPidFile -ErrorAction SilentlyContinue
         if (-not $proc.HasExited) { Stop-Process -Id $proc.Id -Force }
-        throw 'The web/API server did not become ready (see logs\backend.err.log).'
+        throw 'The HTTPS web/API server did not become ready (see logs\backend.err.log).'
     }
 
-    Write-Host 'Evidence RAG is running.'
-    Write-Addresses $listenHost $httpPort
+    Write-Host 'Evidence RAG is running (mandatory HTTPS).'
+    Write-Addresses $listenHost $httpPort $tls
     $ruleName = "Evidence RAG (TCP $httpPort)"
     if (($listenHost -eq '0.0.0.0' -or $listenHost -eq '::') -and
         -not (Get-NetFirewallRule -DisplayName $ruleName -ErrorAction SilentlyContinue)) {
         Write-Host "Other computers may be blocked by the firewall: run open-firewall.cmd once as Administrator."
     }
-    Write-Host 'Traffic is plain HTTP. Use only on a trusted network.'
+    Write-Host 'HTTPS (TLS 1.2+) is enforced. Plaintext HTTP is disabled.'
 }
 
 function Stop-Stack {
@@ -376,26 +419,28 @@ function Show-Status {
     Assert-Package
     $settings = Read-Settings
     $listenHost = Get-Setting $settings 'EVIDENCE_LISTEN_HOST' '0.0.0.0'
-    $httpPort = [int](Get-Setting $settings 'EVIDENCE_HTTP_PORT' '8000')
+    $httpPort = [int](Get-Setting $settings 'EVIDENCE_HTTPS_PORT' (Get-Setting $settings 'EVIDENCE_HTTP_PORT' '8000'))
     $backend = Get-BackendProcess
     $pgRunning = (Test-Path -LiteralPath (Join-Path $pgData 'PG_VERSION')) -and (Test-PgRunning)
     Write-Host ("Package folder : {0}" -f $root)
     Write-Host ("Database       : {0}" -f $(if ($pgRunning) { 'running' } elseif (Test-Path -LiteralPath (Join-Path $pgData 'PG_VERSION')) { 'stopped' } else { 'not created yet (first start creates it)' }))
-    Write-Host ("Web/API server : {0}" -f $(if ($backend) { "running (process $($backend.Id))" } else { 'stopped' }))
+    Write-Host ("Web/API server : {0}" -f $(if ($backend) { "running HTTPS (process $($backend.Id))" } else { 'stopped' }))
     if ($backend) {
         $healthHost = if ($listenHost -eq '0.0.0.0' -or $listenHost -eq '::') { '127.0.0.1' } else { $listenHost }
-        try {
-            $health = Invoke-RestMethod -Uri "http://${healthHost}:${httpPort}/health" -TimeoutSec 3
-            Write-Host "Health         : $($health.status)"
-        } catch { Write-Host 'Health         : no response' }
-        Write-Addresses $listenHost $httpPort
+        $customCert = Resolve-PackagePath (Get-Setting $settings 'EVIDENCE_TLS_CERTFILE' '')
+        $caFile = if ($customCert) { $customCert } else { Join-Path $tlsDir 'evidence-local-ca.crt' }
+        $probe = Test-HttpsHealth "https://${healthHost}:${httpPort}/health" $caFile
+        if ($probe -and $probe.status -eq 200) {
+            Write-Host "Health         : ok (HTTPS)"
+        } else { Write-Host 'Health         : no response' }
+        Write-Addresses $listenHost $httpPort ([pscustomobject]@{ mode = $(if ($customCert) { 'custom' } else { 'local_ca' }); ca_certfile = $caFile })
     }
     Write-Host ("First login    : {0}" -f $(if (Test-Path -LiteralPath $firstLoginFile) { 'secrets\first-login.txt still exists - delete it after the accounts changed their passwords' } else { 'file not present' }))
 }
 
 function Set-FirewallRule([bool]$Open) {
     $settings = Read-Settings
-    $httpPort = [int](Get-Setting $settings 'EVIDENCE_HTTP_PORT' '8000')
+    $httpPort = [int](Get-Setting $settings 'EVIDENCE_HTTPS_PORT' (Get-Setting $settings 'EVIDENCE_HTTP_PORT' '8000'))
     $profiles = (Get-Setting $settings 'EVIDENCE_FIREWALL_PROFILE' 'Private,Domain') -split '\s*,\s*'
     $ruleName = "Evidence RAG (TCP $httpPort)"
     if (-not (Test-Admin)) { throw 'Run this as Administrator (right-click the .cmd file > Run as administrator).' }

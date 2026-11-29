@@ -156,11 +156,14 @@ async def get_user_document_pdf_route(
         )
     except ReviewError as exc:
         raise api_error(exc.status_code, exc.code) from exc
+    from ...documents.provenance import PDF_CONTENT_SECURITY_POLICY
+
     return Response(
         content=content,
         media_type="application/pdf",
         headers={
             "Content-Disposition": "inline",
             "X-Content-Type-Options": "nosniff",
+            "Content-Security-Policy": PDF_CONTENT_SECURITY_POLICY,
         },
     )

@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import os
 import re
+import zlib
 from collections import OrderedDict
 from dataclasses import dataclass
 from pathlib import Path
@@ -25,7 +26,30 @@ from .encryption import (
 )
 
 PDF_MAGIC = b"%PDF-"
+PDF_CONTENT_SECURITY_POLICY = (
+    "default-src 'none'; script-src 'none'; object-src 'self'; frame-ancestors 'self'"
+)
 _ENVELOPE_OVERHEAD_BYTES = 4096
+_MAX_OBJSTM_STREAMS = 256
+_MAX_OBJSTM_TOTAL_BYTES = 16 * 1024 * 1024
+_PDF_NAME_RE = re.compile(rb"/([A-Za-z0-9_.#+\-]+)")
+_PDF_HEX_ESCAPE_RE = re.compile(rb"#([0-9A-Fa-f]{2})")
+_PDF_STREAM_RE = re.compile(rb"(?s)(<<(?:(?!(?:<<|>>)).)*?>>)\s*stream\r?\n(.*?)\r?\n?endstream")
+_FORBIDDEN_PDF_NAMES = frozenset(
+    {
+        "JavaScript",
+        "JS",
+        "Launch",
+        "RichMedia",
+        "SubmitForm",
+        "ImportData",
+        "XFA",
+    }
+)
+_SUSPICIOUS_ACTION_TRIGGERS = frozenset({"OpenAction", "AA"})
+_DANGEROUS_TRIGGER_TARGETS = frozenset(
+    {"URI", "GoToR", "GoToE", "Named", "Sound", "Movie", "Rendition"}
+)
 
 
 @dataclass(frozen=True)
@@ -51,11 +75,84 @@ def sha256_bytes(content: bytes) -> str:
     return hashlib.sha256(content).hexdigest()
 
 
+def _decode_pdf_name(raw_name: bytes) -> str:
+    decoded = _PDF_HEX_ESCAPE_RE.sub(lambda m: bytes([int(m.group(1), 16)]), raw_name)
+    return decoded.decode("latin-1", errors="ignore")
+
+
+def _extract_pdf_structural_chunks(content: bytes) -> list[bytes]:
+    """Return non-stream PDF object structure plus bounded decompressed /ObjStm bodies.
+
+    Stream payloads for images/fonts are skipped so random compressed bytes cannot cause
+    false positives, while compressed object streams (/ObjStm) are safely inspected so
+    active objects cannot hide behind FlateDecode compression.
+    """
+
+    chunks: list[bytes] = []
+    cursor = 0
+    objstm_count = 0
+    objstm_bytes = 0
+
+    for match in _PDF_STREAM_RE.finditer(content):
+        dict_bytes = match.group(1)
+        stream_bytes = match.group(2)
+        chunks.append(content[cursor : match.start()])
+        chunks.append(dict_bytes)
+        cursor = match.end()
+
+        dict_names = {_decode_pdf_name(m.group(1)) for m in _PDF_NAME_RE.finditer(dict_bytes)}
+        if "ObjStm" in dict_names and objstm_count < _MAX_OBJSTM_STREAMS:
+            objstm_count += 1
+            if "FlateDecode" in dict_names or "Fl" in dict_names:
+                try:
+                    decomp = zlib.decompressobj()
+                    remaining = _MAX_OBJSTM_TOTAL_BYTES - objstm_bytes
+                    if remaining > 0:
+                        inflated = decomp.decompress(stream_bytes, remaining)
+                        objstm_bytes += len(inflated)
+                        chunks.append(inflated)
+                except zlib.error:
+                    pass
+            elif len(stream_bytes) <= _MAX_OBJSTM_TOTAL_BYTES - objstm_bytes:
+                objstm_bytes += len(stream_bytes)
+                chunks.append(stream_bytes)
+
+    chunks.append(content[cursor:])
+    return chunks
+
+
+def inspect_pdf_active_content(content: bytes) -> tuple[str, ...]:
+    """Read-only scan for executable/active PDF constructs without altering file bytes."""
+
+    findings: list[str] = []
+    seen: set[str] = set()
+
+    for chunk in _extract_pdf_structural_chunks(content):
+        tokens = [(m.start(), _decode_pdf_name(m.group(1))) for m in _PDF_NAME_RE.finditer(chunk)]
+        for idx, (_pos, name) in enumerate(tokens):
+            if name in _FORBIDDEN_PDF_NAMES and name not in seen:
+                seen.add(name)
+                findings.append(f"/{name}")
+            elif name in _SUSPICIOUS_ACTION_TRIGGERS:
+                # Inspect nearby dictionary tokens; allow harmless /OpenAction /GoTo navigation.
+                window_names = {tok for _p, tok in tokens[idx + 1 : idx + 10]}
+                dangerous = window_names & _DANGEROUS_TRIGGER_TARGETS
+                if dangerous:
+                    tag = f"{name}:{sorted(dangerous)[0]}"
+                    if tag not in seen:
+                        seen.add(tag)
+                        findings.append(f"/{name}->/{sorted(dangerous)[0]}")
+
+    return tuple(findings)
+
+
 def validate_pdf_bytes(content: bytes) -> None:
     if len(content) < 5 or not content.startswith(PDF_MAGIC):
         raise ValueError("INVALID_PDF_MAGIC")
     if b"%%EOF" not in content[-4096:]:
         raise ValueError("INVALID_PDF_STRUCTURE")
+    if inspect_pdf_active_content(content):
+        raise ValueError("PDF_ACTIVE_CONTENT_FORBIDDEN")
 
 
 def save_immutable_pdf(

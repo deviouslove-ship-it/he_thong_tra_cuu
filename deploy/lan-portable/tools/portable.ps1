@@ -8,7 +8,7 @@
 #>
 param(
     [Parameter(Mandatory = $true)]
-    [ValidateSet('start', 'stop', 'status', 'backup', 'restore', 'verify', 'firewall')]
+    [ValidateSet('start', 'stop', 'status', 'backup', 'restore', 'verify', 'firewall', 'trust-ca')]
     [string]$Action,
     [string]$Path = '',
     [switch]$Yes
@@ -39,6 +39,7 @@ $script:SeedDir = Join-Path $Root 'seed'
 $script:LogDir = Join-Path $Root 'logs'
 $script:RunDir = Join-Path $Root 'run'
 $script:SecretDir = Join-Path $Root 'secrets'
+$script:TlsDir = Join-Path $SecretDir 'tls'
 $script:BackupRoot = Join-Path $Root 'backups'
 $script:ConfigFile = Join-Path $Root 'config\evidence.env'
 $script:ManifestFile = Join-Path $Root 'MANIFEST.json'
@@ -53,8 +54,8 @@ $script:OllamaPortFile = Join-Path $DataDir '.ollama-port'
 $script:ReservedKeys = @(
     'DATABASE_URL', 'EVIDENCE_DOCUMENT_STORE_ROOT', 'EVIDENCE_WEB_ROOT', 'EVIDENCE_BOOTSTRAP_PASSWORD',
     'EVIDENCE_PROGRAMS_ROOT', 'EVIDENCE_CORPUS_DIR', 'DEV_ALLOW_IN_MEMORY_STORE',
-    'EVIDENCE_OCR_EXECUTABLE', 'EVIDENCE_OCR_TESSDATA', 'PYTHONPATH', 'PYTHONHOME', 'PGPASSWORD', 'OLLAMA_MODELS',
-    'OLLAMA_HOST'
+    'EVIDENCE_OCR_EXECUTABLE', 'EVIDENCE_OCR_TESSDATA', 'EVIDENCE_REQUIRE_HTTPS',
+    'PYTHONPATH', 'PYTHONHOME', 'PGPASSWORD', 'OLLAMA_MODELS', 'OLLAMA_HOST'
 )
 
 # ---- output ---------------------------------------------------------------------------------
@@ -126,15 +127,24 @@ function Get-Setting($Settings, [string]$Name, [string]$Default) {
     return $Default
 }
 
+function Resolve-PackagePath([string]$Raw) {
+    if ([string]::IsNullOrWhiteSpace($Raw)) { return '' }
+    if ([IO.Path]::IsPathRooted($Raw)) { return [IO.Path]::GetFullPath($Raw) }
+    return [IO.Path]::GetFullPath((Join-Path $Root $Raw))
+}
+
 function Get-Config {
     $settings = Read-Settings
+    $webPortRaw = Get-Setting $settings 'EVIDENCE_HTTPS_PORT' (Get-Setting $settings 'EVIDENCE_HTTP_PORT' '8800')
     $cfg = [ordered]@{
-        Settings   = $settings
-        ListenHost = Get-Setting $settings 'EVIDENCE_LISTEN_HOST' '0.0.0.0'
-        HttpPort   = 0; PgPort = 0; OllamaPort = 0
+        Settings    = $settings
+        ListenHost  = Get-Setting $settings 'EVIDENCE_LISTEN_HOST' '0.0.0.0'
+        HttpPort    = 0; PgPort = 0; OllamaPort = 0
+        TlsCertFile = Resolve-PackagePath (Get-Setting $settings 'EVIDENCE_TLS_CERTFILE' '')
+        TlsKeyFile  = Resolve-PackagePath (Get-Setting $settings 'EVIDENCE_TLS_KEYFILE' '')
     }
-    foreach ($pair in @(@('HttpPort', 'EVIDENCE_HTTP_PORT', '8800'), @('PgPort', 'EVIDENCE_PG_PORT', '55433'), @('OllamaPort', 'EVIDENCE_OLLAMA_PORT', '21434'))) {
-        $raw = Get-Setting $settings $pair[1] $pair[2]
+    foreach ($pair in @(@('HttpPort', 'EVIDENCE_HTTPS_PORT', $webPortRaw), @('PgPort', 'EVIDENCE_PG_PORT', '55433'), @('OllamaPort', 'EVIDENCE_OLLAMA_PORT', '21434'))) {
+        $raw = if ($pair[0] -eq 'HttpPort') { $pair[2] } else { Get-Setting $settings $pair[1] $pair[2] }
         $number = 0
         if (-not [int]::TryParse($raw, [ref]$number) -or $number -lt 1024 -or $number -gt 65535) {
             throw "$($pair[1]) = '$raw' khong hop le (can so nguyen tu 1024 den 65535) trong config\evidence.env."
@@ -144,7 +154,10 @@ function Get-Config {
     $address = $null
     if (-not [Net.IPAddress]::TryParse($cfg.ListenHost, [ref]$address)) { throw "EVIDENCE_LISTEN_HOST = '$($cfg.ListenHost)' khong phai dia chi IP hop le." }
     if (@($cfg.HttpPort, $cfg.PgPort, $cfg.OllamaPort | Select-Object -Unique).Count -ne 3) {
-        throw 'Cong web, PostgreSQL va Ollama phai khac nhau (EVIDENCE_HTTP_PORT / EVIDENCE_PG_PORT / EVIDENCE_OLLAMA_PORT).'
+        throw 'Cong web, PostgreSQL va Ollama phai khac nhau (EVIDENCE_HTTPS_PORT / EVIDENCE_PG_PORT / EVIDENCE_OLLAMA_PORT).'
+    }
+    if (($cfg.TlsCertFile -ne '') -xor ($cfg.TlsKeyFile -ne '')) {
+        throw 'Phai khai bao dong thoi ca EVIDENCE_TLS_CERTFILE va EVIDENCE_TLS_KEYFILE trong config\evidence.env (HTTPS la bat buoc).'
     }
     return $cfg
 }
@@ -311,6 +324,42 @@ function Invoke-Http([string]$Url, [string]$Method = 'GET', [string]$Body = '', 
 
 function Test-Http([string]$Url, [int]$TimeoutSeconds = 3) {
     try { return (Invoke-Http $Url 'GET' '' $TimeoutSeconds) } catch { return $null }
+}
+
+# ---- Mandatory HTTPS/TLS helpers -----------------------------------------------------------
+function Ensure-TlsMaterial($Cfg) {
+    New-Item -ItemType Directory -Force $TlsDir | Out-Null
+    $args = @('-s', '-m', 'app.tls', 'ensure', '--tls-dir', $TlsDir, '--host', $env:COMPUTERNAME)
+    foreach ($item in (Get-LanAddresses)) { $args += @('--ip', $item.Address) }
+    if ($Cfg.TlsCertFile) { $args += @('--cert', $Cfg.TlsCertFile, '--key', $Cfg.TlsKeyFile) }
+    $out = Join-Path $RunDir 'tls-ensure.out.json'
+    $err = Join-Path $RunDir 'tls-ensure.err.txt'
+    $rc = Invoke-Tool -Exe $Py -Arguments $args -OutFile $out -ErrFile $err -WorkingDirectory $BackendDir `
+        -Environment @{ PYTHONPATH = "$SitePackages;$BackendDir"; PYTHONNOUSERSITE = '1'; PYTHONUTF8 = '1' } -TimeoutSeconds 60
+    if ($rc -ne 0) {
+        $msg = (Read-TextOrEmpty $err).Trim()
+        throw "Khong khoi tao/xac thuc duoc chung chi HTTPS bat buoc: $msg"
+    }
+    return ((Read-TextOrEmpty $out) | ConvertFrom-Json)
+}
+
+function Invoke-Https([string]$Url, [string]$CaFile = '', [int]$TimeoutSeconds = 5) {
+    $args = @('-s', '-m', 'app.tls', 'probe', '--url', $Url, '--timeout', "$TimeoutSeconds")
+    if ($CaFile) { $args += @('--cafile', $CaFile) }
+    $out = Join-Path $RunDir 'tls-probe.out.json'
+    $err = Join-Path $RunDir 'tls-probe.err.txt'
+    $rc = Invoke-Tool -Exe $Py -Arguments $args -OutFile $out -ErrFile $err -WorkingDirectory $BackendDir `
+        -Environment @{ PYTHONPATH = "$SitePackages;$BackendDir"; PYTHONNOUSERSITE = '1'; PYTHONUTF8 = '1' } -TimeoutSeconds ($TimeoutSeconds + 10)
+    if ($rc -ne 0) {
+        $msg = (Read-TextOrEmpty $err).Trim()
+        throw "Kiem tra HTTPS $Url that bai: $msg"
+    }
+    $parsed = (Read-TextOrEmpty $out) | ConvertFrom-Json
+    return [pscustomobject]@{ Status = [int]$parsed.status; Body = [string]$parsed.body }
+}
+
+function Test-Https([string]$Url, [string]$CaFile = '', [int]$TimeoutSeconds = 3) {
+    try { return (Invoke-Https $Url $CaFile $TimeoutSeconds) } catch { return $null }
 }
 
 # ---- manifest and preflight ------------------------------------------------------------------
@@ -545,25 +594,29 @@ function Test-FirewallOpen([int]$Port) {
     } catch { return $null }
 }
 
-function Show-Access($Cfg) {
+function Show-Access($Cfg, $Tls = $null) {
     $port = $Cfg.HttpPort
     Write-Host ''
     Write-Host '  =====================================================================' -ForegroundColor Green
-    Write-Host '   EVIDENCE RAG DANG CHAY' -ForegroundColor Green
+    Write-Host '   EVIDENCE RAG DANG CHAY (HTTPS BAT BUOC)' -ForegroundColor Green
     Write-Host '  =====================================================================' -ForegroundColor Green
     if ($Cfg.ListenHost -eq '0.0.0.0' -or $Cfg.ListenHost -eq '::') {
-        Write-Host '   Dia chi cho cac may trong mang LAN (chi can trinh duyet):'
+        Write-Host '   Dia chi HTTPS cho cac may trong mang LAN (chi can trinh duyet):'
         foreach ($item in (Get-LanAddresses)) {
             $tag = if ($item.Gateway) { '  <- dung dia chi nay' } else { '' }
-            Write-Host ("     http://{0}:{1}/    [{2}]{3}" -f $item.Address, $port, $item.Interface, $tag) -ForegroundColor White
+            Write-Host ("     https://{0}:{1}/    [{2}]{3}" -f $item.Address, $port, $item.Interface, $tag) -ForegroundColor White
         }
-        Write-Host ("     http://{0}:{1}/    (theo ten may)" -f $env:COMPUTERNAME, $port)
+        Write-Host ("     https://{0}:{1}/    (theo ten may)" -f $env:COMPUTERNAME, $port)
     } else {
-        Write-Host ("   Dang nghe tai http://{0}:{1}/ (khong mo cho may khac)." -f $Cfg.ListenHost, $port)
+        Write-Host ("   Dang nghe tai https://{0}:{1}/ (khong mo cho may khac)." -f $Cfg.ListenHost, $port)
     }
-    Write-Host ("   Tren may nay: http://127.0.0.1:{0}/" -f $port)
+    Write-Host ("   Tren may nay: https://127.0.0.1:{0}/" -f $port)
     Write-Host '   PostgreSQL va Ollama chi nghe 127.0.0.1 (khong mo ra mang).'
-    Write-Host '   Dung HTTP khong ma hoa: chi dung trong mang noi bo tin cay.'
+    Write-Host '   Bat buoc HTTPS (TLS 1.2+); khong cho phep truy cap HTTP khong ma hoa.'
+    if ($Tls -and $Tls.mode -eq 'local_ca' -and $Tls.ca_certfile) {
+        Write-Host ("   Chung chi CA noi bo: {0}" -f $Tls.ca_certfile) -ForegroundColor Cyan
+        Write-Host '   Cai CA nay 1 lan tren may tram (hoac chay tools\Trust-LAN-CA.bat) de trinh duyet tin cay.'
+    }
     if ($Cfg.ListenHost -eq '0.0.0.0' -or $Cfg.ListenHost -eq '::') {
         $open = Test-FirewallOpen $port
         if ($open -eq $false) {
@@ -585,8 +638,17 @@ function Start-Stack {
     Write-Host "  Thu muc: $Root"
     Write-Log "Start: root=$Root http=$($cfg.HttpPort) pg=$($cfg.PgPort) ollama=$($cfg.OllamaPort) listen=$($cfg.ListenHost)"
 
-    Write-Step '[1/6] Kiem tra runtime, model, co so du lieu, cau hinh'
+    Write-Step '[1/6] Kiem tra runtime, model, chung chi HTTPS, co so du lieu, cau hinh'
     Test-Preflight $cfg $manifest
+    $tls = Ensure-TlsMaterial $cfg
+    $caProbe = if ($tls.ca_certfile) { [string]$tls.ca_certfile } else { [string]$tls.certfile }
+    if ($tls.mode -eq 'custom') {
+        Write-Ok ("Chung chi HTTPS tuy chinh hop le (SHA-256: {0}...)." -f $tls.fingerprint_sha256.Substring(0, 16))
+    } elseif ($tls.regenerated) {
+        Write-Ok ("Da tao/cap nhat chung chi HTTPS LAN (CA noi bo: secrets\tls\evidence-local-ca.crt, IP: {0})." -f ($tls.san_ips -join ', '))
+    } else {
+        Write-Ok ("Chung chi HTTPS LAN san sang (IP: {0})." -f ($tls.san_ips -join ', '))
+    }
 
     # Components already running from this folder are reused; anything else on a port is a conflict.
     $pgState = Get-PgState $PgData
@@ -594,7 +656,7 @@ function Start-Stack {
     $backendProc = Get-OwnProcess 'backend' $Py
     $webAddress = if ($cfg.ListenHost -eq '::') { '0.0.0.0' } else { $cfg.ListenHost }
     foreach ($check in @(
-            @{ Name = 'May chu web (EVIDENCE_HTTP_PORT)'; Port = $cfg.HttpPort; Own = [bool]$backendProc; Address = $webAddress },
+            @{ Name = 'May chu web HTTPS (EVIDENCE_HTTPS_PORT)'; Port = $cfg.HttpPort; Own = [bool]$backendProc; Address = $webAddress },
             @{ Name = 'PostgreSQL (EVIDENCE_PG_PORT)'; Port = $cfg.PgPort; Own = $pgState.Running; Address = '127.0.0.1' },
             @{ Name = 'Ollama (EVIDENCE_OLLAMA_PORT)'; Port = $cfg.OllamaPort; Own = [bool]$ollamaProc; Address = '127.0.0.1' })) {
         if ($check.Own) { continue }
@@ -605,17 +667,17 @@ function Start-Stack {
             throw ("Cong {0} ({1}) dang duoc chuong trinh khac dung: {2}. Dong chuong trinh do hoac doi cong trong config\evidence.env." -f $check.Port, $check.Name, $who)
         }
     }
-    Write-Ok "Cong mang: web $($cfg.HttpPort), PostgreSQL $($cfg.PgPort) (localhost), Ollama $($cfg.OllamaPort) (localhost)."
+    Write-Ok "Cong mang: web HTTPS $($cfg.HttpPort), PostgreSQL $($cfg.PgPort) (localhost), Ollama $($cfg.OllamaPort) (localhost)."
 
     if ($backendProc -and $pgState.Running -and $ollamaProc) {
-        $health = Test-Http "http://127.0.0.1:$($cfg.HttpPort)/health" 4
+        $health = Test-Https "https://127.0.0.1:$($cfg.HttpPort)/health" $caProbe 4
         if ($health -and $health.Status -eq 200) {
             Write-Host ''
             Write-Ok "May chu da chay san (PID web $($backendProc.Id)); khong khoi dong lai."
-            Show-Access $cfg
+            Show-Access $cfg $tls
             return
         }
-        Write-Warn 'Cac tien trinh dang chay nhung web khong tra loi; se dung lai va khoi dong lai.'
+        Write-Warn 'Cac tien trinh dang chay nhung web HTTPS khong tra loi; se dung lai va khoi dong lai.'
         Stop-Stack -Quiet
         $pgState = Get-PgState $PgData; $ollamaProc = $null; $backendProc = $null
     }
@@ -696,19 +758,22 @@ function Start-Stack {
         if (-not $appEnv.Contains('EVIDENCE_OCR_LANGUAGES')) { $appEnv['EVIDENCE_OCR_LANGUAGES'] = 'vie+eng' }
         $appEnv['AI_OPERATING_MODE'] = 'LOCAL'
         $appEnv['DEV_ALLOW_IN_MEMORY_STORE'] = 'false'
+        $appEnv['EVIDENCE_REQUIRE_HTTPS'] = 'true'
+        $appEnv['EVIDENCE_TLS_CERTFILE'] = [string]$tls.certfile
+        $appEnv['EVIDENCE_TLS_KEYFILE'] = [string]$tls.keyfile
         $appEnv['PYTHONPATH'] = "$SitePackages;$BackendDir"
         $appEnv['PYTHONNOUSERSITE'] = '1'
         $appEnv['PYTHONPYCACHEPREFIX'] = Join-Path $RunDir 'pycache'
         $appEnv['PYTHONIOENCODING'] = 'utf-8'
         $appEnv['PYTHONUTF8'] = '1'
-        $proc = Start-Detached $Py @('-s', '-m', 'uvicorn', 'app.main:create_app', '--factory', '--no-access-log', '--host', $cfg.ListenHost, '--port', "$($cfg.HttpPort)") `
+        $proc = Start-Detached $Py @('-s', '-m', 'uvicorn', 'app.main:create_app', '--factory', '--no-access-log', '--host', $cfg.ListenHost, '--port', "$($cfg.HttpPort)", '--ssl-certfile', [string]$tls.certfile, '--ssl-keyfile', [string]$tls.keyfile) `
             $BackendDir $appEnv (Join-Path $LogDir 'backend.out.log') (Join-Path $LogDir 'backend.err.log')
         Write-Utf8File (Join-Path $RunDir 'backend.pid') "$($proc.Id)"
         $script:StartedNow['backend'] = $true
         $ready = $false
         for ($i = 0; $i -lt 240; $i++) {
             if ($proc.HasExited) { break }
-            $r = Test-Http "http://127.0.0.1:$($cfg.HttpPort)/health" 2
+            $r = Test-Https "https://127.0.0.1:$($cfg.HttpPort)/health" $caProbe 2
             if ($r -and $r.Status -eq 200) { $ready = $true; break }
             Start-Sleep -Milliseconds 500
         }
@@ -716,22 +781,22 @@ function Start-Stack {
             Show-LogTail (Join-Path $LogDir 'backend.err.log') 25
             Remove-Item -LiteralPath (Join-Path $RunDir 'backend.pid') -ErrorAction SilentlyContinue
             if (-not $proc.HasExited) { Stop-ProcessTree $proc.Id }
-            throw 'May chu web/API khong san sang (xem logs\backend.err.log).'
+            throw 'May chu web/API HTTPS khong san sang (xem logs\backend.err.log).'
         }
         $backendProc = $proc
-        Write-Ok "May chu web/API dang chay (PID $($proc.Id), cong $($cfg.HttpPort))."
+        Write-Ok "May chu web/API HTTPS dang chay (PID $($proc.Id), cong $($cfg.HttpPort))."
     } else {
-        Write-Ok "May chu web/API da chay san (PID $($backendProc.Id))."
+        Write-Ok "May chu web/API HTTPS da chay san (PID $($backendProc.Id))."
     }
 
     Write-Step '[5/6] Kiem tra trang thai san sang'
-    $health = Invoke-Http "http://127.0.0.1:$($cfg.HttpPort)/health" 'GET' '' 10
+    $health = Invoke-Https "https://127.0.0.1:$($cfg.HttpPort)/health" $caProbe 10
     $healthJson = $health.Body | ConvertFrom-Json
     if ($health.Status -ne 200 -or $healthJson.status -ne 'ok') { throw "Kiem tra /health that bai: $($health.Status) $($health.Body)" }
-    $homePage = Invoke-Http "http://127.0.0.1:$($cfg.HttpPort)/" 'GET' '' 10
+    $homePage = Invoke-Https "https://127.0.0.1:$($cfg.HttpPort)/" $caProbe 10
     if ($homePage.Status -ne 200 -or $homePage.Body -notmatch '<div id="root"|<html') { throw 'May chu khong phuc vu duoc giao dien web (app\web).' }
-    Write-Ok 'Giao dien web va API tra loi dung.'
-    $modeResp = Test-Http "http://127.0.0.1:$($cfg.HttpPort)/api/v1/system/mode" 10
+    Write-Ok 'Giao dien web va API HTTPS tra loi dung.'
+    $modeResp = Test-Https "https://127.0.0.1:$($cfg.HttpPort)/api/v1/system/mode" $caProbe 10
     if ($modeResp -and $modeResp.Status -eq 200) { Write-Ok ("Che do AI cua he thong: " + (($modeResp.Body | ConvertFrom-Json) | ConvertTo-Json -Compress)) }
     $warnings = 0
     foreach ($model in @($manifest.models)) {
@@ -787,8 +852,8 @@ function Start-Stack {
     }
 
     Write-Step '[6/6] Hoan tat'
-    if ($warnings -gt 0) { Write-Warn "May chu web chay, nhung $warnings model AI chua phan hoi; cac chuc nang AI co the cham hoac tam khong dung duoc. Xem logs\ollama.err.log." }
-    Show-Access $cfg
+    if ($warnings -gt 0) { Write-Warn "May chu web HTTPS chay, nhung $warnings model AI chua phan hoi; cac chuc nang AI co the cham hoac tam khong dung duoc. Xem logs\ollama.err.log." }
+    Show-Access $cfg $tls
     Write-Log 'Start xong.'
 }
 
@@ -835,11 +900,12 @@ function Show-Status {
     Write-Host ("  Phien ban goi    : {0} (build {1})" -f $manifest.package.version, $manifest.package.built_at_utc)
     Write-Host ("  PostgreSQL       : {0}" -f $(if ($pg.Running) { "chay (PID $($pg.ProcessId), cong $($pg.Port))" } elseif (Test-Path -LiteralPath (Join-Path $PgData 'PG_VERSION')) { 'dung' } else { 'chua khoi tao (se tao khi Start)' }))
     Write-Host ("  Ollama           : {0}" -f $(if ($ollama) { "chay (PID $($ollama.Id), cong $($cfg.OllamaPort))" } else { 'dung' }))
-    Write-Host ("  May chu web/API  : {0}" -f $(if ($backend) { "chay (PID $($backend.Id), cong $($cfg.HttpPort))" } else { 'dung' }))
+    Write-Host ("  May chu web/API  : {0}" -f $(if ($backend) { "chay HTTPS (PID $($backend.Id), cong $($cfg.HttpPort))" } else { 'dung' }))
     if ($backend) {
-        $h = Test-Http "http://127.0.0.1:$($cfg.HttpPort)/health" 5
+        $caFile = if ($cfg.TlsCertFile) { $cfg.TlsCertFile } else { Join-Path $TlsDir 'evidence-local-ca.crt' }
+        $h = Test-Https "https://127.0.0.1:$($cfg.HttpPort)/health" $caFile 5
         Write-Host ("  /health          : {0}" -f $(if ($h) { "$($h.Status) $($h.Body)" } else { 'khong phan hoi' }))
-        Show-Access $cfg
+        Show-Access $cfg ([pscustomobject]@{ mode = $(if ($cfg.TlsCertFile) { 'custom' } else { 'local_ca' }); ca_certfile = $caFile })
     }
     if ($pg.Running) {
         $s = (Invoke-Psql (New-PgConn $pg.Port) @("SELECT (SELECT count(*) FROM documents) || ' tai lieu, ' || (SELECT count(*) FROM document_nodes) || ' nut, ' || (SELECT count(*) FROM node_embeddings) || ' vector, ' || (SELECT count(*) FROM users) || ' tai khoan'") -Tag 'psql-status').Trim()
@@ -884,6 +950,31 @@ function Set-LanFirewall {
         Write-Ok "Da tao quy tac '$name': cho phep cong $($cfg.HttpPort) tu mang con noi bo, profile Private/Domain."
     } else {
         Write-Ok "Da go quy tac '$name'."
+    }
+}
+
+# ---- action: trust-ca ----------------------------------------------------------------------
+function Set-TrustedLanCa {
+    $mode = if ($Path -eq 'remove') { 'remove' } else { 'add' }
+    $principal = [Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()
+    if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
+        throw 'Can quyen Administrator: chuot phai vao Trust-LAN-CA.bat > Run as administrator.'
+    }
+    $certutil = Join-Path $env:SystemRoot 'System32\certutil.exe'
+    $caFile = Join-Path $TlsDir 'evidence-local-ca.crt'
+    if ($mode -eq 'add') {
+        if (-not (Test-Path -LiteralPath $caFile)) {
+            throw 'Chua co secrets\tls\evidence-local-ca.crt. Hay chay Start-Server.bat it nhat mot lan de tao CA noi bo.'
+        }
+        $rc = Invoke-Tool -Exe $certutil -Arguments @('-addstore', '-f', 'Root', $caFile) `
+            -OutFile (Join-Path $LogDir 'certutil.out.log') -ErrFile (Join-Path $LogDir 'certutil.err.log') -TimeoutSeconds 60
+        if ($rc -ne 0) { Show-LogTail (Join-Path $LogDir 'certutil.err.log'); throw 'Khong cai duoc chung chi CA noi bo vao Windows Root Store.' }
+        Write-Ok 'Da cai chung chi Evidence RAG Local LAN CA vao Trusted Root Certification Authorities.'
+    } else {
+        $rc = Invoke-Tool -Exe $certutil -Arguments @('-delstore', 'Root', 'Evidence RAG Local LAN CA') `
+            -OutFile (Join-Path $LogDir 'certutil.out.log') -ErrFile (Join-Path $LogDir 'certutil.err.log') -TimeoutSeconds 60
+        if ($rc -ne 0) { Show-LogTail (Join-Path $LogDir 'certutil.err.log'); throw 'Khong go duoc chung chi CA noi bo khoi Windows Root Store.' }
+        Write-Ok 'Da go chung chi Evidence RAG Local LAN CA khoi Trusted Root Certification Authorities.'
     }
 }
 
@@ -1082,6 +1173,7 @@ try {
         'restore' { Restore-Backup }
         'verify' { Invoke-VerifyPackage }
         'firewall' { Set-LanFirewall }
+        'trust-ca' { Set-TrustedLanCa }
     }
     exit 0
 } catch {

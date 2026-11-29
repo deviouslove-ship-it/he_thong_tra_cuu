@@ -44,17 +44,8 @@ interface Fact {
   dirty?: boolean;
 }
 
-export interface ExternalWorkspaceSync {
-  response: QueryResponse;
-  selected?: EvidenceRef;
-  question?: string;
-  accessToken?: string;
-  seq: number;
-}
-
 interface EvidenceChatProps {
   accessToken?: string;
-  externalSync?: ExternalWorkspaceSync;
   /** Optional: opens the document search page with the submitted question. */
   onViewAllResults?: (question: string) => void;
 }
@@ -378,7 +369,7 @@ function ChatTurn({ entry, selected, onSelect, onCite }: ChatTurnProps) {
 }
 
 export function EvidenceChat({
-  accessToken, externalSync, onViewAllResults,
+  accessToken, onViewAllResults,
 }: EvidenceChatProps) {
   const [question, setQuestion] = useState("");
   const [submittedQuestion, setSubmittedQuestion] = useState<string>();
@@ -417,7 +408,7 @@ export function EvidenceChat({
   const [defaultCategoryIds, setDefaultCategoryIds] = useState<string[]>([]);
   const [memoryBusy, setMemoryBusy] = useState(false);
 
-  const effectiveToken = accessToken ?? externalSync?.accessToken;
+  const effectiveToken = accessToken;
 
   useEffect(() => {
     const refreshDefaultDate = () => {
@@ -474,20 +465,6 @@ export function EvidenceChat({
     setError(undefined);
     setBusy(false);
   }, [accessToken]);
-
-  useEffect(() => {
-    if (!externalSync) return;
-    const id = `ext-${externalSync.seq}`;
-    setHistory((prev) => prev.some((entry) => entry.id === id) ? prev : [...prev, {
-      id, question: externalSync.question ?? "Câu hỏi từ khung chat nổi", status: "done",
-      result: externalSync.response,
-    }]);
-    setSelectedId(id);
-    if (externalSync.question) {
-      setSubmittedQuestion(externalSync.question);
-    }
-    setError(undefined);
-  }, [externalSync]);
 
   useEffect(() => {
     try {

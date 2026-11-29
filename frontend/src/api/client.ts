@@ -57,16 +57,7 @@ function resolveApiBase(): string {
     /\/$/,
     "",
   );
-  if (configured) return configured;
-  if (
-    typeof window !== "undefined" &&
-    (window.location.hostname === "tauri.localhost" ||
-      window.location.protocol === "tauri:" ||
-      Boolean((window as unknown as { __TAURI__?: unknown }).__TAURI__))
-  ) {
-    return "http://127.0.0.1:8000";
-  }
-  return "";
+  return configured || "";
 }
 
 const API_BASE = resolveApiBase();

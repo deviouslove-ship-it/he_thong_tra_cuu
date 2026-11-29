@@ -22,12 +22,12 @@ MACHINE REQUIREMENTS
 
 1. START
   Double-click  Start-Server.bat  (no other command to type). It runs in turn:
-    [1] checks runtime, models, database, network ports, configuration;
+    [1] checks runtime, models, mandatory HTTPS certificates (local LAN CA or custom PEM), database, network ports, configuration;
     [2] starts the package's own PostgreSQL + pgvector (data in data\postgres);
     [3] starts the package's Ollama (listens on 127.0.0.1 only, models in models\ollama);
-    [4] starts the web/API server (FastAPI);
-    [5] checks readiness (web, API, embedding model and text-generation model working offline);
-    [6] prints the access address through the LAN IP, for example  http://192.168.1.15:8800/
+    [4] starts the web/API server over mandatory HTTPS (TLS 1.2+, plaintext HTTP disabled);
+    [5] checks readiness over HTTPS (web, API, embedding model and text-generation model working offline);
+    [6] prints the access address through the LAN IP, for example  https://192.168.1.15:8800/
   The FIRST run takes 1-3 more minutes: the package initialises its own database from the original
   data copy (folder seed\), then compares the content of every table with the original before use.
   Data, vectors and indexes are restored as they were: documents are NOT re-imported, NOT re-OCR'd,
@@ -36,7 +36,9 @@ MACHINE REQUIREMENTS
   If there is an error, the window names the missing or failing component; details are in  logs\launcher.log.
 
 2. USERS ON THE LAN
-  Send the address http://<server IP>:8800/ to users; they open it in a browser.
+  Send the address https://<server IP>:8800/ to users; they open it in a browser.
+  When using the built-in local LAN CA, install secrets\tls\evidence-local-ca.crt once on client
+  machines (or run tools\Trust-LAN-CA.bat as Administrator / deploy via GPO) so browsers trust HTTPS cleanly.
   Accounts, roles, per-category permissions (ACL) and the audit log are kept in the package database.
   Demo accounts: check Acount_Demo.md at the root if supplied with the test package.
   Do not copy passwords into public documentation. See USER_GUIDE.en.md, section 0.
@@ -55,7 +57,8 @@ MACHINE REQUIREMENTS
     - Or, when Windows asks "allow python.exe to access the network", choose the Private network.
   PostgreSQL (55433) and Ollama (21434) listen on 127.0.0.1 only; they do not need and should not be
   opened to the network.
-  The connection is unencrypted HTTP: use it only in a trusted internal network.
+  HTTPS (TLS 1.2+) is mandatory; plaintext HTTP is disabled. To use an institutional certificate,
+  set both EVIDENCE_TLS_CERTFILE and EVIDENCE_TLS_KEYFILE in config\evidence.env.
 
 5. BACKUP AND RESTORE
   Backup-Data.bat [target folder]
@@ -104,8 +107,7 @@ MACHINE REQUIREMENTS
   - Logs: logs\launcher.log (start/stop), logs\backend.err.log, logs\postgres.log, logs\ollama.err.log.
 
 10. SECURITY
-  - Only the web server listens on the LAN; PostgreSQL and Ollama listen on 127.0.0.1 only.
-  - The database password is generated randomly by this machine at initialisation and stored in secrets\
-    (do not share this folder). API keys (if API mode is used) are DPAPI-encrypted per the Windows account
-    running the server.
+  - Only the HTTPS web server listens on the LAN; PostgreSQL and Ollama listen on 127.0.0.1 only.
+  - Mandatory HTTPS (TLS 1.2+) with HSTS; TLS private keys and the database password live in secrets\
+    (never share secrets\; distribute only the public CA file secrets\tls\evidence-local-ca.crt to clients).
   - The package contains no API keys, tokens or login sessions.

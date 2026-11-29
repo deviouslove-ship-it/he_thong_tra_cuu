@@ -6,6 +6,13 @@ Cập nhật 29/11/2026. Tài liệu này chỉ ghi trạng thái **hiện hành
 trong các báo cáo ở mục “Lịch sử”. Không coi ứng dụng là đã nghiệm thu: chưa có văn bản
 nghiệp vụ được duyệt, chưa có Gold [Không triển khai – xem ADR-010]; model thật mới chỉ được thử trên DB tạm (G1–G5).
 
+## Bắt buộc HTTPS mạng LAN, chặn nội dung chủ động PDF & gỡ bỏ hoàn toàn Tauri (29/11/2026 — ADR-012)
+
+- **Bắt buộc HTTPS (TLS 1.2+) cho mọi bản triển khai LAN (không tùy chọn HTTP):** bổ sung `backend/app/tls.py` (không thêm dependency ngoài, gọi trực tiếp OpenSSL `libcrypto` đi kèm Python) tự tạo và xoay vòng bộ Local LAN CA + chứng chỉ máy chủ ECDSA P-256 có đủ `SAN` (IP LAN hiện tại, `127.0.0.1`, `::1`, `localhost`, tên máy) trong `secrets\tls\`, hoặc nạp cặp PEM cơ quan qua `EVIDENCE_TLS_CERTFILE`/`EVIDENCE_TLS_KEYFILE`; bổ sung Pure ASGI middleware `_TransportSecurityMiddleware` (`backend/app/main.py`) trả mã `426 HTTPS_REQUIRED` cho yêu cầu không qua HTTPS và gắn `Strict-Transport-Security`, `X-Content-Type-Options`, `Referrer-Policy`; cập nhật bắt buộc HTTPS trên `deploy/lan-portable/`, `deploy/portable/`, `scripts/start-local-stack.ps1 -Lan` và thêm `deploy/lan-portable/tools/Trust-LAN-CA.bat`.
+- **Chặn nội dung chủ động PDF chỉ đọc & gắn CSP đầu ra:** bổ sung `inspect_pdf_active_content()` trong `backend/app/documents/provenance.py` chặn `/JavaScript`, `/JS`, `/Launch`, `/RichMedia`, `/SubmitForm`, `/ImportData`, `/XFA` và `/OpenAction`/`/AA` nguy hiểm (kể cả giải mã hex-escape `#XX` và `/ObjStm` nén `FlateDecode`) với mã `PDF_ACTIVE_CONTENT_FORBIDDEN` (`HTTP 422`), giữ nguyên byte gốc (bảo toàn `SHA-256`, chữ ký số, metadata và lớp chữ OCR `Tr=3`); gắn `Content-Security-Policy` cấm script cho toàn bộ endpoint trả `application/pdf`.
+- **Gỡ bỏ hoàn toàn `src-tauri/` và mã desktop Orb:** xóa toàn bộ thư mục `src-tauri/`, `frontend/src/desktop/bridge.ts`, `DesktopOrb.tsx`, `ChatAgentDock.tsx`, các nhánh Tauri/Orb trong `frontend/`, các origin `tauri://` khỏi CORS mặc định và `-LaunchDesktop` trong `scripts/start-local-stack.ps1`; chuẩn hóa 100% Web LAN.
+- **Kiểm chứng (29/11/2026):** Backend `ruff check`, `mypy` (`123` file), `pytest` (`404 passed, 77 tích hợp PG skip khi chưa đặt EVIDENCE_TEST_DATABASE_URL`, gồm `test_tls.py` và `test_pdf_security.py` kiểm chứng cả 12 PDF Nghị định thật); Frontend `eslint` (`0` cảnh báo), `vitest` (`141 passed`), `vite build`; `validate_no_literal_runtime_paths.py`, `validate_migrations.py`, `export_openapi.py --check`, `polarity_tests.py`, `temporal_graph_tests.py` và kiểm cú pháp PowerShell AST (`4` file `.ps1`) đều đạt.
+
 ## Nâng cấp Rà soát mâu thuẫn, So sánh văn bản, Chọn văn bản thông minh & Quản lý lịch sử quét (29/11/2026)
 
 - **Chống mất dấu tiếng Việt dùng chung & chuẩn hóa diễn giải:** bổ sung `has_valid_vietnamese_diacritics()` (`backend/app/synthesis/checks.py`) hậu kiểm đầu ra AI ở cả **Rà soát mâu thuẫn** (`conflicts/ai_screen.py`) và **So sánh văn bản** (`comparison/summarize.py`); giữ tên cơ quan **tiếng Việt có dấu** trong `conflicts/detector.py` thay vì rò rỉ chuỗi bỏ dấu.
@@ -112,7 +119,7 @@ Báo cáo: [evidence/2026-11-08-user-lookup/REPORT.md](evidence/2026-11-08-user-
 |---|---|---|
 | Xác thực, RBAC/ACL, phân cấp độ mật & vòng đời tài khoản | `backend/app/auth_acl/`, `admin_services.py`, `api/v1/auth.py`, `admin.py`, `0020`–`0022` | scrypt, khóa sau 5 lần sai, buộc đổi mật khẩu, clearance 4 bậc (`0..3`), `all_categories` mặc định, thu hồi phiên khi hạ bậc mật |
 | Danh mục và ngoại lệ ACL | `admin_services.py`, Admin Portal, `0022` | CRUD danh mục, xóa mềm thu hồi ACL; chỉ định danh mục xác nhận hiệu lực cho Kiểm duyệt viên (`review_category_ids`); `explicit_acl_only` / `document_acl` khi cần giới hạn riêng |
-| Nạp PDF, chống trùng, duyệt nguồn | `documents/`, Admin Portal | Nạp theo lô tuần tự; trùng byte bị chặn (409), trùng nội dung cảnh báo trong phạm vi `<= clearance_rank`; tách `Biên tập dữ liệu`/`Kiểm duyệt viên`; 7 loại văn bản; gắn độ mật `<= clearance_rank` |
+| Nạp PDF, chống trùng, duyệt nguồn & bảo vệ PDF | `documents/`, `documents/provenance.py`, Admin Portal | Nạp theo lô tuần tự; quét chỉ đọc chặn nội dung chủ động (`/JavaScript`, `/JS`, `/Launch`, `/XFA`, `/RichMedia`...) giữ nguyên `SHA-256` & lớp OCR `Tr=3`; trùng byte bị chặn (409), trùng nội dung cảnh báo trong phạm vi `<= clearance_rank`; tách `Biên tập dữ liệu`/`Kiểm duyệt viên`; 7 loại văn bản; gắn độ mật `<= clearance_rank` |
 | Nạp Word và TXT | `documents/convert.py`, migration `0008` | `.docx`, `.doc` (Word 97–2003, đọc bảng đoạn văn), `.txt` (UTF-8/UTF-16/cp1258) được vẽ thành PDF có lớp chữ, cùng đầu vào cho cùng PDF (chống trùng vẫn đúng). Tệp gốc lưu ở `sources/` kèm `source_format`, `source_file_sha256`. Không có OCR cho Word chỉ chứa ảnh; không hỗ trợ RTF/HTML đổi đuôi `.doc` |
 | Nạp hàng loạt theo cây thư mục | `scripts/import_official_corpus.py`, `test-data/` | Mỗi thư mục là một danh mục; dry-run trước; chạy lại không nạp trùng. Xem `test-data/README.md` |
 | Tìm kiếm văn bản (Search v1) | `storage/search.py`, `search_paging.py`, `0021` | Cụm từ, từ khóa, không dấu, số hiệu; lọc theo `clearance_rank` + PostgreSQL RLS + `ResultSetStore` gắn bậc mật; giới hạn đếm 8.000 khoản (ADR-006) |
@@ -122,12 +129,12 @@ Báo cáo: [evidence/2026-11-08-user-lookup/REPORT.md](evidence/2026-11-08-user-
 | So sánh văn bản & Rà soát mâu thuẫn | `comparison/`, `conflicts/`, `effectivity/`, `DocumentComparePage.tsx`, `ConflictReviewPage.tsx` | 3 chế độ so sánh, 23 quy tắc thứ bậc mặc định (nhãn cơ quan tiếng Việt), quét nền `ConflictScanWorker` lọc theo `clearance_rank`, triage mâu thuẫn chỉ cho Kiểm duyệt viên tạo `draft`, chọn tài liệu trong rà soát hiệu lực |
 | OCR AI theo yêu cầu | `documents/page_text.py`, `documents/ocr_ai_jobs.py`, `ollama_local.py` | Đọc ảnh từng trang qua Ollama vision loopback (tắt mặc định `EVIDENCE_OCR_AI_ENABLED=false`) |
 | Bộ nhớ phiên và SSE | `memory/service.py`, `main.py`, `EvidenceChat.tsx` | Chỉ RAM, tự ép `ephemeral` & che log khi chạm bằng chứng `>= Mật`, giới hạn dung lượng, dừng/thử lại/xóa từng mục |
-| Trích dẫn và PDF gốc | `storage/citations.py`, `documents/provenance.py`, `encryption.py`, `PdfViewer.tsx` | Envelope Encryption (`AES-256-GCM`, tương thích ngược `enc_version=0`), kiểm lại `app_document_readable`, `can_export`, provenance, span và SHA-256 |
+| Trích dẫn và PDF gốc | `storage/citations.py`, `documents/provenance.py`, `encryption.py`, `original_response.py` | Envelope Encryption (`AES-256-GCM`, tương thích ngược `enc_version=0`), header `Content-Security-Policy` cấm script, kiểm lại `app_document_readable`, `can_export`, provenance, span và SHA-256 |
 | Nhật ký kiểm toán chuỗi băm | `audit.py`, `0021` | `pg_advisory_xact_lock`; ghi bổ sung sự kiện tra cứu/xem PDF/bản gốc/từ chối/đổi độ mật; kiểm chuỗi chạy ngoài event loop |
-| Giao diện & Biểu tượng offline | `frontend/src/`, `ClassificationBadge.tsx` | Chuẩn hóa 100% tiếng Việt (vai trò, nhật ký, quy tắc thứ bậc), bỏ text chú thích thừa, đóng gói offline `lucide-react` (`^1.83.0`) |
-| Desktop Windows (Tauri 2) | `src-tauri/` | Orb nổi (**Hệ thống tra cứu, tổng hợp và phân tích — Trợ lý**), kéo thả theo vùng làm việc đa màn hình/DPI, khay hệ thống |
+| Giao diện & Biểu tượng offline (100% Web) | `frontend/src/`, `ClassificationBadge.tsx` | Chuẩn hóa 100% tiếng Việt, 2 bộ màu tùy chọn, đóng gói offline `lucide-react` (`^1.83.0`); đã gỡ bỏ hoàn toàn bản desktop Tauri (`src-tauri/`, ADR-012) |
+| Bảo mật truyền tải HTTPS bắt buộc (LAN) | `backend/app/tls.py`, `main.py`, `deploy/lan-portable/` | Tự tạo/xoay vòng Local LAN CA + cert ECDSA P-256 (hoặc PEM riêng), `tools\Trust-LAN-CA.bat`, middleware Pure ASGI trả `426 HTTPS_REQUIRED` + HSTS (ADR-012) |
 
-Quyết định kiến trúc: `docs/architecture-decisions/ADR-000` … `ADR-011`. Vận hành tìm
+Quyết định kiến trúc: `docs/architecture-decisions/ADR-000` … `ADR-012`. Vận hành tìm
 kiếm và chat: `docs/search-v1-runbook.md`.
 
 ## Kiểm chứng gần nhất (06/11/2026)

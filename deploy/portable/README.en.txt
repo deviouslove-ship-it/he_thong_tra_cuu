@@ -16,9 +16,10 @@ Machine requirements
   - First run: it creates an empty database by itself (takes a few tens of seconds), then prints the password of the 4
     bootstrap accounts and saves it at secrets\first-login.txt. Each account is forced to change its password on
     the first login. After the change, delete the file first-login.txt.
-  - At the end of start, the program prints addresses of the form http://<IP-máy-này>:8000/ (http://<this-machine-IP>:8000/). Give that
-    address to users on the same network so they can open it in a browser. The address is discovered at run time and is not
-    hardcoded.
+  - At the end of start, the program prints addresses of the form https://<this-machine-IP>:8000/
+    (mandatory HTTPS / TLS 1.2+; plaintext HTTP is disabled). Give that address to users on the
+    same network so they can open it in a browser. When using the built-in local CA, distribute
+    secrets\tls\evidence-local-ca.crt to clients.
 
 2. Bootstrap accounts (the same initial password)
   admin       system administration, catalogs, accounts, AI configuration, audit log
@@ -36,7 +37,8 @@ Machine requirements
   - If another machine cannot open the address: right-click open-firewall.cmd > Run as
     administrator (run it once). The rule allows only the same subnet and
     Private/Domain networks. Remove it with close-firewall.cmd (Administrator is also required).
-  - Use it only on a trusted network: the connection is HTTP and is not encrypted.
+  - HTTPS (TLS 1.2+) is mandatory; optionally set both EVIDENCE_TLS_CERTFILE and EVIDENCE_TLS_KEYFILE
+    in config\evidence.env to use an institutional PEM certificate pair.
   - To allow only this machine to reach it: set EVIDENCE_LISTEN_HOST=127.0.0.1 in config\evidence.env.
 
 5. Configuration
@@ -65,7 +67,7 @@ Machine requirements
 
 7. If something goes wrong
   - See logs\backend.err.log, logs\postgres.log, and logs\seed.err.log.
-  - If it reports "port in use": change EVIDENCE_HTTP_PORT or EVIDENCE_PG_PORT in config\evidence.env.
+  - If it reports "port in use": change EVIDENCE_HTTPS_PORT or EVIDENCE_PG_PORT in config\evidence.env.
   - If antivirus software blocks it: allow the runtime\ folder to run.
   - A package downloaded from the internet or from email is blocked by Windows (SmartScreen, "blocked"): open PowerShell in
     the package folder and run: Get-ChildItem -Recurse | Unblock-File . Copying via a USB drive or an internal network is

@@ -29,47 +29,6 @@ it("does not show any mode badge when the backend is unavailable", async () => {
   expect(screen.queryByText(/offline/)).not.toBeInTheDocument();
 });
 
-it("renders the circular desktop Orb when hash is #/orb", () => {
-  window.location.hash = "#/orb";
-  render(<App />);
-  expect(
-    screen.getByRole("button", { name: "Mở hoặc thu Trợ lý phân tích văn bản" }),
-  ).toBeInTheDocument();
-});
-
-it("requires an explicit login before the standalone Desktop Orb can query", async () => {
-  window.location.hash = "#/orb";
-  const fetcher = vi.fn().mockImplementation(() => {
-    return Promise.resolve(new Response("{}", { status: 200 }));
-  });
-  vi.stubGlobal("fetch", fetcher);
-
-  render(<App />);
-  const fab = await screen.findByRole("button", { name: "Mở hoặc thu Trợ lý phân tích văn bản" });
-  expect(fab).toBeInTheDocument();
-  fireEvent.click(fab);
-  const drawer = screen.getByRole("region", { name: "Khung hỏi đáp nhanh Trợ lý phân tích văn bản" });
-  expect(drawer).toBeInTheDocument();
-  expect(
-    within(drawer).getByText(/Cần đăng nhập tài khoản trước khi tra cứu/),
-  ).toBeInTheDocument();
-
-  const sampleBtn = within(drawer).getByRole("button", {
-    name: "Mức xử phạt vi phạm hành chính được quy định như thế nào?",
-  });
-  fireEvent.click(sampleBtn);
-
-  expect(await within(drawer).findByRole("alert")).toHaveTextContent(
-    "Hãy đăng nhập tài khoản để tra cứu.",
-  );
-  expect(fetcher.mock.calls.some(([url]) => String(url).endsWith("/api/v1/auth/agent-session"))).toBe(
-    false,
-  );
-  expect(fetcher.mock.calls.some(([url]) => String(url).endsWith("/api/v1/query/evidence"))).toBe(
-    false,
-  );
-});
-
 it("renders the updated system branding, login subtitle, and 2-line versioned footer", async () => {
   vi.stubGlobal(
     "fetch",

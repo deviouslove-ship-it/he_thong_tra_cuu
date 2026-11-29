@@ -1,9 +1,10 @@
 # Threat model (P0 baseline)
 
-## Xác thực, Header & CORS
+## Xác thực, Truyền tải HTTPS, Header & CORS
 
 - Xác thực Bearer Token bắt buộc với mọi phiên người dùng và quản trị viên.
-- Header định danh nhà phát triển (`X-Principal-Id` và `X-Roles`) chỉ được phép nạp trong cấu hình CORS khi bật cờ POC `DEV_ALLOW_IN_MEMORY_STORE=true`. Trong môi trường chuẩn hoặc production, hai header này bị loại hoàn toàn khỏi CORS allowlist để ngăn ngừa tuyệt đối nguy cơ giả mạo quyền hạn (identity spoofing) từ client.
+- Mọi bản triển khai mạng LAN **bắt buộc HTTPS (TLS 1.2+)** (`EVIDENCE_REQUIRE_HTTPS=true`, không có chế độ HTTP fallback): launcher tự tạo/xoay vòng chứng chỉ máy chủ ký bởi CA nội bộ (`secrets\tls\evidence-local-ca.crt`) hoặc xác thực cặp chứng chỉ PEM riêng; backend từ chối yêu cầu không qua HTTPS với mã `426 HTTPS_REQUIRED` và gắn `Strict-Transport-Security`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`.
+- Header định danh nhà phát triển (`X-Principal-Id` và `X-Roles`) chỉ được phép nạp trong cấu hình CORS khi bật cờ POC `DEV_ALLOW_IN_MEMORY_STORE=true`. Trong môi trường chuẩn hoặc production, hai header này bị loại hoàn toàn khỏi CORS allowlist để ngăn ngừa tuyệt đối nguy cơ giả mạo quyền hạn (identity spoofing) từ client. Các origin `tauri://` đã bị gỡ hoàn toàn cùng bản desktop Tauri (ADR-012).
 
 ## Tài liệu và quyền
 
@@ -13,10 +14,11 @@
 - `SYS_ADMIN` không mặc nhiên có `rag.query` hoặc quyền đọc nội dung/hội thoại; thẩm định phát hiện mâu thuẫn (`admin triage`) chỉ mở cho `REVIEWER`.
 - Tệp nguồn và PDF mới lưu dùng Envelope Encryption (`AES-256-GCM`, tương thích ngược `enc_version = 0`); phiên chạm tài liệu `>= Mật` tự động ép `ephemeral` (không lưu hội thoại vào CSDL) và che nội dung nhạy cảm khỏi log.
 
-## Nguồn ngoài
+## Nguồn ngoài & Kiểm soát tệp PDF
 
 - URL import chỉ qua domain allowlist đã xác minh; DNS/redirect phải được kiểm lại và private/local network bị chặn.
-- Upload kiểm magic bytes, MIME thực, cấu trúc PDF, quota và SHA-256 trước khi tạo version bất biến.
+- Upload kiểm magic bytes, MIME thực, cấu trúc PDF, quota, **chặn nội dung thực thi/chủ động PDF** (`/JavaScript`, `/JS`, `/Launch`, `/RichMedia`, `/SubmitForm`, `/ImportData`, `/XFA`, hành động `/OpenAction`/`/AA` nguy hiểm, kể cả giải mã hex-escape `#XX` và `/ObjStm` nén `FlateDecode`) và tính SHA-256 trước khi tạo version bất biến (không ghi đè byte gốc để bảo toàn SHA-256, chữ ký số và lớp chữ OCR `Tr=3`).
+- Mọi endpoint phục vụ `application/pdf` đều gắn `Content-Security-Policy: default-src 'none'; script-src 'none'; object-src 'self'; frame-ancestors 'self'` và `X-Content-Type-Options: nosniff`.
 
 ## LLM, Runtime và Chính sách Endpoint nội bộ
 
