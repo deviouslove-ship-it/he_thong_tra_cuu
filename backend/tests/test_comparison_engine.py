@@ -665,6 +665,30 @@ def test_numbers_changed_captures_table_and_quantity_numbers() -> None:
     assert amount_signals.amounts_changed
 
 
+def test_plain_ordinals_are_not_mistaken_for_money() -> None:
+    # L13 regression: "5 điều" / "05 đối tượng" must not become "5 đ".
+    signals = extract_normative_signals(
+        "Danh sách gồm 5 điều và 05 đối tượng áp dụng."
+    )
+    assert signals.amounts_and_percents == ()
+
+
+def test_structural_article_numbers_are_not_number_changes() -> None:
+    from app.comparison.diff import _change_signals
+
+    left_text = "Điều 4. Thời hạn giải quyết hồ sơ là 05 ngày làm việc."
+    right_text = "Điều 5. Thời hạn giải quyết hồ sơ là 05 ngày làm việc."
+    signals = _change_signals(
+        extract_normative_signals(left_text),
+        extract_normative_signals(right_text),
+        "moved_or_renumbered",
+        left_text,
+        right_text,
+    )
+    assert signals.numbers_changed == ()
+    assert signals.amounts_changed == ()
+
+
 def test_table_header_unit_is_inherited_for_rows() -> None:
     signals = extract_normative_signals(
         "Mức lương tối thiểu (đồng/tháng)\n"

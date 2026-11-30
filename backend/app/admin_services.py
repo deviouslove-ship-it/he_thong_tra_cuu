@@ -22,10 +22,15 @@ _VALID_ROLES = frozenset({"USER", "CURATOR", "REVIEWER", "SYS_ADMIN", "AUDITOR"}
 
 
 class AdminServiceError(Exception):
-    def __init__(self, code: str, status_code: int = 400) -> None:
+    def __init__(
+        self, code: str, status_code: int = 400,
+        details: dict[str, Any] | None = None,
+    ) -> None:
         super().__init__(code)
         self.code = code
         self.status_code = status_code
+        # L38: redacted context such as document_count for CATEGORY_IN_USE.
+        self.details = details or {}
 
 
 async def list_authorized_categories(pool: Any, *, principal_id: UUID) -> list[dict[str, Any]]:
@@ -135,7 +140,9 @@ async def delete_category(
             or 0
         )
         if document_count > 0:
-            raise AdminServiceError("CATEGORY_IN_USE", 409)
+            raise AdminServiceError(
+                "CATEGORY_IN_USE", 409, details={"document_count": document_count}
+            )
         row = await connection.fetchrow(
             """UPDATE categories
                SET deleted_at = now()
@@ -378,6 +385,14 @@ async def create_or_update_user(
                 )
                 or []
             )
+            existing_review_category_ids = set(
+                await connection.fetchval(
+                    "SELECT array_agg(category_id) FROM category_acl "
+                    "WHERE user_id = $1 AND can_review",
+                    existing["id"],
+                )
+                or []
+            )
             # L01/L09: an administrator may not lock themselves or grant themselves
             # roles, clearance or all-category access through the edit form.
             if existing["id"] == actor_id:
@@ -470,6 +485,8 @@ async def create_or_update_user(
             # revokes existing sessions immediately.
             roles_changed = set(norm_roles) != existing_roles
             categories_changed = set(category_ids) != existing_category_ids
+            # L09: review scope changes are ACL changes and must revoke sessions too.
+            review_categories_changed = review_ids != existing_review_category_ids
             prev_disabled = existing["disabled_at"] is not None
             if (
                 disabled
@@ -477,6 +494,7 @@ async def create_or_update_user(
                 or clearance_changed
                 or roles_changed
                 or categories_changed
+                or review_categories_changed
                 or prev_disabled != disabled
             ):
                 sessions_revoked = True

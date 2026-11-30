@@ -691,13 +691,25 @@ async def test_base_sql_prefilters_nodes_and_concept_query_merges_expansions() -
 
         folded_phrase = fold_text("lương tối thiểu")
         phrase_rows = await connection.fetch(
-            _concept_hits_sql("phrase"), [version_id], [folded_phrase], 10
+            _concept_hits_sql("phrase"), [version_id], [folded_phrase], 10,
+            [category], None,
         )
         assert phrase_rows
         assert {row["document_id"] for row in phrase_rows} == {document_id}
+        # L06: the concept channel must respect the category scope filter.
+        outside_scope = await connection.fetch(
+            _concept_hits_sql("phrase"),
+            [version_id],
+            [folded_phrase],
+            10,
+            [uuid4()],
+            None,
+        )
+        assert outside_scope == []
 
         terms_rows = await connection.fetch(
-            _concept_hits_sql("terms"), [version_id], [folded_phrase], 10
+            _concept_hits_sql("terms"), [version_id], [folded_phrase], 10,
+            [category], None,
         )
         assert terms_rows
 
@@ -706,6 +718,8 @@ async def test_base_sql_prefilters_nodes_and_concept_query_merges_expansions() -
             [version_id],
             [fold_text("băng tần đường sắt")],
             10,
+            [category],
+            None,
         )
         assert empty_rows == []
     finally:

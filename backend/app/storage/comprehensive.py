@@ -76,6 +76,12 @@ def _concept_hits_sql(mode: str) -> str:
     else:
         indexed = f"to_tsvector('simple'::regconfig, n.text_indexed) @@ {tsquery}"
         match = f"({folded} OR {indexed})"
+    rank = f"ts_rank_cd(to_tsvector('simple'::regconfig, n.text_folded), {tsquery})"
+    if mode != "phrase":
+        rank = (
+            "GREATEST(" + rank
+            + f", ts_rank_cd(to_tsvector('simple'::regconfig, n.text_indexed), {tsquery}))"
+        )
     return f"""
 SELECT n.id AS node_id, n.document_id
 FROM document_nodes n
@@ -85,8 +91,15 @@ JOIN document_versions dv ON dv.id = n.document_version_id
   AND dv.review_status = 'approved' AND dv.retired_at IS NULL
 WHERE n.document_version_id = ANY($1::uuid[])
   AND n.review_status = 'approved'
+  -- L06: the concept channel must respect the caller's category/doc-type scope.
+  AND ($4::uuid[] IS NULL OR EXISTS (
+        SELECT 1 FROM document_categories dc
+        WHERE dc.document_id = n.document_id
+          AND dc.category_id = ANY($4::uuid[])))
+  AND ($5::text[] IS NULL OR d.doc_type = ANY($5::text[]))
   AND {match}
-ORDER BY {stable_order_sql('d.document_number', 'dv.original_file_sha256',
+ORDER BY {rank} DESC,
+         {stable_order_sql('d.document_number', 'dv.original_file_sha256',
                            'n.path', 'n.id')}
 LIMIT $3
 """
@@ -274,7 +287,7 @@ class ComprehensiveSearch:
         semantic_note: str | None = None
         # L15: a bare document number is answered by the exact channel; embedding it
         # only adds noise and latency.
-        bare_number = bool(parsed.document_number and not parsed.terms)
+        bare_number = bool(parsed.document_number and terms.empty)
         if "semantic" in channels and self.runtime is not None and not bare_number:
             query_vector, semantic_note = await self._query_vector(
                 (request.semantic_query or request.query)[:2000], principal_id)
@@ -899,16 +912,24 @@ class ComprehensiveSearch:
         if not phrases:
             return []
         limit = CONCEPT_LIMIT * len(phrases)
+        category_ids = list(request.category_ids or []) or None
+        doc_types = list(request.doc_types or []) or None
         try:
-            rows = await connection.fetch(
-                _concept_hits_sql("phrase"), versions, phrases, limit
-            )
-            if not rows:
-                # The every-word fallback finds required clauses no other channel finds;
-                # clauses added without the question's phrases land in the "weak" tier.
+            # L06: give the concept channel its own bounded slice; a slow query must not
+            # consume the whole request budget or turn the search into SEARCH_TIMEOUT.
+            channel_budget = max(0.5, min(5.0, self._timeout_ms / 1000 / 3))
+            async with asyncio.timeout(channel_budget):
                 rows = await connection.fetch(
-                    _concept_hits_sql("terms"), versions, phrases, limit
+                    _concept_hits_sql("phrase"), versions, phrases, limit,
+                    category_ids, doc_types,
                 )
+                if not rows:
+                    # The every-word fallback finds required clauses no other channel
+                    # finds; without the question's phrases they land in the weak tier.
+                    rows = await connection.fetch(
+                        _concept_hits_sql("terms"), versions, phrases, limit,
+                        category_ids, doc_types,
+                    )
         except TimeoutError:
             # The channel shares the request's wall-clock budget; a slow concept query
             # must not fail the whole search.

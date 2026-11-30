@@ -117,14 +117,16 @@ it("uploads several PDFs one at a time, keeps their metadata separate, and retri
   let releaseFirst!: (response: Response) => void;
   const firstResponse = new Promise<Response>((resolve) => { releaseFirst = resolve; });
   const sent: Array<{ filename: string; title: string; number: string | null;
-    source: string | null; publicationDate: string | null; issuingBody: string | null }> = [];
+    source: string | null; publicationDate: string | null; issuingBody: string | null;
+    classification: string | null }> = [];
   const fetcher = vi.fn().mockImplementation((url: string, init?: RequestInit) => {
     if (url.endsWith("/documents/drafts") && init?.method === "POST") {
       const form = init.body as FormData;
       sent.push({ filename: (form.get("file") as File).name, title: String(form.get("title")),
         number: form.get("document_number") as string | null, source: form.get("official_url") as string | null,
         publicationDate: form.get("publication_date") as string | null,
-        issuingBody: form.get("issuing_body") as string | null });
+        issuingBody: form.get("issuing_body") as string | null,
+        classification: form.get("classification_level") as string | null });
       if (sent.length === 1) return firstResponse;
       if (sent.length === 2) return Promise.resolve(new Response(JSON.stringify({
         code: "DUPLICATE_PDF_HASH", message: "Bản PDF này đã được nhập.",
@@ -140,7 +142,7 @@ it("uploads several PDFs one at a time, keeps their metadata separate, and retri
   vi.stubGlobal("fetch", fetcher);
   render(<AdminPortal accessToken="curator-fixture" currentUser={{
     id: "curator", username: "curator", display_name: "Biên tập", roles: ["CURATOR"],
-    permissions: [], must_change_password: false,
+    permissions: [], must_change_password: false, clearance_rank: 3,
   }} />);
   const chooser = screen.getByLabelText("Tệp văn bản gốc (PDF, Word, TXT)");
   expect(chooser).toHaveAttribute("multiple");
@@ -153,6 +155,8 @@ it("uploads several PDFs one at a time, keeps their metadata separate, and retri
   fireEvent.change(screen.getByLabelText("Số hiệu tệp 1"), { target: { value: "01/2026" } });
   fireEvent.change(screen.getByLabelText("Ngày ban hành tệp 1"), { target: { value: "2026-01-05" } });
   fireEvent.change(screen.getByLabelText("Cơ quan ban hành tệp 1"), { target: { value: "Bộ Công an" } });
+  // L21: each batch file keeps its own classification level.
+  fireEvent.change(screen.getByLabelText("Độ mật tệp 1"), { target: { value: "MAT" } });
   fireEvent.change(screen.getByLabelText("Đường dẫn nguồn tệp 2"), { target: { value: "https://example.org/two" } });
   // L21: a second selection appends instead of replacing the current batch.
   fireEvent.change(chooser, { target: { files: [
@@ -162,7 +166,8 @@ it("uploads several PDFs one at a time, keeps their metadata separate, and retri
   fireEvent.submit(screen.getByRole("button", { name: /Tạo.*bản nháp/ }).closest("form")!);
   await waitFor(() => expect(sent).toHaveLength(1));
   expect(sent[0]).toEqual({ filename: "mot.pdf", title: "Văn bản một", number: "01/2026",
-    source: null, publicationDate: "2026-01-05", issuingBody: "Bộ Công an" });
+    source: null, publicationDate: "2026-01-05", issuingBody: "Bộ Công an",
+    classification: "MAT" });
   releaseFirst(new Response(JSON.stringify({
     document_id: "doc-1", document_version_id: "version-1", sha256: "a".repeat(64),
     page_count: 1, node_count: 2, review_required_pages: 0, content_check_available: true,
@@ -170,7 +175,8 @@ it("uploads several PDFs one at a time, keeps their metadata separate, and retri
   }), { status: 201 }));
   await waitFor(() => expect(sent).toHaveLength(4));
   expect(sent[1]).toEqual({ filename: "hai.pdf", title: "hai", number: null,
-    source: "https://example.org/two", publicationDate: null, issuingBody: null });
+    source: "https://example.org/two", publicationDate: null, issuingBody: null,
+    classification: "THUONG" });
   expect(sent[2].filename).toBe("ba.pdf");
   expect(sent[3].filename).toBe("bon.pdf");
   const second = screen.getByRole("group", { name: "Tệp 2: hai.pdf" });

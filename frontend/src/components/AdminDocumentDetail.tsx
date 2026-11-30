@@ -124,6 +124,8 @@ export function AdminDocumentDetailPanel({
   const [newSource, setNewSource] = useState<File>();
   const [preview, setPreview] = useState<string>();
   const [reviewNote, setReviewNote] = useState("");
+  // L41: rejection has its own required reason, separate from the decision note.
+  const [rejectReason, setRejectReason] = useState("");
   const [reviewCategories, setReviewCategories] = useState<string[]>();
   const [editClassification, setEditClassification] = useState<ClassificationLevel>("THUONG");
   const [editClassState, setEditClassState] = useState<"active" | "extended" | "declassified" | "recalled">("active");
@@ -337,7 +339,9 @@ export function AdminDocumentDetailPanel({
   }
 
   async function decide(approved: boolean) {
-    if (!detail || !reviewNote.trim()) return;
+    if (!detail) return;
+    if (approved && !reviewNote.trim()) return;
+    if (!approved && !rejectReason.trim()) return;
     await runMutation(async () => {
       if (approved) {
         await approveAdminDraft(accessToken, summary.version_id, {
@@ -345,9 +349,12 @@ export function AdminDocumentDetailPanel({
           review_note: reviewNote.trim(), resolve_all_tasks: false, revision: detail.revision,
         });
       } else {
-        await rejectAdminDraft(accessToken, summary.version_id, reviewNote.trim(), detail.revision);
+        await rejectAdminDraft(
+          accessToken, summary.version_id, rejectReason.trim(), detail.revision,
+        );
       }
       setReviewNote("");
+      setRejectReason("");
       setShowReview(false);
       setStatus(approved ? "Đã phê duyệt phiên bản." : "Đã từ chối phiên bản.");
       await reload();
@@ -666,6 +673,10 @@ export function AdminDocumentDetailPanel({
               <textarea value={reviewNote} maxLength={2000} disabled={unavailable}
                 onChange={(event) => setReviewNote(event.target.value)} />
             </label>
+            <label className="field-label">Lý do từ chối riêng (bắt buộc khi từ chối)
+              <input aria-label="Lý do từ chối riêng" maxLength={2000} disabled={unavailable}
+                value={rejectReason} onChange={(event) => setRejectReason(event.target.value)} />
+            </label>
             <fieldset className="field-set" disabled={unavailable}>
               <legend>Danh mục áp dụng</legend>
               <div className="category-pills">
@@ -681,7 +692,8 @@ export function AdminDocumentDetailPanel({
               <button className="primary-button" type="button"
                 disabled={unavailable || !reviewNote.trim() || !categoryIds.length || detail.open_review_tasks > 0}
                 onClick={() => void decide(true)}>Phê duyệt phiên bản</button>
-              <button className="secondary-button" type="button" disabled={unavailable || !reviewNote.trim()}
+              <button className="secondary-button" type="button"
+                disabled={unavailable || !rejectReason.trim()}
                 onClick={() => void decide(false)}>Từ chối phiên bản</button>
             </div>
           </>}
@@ -689,7 +701,7 @@ export function AdminDocumentDetailPanel({
       </div>}
       {isSysAdmin && aclInfo && <div className="document-detail-section">
         <h3>Phân quyền truy cập đích danh</h3>
-        {aclInfo.deleted && (
+        {aclInfo.is_deleted && (
           <p className="admin-banner status" role="status">
             Văn bản đã được xóa mềm: phân quyền chỉ được xem, không sửa được cho tới khi khôi phục.
           </p>
@@ -715,12 +727,12 @@ export function AdminDocumentDetailPanel({
             <input
               type="checkbox"
               checked={aclExplicitOnly}
-              disabled={unavailable || Boolean(aclInfo.deleted)}
+              disabled={unavailable || Boolean(aclInfo.is_deleted)}
               onChange={(event) => setAclExplicitOnly(event.target.checked)}
             />
             <span>Chỉ cho phép các tài khoản được chỉ định bên dưới (bỏ qua toàn bộ danh mục)</span>
           </label>
-          <fieldset className="field-set" disabled={unavailable || Boolean(aclInfo?.deleted)}>
+          <fieldset className="field-set" disabled={unavailable || Boolean(aclInfo?.is_deleted)}>
             <legend>Tài khoản được cấp quyền xem văn bản này</legend>
             <div className="category-pills">
               {aclUsers.map((u) => (
@@ -744,14 +756,14 @@ export function AdminDocumentDetailPanel({
             <input
               type="text"
               maxLength={500}
-              disabled={unavailable || Boolean(aclInfo.deleted)}
+              disabled={unavailable || Boolean(aclInfo.is_deleted)}
               value={aclReason}
               onChange={(event) => setAclReason(event.target.value)}
             />
           </label>
           <div className="action-group">
             <button className="primary-button" type="submit"
-              disabled={unavailable || Boolean(aclInfo.deleted)}>
+              disabled={unavailable || Boolean(aclInfo.is_deleted)}>
               Lưu phân quyền văn bản
             </button>
             {aclSaved && (

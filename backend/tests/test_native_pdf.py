@@ -40,7 +40,7 @@ def test_ocr_result_requires_review_and_has_no_native_character_boxes(tmp_path: 
     assert pages[0].character_boxes == ()
     # L24: the OCR path reports that the scan was preprocessed at high resolution.
     assert pages[0].ocr_diagnostics["preprocessing"] == "red_seal_mask,autocontrast"
-    assert pages[0].ocr_diagnostics["render_dpi"] >= 200
+    assert pages[0].ocr_diagnostics["render_dpi"] >= 250
 
 
 def test_ocr_runtime_must_be_explicit_absolute_file(tmp_path: Path) -> None:

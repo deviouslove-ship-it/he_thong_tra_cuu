@@ -18,7 +18,10 @@ _REFERENCE_RE = re.compile(
     re.IGNORECASE,
 )
 _DOCUMENT_RE = re.compile(
-    r"\b(?P<number>(?:nđ|nd|tt|qd|qđ|thông tư|nghị định|quyết định)"
+    # L23: keep the document-type list in sync with effectivity/extract.TYPE_WORDS,
+    # including "công văn" (official_letter); longer words must be tried first.
+    r"\b(?P<number>(?:bộ luật|pháp lệnh|nghị quyết|nghị định|thông tư liên tịch|"
+    r"thông tư|quyết định|chỉ thị|văn bản hợp nhất|công văn|luật|nđ|nd|tt|qd|qđ)"
     r"(?:\s+số)?\s*[-:]?\s*"
     r"\d+[/\-]\d+(?:/[a-zđ0-9]+(?:-[a-zđ0-9]+)*)?)\b",
     re.IGNORECASE,

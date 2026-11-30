@@ -91,13 +91,13 @@ async def test_management_acl_and_soft_delete(
         # L26: a soft-deleted document keeps a read-only ACL view instead of a 404.
         acl_deleted = await client.get(f"{document}/acl", headers=ha)
         assert acl_deleted.status_code == 200, acl_deleted.text
-        assert acl_deleted.json()["deleted"] is True
+        assert acl_deleted.json()["is_deleted"] is True
         assert (await client.get(f"{version}/original", headers=hc)).status_code == 404
         action["action"] = "restore"
         assert (await client.post(f"{BASE}/actions", headers=ha, json=action)).status_code == 200
         assert (await client.get(f"{version}/original", headers=hc)).content == source
         acl_restored = await client.get(f"{document}/acl", headers=ha)
-        assert acl_restored.json()["deleted"] is False
+        assert acl_restored.json()["is_deleted"] is False
 
     async with management_pool.acquire() as conn:
         assert await conn.fetchval(

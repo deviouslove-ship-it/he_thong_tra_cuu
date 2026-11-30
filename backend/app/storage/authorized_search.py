@@ -151,13 +151,16 @@ def _or_tsquery(tokens: list[str]) -> str:
 def query_document_number_key(raw: str) -> str | None:
     """Canonical key of the single document number cited in ``raw`` (if any)."""
 
-    parsed = parse_legal_references(raw)
+    # L16: normalise spaced hyphens first ("74/2025/QĐ - UBND" is one number).
+    normalized = re.sub(r"\s*[-–]\s*", "-", raw)
+    parsed = parse_legal_references(normalized)
     if len(parsed.document_numbers) == 1:
         number = reference_document_number(parsed.document_numbers[0])
         if number:
             return canonical_document_number(number)
     bare = re.search(
-        r"\b\d{1,4}/\d{4}/[0-9A-Za-zÀ-ỹĐđ-]+(?:-[A-Za-zÀ-ỹĐđ]+)*\b", raw
+        r"\b\d{1,4}/\d{4}/[0-9A-Za-zÀ-ỹĐđ]+(?:-[0-9A-Za-zÀ-ỹĐđ]+)*\b",
+        normalized,
     )
     return canonical_document_number(bare.group(0)) if bare else None
 

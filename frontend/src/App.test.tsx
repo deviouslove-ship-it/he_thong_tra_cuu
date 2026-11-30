@@ -178,6 +178,34 @@ it("restores the session from sessionStorage after a reload (L19)", async () => 
   expect(screen.queryByRole("button", { name: "Đăng nhập" })).not.toBeInTheDocument();
 });
 
+it("does not restore a session that still requires a password change (L19)", async () => {
+  window.sessionStorage.setItem("evidence_access_token", "stored-token");
+  const fetcher = vi.fn().mockImplementation((url: string) => {
+    if (url.endsWith("/api/v1/system/mode")) {
+      return Promise.resolve(jsonResponse({ effective_mode: "LOCAL" }));
+    }
+    if (url.endsWith("/api/v1/auth/me")) {
+      return Promise.resolve(
+        jsonResponse({ ...RESTORED_USER, must_change_password: true }),
+      );
+    }
+    if (url.includes("/api/v1/categories")) return Promise.resolve(jsonResponse([]));
+    return Promise.resolve(jsonResponse({}));
+  });
+  vi.stubGlobal("fetch", fetcher);
+
+  render(<App />);
+
+  expect(
+    await screen.findByRole("region", { name: "Đăng nhập hệ thống" }),
+  ).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: /Chuyên viên/ })).not.toBeInTheDocument();
+  expect(
+    screen.getByText(/Phiên đăng nhập cần đổi mật khẩu/),
+  ).toBeInTheDocument();
+  expect(window.sessionStorage.getItem("evidence_access_token")).toBeNull();
+});
+
 it("clears the screen and returns to login on a global 401 (L18)", async () => {
   window.sessionStorage.setItem("evidence_access_token", "stored-token");
   let unauthorized = false;

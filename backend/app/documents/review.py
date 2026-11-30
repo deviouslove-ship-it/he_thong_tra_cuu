@@ -364,6 +364,25 @@ async def approve_document_version(
                ) SELECT count(*) FROM updated""",
             version_id,
         )
+        # L17 Stage 1: tag approved nodes into the 11 non-domain taxonomy groups at
+        # approval (rule + normative signals); a labelling failure never blocks approval.
+        try:
+            async with connection.transaction():
+                node_rows = await connection.fetch(
+                    "SELECT id FROM document_nodes "
+                    "WHERE document_version_id = $1 AND review_status = 'approved'",
+                    version_id,
+                )
+                from ..synthesis.labels import ensure_labels
+
+                labelled = await ensure_labels(
+                    connection, [str(item["id"]) for item in node_rows]
+                )
+                _LOG.info(
+                    "approved version %s: taxonomy labels %s", version_id, labelled
+                )
+        except Exception:
+            _LOG.warning("taxonomy labelling at approval failed", exc_info=True)
         # G1: confirm the dates read by rule (or the reviewer's correction), then
         # read relations, retry "not in the store yet" targets and publish the
         # effectivity snapshot.  A failure here never blocks the source approval.

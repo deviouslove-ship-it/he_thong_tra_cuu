@@ -677,7 +677,7 @@ async def admin_create_category(
             name=body.name,
         )
     except AdminServiceError as exc:
-        raise api_error(exc.status_code, exc.code) from exc
+        raise api_error(exc.status_code, exc.code, details=exc.details) from exc
 
 
 @router.delete("/categories/{category_id}")
@@ -693,7 +693,7 @@ async def admin_delete_category(
             category_id=category_id,
         )
     except AdminServiceError as exc:
-        raise api_error(exc.status_code, exc.code) from exc
+        raise api_error(exc.status_code, exc.code, details=exc.details) from exc
 
 
 @router.post("/categories/{category_id}/restore")
@@ -709,7 +709,7 @@ async def admin_restore_category(
             category_id=category_id,
         )
     except AdminServiceError as exc:
-        raise api_error(exc.status_code, exc.code) from exc
+        raise api_error(exc.status_code, exc.code, details=exc.details) from exc
 
 
 @router.patch("/categories/{category_id}")
@@ -723,7 +723,7 @@ async def admin_update_category(
             code=body.code, name=body.name,
         )
     except AdminServiceError as exc:
-        raise api_error(exc.status_code, exc.code) from exc
+        raise api_error(exc.status_code, exc.code, details=exc.details) from exc
 
 
 @router.get(_USERS_PATH)
@@ -759,7 +759,7 @@ async def admin_upsert_user(
             all_categories=body.all_categories,
         )
     except AdminServiceError as exc:
-        raise api_error(exc.status_code, exc.code) from exc
+        raise api_error(exc.status_code, exc.code, details=exc.details) from exc
     if body.disabled or body.clearance_rank is not None or body.clearance_level is not None:
         target_id = str(result["id"])
         execution = getattr(request.app.state, "execution", None)
@@ -789,7 +789,7 @@ async def admin_lock_user(
             reason=body.reason,
         )
     except AdminServiceError as exc:
-        raise api_error(exc.status_code, exc.code) from exc
+        raise api_error(exc.status_code, exc.code, details=exc.details) from exc
     if body.disabled:
         target_id = str(user_id)
         execution = getattr(request.app.state, "execution", None)
@@ -814,7 +814,7 @@ async def admin_delete_user(
             user_id=user_id,
         )
     except AdminServiceError as exc:
-        raise api_error(exc.status_code, exc.code) from exc
+        raise api_error(exc.status_code, exc.code, details=exc.details) from exc
     target_id = str(user_id)
     execution = getattr(request.app.state, "execution", None)
     if execution is not None:
@@ -902,7 +902,7 @@ async def create_model_profile(
         )
         return {"profile_id": result["profile_id"], "status": result["status"]}
     except AdminServiceError as exc:
-        raise api_error(exc.status_code, exc.code) from exc
+        raise api_error(exc.status_code, exc.code, details=exc.details) from exc
 
 
 # Checking a model may need a list call, one chat call and a slow first load of a local
@@ -976,7 +976,7 @@ async def configure_stage_route(
             fallback=body.fallback,
         )
     except AdminServiceError as exc:
-        raise api_error(exc.status_code, exc.code) from exc
+        raise api_error(exc.status_code, exc.code, details=exc.details) from exc
 
 
 @router.post("/model-registry/policies")
@@ -997,7 +997,7 @@ async def configure_stage_policy(
             max_concurrency=body.max_concurrency,
         )
     except AdminServiceError as exc:
-        raise api_error(exc.status_code, exc.code) from exc
+        raise api_error(exc.status_code, exc.code, details=exc.details) from exc
 
 
 @router.post("/model-registry/{profile_id}/probe")
@@ -1277,7 +1277,7 @@ async def admin_get_document_acl(
         "classification_rank": int(doc["classification_rank"]),
         "explicit_acl_only": bool(doc["explicit_acl_only"]),
         # L26: a soft-deleted document still shows its (read-only) ACL.
-        "deleted": doc["deleted_at"] is not None,
+        "is_deleted": doc["deleted_at"] is not None,
         "entries": [
             {
                 "user_id": str(item["user_id"]),

@@ -123,6 +123,8 @@ interface BatchPdf {
   officialUrl: string;
   publicationDate: string;
   issuingBody: string;
+  // L21: each file in a batch keeps its own classification level.
+  classificationLevel: ClassificationLevel;
   state: "ready" | "uploading" | "success" | "failed" | "unknown";
   message?: string;
 }
@@ -160,6 +162,23 @@ function draftForm(
   return form;
 }
 
+function uploadErrorMessage(caught: unknown): string {
+  if (caught instanceof ApiRequestError && caught.code === "DUPLICATE_PDF_HASH") {
+    const raw = caught.details?.duplicate_of;
+    if (raw && typeof raw === "object") {
+      const duplicate = raw as {
+        title?: string; document_number?: string | null; version_number?: number;
+      };
+      const label = [duplicate.document_number, duplicate.title]
+        .filter(Boolean).join(" · ");
+      return `Bản PDF này đã có trong văn bản ${label || "(không rõ)"} — Bản `
+        + `${duplicate.version_number ?? "?"}. Hãy chọn tệp khác hoặc mở văn bản đó để thêm phiên bản.`;
+    }
+    return "Bản PDF này đã được nhập trước đó. Hãy mở văn bản đã có để thêm phiên bản.";
+  }
+  return caught instanceof Error ? caught.message : "Không thể tải bản nháp.";
+}
+
 function draftOutcome(created: Awaited<ReturnType<typeof uploadAdminDraft>>): string {
   const duplicates = created.potential_duplicates ?? [];
   const notice = duplicates.length > 0
@@ -189,6 +208,9 @@ export function AdminPortal({
   const tab = activeTab ?? internalTab;
   const setTab = useCallback(
     (next: AdminTab) => {
+      // L37: a notice belongs to the action/tab that produced it.
+      setStatusMsg(undefined);
+      setErrorMsg(undefined);
       setInternalTab(next);
       onTabChange?.(next);
     },
@@ -257,6 +279,26 @@ export function AdminPortal({
   const [aiSubTab, setAiSubTab] = useState<"profiles" | "routes" | "embedding" | "audit">(
     isSysAdmin ? "profiles" : "audit",
   );
+  const switchAiSubTab = useCallback(
+    (next: "profiles" | "routes" | "embedding" | "audit") => {
+      // L37: switching sub-tab is a new action; do not keep the previous banner.
+      setStatusMsg(undefined);
+      setErrorMsg(undefined);
+      setAiSubTab(next);
+    },
+    [],
+  );
+  useEffect(() => {
+    // L37: success/error banners belong to one action; fade them instead of leaking
+    // them into the next tab.
+    if (!statusMsg && !errorMsg) return undefined;
+    const timer = window.setTimeout(() => {
+      setStatusMsg(undefined);
+      setErrorMsg(undefined);
+    }, 6000);
+    return () => window.clearTimeout(timer);
+  }, [statusMsg, errorMsg]);
+
   const refreshAll = useCallback(async () => {
     setErrorMsg(undefined);
     try {
@@ -319,6 +361,7 @@ export function AdminPortal({
       officialUrl: "",
       publicationDate: "",
       issuingBody: "",
+      classificationLevel: docClassification,
       state: "ready",
     };
   }
@@ -370,6 +413,14 @@ export function AdminPortal({
 
   async function handleUploadDraft() {
     if (!pdfFile || !docTitle.trim()) return;
+    if (resubmitTarget) {
+      const nextVersion = (resubmitTarget.version_number ?? 1) + 1;
+      const confirmed = window.confirm(
+        `Lần nhập này sẽ tạo Bản ${nextVersion} cho văn bản `
+        + `${resubmitTarget.document_number ?? resubmitTarget.title}. Tiếp tục?`,
+      );
+      if (!confirmed) return;
+    }
     setErrorMsg(undefined);
     setStatusMsg(undefined);
     try {
@@ -389,7 +440,9 @@ export function AdminPortal({
           resubmitTarget
             ? {
                 documentId: resubmitTarget.document_id,
-                revision: (resubmitTarget.source_review_revision ?? 0) + 1,
+                // The backend compares against the current source-review revision;
+                // the new upload creates the next version on its own.
+                revision: resubmitTarget.source_review_revision ?? 0,
               }
             : undefined,
         ),
@@ -408,7 +461,7 @@ export function AdminPortal({
       if (fileInputRef.current) fileInputRef.current.value = "";
       await refreshAll();
     } catch (caught) {
-      setErrorMsg(caught instanceof Error ? caught.message : "Không thể tải bản nháp.");
+      setErrorMsg(uploadErrorMessage(caught));
     }
   }
 
@@ -442,7 +495,7 @@ export function AdminPortal({
               item.docType,
               item.docNumber,
               item.officialUrl,
-              docClassification,
+              item.classificationLevel,
               docRegistryNo,
               docExplicitAclOnly,
               item.publicationDate,
@@ -461,7 +514,7 @@ export function AdminPortal({
             caught.status === 408 || caught.status >= 500;
           const message = uncertain
             ? "Chưa xác nhận kết quả; tệp có thể đã được lưu. Hãy kiểm tra hàng đợi trước khi thử lại."
-            : caught instanceof Error ? caught.message : "Không thể tải bản nháp.";
+            : uploadErrorMessage(caught);
           updateBatchFile(item.id, { state: uncertain ? "unknown" : "failed", message });
           if (uncertain || caught instanceof ApiRequestError && [401, 403].includes(caught.status)) {
             stopped = true;
@@ -559,8 +612,8 @@ export function AdminPortal({
   async function handleDeleteCategory(category: AuthorizedCategory) {
     const count = category.document_count ?? 0;
     const question = count > 0
-      ? `Danh mục "${category.name}" còn ${count} văn bản nên hệ thống sẽ không cho xóa. Vẫn thử xóa?`
-      : `Xóa danh mục "${category.name}" (${category.code})? Quyền danh mục đã cấp được giữ lại để có thể khôi phục.`;
+      ? `Danh mục "${category.name}" (${category.code}) còn ${count} văn bản nên hệ thống sẽ không cho xóa. Vẫn thử xóa?`
+      : `Xóa danh mục "${category.name}" (${category.code}), hiện có 0 văn bản? Quyền danh mục đã cấp được giữ lại để có thể khôi phục.`;
     if (!window.confirm(question)) return;
     setErrorMsg(undefined);
     setStatusMsg(undefined);
@@ -569,7 +622,13 @@ export function AdminPortal({
       setStatusMsg(`Đã xóa danh mục "${category.name}". Có thể khôi phục ở mục danh mục đã xóa.`);
       await refreshAll();
     } catch (caught) {
-      setErrorMsg(caught instanceof Error ? caught.message : "Không thể xóa danh mục.");
+      const count = caught instanceof ApiRequestError
+        ? caught.details?.document_count : undefined;
+      setErrorMsg(
+        typeof count === "number"
+          ? `Danh mục "${category.name}" (${category.code}) còn ${count} văn bản nên không thể xóa. Hãy chuyển hoặc xóa các văn bản trước.`
+          : caught instanceof Error ? caught.message : "Không thể xóa danh mục.",
+      );
     }
   }
 
@@ -821,7 +880,7 @@ export function AdminPortal({
                   Nộp lại cho văn bản{" "}
                   <strong>{resubmitTarget.document_number ?? resubmitTarget.title}</strong>:
                   lần nhập này sẽ tạo{" "}
-                  <strong>Bản {(resubmitTarget.source_review_revision ?? 0) + 1}</strong>.
+                  <strong>Bản {(resubmitTarget.version_number ?? 1) + 1}</strong>.
                   <button
                     className="link-button"
                     onClick={() => setResubmitTarget(undefined)}
@@ -989,6 +1048,29 @@ export function AdminPortal({
                         <input aria-label={`Cơ quan ban hành tệp ${index + 1}`} maxLength={300}
                           value={item.issuingBody}
                           onChange={(event) => updateBatchFile(item.id, { issuingBody: event.target.value })} />
+                      </label>
+                      <label className="field-label">Độ mật văn bản
+                        <select
+                          aria-label={`Độ mật tệp ${index + 1}`}
+                          className={item.classificationLevel !== "THUONG"
+                            ? "classification-text-secret" : undefined}
+                          value={item.classificationLevel}
+                          onChange={(event) => updateBatchFile(item.id, {
+                            classificationLevel: event.target.value as ClassificationLevel,
+                          })}
+                        >
+                          {CLASSIFICATION_OPTIONS.filter(
+                            (opt) => opt.rank <= (currentUser.clearance_rank ?? 0),
+                          ).map((opt) => (
+                            <option
+                              className={opt.rank >= 1 ? "classification-text-secret" : undefined}
+                              key={opt.level}
+                              value={opt.level}
+                            >
+                              {opt.label}
+                            </option>
+                          ))}
+                        </select>
                       </label>
                     </div>
                     <label className="field-label">Đường dẫn nguồn chính thức (HTTPS)
@@ -1546,6 +1628,7 @@ export function AdminPortal({
                     <label className="fact-chip" key={role}>
                       <input
                         checked={uRoles.includes(role)}
+                        disabled={editingSelf}
                         onChange={() =>
                           setURoles((prev) => {
                             const next = prev.includes(role)
@@ -1631,6 +1714,7 @@ export function AdminPortal({
                   <select
                     aria-label="Cấp độ mật"
                     className={uClearanceRank >= 1 ? "classification-text-secret" : undefined}
+                    disabled={editingSelf}
                     onChange={(e) => setUClearanceRank(Number(e.target.value))}
                     value={uClearanceRank}
                   >
@@ -1654,6 +1738,12 @@ export function AdminPortal({
                   />
                 </label>
               </div>
+              {editingSelf && (
+                <p className="evidence-meta">
+                  Không thể tự thay đổi vai trò hoặc cấp độ mật của chính mình; backend sẽ từ chối
+                  thao tác tự nâng quyền.
+                </p>
+              )}
               <label className="field-label">
                 Ghi chú cấp độ mật / quyết định giao quyền
                 <input
@@ -1701,7 +1791,7 @@ export function AdminPortal({
             {isSysAdmin && (
               <button
                 className={aiSubTab === "profiles" ? "primary-button" : "secondary-button"}
-                onClick={() => setAiSubTab("profiles")}
+                onClick={() => switchAiSubTab("profiles")}
                 type="button"
               >
                 <Cpu aria-hidden="true" className="ui-icon" size={15} strokeWidth={1.75} />
@@ -1711,7 +1801,7 @@ export function AdminPortal({
             {isSysAdmin && (
               <button
                 className={aiSubTab === "routes" ? "primary-button" : "secondary-button"}
-                onClick={() => setAiSubTab("routes")}
+                onClick={() => switchAiSubTab("routes")}
                 type="button"
               >
                 <SlidersHorizontal aria-hidden="true" className="ui-icon" size={15} strokeWidth={1.75} />
@@ -1721,7 +1811,7 @@ export function AdminPortal({
             {isSysAdmin && (
               <button
                 className={aiSubTab === "embedding" ? "primary-button" : "secondary-button"}
-                onClick={() => setAiSubTab("embedding")}
+                onClick={() => switchAiSubTab("embedding")}
                 type="button"
               >
                 <Database aria-hidden="true" className="ui-icon" size={15} strokeWidth={1.75} />
@@ -1731,7 +1821,7 @@ export function AdminPortal({
             {isAuditor && (
               <button
                 className={aiSubTab === "audit" ? "primary-button" : "secondary-button"}
-                onClick={() => setAiSubTab("audit")}
+                onClick={() => switchAiSubTab("audit")}
                 type="button"
               >
                 <ShieldCheck aria-hidden="true" className="ui-icon" size={15} strokeWidth={1.75} />

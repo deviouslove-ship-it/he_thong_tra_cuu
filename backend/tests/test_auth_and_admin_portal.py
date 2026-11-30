@@ -543,6 +543,8 @@ async def test_admin_lock_self_guards_categories_and_lockout_details(
             )
             assert in_use.status_code == 409
             assert in_use.json()["code"] == "CATEGORY_IN_USE"
+            # L38: the error carries the redacted document count for the UI.
+            assert in_use.json()["details"]["document_count"] >= 1
 
             # L04: soft delete keeps the ACL; the code becomes reusable; restore is safe.
             await client.post(

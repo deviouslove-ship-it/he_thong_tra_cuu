@@ -144,6 +144,9 @@ export function ConflictReviewPage({
   const [pickedDocs, setPickedDocs] = useState<PickedScopeDocument[]>([]);
 
   const [topicQuery, setTopicQuery] = useState("");
+  // L27: the optional focus topic of documents/category scopes is separate from the
+  // topic-search box, so changing the scope does not silently drop it.
+  const [focusTopic, setFocusTopic] = useState("");
   const [topicSearching, setTopicSearching] = useState(false);
   const [topicSearchError, setTopicSearchError] = useState<string>();
 
@@ -454,7 +457,9 @@ export function ConflictReviewPage({
       ...(effectiveDocTypes.length > 0 ? { doc_types: effectiveDocTypes } : {}),
       ...(taxonomyCodes.length > 0 ? { taxonomy_codes: taxonomyCodes } : {}),
       ...(asOfDate ? { as_of_date: asOfDate } : {}),
-      ...(scopeMode === "topic" && cleanedTopic ? { topic_query: cleanedTopic } : {}),
+      ...(scopeMode === "topic"
+        ? (cleanedTopic ? { topic_query: cleanedTopic } : {})
+        : (focusTopic.trim() ? { topic_query: focusTopic.trim() } : {})),
       include_expired: includeExpired,
       use_ai: useAi,
     };
@@ -848,10 +853,10 @@ export function ConflictReviewPage({
                 Chủ đề trọng tâm (tùy chọn)
                 <input
                   autoComplete="off"
-                  onChange={(event) => setTopicQuery(event.target.value)}
+                  onChange={(event) => setFocusTopic(event.target.value)}
                   placeholder="Để trống để rà soát toàn văn, hoặc nhập chủ đề cần tập trung"
                   type="text"
-                  value={topicQuery}
+                  value={focusTopic}
                 />
               </label>
             )}

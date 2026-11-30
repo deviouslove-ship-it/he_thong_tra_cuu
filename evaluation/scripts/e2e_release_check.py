@@ -434,6 +434,15 @@ async def check_conflict_scan(admin: Any, tmp_path: Path) -> None:
             doc_type="circular",
             text="Điều 1. Cơ sở hoàn thuế phải giải quyết hồ sơ trong 30 ngày làm việc.",
         )
+        async with pool.acquire() as conn:
+            approval_labels = int(
+                await conn.fetchval("SELECT count(*) FROM node_labels") or 0
+            )
+        check(
+            "L17: approving a document tags its nodes into the taxonomy",
+            approval_labels > 0,
+            f"{approval_labels} labels",
+        )
         run = await create_conflict_run(
             pool,
             principal,
@@ -454,6 +463,13 @@ async def check_conflict_scan(admin: Any, tmp_path: Path) -> None:
             "conflict scan: candidate pairs evaluated > 0",
             int(summary.get("candidate_pairs_evaluated") or 0) > 0,
             f"pairs={summary.get('candidate_pairs_evaluated')}",
+        )
+        check(
+            "L17: scan reports label backfill separately from pair work",
+            "label_backfill_seconds" in summary
+            and "labels_backfilled" in summary
+            and float(summary.get("label_backfill_seconds") or 0) >= 0,
+            f"seconds={summary.get('label_backfill_seconds')}, labels={summary.get('labels_backfilled')}",
         )
         check(
             "conflict scan finds exactly the deliberate contradiction",

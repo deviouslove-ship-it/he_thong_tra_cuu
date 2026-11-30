@@ -208,6 +208,7 @@ export interface PdfDraftListItem {
   detected_effective_from?: string | null;
   detected_effective_quote?: string | null;
   review_note?: string | null;
+  version_number?: number;
   title: string;
   doc_type: string;
   document_number?: string | null;
@@ -340,7 +341,7 @@ export interface DocumentAclResponse {
   classification_rank: number;
   explicit_acl_only: boolean;
   // L26: a soft-deleted document shows its ACL read-only.
-  deleted?: boolean;
+  is_deleted?: boolean;
   entries: DocumentAclEntry[];
 }
 

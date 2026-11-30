@@ -239,6 +239,9 @@ async def embedding_overview(
     return {
         "mode": mode,
         "route_profile_id": route,
+        # L25: explicit active-vector count for the serving index (alias kept for the
+        # existing "vectors" field used by the admin UI).
+        "active_vectors": active_vectors,
         "active_index": _index_view(active, active_vectors) if active else None,
         "eligible_nodes": eligible,
         "missing_in_active": missing if active else None,
@@ -266,6 +269,7 @@ def _index_view(row: Any, vectors: Any) -> dict[str, Any]:
     }
     if vectors is not None:
         view["vectors"] = int(vectors)
+        view["active_vectors"] = int(vectors)
     if "raw_vectors" in row.keys():
         view["raw_vectors"] = int(row["raw_vectors"] or 0)
     for key in ("index_revision", "created_at", "activated_at", "retired_at",

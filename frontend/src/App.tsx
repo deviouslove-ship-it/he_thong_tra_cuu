@@ -24,6 +24,7 @@ import {
 } from "lucide-react";
 
 import {
+  ApiRequestError,
   changePassword,
   getCurrentUser,
   getSystemMode,
@@ -204,9 +205,25 @@ export default function App() {
     void (async () => {
       try {
         const user = await getCurrentUser(token);
-        if (!cancelled) onAuthenticated({ accessToken: token, user });
-      } catch {
-        if (!cancelled) clearStoredToken();
+        if (cancelled) return;
+        if (user.must_change_password) {
+          // L19/L33: a restored session that still needs a password change must not
+          // enter the app; return to the forced-change flow with a clear notice.
+          clearStoredToken();
+          setPendingAuthUser(user.username);
+          setAuthNotice("Phiên đăng nhập cần đổi mật khẩu trước khi tiếp tục sử dụng.");
+          setShowLogin(true);
+          return;
+        }
+        onAuthenticated({ accessToken: token, user });
+      } catch (caught) {
+        if (cancelled) return;
+        // A transient network failure must not destroy a still-valid stored token.
+        if (caught instanceof ApiRequestError && caught.status === 401) {
+          clearStoredToken();
+        } else {
+          setAuthNotice("Không kết nối được máy chủ; phiên đăng nhập được giữ lại để thử lại.");
+        }
       }
     })();
     return () => {

@@ -128,6 +128,14 @@ class _WeightConnection:
                 for position, df in enumerate(self._df, start=1)]
 
 
+def test_bare_document_number_has_no_semantic_terms() -> None:
+    # L15: a pure document number is answered by the exact channel only.
+    from app.storage.relevance import analyze_terms
+
+    assert analyze_terms("399/2026/NĐ-CP").empty
+    assert not analyze_terms("Thời hạn nộp thuế 399/2026/NĐ-CP").empty
+
+
 def test_absent_query_unit_gets_maximum_weight() -> None:
     import asyncio
     import math

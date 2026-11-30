@@ -157,6 +157,7 @@ def test_index_view_reports_active_and_raw_vector_counts() -> None:
     }
     view = _index_view(row, 40)
     assert view["vectors"] == 40
+    assert view["active_vectors"] == 40
     assert view["raw_vectors"] == 44
 
 

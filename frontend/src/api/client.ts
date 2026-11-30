@@ -124,7 +124,8 @@ async function request<T>(path: string, init: RequestInit): Promise<T> {
         // A model check lists models and sends one request; a cold local model may load first.
         : path.endsWith("/model-registry/test") || /\/model-registry\/[^/]+\/test$/.test(path) ? 100000
         // Synthesis waits for a (possibly CPU-only) model; comprehensive search may embed.
-        : path === "/api/v1/synthesis" ? 150000
+        // A synthesis run may retry/repair: allow two 120 s stage attempts.
+        : path === "/api/v1/synthesis" ? 300000
         : path === "/api/v1/search/comprehensive" ? 60000
         // Embedding preflight probes the service and asks for a test vector (server cap 90 s).
         : path === "/api/v1/admin/embeddings/preflight" ||

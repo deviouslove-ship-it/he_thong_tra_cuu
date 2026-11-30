@@ -416,6 +416,9 @@ class PdfDraftListItem(BaseModel):
     page_count: int
     open_review_tasks: int
     source_review_revision: int | None = None
+    # L20: the rejected draft keeps its review note and version number for resubmission.
+    version_number: int = 1
+    review_note: str | None = None
     # G1: dates read by rule, confirmed by the reviewer together with the source.
     detected_issue_date: date | None = None
     detected_effective_from: date | None = None

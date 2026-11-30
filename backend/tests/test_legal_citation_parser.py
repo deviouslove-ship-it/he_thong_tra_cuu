@@ -21,3 +21,16 @@ def test_ambiguous_references_do_not_bypass_analysis() -> None:
 
 def test_reference_document_number_removes_type_prefix_only() -> None:
     assert reference_document_number("Nghị định 381/2026/NĐ-CP") == "381/2026/NĐ-CP"
+
+
+def test_official_letter_and_law_are_recognised_as_document_types() -> None:
+    # L23: TYPE_WORDS gained "công văn" (official_letter); the citation parser must
+    # recognise it and the other long type names as one document number.
+    parsed = parse_legal_references(
+        "Theo Công văn số 123/2026/CV-BCA và Luật số 47/2024/QH15"
+    )
+    assert parsed.document_numbers == (
+        "Công văn số 123/2026/CV-BCA",
+        "Luật số 47/2024/QH15",
+    )
+    assert reference_document_number("Công văn số 123/2026/CV-BCA") == "123/2026/CV-BCA"

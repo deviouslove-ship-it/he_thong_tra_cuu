@@ -6,6 +6,7 @@ import asyncio
 import contextlib
 import json
 import logging
+import time
 from collections import defaultdict
 from collections.abc import Sequence
 from dataclasses import replace as dataclass_replace
@@ -502,6 +503,28 @@ class ConflictScanWorker:
             valid_version_ids,
         )
         all_node_ids = [row["id"] for row in node_rows]
+        # L17 Stage 1: backfill taxonomy labels for documents approved before the
+        # labelling hook existed.  Time is measured separately and never counted as a
+        # candidate pair; already-labelled nodes are skipped by node_label_runs.
+        label_backfill_started = time.perf_counter()
+        labels_backfilled = 0
+        if all_node_ids:
+            try:
+                from ..synthesis.labels import ensure_labels
+
+                label_counts = await ensure_labels(
+                    conn, [str(node_id) for node_id in all_node_ids]
+                )
+                labels_backfilled = sum(label_counts.values()) if label_counts else 0
+            except Exception:
+                _LOG.warning("conflict scan label backfill failed", exc_info=True)
+        label_backfill_seconds = round(time.perf_counter() - label_backfill_started, 3)
+        if labels_backfilled:
+            _LOG.info(
+                "conflict scan backfilled %s taxonomy labels in %.3fs",
+                labels_backfilled,
+                label_backfill_seconds,
+            )
         taxonomies: dict[UUID, tuple[str, ...]] = {}
         if all_node_ids:
             label_rows = await conn.fetch(
@@ -673,6 +696,8 @@ class ConflictScanWorker:
             "pair_amendments": pair_amendments,
             "approved_refs": approved_refs,
             "rules": rules,
+            "label_backfill_seconds": label_backfill_seconds,
+            "labels_backfilled": labels_backfilled,
         }
 
     async def _execute_run(self, run: dict[str, Any]) -> bool:
@@ -857,6 +882,8 @@ class ConflictScanWorker:
             ai_filtered=ai_filtered_count,
             ai_fallbacks=ai_fallback_count,
             dropped_by_acl=inputs["dropped_by_acl"],
+            label_backfill_seconds=float(inputs.get("label_backfill_seconds") or 0.0),
+            labels_backfilled=int(inputs.get("labels_backfilled") or 0),
         )
         # L03: a run cancelled or revoked while the scan was running must keep that
         # terminal state and must not persist findings.  Check once more right before
@@ -885,6 +912,8 @@ class ConflictScanWorker:
         ai_filtered: int,
         ai_fallbacks: int,
         dropped_by_acl: int,
+        label_backfill_seconds: float = 0.0,
+        labels_backfilled: int = 0,
     ) -> dict[str, Any]:
         return {
             "total_documents": total_documents,
@@ -916,6 +945,9 @@ class ConflictScanWorker:
             "ai_filtered": ai_filtered,
             "ai_fallbacks": ai_fallbacks,
             "dropped_documents_by_acl": dropped_by_acl,
+            # L17 Stage 1: label backfill cost is reported separately from pair work.
+            "label_backfill_seconds": label_backfill_seconds,
+            "labels_backfilled": labels_backfilled,
             "disclaimer": REFERENCE_NOTICE,
         }
 

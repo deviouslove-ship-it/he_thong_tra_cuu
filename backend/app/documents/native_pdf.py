@@ -20,7 +20,7 @@ _MAX_RENDER_PIXELS = 25_000_000
 # L24: scanned pages are rendered at 250-300 DPI, the red seal ink is masked out and
 # the grayscale contrast is normalized before Tesseract sees the image.
 _OCR_RENDER_DPI = 300
-_OCR_FALLBACK_DPI = 200
+_OCR_FALLBACK_DPI = 250
 
 
 def _preprocess_scan_image(image: Any) -> Any:

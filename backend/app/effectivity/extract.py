@@ -38,11 +38,13 @@ DOC_REF = re.compile(
 # document sits between the type word and "số <number>".  Name words stop at relation
 # verbs and structural words so a sentence cannot swallow the relation itself.
 _BAD_NAME_WORD = (
-    r"(?!(?:số|ngày|thay|sửa|bổ|bãi|thế|điều|khoản|điểm|chương|mục|và\s+thay)\b)"
+    r"(?!(?:số|ngày|thay|sửa|bổ|bãi|thế|điều|khoản|điểm|chương|mục|hướng\s+dẫn"
+    r"|luật|bộ\s+luật|pháp\s+lệnh|nghị\s+định|nghị\s+quyết|thông\s+tư"
+    r"|quyết\s+định|chỉ\s+thị|văn\s+bản\s+hợp\s+nhất|công\s+văn)\b)"
 )
 _NAMED_DOC_REF = re.compile(
     rf"(?P<type>{_TYPE_ALT})\s+"
-    rf"(?P<name>(?:{_BAD_NAME_WORD}[^\s.;,]+(?:\s+|$)){{0,17}}?)"
+    rf"(?P<name>(?:{_BAD_NAME_WORD}[^\s.;,]+(?:\s+|$)){{0,8}}?)"
     rf"(?P<so>số)\s+(?P<number>{_NUMBER})"
     rf"(?:\s+(?P<ngay>ngày\s+)?(?:{_DATE_WORDS}))?",
     re.IGNORECASE,
@@ -261,7 +263,10 @@ _SIGNING_BODY_SKIP = ("CỘNG HÒA", "ĐỘC LẬP", "TỰ DO", "HẠNH PHÚC")
 def _issuing_body_from_page(text: str) -> str | None:
     """L22: uppercase agency block immediately above the "Số:" line."""
 
-    lines = [line.strip() for line in _clean(text).split("\n") if line.strip()]
+    # Keep the original line breaks: _clean() collapses them and the administrative
+    # header block only exists line by line (L22).
+    normalized = text.replace("\r\n", "\n").replace("\r", "\n")
+    lines = [line.strip() for line in normalized.split("\n") if line.strip()]
     for index, line in enumerate(lines):
         if line.upper().startswith("SỐ"):
             for above in reversed(lines[max(0, index - 8):index]):
@@ -289,7 +294,7 @@ def detect_dates(
     header = _clean(nodes[0].text)[:700] if nodes else _clean(page_texts[0])[:700]
     issue = _ISSUE.search(header)
     issue_date = _date_from(issue) if issue else None
-    first_page = _clean(page_texts[0]) if page_texts else header
+    first_page = page_texts[0] if page_texts else header
     last_page = _clean(page_texts[-1]) if page_texts else ""
     if issue is None and last_page:
         issue = _ISSUE.search(last_page)

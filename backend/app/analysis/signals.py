@@ -56,7 +56,7 @@ _MONTH_YEAR = re.compile(r"\btháng\s+\d{1,2}\s+năm\s+\d{4}\b", re.IGNORECASE)
 _DAY_MONTH = re.compile(r"\bngày\s+\d{1,2}\s+tháng\s+\d{1,2}\b", re.IGNORECASE)
 _MONEY = re.compile(
     r"(\d+(?:[.,]\d+)*)\s*"
-    r"(triệu\s+đồng|tỷ\s+đồng|nghìn\s+đồng|vnđ|vnd|đồng|đ)"
+    r"(triệu\s+đồng|tỷ\s+đồng|nghìn\s+đồng|vnđ|vnd|đồng|đ)(?![A-Za-zÀ-ỹĐđ0-9])"
     r"(?:\s*/\s*([^\s,;.()]{1,15}))?",
     re.IGNORECASE,
 )

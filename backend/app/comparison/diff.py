@@ -140,10 +140,26 @@ def _canonical_value(value: float) -> str:
     return str(int(value)) if float(value).is_integer() else f"{value:g}"
 
 
-def _numbers_changed(left: NormativeSignals, right: NormativeSignals) -> tuple[str, ...]:
+_STRUCTURAL_NUMBER_RE = re.compile(
+    r"(?i)\b(?:điều|khoản|điểm|chương|mục|phần|phụ\s+lục)\s+(\d+[a-z]?)\b"
+)
+
+
+def _structural_numbers(*texts: str) -> set[str]:
+    numbers: set[str] = set()
+    for text in texts:
+        for match in _STRUCTURAL_NUMBER_RE.finditer(text or ""):
+            numbers.add(_canonical_number(match.group(1)))
+    return numbers
+
+
+def _numbers_changed(
+    left: NormativeSignals, right: NormativeSignals,
+    left_text: str = "", right_text: str = "",
+) -> tuple[str, ...]:
     """L13: changed plain numbers, excluding values already reported elsewhere."""
 
-    covered: set[str] = set()
+    covered: set[str] = _structural_numbers(left_text, right_text)
     for spans in (left.deadlines, left.amounts_and_percents,
                   right.deadlines, right.amounts_and_percents):
         for span in spans:
@@ -164,12 +180,13 @@ def _numbers_changed(left: NormativeSignals, right: NormativeSignals) -> tuple[s
 
 
 def _change_signals(
-    left: NormativeSignals, right: NormativeSignals, kind: ChangeKind
+    left: NormativeSignals, right: NormativeSignals, kind: ChangeKind,
+    left_text: str = "", right_text: str = "",
 ) -> ChangeSignals:
     deadlines = _span_diff(left.deadlines, right.deadlines, _span_key)
     amounts = _span_diff(left.amounts_and_percents, right.amounts_and_percents, _span_key)
     dates = tuple(sorted(left.dates ^ right.dates))
-    numbers = _numbers_changed(left, right)
+    numbers = _numbers_changed(left, right, left_text, right_text)
     modality = left.deontic_polarities != right.deontic_polarities
     exception = left.has_exception != right.has_exception or (
         set(left.exception_phrases) != set(right.exception_phrases)
@@ -212,7 +229,8 @@ def diff_pair(pair: AlignedPair) -> NodeDiff:
             content_also_modified=False,
             segments=tuple(compute_token_diff("", right.text_original)),
             signals=_change_signals(
-                _EMPTY_SIGNALS, extract_normative_signals(right.text_original), "added"
+                _EMPTY_SIGNALS, extract_normative_signals(right.text_original), "added",
+                "", right.text_original,
             ),
         )
     if right is None:
@@ -221,7 +239,8 @@ def diff_pair(pair: AlignedPair) -> NodeDiff:
             content_also_modified=False,
             segments=tuple(compute_token_diff(left.text_original, "")),
             signals=_change_signals(
-                extract_normative_signals(left.text_original), _EMPTY_SIGNALS, "removed"
+                extract_normative_signals(left.text_original), _EMPTY_SIGNALS, "removed",
+                left.text_original, "",
             ),
         )
     equal = _content_equal(left.text_original, right.text_original)
@@ -247,6 +266,8 @@ def diff_pair(pair: AlignedPair) -> NodeDiff:
                 extract_normative_signals(left.text_original),
                 extract_normative_signals(right.text_original),
                 kind,
+                left.text_original,
+                right.text_original,
             ),
         )
     return NodeDiff(
@@ -257,5 +278,7 @@ def diff_pair(pair: AlignedPair) -> NodeDiff:
             extract_normative_signals(left.text_original),
             extract_normative_signals(right.text_original),
             kind,
+            left.text_original,
+            right.text_original,
         ),
     )

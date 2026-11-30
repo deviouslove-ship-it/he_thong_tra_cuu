@@ -654,6 +654,17 @@ def test_document_name_before_number_still_finds_the_reference() -> None:
     ]
 
 
+def test_long_guidance_sentence_does_not_steal_the_document_type() -> None:
+    # L14 regression: the proper-name group must stay short and must not swallow a
+    # relation verb plus another document type.
+    cleaned = _clean(
+        "Căn cứ Thông tư này hướng dẫn Nghị định số 12/2024/NĐ-CP"
+    )
+    assert [(ref.type_word, ref.number) for ref in find_doc_refs(cleaned)] == [
+        ("Nghị định", "12/2024/NĐ-CP")
+    ]
+
+
 def test_line_broken_number_is_one_target_without_truncated_duplicate() -> None:
     cleaned = _clean(
         "Thay thế Thông tư số 74/2025/QĐ-\nUBND và bãi bỏ Quyết định "

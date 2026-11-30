@@ -29,7 +29,7 @@ async def list_document_drafts(
                       CASE WHEN v.admin_metadata IS NULL THEN d.document_number
                            ELSE v.admin_metadata->>'document_number' END AS document_number,
                       d.classification_level, d.classification_rank,
-                      v.source_review_revision,
+                      v.source_review_revision, v.version_number, v.review_note,
                       v.review_status::text AS status, v.original_file_sha256 AS sha256,
                       (SELECT count(*) FROM source_pages p
                        WHERE p.document_version_id = v.id) AS page_count,
@@ -42,7 +42,7 @@ async def list_document_drafts(
                FROM document_versions v
                JOIN documents d ON d.id = v.document_id
                {join}
-               WHERE v.review_status IN ('draft', 'pending_review')
+               WHERE v.review_status IN ('draft', 'pending_review', 'rejected')
                  AND d.deleted_at IS NULL {allowed}
                ORDER BY v.captured_at DESC NULLS LAST, v.id
                LIMIT $1 OFFSET $2""",
@@ -68,7 +68,8 @@ async def load_draft_pdf(
                FROM document_versions v
                JOIN documents d ON d.id = v.document_id
                {join}
-               WHERE v.id = $1 AND v.review_status IN ('draft', 'pending_review')
+               WHERE v.id = $1
+                 AND v.review_status IN ('draft', 'pending_review', 'rejected')
                  AND d.deleted_at IS NULL {allowed}""",
             version_id, *(staff or ()),
         )

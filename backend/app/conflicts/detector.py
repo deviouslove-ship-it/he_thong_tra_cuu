@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import math
 import re
+from collections import Counter
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date
@@ -36,7 +37,11 @@ from app.conflicts.precedence import (
 from app.schemas import AmendmentStatus
 from app.storage.embeddings import EmbeddingIndexError, active_index, vector_type
 from app.synthesis.checks import _DOC_NUMBER, _bigrams, _content, _fold_words
-from app.vietnamese_nlp.unicode_norm import canonical_document_number, normalize_text
+from app.vietnamese_nlp.unicode_norm import (
+    canonical_document_number,
+    fold_text,
+    normalize_text,
+)
 
 FindingType = Literal[
     "contradiction",
@@ -69,6 +74,11 @@ LEXICAL_FALLBACK_BIGRAM_THRESHOLD = 0.18
 
 DIVERGENCE_SUBJECT_OVERLAP_THRESHOLD = 0.28
 AUTHORITY_SUBJECT_OVERLAP_THRESHOLD = 0.25
+# L17 Stage 1: four generic channels and the IDF/TF-IDF signal they share.
+HYBRID_SIMILARITY_THRESHOLD = 0.45
+HYBRID_SUBJECT_THRESHOLD = 0.18
+TFIDF_COSINE_THRESHOLD = 0.30
+NORMATIVE_SUBJECT_THRESHOLD = 0.18
 
 DEFAULT_MAX_PAIRS = 120
 DEFAULT_MAX_PAIRS_PER_NODE = 3
@@ -474,6 +484,57 @@ def _idf_weighted_overlap(
     return min(1.0, 0.7 * containment + 0.3 * coverage)
 
 
+def _tfidf_cosine(
+    tf_a: Counter[str], tf_b: Counter[str], idf_map: dict[str, float]
+) -> float:
+    """Cosine over IDF-weighted term frequencies (L17 Stage 1)."""
+
+    shared = set(tf_a) & set(tf_b)
+    if not shared:
+        return 0.0
+
+    def weight(word: str) -> float:
+        return idf_map.get(word, 1.0)
+
+    dot = sum(tf_a[word] * tf_b[word] * weight(word) ** 2 for word in shared)
+    norm_a = math.sqrt(sum(count * count * weight(word) ** 2 for word, count in tf_a.items()))
+    norm_b = math.sqrt(sum(count * count * weight(word) ** 2 for word, count in tf_b.items()))
+    return dot / (norm_a * norm_b) if norm_a and norm_b else 0.0
+
+
+def _signal_families(signals: NormativeSignals) -> set[tuple[str, str]]:
+    """Families of normative values; two clauses in the same family are comparable."""
+
+    families: set[tuple[str, str]] = set()
+    for span in signals.deadlines:
+        families.add(("deadline", span.unit_normalized))
+    for quantity in signals.amounts_and_percents:
+        unit = quantity.unit_normalized
+        if unit in _MONEY_MULTIPLIERS:
+            families.add(("money", "money"))
+        elif unit == "percent":
+            families.add(("percent", "percent"))
+        else:
+            families.add(("count", unit))
+    if signals.dates:
+        families.add(("date", "date"))
+    for polarity in signals.deontic_polarities:
+        families.add(("deontic", polarity))
+    if signals.exception_phrases:
+        families.add(("exception", "exception"))
+    return families
+
+
+def _channel_family(channel: str) -> str:
+    if channel in {"vector", "vector_strong"}:
+        return "vector"
+    if channel in {"taxonomy", "structural_taxonomy_lexical"}:
+        return "taxonomy"
+    if channel == "normative_signal_pair":
+        return "normative"
+    return "hybrid"
+
+
 def _canonical_pair_key(id_a: UUID, id_b: UUID) -> tuple[UUID, UUID]:
     return (id_a, id_b) if id_a < id_b else (id_b, id_a)
 
@@ -575,8 +636,10 @@ def generate_candidate_pairs(
         return []
 
     tokens_by_id: dict[UUID, frozenset[str]] = {}
+    tf_by_id: dict[UUID, Counter[str]] = {}
     bigrams_by_id: dict[UUID, set[tuple[str, str]]] = {}
     labels_by_id: dict[UUID, set[str]] = {}
+    signals_by_id: dict[UUID, NormativeSignals] = {}
     for item in scoped_nodes:
         nid = item.node.primary_node_id
         content_words = _domain_content_words(item.node.text_original)
@@ -584,8 +647,10 @@ def generate_candidate_pairs(
             # L17: the Điều/Chương heading is part of the clause's subject.
             content_words = content_words + _domain_content_words(item.node.parent_heading)
         tokens_by_id[nid] = frozenset(content_words)
+        tf_by_id[nid] = Counter(content_words)
         bigrams_by_id[nid] = _bigrams(content_words)
         labels_by_id[nid] = set(item.node.taxonomy_codes)
+        signals_by_id[nid] = extract_normative_signals(item.node.text_original)
 
     # L17: IDF weights computed from the scoped set itself (no hardcoded keywords).
     document_frequency: dict[str, int] = {}
@@ -625,37 +690,51 @@ def generate_candidate_pairs(
                 4,
             )
             lexical_bigram = round(_jaccard(bigrams_by_id[key[0]], bigrams_by_id[key[1]]), 4)
+            tfidf_cosine = round(
+                _tfidf_cosine(tf_by_id[key[0]], tf_by_id[key[1]], idf_map), 4
+            )
+            shared_families = _signal_families(signals_by_id[key[0]]) & _signal_families(
+                signals_by_id[key[1]]
+            )
             similarity = _pair_similarity(node_a.node, node_b.node, vector_similarities)
 
+            # L17 Stage 1: four generic channels (legacy names are kept as aliases so
+            # existing clients/tests keep working).
             channels: list[str] = []
-            if shared_labels and subject_overlap >= TAXONOMY_SUBJECT_OVERLAP_THRESHOLD:
-                channels.append("taxonomy")
             if similarity is not None and similarity >= SEMANTIC_SIMILARITY_THRESHOLD:
-                channels.append("vector")
-            if (
-                not channels
-                and similarity is None
+                channels.extend(("vector_strong", "vector"))
+            if shared_labels and subject_overlap >= TAXONOMY_SUBJECT_OVERLAP_THRESHOLD:
+                channels.extend(("structural_taxonomy_lexical", "taxonomy"))
+            hybrid = (
+                similarity is not None
+                and similarity >= HYBRID_SIMILARITY_THRESHOLD
+                and subject_overlap >= HYBRID_SUBJECT_THRESHOLD
+            ) or (
+                similarity is None
                 and subject_overlap >= LEXICAL_FALLBACK_SUBJECT_THRESHOLD
                 and lexical_bigram >= LEXICAL_FALLBACK_BIGRAM_THRESHOLD
-            ):
-                channels.append("lexical_fallback")
+            ) or (
+                tfidf_cosine >= TFIDF_COSINE_THRESHOLD
+                and subject_overlap >= HYBRID_SUBJECT_THRESHOLD
+            )
+            if hybrid:
+                channels.append("hybrid_semantic_lexical")
+            if shared_families and subject_overlap >= NORMATIVE_SUBJECT_THRESHOLD:
+                channels.append("normative_signal_pair")
 
             if not channels:
                 continue
 
-            if similarity is not None:
-                base_score = (
-                    0.55 * max(0.0, similarity)
-                    + 0.35 * subject_overlap
-                    + (0.10 if shared_labels else 0.0)
-                )
-            else:
-                base_score = (
-                    0.65 * subject_overlap
-                    + 0.25 * lexical_bigram
-                    + (0.10 if shared_labels else 0.0)
-                )
-            dual_bonus = 0.08 if len(channels) > 1 else 0.0
+            base_score = (
+                0.35 * max(0.0, similarity or 0.0)
+                + 0.25 * tfidf_cosine
+                + 0.20 * subject_overlap
+                + 0.10 * lexical_bigram
+                + (0.05 if shared_labels else 0.0)
+                + (0.05 if shared_families else 0.0)
+            )
+            families = {_channel_family(channel) for channel in channels}
+            dual_bonus = 0.08 * max(0, len(families) - 1)
             priority_score = round(min(1.0, base_score + dual_bonus), 4)
 
             candidates.append(
@@ -697,6 +776,61 @@ def generate_candidate_pairs(
 # ------------------------------------------------------------------ Signal checks
 
 
+_SENTENCE_BOUNDARY = re.compile(r"(?<=[.;:!?])\s+|\n+")
+
+
+def _span_sentence_words(text_folded: str, raw_text: str) -> frozenset[str]:
+    """Words of the sentence that contains ``raw_text`` (empty when not found)."""
+
+    if not text_folded or not raw_text:
+        return frozenset()
+    needle = re.sub(r"\s+", " ", fold_text(raw_text)).strip()
+    index = text_folded.find(needle)
+    if index < 0:
+        return frozenset()
+    start = max(
+        text_folded.rfind(". ", 0, index),
+        text_folded.rfind("\n", 0, index),
+        0,
+    )
+    ends = [
+        position
+        for position in (
+            text_folded.find(". ", index),
+            text_folded.find("\n", index),
+        )
+        if position >= 0
+    ]
+    end = min(ends) if ends else len(text_folded)
+    return frozenset(_domain_content_words(text_folded[start:end + 1]))
+
+
+def _span_sentences_related(
+    spans_a: Sequence[DeadlineSpan] | Sequence[QuantitySpan],
+    spans_b: Sequence[DeadlineSpan] | Sequence[QuantitySpan],
+    text_a: str,
+    text_b: str,
+) -> bool:
+    """True when the compared spans sit in sentences sharing subject words.
+
+    Without source text (unit callers) the caller keeps its previous behaviour.
+    """
+
+    if not text_a or not text_b:
+        return True
+    shared = False
+    for span_a in spans_a:
+        for span_b in spans_b:
+            words_a = _span_sentence_words(text_a, span_a.raw_text)
+            words_b = _span_sentence_words(text_b, span_b.raw_text)
+            if not words_a or not words_b:
+                continue
+            shared = True
+            if words_a & words_b:
+                return True
+    return not shared
+
+
 def _deadline_pair_comparable_values(
     da: DeadlineSpan, db: DeadlineSpan
 ) -> tuple[float, float] | None:
@@ -721,7 +855,10 @@ def _deadline_pair_comparable_values(
     return None
 
 
-def _has_deadline_divergence(sig_a: NormativeSignals, sig_b: NormativeSignals) -> bool:
+def _has_deadline_divergence(
+    sig_a: NormativeSignals, sig_b: NormativeSignals,
+    text_a: str = "", text_b: str = "",
+) -> bool:
     if not sig_a.deadlines or not sig_b.deadlines:
         return False
 
@@ -740,7 +877,11 @@ def _has_deadline_divergence(sig_a: NormativeSignals, sig_b: NormativeSignals) -
             # a contradiction; only genuinely different values are.
             if values_a < values_b or values_b < values_a:
                 continue
-            return True
+            spans_a = [span for span in sig_a.deadlines if span.unit_normalized == unit]
+            spans_b = [span for span in sig_b.deadlines if span.unit_normalized == unit]
+            if _span_sentences_related(spans_a, spans_b, text_a, text_b):
+                return True
+            continue
 
     # Cross-unit convertible calendar check when units differ (e.g. 1 tháng vs 15 ngày).
     for da in sig_a.deadlines:
@@ -758,7 +899,8 @@ def _has_deadline_divergence(sig_a: NormativeSignals, sig_b: NormativeSignals) -
                     and abs(eq[0] - eq[1]) <= 1e-6
                     for other_b in sig_b.deadlines
                 ):
-                    return True
+                    if _span_sentences_related((da,), (db,), text_a, text_b):
+                        return True
     return False
 
 
@@ -771,7 +913,10 @@ def _quantity_family_and_value(span: QuantitySpan) -> tuple[str, float]:
     return (f"count:{unit}", round(span.value_num, 6))
 
 
-def _has_numeric_threshold_divergence(sig_a: NormativeSignals, sig_b: NormativeSignals) -> bool:
+def _has_numeric_threshold_divergence(
+    sig_a: NormativeSignals, sig_b: NormativeSignals,
+    text_a: str = "", text_b: str = "",
+) -> bool:
     if not sig_a.amounts_and_percents or not sig_b.amounts_and_percents:
         return False
     fam_a: dict[str, set[float]] = {}
@@ -786,11 +931,50 @@ def _has_numeric_threshold_divergence(sig_a: NormativeSignals, sig_b: NormativeS
         values_a, values_b = fam_a[family], fam_b[family]
         if values_a == values_b or values_a < values_b or values_b < values_a:
             continue
-        return True
+        spans_a = [
+            span for span in sig_a.amounts_and_percents
+            if _quantity_family_and_value(span)[0] == family
+        ]
+        spans_b = [
+            span for span in sig_b.amounts_and_percents
+            if _quantity_family_and_value(span)[0] == family
+        ]
+        if _span_sentences_related(spans_a, spans_b, text_a, text_b):
+            return True
     return False
 
 
-def _has_deontic_polarity_conflict(sig_a: NormativeSignals, sig_b: NormativeSignals) -> bool:
+_DEONTIC_CUES: tuple[tuple[str, str], ...] = (
+    ("nghiem cam", "prohibition"),
+    ("khong duoc", "prohibition"),
+    ("cam", "prohibition"),
+    ("duoc phep", "permission"),
+    ("co quyen", "permission"),
+    ("phai", "obligation"),
+    ("co trach nhiem", "obligation"),
+)
+
+
+def _deontic_contexts(text_folded: str) -> list[tuple[str, frozenset[str]]]:
+    # Polarity cues with the behaviour words that immediately follow them.
+
+    contexts: list[tuple[str, frozenset[str]]] = []
+    for cue, polarity in _DEONTIC_CUES:
+        start = text_folded.find(cue)
+        while start >= 0:
+            tail = text_folded[start + len(cue):start + len(cue) + 220]
+            tail = _SENTENCE_BOUNDARY.split(tail, maxsplit=1)[0]
+            words = frozenset(_domain_content_words(tail)[:12])
+            if words:
+                contexts.append((polarity, words))
+            start = text_folded.find(cue, start + len(cue))
+    return contexts
+
+
+def _has_deontic_polarity_conflict(
+    sig_a: NormativeSignals, sig_b: NormativeSignals,
+    text_a: str = "", text_b: str = "",
+) -> bool:
     # L17 precision: an obligation in one clause and a prohibition in another are not a
     # conflict unless both clauses talk about the same subject matter.
     if not (sig_a.subject_tokens & sig_b.subject_tokens):
@@ -798,10 +982,26 @@ def _has_deontic_polarity_conflict(sig_a: NormativeSignals, sig_b: NormativeSign
     pol_a = sig_a.deontic_polarities
     pol_b = sig_b.deontic_polarities
     positive = {"permission", "obligation"}
-    return (
+    global_conflict = (
         ("prohibition" in pol_a and "prohibition" not in pol_b and bool(pol_b & positive))
         or ("prohibition" in pol_b and "prohibition" not in pol_a and bool(pol_a & positive))
     )
+    if not global_conflict:
+        return False
+    if not text_a or not text_b:
+        return True
+    # L17 Stage 2: the forbidden/permitted behaviour itself must also overlap.
+    contexts_a = _deontic_contexts(text_a)
+    contexts_b = _deontic_contexts(text_b)
+    if not contexts_a or not contexts_b:
+        return True
+    for polarity_a, words_a in contexts_a:
+        for polarity_b, words_b in contexts_b:
+            if (polarity_a == "prohibition") == (polarity_b == "prohibition"):
+                continue
+            if words_a & words_b:
+                return True
+    return False
 
 
 def _format_local_authority_vi(matched_folded: str) -> str:
@@ -860,6 +1060,34 @@ def _extract_authority_phrases(node: LogicalNode) -> tuple[str, ...]:
     return tuple(auth_map[k] for k in sorted(auth_map))
 
 
+_AUTHORITY_GENERIC_WORDS = frozenset({
+    "co", "tham", "quyen", "trach", "nhiem", "theo", "quy", "dinh", "cua", "va", "tai",
+    "trong", "de", "duoc", "phai", "bo", "nganh", "dia", "phuong", "cap",
+})
+
+
+def _authority_action_groups(node: LogicalNode) -> list[tuple[str, frozenset[str]]]:
+    """Map each authority mentioned in a sentence to the action words of that sentence."""
+
+    authority_map = _extract_authority_map(node)
+    if not authority_map:
+        return []
+    groups: list[tuple[str, frozenset[str]]] = []
+    for sentence in _SENTENCE_BOUNDARY.split(node.text_folded):
+        present = [key for key in authority_map if key and key in sentence]
+        if not present:
+            continue
+        words = set(_domain_content_words(sentence))
+        for key in present:
+            words -= set(key.split())
+        action = frozenset(words - _AUTHORITY_GENERIC_WORDS)
+        if not action:
+            continue
+        for key in present:
+            groups.append((key, action))
+    return groups
+
+
 def _has_authority_divergence(
     pair: CandidatePair,
 ) -> tuple[bool, tuple[str, ...], tuple[str, ...]]:
@@ -875,6 +1103,16 @@ def _has_authority_divergence(
     # L17 precision: "Bộ X hướng dẫn; UBND tỉnh tổ chức kiểm tra" is a division of
     # labour, not a conflicting assignment.
     if _COORDINATION_RE.search(text_a) or _COORDINATION_RE.search(text_b):
+        return (False, auth_a, auth_b)
+    # L17 Stage 2: only the same action group assigned to two different agencies is a
+    # conflict; different actions are a normal division of responsibility.
+    groups_a = _authority_action_groups(pair.node_a.node)
+    groups_b = _authority_action_groups(pair.node_b.node)
+    if groups_a and groups_b:
+        for authority_a, action_a in groups_a:
+            for authority_b, action_b in groups_b:
+                if authority_a != authority_b and action_a & action_b:
+                    return (True, auth_a, auth_b)
         return (False, auth_a, auth_b)
     has_authority_context = "tham_quyen_trach_nhiem" in pair.shared_labels or (
         bool(_AUTHORITY_VERBS_RE.search(text_a)) and bool(_AUTHORITY_VERBS_RE.search(text_b))
@@ -1040,6 +1278,19 @@ def _build_explanation(
     return f"Phát hiện dấu hiệu mâu thuẫn quy phạm trên cùng chủ thể: {detail}."
 
 
+def _overlap_titles_compatible(pair: CandidatePair) -> bool:
+    """Compare document/Điều titles when both sides provide one."""
+
+    title_a = pair.node_a.document_title or ""
+    title_b = pair.node_b.document_title or ""
+    words_a = set(_domain_content_words(title_a))
+    words_b = set(_domain_content_words(title_b))
+    if not words_a or not words_b:
+        return True
+    shared = words_a & words_b
+    return bool(shared) and len(shared) / min(len(words_a), len(words_b)) >= 0.20
+
+
 def classify_candidate_pair(
     pair: CandidatePair,
     *,
@@ -1082,11 +1333,17 @@ def classify_candidate_pair(
 
     divergence_signals: list[str] = []
     if pair.subject_overlap >= DIVERGENCE_SUBJECT_OVERLAP_THRESHOLD:
-        if _has_deadline_divergence(sig_a, sig_b):
+        if _has_deadline_divergence(
+            sig_a, sig_b, node_a.node.text_folded, node_b.node.text_folded
+        ):
             divergence_signals.append("deadline_divergence")
-        if _has_numeric_threshold_divergence(sig_a, sig_b):
+        if _has_numeric_threshold_divergence(
+            sig_a, sig_b, node_a.node.text_folded, node_b.node.text_folded
+        ):
             divergence_signals.append("numeric_threshold_divergence")
-        if _has_deontic_polarity_conflict(sig_a, sig_b):
+        if _has_deontic_polarity_conflict(
+            sig_a, sig_b, node_a.node.text_folded, node_b.node.text_folded
+        ):
             divergence_signals.append("deontic_polarity_conflict")
 
     auth_a: tuple[str, ...] = ()
@@ -1163,6 +1420,8 @@ def classify_candidate_pair(
         and node_b.effective_status_at_date not in INACTIVE_STATUSES
     )
     high_overlap = (
+        _overlap_titles_compatible(pair)
+        and
         (
             pair.similarity_score is not None
             and (

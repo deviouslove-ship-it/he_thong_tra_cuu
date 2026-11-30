@@ -381,7 +381,6 @@ def accepts(plan: FocusPlan, keys: dict[str, str], seen: dict[str, Any]) -> Any:
 
     def accept(canonical: str) -> bool:
         summary, points, _, _ = check_claims(plan, canonical, keys, ())
-        seen["canonical"] = canonical
         return any(item["status"] == "verified" for item in [*points, *([summary] if summary
                                                                           else [])])
     return accept

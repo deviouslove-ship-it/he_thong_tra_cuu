@@ -541,10 +541,12 @@ class RegistryRuntime:
 
         state = _CallState()
         if self.pool is None or not messages:
+            state.error_code = "ai_unavailable"
             return state.outcome(None)
         try:
             plan = await self._load_plan(stage)
             if plan is None:
+                state.error_code = "ai_unavailable"
                 return state.outcome(None)
             budget = AdapterBudget(limit=plan.policy.max_attempts)
             for profile in plan.candidates:
@@ -750,7 +752,7 @@ class RegistryRuntime:
             async with self._semaphore(stage, stage_policy):
                 content = await adapter.generate(messages, profile, stream=False)
         except asyncio.CancelledError:
-            self._start_cooldown(profile)
+            # L07: cancellation is not an unreachable profile; no cooldown.
             task = asyncio.ensure_future(record("cancelled"))
             self._background.add(task)
             task.add_done_callback(self._background.discard)

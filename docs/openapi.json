@@ -5008,6 +5008,17 @@
             ],
             "title": "Protect Until"
           },
+          "review_note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Review Note"
+          },
           "secret_registry_no": {
             "anyOf": [
               {
@@ -5041,6 +5052,11 @@
           "title": {
             "title": "Title",
             "type": "string"
+          },
+          "version_number": {
+            "default": 1,
+            "title": "Version Number",
+            "type": "integer"
           }
         },
         "required": [

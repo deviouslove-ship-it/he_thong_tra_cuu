@@ -16,6 +16,8 @@ def test_document_number_key_accepts_digit_suffixes() -> None:
     assert query_document_number_key("144/2025/QH15") == "144/2025/qh15"
     assert query_document_number_key("74/2025/QĐ-UBND") == "74/2025/qd-ubnd"
     assert query_document_number_key("399/2026/NĐ-CP") == "399/2026/nd-cp"
+    # L16: spaced hyphens are one document number.
+    assert query_document_number_key("74/2025/QĐ - UBND") == "74/2025/qd-ubnd"
     assert query_document_number_key("không có số hiệu") is None
 
 
