@@ -29,6 +29,7 @@ from app.auth_acl.policy import Principal
 from app.auth_acl.service import login, resolve_token
 from app.config import Settings
 from app.documents.deduplication import find_content_matches
+from app.documents.draft import PreparedDraft, persist_draft
 from app.documents.encryption import (
     EnvelopeEncryptionError,
     LocalEnvelopeKeyProvider,
@@ -36,6 +37,8 @@ from app.documents.encryption import (
     encrypt_envelope,
     is_encrypted_envelope,
 )
+from app.documents.management_write import change_version
+from app.documents.native_pdf import ExtractedPage
 from app.documents.provenance import (
     read_immutable_pdf,
     read_immutable_source,
@@ -44,6 +47,7 @@ from app.documents.provenance import (
     verify_immutable_pdf,
 )
 from app.documents.review import ReviewError, approve_document_version
+from app.documents.tree_parser import parse_legal_tree
 from app.migrations.runner import apply_migrations
 from app.storage.citations import get_authorized_citation
 from app.storage.comprehensive import ResultSet, ResultSetStore
@@ -588,3 +592,135 @@ async def test_pg_4x4_matrix_rls_all_categories_explicit_acl_and_audit(tmp_path:
         async with pool.acquire() as conn:
             chain_ok = await verify_audit_chain(conn)
             assert chain_ok["valid"] is True
+
+
+@pytest.mark.asyncio
+@pytest.mark.skipif(not DSN, reason="EVIDENCE_TEST_DATABASE_URL is not set")
+async def test_patch_classification_returns_200_and_updates_rank() -> None:
+    """L13/L35 regression: changing classification must not hit a 500.
+
+    The update statement used $3 for both a smallint column and a CASE comparison,
+    which asyncpg rejected as "inconsistent types deduced for parameter $3".
+    """
+
+    async with _temp_pg_schema() as (pool, _schema):
+        actor = uuid4()
+        category = await create_category(pool, actor_id=actor, code="CLS_PATCH", name="M")
+        category_id = UUID(str(category["id"]))
+        curator = UUID(str((await create_or_update_user(
+            pool, actor_id=actor, username="cls-curator", display_name="Curator",
+            password="Fake-pass-1!", roles=["CURATOR"], category_ids=[category_id],
+            must_change_password=False,
+        ))["id"]))
+        reviewer = UUID(str((await create_or_update_user(
+            pool, actor_id=actor, username="cls-reviewer", display_name="Reviewer",
+            password="Fake-pass-1!", roles=["REVIEWER"], category_ids=[category_id],
+            review_category_ids=[category_id], must_change_password=False,
+        ))["id"]))
+        async with pool.acquire() as conn:
+            document_id, version_id, _node_id = await _seed_approved_doc(
+                conn,
+                category_id=category_id,
+                reviewer_id=reviewer,
+                curator_id=curator,
+                title="Văn bản đổi độ mật",
+                level=ClassificationLevel.THUONG,
+            )
+            revision = await conn.fetchval(
+                "SELECT source_review_revision FROM document_versions WHERE id=$1",
+                version_id,
+            )
+        principal = Principal(
+            id=str(curator), roles=frozenset({"CURATOR"}), clearance_rank=3,
+        )
+        result = await change_version(
+            pool, principal, document_id, version_id,
+            revision=int(revision),
+            changes={"classification_level": "MAT"},
+            ocr_page=None,
+            prepared=None,
+            as_of=date.today(),
+        )
+        assert result["classification_level"] == "MAT"
+        assert result["classification_rank"] == 1
+        async with pool.acquire() as conn:
+            level, rank = await conn.fetchrow(
+                "SELECT classification_level, classification_rank FROM documents WHERE id=$1",
+                document_id,
+            )
+        assert (level, rank) == ("MAT", 1)
+
+
+@pytest.mark.asyncio
+@pytest.mark.skipif(not DSN, reason="EVIDENCE_TEST_DATABASE_URL is not set")
+async def test_new_version_inherits_effective_and_publication_dates(tmp_path: Path) -> None:
+    """L20 regression: a resubmitted file keeps the effective/publication dates."""
+
+    from io import BytesIO
+
+    import pypdfium2
+
+    async with _temp_pg_schema() as (pool, _schema):
+        actor = uuid4()
+        category = await create_category(pool, actor_id=actor, code="EFF_DATES", name="E")
+        category_id = UUID(str(category["id"]))
+        curator = UUID(str((await create_or_update_user(
+            pool, actor_id=actor, username="dates-curator", display_name="Curator",
+            password="Fake-pass-1!", roles=["CURATOR"], category_ids=[category_id],
+            must_change_password=False,
+        ))["id"]))
+        reviewer = UUID(str((await create_or_update_user(
+            pool, actor_id=actor, username="dates-reviewer", display_name="Reviewer",
+            password="Fake-pass-1!", roles=["REVIEWER"], category_ids=[category_id],
+            review_category_ids=[category_id], must_change_password=False,
+        ))["id"]))
+        async with pool.acquire() as conn:
+            document_id, version_id, _node_id = await _seed_approved_doc(
+                conn,
+                category_id=category_id,
+                reviewer_id=reviewer,
+                curator_id=curator,
+                title="Văn bản giữ ngày hiệu lực",
+                level=ClassificationLevel.THUONG,
+            )
+            await conn.execute(
+                "UPDATE document_versions SET effective_from=$2, publication_date=$3 WHERE id=$1",
+                version_id, date(2026, 2, 1), date(2026, 1, 15),
+            )
+            revision = await conn.fetchval(
+                "SELECT source_review_revision FROM document_versions WHERE id=$1",
+                version_id,
+            )
+        output = BytesIO()
+        pdf = pypdfium2.PdfDocument.new()
+        page = pdf.new_page(595, 842)
+        page.close()
+        pdf.save(output)
+        pdf.close()
+        pages = [ExtractedPage(
+            1, 595, 842, 0, "Điều 1. Nội dung mới của bản thay thế.", (), "native_pdf", "usable",
+        )]
+        principal = Principal(
+            id=str(curator), roles=frozenset({"CURATOR"}), clearance_rank=0,
+        )
+        created = await persist_draft(
+            PreparedDraft(
+                output.getvalue(),
+                __import__("hashlib").sha256(output.getvalue()).hexdigest(),
+                pages,
+                parse_legal_tree(pages),
+            ),
+            pool=pool,
+            store_root=tmp_path,
+            title="Bản thay thế",
+            doc_type="decree",
+            original_filename="ban-moi.pdf",
+            existing_document=(document_id, int(revision), principal),
+        )
+        async with pool.acquire() as conn:
+            dates = await conn.fetchrow(
+                "SELECT effective_from, publication_date FROM document_versions WHERE id=$1",
+                created.document_version_id,
+            )
+        assert dates["effective_from"] == date(2026, 2, 1)
+        assert dates["publication_date"] == date(2026, 1, 15)

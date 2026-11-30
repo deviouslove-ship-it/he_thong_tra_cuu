@@ -269,6 +269,7 @@ export function AdminPortal({
   const [pdfFile, setPdfFile] = useState<File | null>(null);
   const [batchFiles, setBatchFiles] = useState<BatchPdf[]>([]);
   const [uploadProgress, setUploadProgress] = useState<{ current: number; total: number }>();
+  const [batchNotice, setBatchNotice] = useState<string>();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const uploadController = useRef<AbortController | null>(null);
   const uploadEpoch = useRef(0);
@@ -393,17 +394,47 @@ export function AdminPortal({
     };
   }
 
+  function promotedBatchItem(file: File, id: number): BatchPdf {
+    // Mixing the one-file form with a batch must not drop the metadata already typed.
+    return {
+      ...batchItem(file, id),
+      title: docTitle.trim() || batchItem(file, id).title,
+      docNumber,
+      officialUrl,
+      publicationDate: docPublicationDate,
+      issuingBody: docIssuingBody,
+      classificationLevel: docClassification,
+    };
+  }
+
   function addPdfFiles(incoming: File[]) {
     setErrorMsg(undefined);
     setStatusMsg(undefined);
     if (incoming.length === 0) return;
-    // L21: another selection adds to the list instead of replacing it.  A single
-    // selected file keeps the simple one-document form until a second file arrives.
-    const prior: BatchPdf[] = batchFiles.length > 0
-      ? batchFiles
-      : pdfFile
-        ? [batchItem(pdfFile, 0)]
-        : [];
+    // L21: another selection adds to the list instead of replacing it.  Moving from
+    // the one-file form to a batch is confirmed because it changes how files are paired
+    // with metadata; the old file is shown as row 1 with the values already typed.
+    const switchingFromSingle = batchFiles.length === 0 && pdfFile !== null;
+    let prior: BatchPdf[] = batchFiles;
+    if (switchingFromSingle && pdfFile) {
+      const keep = window.confirm(
+        "Bạn đang chọn 1 tệp ở chế độ một văn bản. Tệp này sẽ được đưa vào lô ở dòng 1 "
+        + "với thông tin đã nhập. Kiểm tra lại từng dòng trước khi tạo bản nháp. Tiếp tục?",
+      );
+      if (!keep) {
+        if (fileInputRef.current) fileInputRef.current.value = "";
+        return;
+      }
+      prior = [promotedBatchItem(pdfFile, 0)];
+      setBatchNotice(
+        "Tệp đã chọn trước đó được giữ ở dòng 1; lô mới được nối tiếp bên dưới.",
+      );
+      setDocTitle("");
+      setDocNumber("");
+      setOfficialUrl("");
+      setDocPublicationDate("");
+      setDocIssuingBody("");
+    }
     const known = new Set(prior.map((item) => `${item.file.name}:${item.file.size}`));
     const fresh = incoming.filter(
       (file) => !known.has(`${file.name}:${file.size}`),
@@ -417,11 +448,19 @@ export function AdminPortal({
     const normalized = items.map((item, id) => ({ ...item, id }));
     if (normalized.length <= 1) {
       setBatchFiles([]);
+      setBatchNotice(undefined);
       setPdfFile(normalized[0]?.file ?? null);
       return;
     }
     setBatchFiles(normalized);
     setPdfFile(null);
+  }
+
+  function removeBatchFile(id: number) {
+    setBatchFiles((items) => items
+      .filter((item) => item.id !== id)
+      .map((item, index) => ({ ...item, id: index })));
+    setBatchNotice(undefined);
   }
 
   function choosePdfFiles(event: React.ChangeEvent<HTMLInputElement>) {
@@ -557,6 +596,19 @@ export function AdminPortal({
       if (uploadController.current === controller) uploadController.current = null;
       if (uploadEpoch.current === epoch) setUploadProgress(undefined);
     }
+  }
+
+  function draftApproveBlockedReason(item: PdfDraftListItem): string | undefined {
+    if (item.open_review_tasks > 0) {
+      return `Còn ${item.open_review_tasks} tác vụ rà soát mở chưa xử lý.`;
+    }
+    if (reviewCategoryIds.length === 0) {
+      return "Chọn ít nhất 1 danh mục áp dụng trước khi phê duyệt.";
+    }
+    if (!reviewNote.trim()) {
+      return "Nhập ghi chú thẩm định nguồn trước khi phê duyệt.";
+    }
+    return undefined;
   }
 
   async function handleSubmitDraft(versionId: string) {
@@ -1045,12 +1097,15 @@ export function AdminPortal({
                     multiple
                     onChange={choosePdfFiles}
                     ref={fileInputRef}
-                    required
+                    required={batchFiles.length === 0 && !pdfFile}
                     type="file"
                   />
                 </label>
                 {batchFiles.length > 0 && <>
                   <p>Tiêu đề tạm lấy từ tên tệp; kiểm tra thông tin riêng cho từng văn bản trước khi nhập.</p>
+                  {batchNotice && (
+                    <p className="admin-banner status" role="status">{batchNotice}</p>
+                  )}
                   {batchFiles.map((item, index) => <fieldset className="form-stack" key={item.id}
                     aria-label={`Tệp ${index + 1}: ${item.file.name}`} disabled={busy || item.state === "success"}>
                     <legend>{item.file.name}</legend>
@@ -1110,6 +1165,14 @@ export function AdminPortal({
                         value={item.officialUrl} onChange={(event) => updateBatchFile(item.id, { officialUrl: event.target.value })} />
                     </label>
                     {item.message && <p>{item.message}</p>}
+                    <button
+                      className="link-button"
+                      disabled={busy || item.state === "uploading"}
+                      onClick={() => removeBatchFile(item.id)}
+                      type="button"
+                    >
+                      Bỏ tệp này
+                    </button>
                   </fieldset>)}
                   <button className="secondary-button" disabled={busy} type="button" onClick={() => {
                     setBatchFiles([]);
@@ -1218,6 +1281,11 @@ export function AdminPortal({
                     )}
                     {canReview && item.status === "pending_review" && (
                       <div className="action-group">
+                        {draftApproveBlockedReason(item) && (
+                          <p className="evidence-meta" role="status">
+                            Chưa thể phê duyệt: {draftApproveBlockedReason(item)}
+                          </p>
+                        )}
                         <button
                           className="primary-button"
                           disabled={busy || reviewCategoryIds.length === 0 || item.open_review_tasks > 0 || !reviewNote.trim()}

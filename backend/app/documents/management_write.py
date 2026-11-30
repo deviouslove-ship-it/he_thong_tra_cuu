@@ -205,12 +205,13 @@ async def apply_version_change_in_tx(
         is_declassified = new_rank < old_rank or new_state == "declassified"
         await conn.execute(
             """UPDATE documents
-               SET classification_level=$2, classification_rank=$3, classification_state=$4,
+               SET classification_level=$2, classification_rank=$3::smallint,
+                   classification_state=$4,
                    secret_registry_no=$5, protect_until=$6, explicit_acl_only=$7,
                    classification_note=$8,
-                   classified_by=CASE WHEN $3 >= 1 AND classified_by IS NULL
+                   classified_by=CASE WHEN $3::smallint >= 1 AND classified_by IS NULL
                                       THEN $9 ELSE classified_by END,
-                   classified_at=CASE WHEN $3 >= 1 AND classified_at IS NULL
+                   classified_at=CASE WHEN $3::smallint >= 1 AND classified_at IS NULL
                                       THEN now() ELSE classified_at END,
                    declassified_by=CASE WHEN $10 THEN $9 ELSE declassified_by END,
                    declassified_at=CASE WHEN $10 THEN now() ELSE declassified_at END

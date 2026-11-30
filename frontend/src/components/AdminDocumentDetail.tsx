@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import {
-  approveAdminDraft, fetchAdminDocumentOriginal, fetchAdminDocumentPdf, getAdminDocument,
+  ApiRequestError, approveAdminDraft, fetchAdminDocumentOriginal, fetchAdminDocumentPdf,
+  getAdminDocument,
   changeAdminDocumentAvailability, getAdminDocumentAcl, listAdminUsers,
   patchAdminDocument, rejectAdminDraft,
   reprocessAdminDocument, submitAdminDraft, updateAdminDocumentAcl, uploadAdminDraft,
@@ -109,6 +110,10 @@ export function AdminDocumentDetailPanel({
   onChanged: () => Promise<void>;
 }) {
   const [detail, setDetail] = useState<AdminDocumentDetail>();
+  useEffect(() => {
+    const level = detail?.document.classification_level as ClassificationLevel | undefined;
+    if (level) setReviewClassification(level);
+  }, [detail?.document.classification_level]);
   const [versionId, setVersionId] = useState(item.version_id);
   const [pageNumber, setPageNumber] = useState(1);
   const [nodePage, setNodePage] = useState(1);
@@ -126,6 +131,8 @@ export function AdminDocumentDetailPanel({
   const [reviewNote, setReviewNote] = useState("");
   // L41: rejection has its own required reason, separate from the decision note.
   const [rejectReason, setRejectReason] = useState("");
+  // The reviewer confirms the effective classification together with the approval.
+  const [reviewClassification, setReviewClassification] = useState<ClassificationLevel>("THUONG");
   const [reviewCategories, setReviewCategories] = useState<string[]>();
   const [editClassification, setEditClassification] = useState<ClassificationLevel>("THUONG");
   const [editClassState, setEditClassState] = useState<"active" | "extended" | "declassified" | "recalled">("active");
@@ -212,6 +219,23 @@ export function AdminDocumentDetailPanel({
     else setNodePage(next);
   }
 
+  function documentErrorMessage(caught: unknown): string {
+    if (caught instanceof ApiRequestError && caught.code === "DUPLICATE_PDF_HASH") {
+      const raw = caught.details?.duplicate_of;
+      if (raw && typeof raw === "object") {
+        const duplicate = raw as {
+          title?: string; document_number?: string | null; version_number?: number;
+        };
+        const label = [duplicate.document_number, duplicate.title]
+          .filter(Boolean).join(" · ");
+        return `Bản PDF này đã có trong văn bản ${label || "(không rõ)"} — Bản `
+          + `${duplicate.version_number ?? "?"}. Hãy mở văn bản đó để thêm phiên bản.`;
+      }
+      return "Bản PDF này đã được nhập trước đó nhưng bạn không đủ quyền xem chi tiết.";
+    }
+    return caught instanceof Error ? caught.message : "Không thể thực hiện thao tác.";
+  }
+
   async function runMutation(action: () => Promise<void>) {
     if (mutating.current || loading) return;
     mutating.current = true;
@@ -221,7 +245,7 @@ export function AdminDocumentDetailPanel({
     try {
       await action();
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Không thể thực hiện thao tác.");
+      setError(documentErrorMessage(caught));
     } finally {
       mutating.current = false;
       setBusy(false);
@@ -287,21 +311,45 @@ export function AdminDocumentDetailPanel({
     void savePatch(patch, false);
   }
 
+  function confirmNewVersion(): number | undefined {
+    if (!detail) return undefined;
+    const nextVersion = (detail.versions[0]?.version_number ?? summary.version_number) + 1;
+    const line = summary.review_status === "approved"
+      ? "Văn bản đã được phê duyệt."
+      : summary.review_status === "rejected"
+        ? "Phiên bản này đã bị từ chối."
+        : "Phiên bản này cần một bản mới.";
+    if (window.confirm(`${line} Lưu thay đổi sẽ tạo Bản ${nextVersion} ở trạng thái nháp. Tiếp tục?`)) {
+      return nextVersion;
+    }
+    return undefined;
+  }
+
+  function startEdit(nextMode: EditMode) {
+    if (["approved", "rejected"].includes(summary.review_status) && !confirmNewVersion()) {
+      return;
+    }
+    setMode(nextMode);
+  }
+
   async function uploadVersion() {
     if (!detail || !newSource) return;
+    const nextVersion = confirmNewVersion();
+    if (!nextVersion) return;
     await runMutation(async () => {
       const form = new FormData();
       form.append("file", newSource);
       form.append("document_id", item.id);
       form.append("revision", String(detail.revision));
+      form.append("classification_level", detail.document.classification_level ?? "THUONG");
       for (const [key, value] of Object.entries(metadataOf(detail))) {
-        if (value && key !== "effective_from") form.append(key, value);
+        if (value) form.append(key, value);
       }
       const created = await uploadAdminDraft(accessToken, form);
       chooseVersion(created.document_version_id);
       setStatus(created.potential_duplicates?.length
-        ? "Đã thêm bản nháp. Có thể trùng nội dung, cần đối chiếu nguồn khi thẩm định."
-        : "Đã thêm phiên bản từ tệp mới. Bản nháp cần được thẩm định.");
+        ? `Đã tạo Bản ${nextVersion} (nháp). Có thể trùng nội dung, cần đối chiếu nguồn.`
+        : `Đã tạo Bản ${nextVersion} (nháp) từ tệp mới; Bản này cần được thẩm định.`);
       await reload();
     });
   }
@@ -347,6 +395,7 @@ export function AdminDocumentDetailPanel({
         await approveAdminDraft(accessToken, summary.version_id, {
           category_ids: reviewCategories ?? detail.categories.map((category) => category.id),
           review_note: reviewNote.trim(), resolve_all_tasks: false, revision: detail.revision,
+          classification_level: reviewClassification,
         });
       } else {
         await rejectAdminDraft(
@@ -396,10 +445,17 @@ export function AdminDocumentDetailPanel({
           setStatus(undefined);
           chooseVersion(event.target.value);
         }}>
-          {detail.versions.map((entry) => <option key={entry.id} value={entry.id}>
-            Bản {entry.version_number} · {DOCUMENT_REVIEW_LABELS[entry.review_status]}
-            {entry.retired ? " · Đã thay bằng bản sửa" : ""}
-          </option>)}
+          {detail.versions.map((entry, index) => {
+            const isCurrent = !entry.retired
+              && entry.review_status === "approved"
+              && detail.versions.findIndex((candidate) =>
+                candidate.review_status === "approved" && !candidate.retired) === index;
+            return <option key={entry.id} value={entry.id}>
+              Bản {entry.version_number} · {DOCUMENT_REVIEW_LABELS[entry.review_status]}
+              {isCurrent ? " · Đang dùng" : ""}
+              {entry.retired ? " · Đã thay bằng bản sửa" : ""}
+            </option>;
+          })}
         </select>
       </label>
       <div className="document-detail-section">
@@ -433,13 +489,17 @@ export function AdminDocumentDetailPanel({
               setEditClassState(detail.document.classification_state ?? "active");
               setEditRegistryNo(detail.document.secret_registry_no ?? "");
               setEditExplicitAcl(Boolean(detail.document.explicit_acl_only));
-              setMode("metadata");
+              startEdit("metadata");
             }}>Sửa thông tin</button>
           <button className="secondary-button" type="button" disabled={unavailable}
-            onClick={() => setMode("reprocess")}>Xử lý lại từ tệp gốc</button>
+            onClick={() => startEdit("reprocess")}>Xử lý lại từ tệp gốc</button>
           {(summary.review_status === "approved" || summary.review_status === "rejected") &&
             <button className="secondary-button" type="button" disabled={unavailable}
-              onClick={() => setMode("upload")}>Thêm phiên bản từ tệp mới</button>}
+              onClick={() => setMode("upload")}>
+              {summary.review_status === "rejected"
+                ? "Nộp lại bản mới từ tệp"
+                : "Thêm phiên bản từ tệp mới"}
+            </button>}
           {summary.availability === "active" && (
             <button className="secondary-button" type="button" disabled={unavailable}
               onClick={() => void handleAvailability("suspend")}>Tạm ngừng tra cứu</button>
@@ -523,7 +583,17 @@ export function AdminDocumentDetailPanel({
           </div>
         </section>}
         {mode === "upload" && <section className="document-confirmation" tabIndex={-1} ref={editPanel}>
-          <h3>Thêm phiên bản từ tệp mới</h3>
+          <h3>{summary.review_status === "rejected"
+            ? "Nộp lại bản mới từ tệp"
+            : "Thêm phiên bản từ tệp mới"}</h3>
+          <p className="admin-banner status">
+            {summary.review_status === "rejected" && version?.review_note
+              ? `Bản này bị từ chối với lý do: ${version.review_note}. `
+              : ""}
+            Tệp mới sẽ tạo Bản {(detail.versions[0]?.version_number ?? summary.version_number) + 1}
+            ở trạng thái nháp; ngày ban hành và ngày bắt đầu có hiệu lực của bản hiện tại
+            được giữ lại nếu bạn không sửa.
+          </p>
           <p>Hệ thống lưu tệp mới thành bản nháp của văn bản này và giữ lại các phiên bản trước.</p>
           <form className="form-stack" onSubmit={(event) => {
             event.preventDefault();
@@ -677,6 +747,25 @@ export function AdminDocumentDetailPanel({
               <input aria-label="Lý do từ chối riêng" maxLength={2000} disabled={unavailable}
                 value={rejectReason} onChange={(event) => setRejectReason(event.target.value)} />
             </label>
+            <label className="field-label">Độ mật khi phê duyệt
+              <select
+                aria-label="Độ mật khi phê duyệt"
+                className={reviewClassification !== "THUONG" ? "classification-text-secret" : undefined}
+                disabled={unavailable}
+                onChange={(event) => setReviewClassification(event.target.value as ClassificationLevel)}
+                value={reviewClassification}
+              >
+                {CLASSIFICATION_OPTIONS.map((option) => (
+                  <option
+                    className={option.rank >= 1 ? "classification-text-secret" : undefined}
+                    key={option.level}
+                    value={option.level}
+                  >
+                    {option.label}
+                  </option>
+                ))}
+              </select>
+            </label>
             <fieldset className="field-set" disabled={unavailable}>
               <legend>Danh mục áp dụng</legend>
               <div className="category-pills">
@@ -689,6 +778,15 @@ export function AdminDocumentDetailPanel({
               </div>
             </fieldset>
             <div className="action-group">
+              {(detail.open_review_tasks > 0 || !reviewNote.trim() || !categoryIds.length) && (
+                <p className="evidence-meta" role="status">
+                  Chưa thể phê duyệt: {detail.open_review_tasks > 0
+                    ? `còn ${detail.open_review_tasks} tác vụ rà soát mở`
+                    : !categoryIds.length
+                      ? "chọn ít nhất 1 danh mục"
+                      : "nhập ghi chú quyết định"}.
+                </p>
+              )}
               <button className="primary-button" type="button"
                 disabled={unavailable || !reviewNote.trim() || !categoryIds.length || detail.open_review_tasks > 0}
                 onClick={() => void decide(true)}>Phê duyệt phiên bản</button>

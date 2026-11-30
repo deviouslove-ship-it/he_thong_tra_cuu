@@ -2,7 +2,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { AdminPortal } from "./AdminPortal";
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
 const item = {
   id: "doc", title: "Quy định thử nghiệm", doc_type: "decree", document_number: "01/2026/NĐ-CP",
@@ -116,6 +116,7 @@ it("keeps source controls hidden for administrative metadata-only access", async
 });
 
 it("adds a new source as a draft under the existing document and opens the new version", async () => {
+  vi.spyOn(window, "confirm").mockReturnValue(true);
   const fetcher = vi.fn((url: string, init?: RequestInit) => {
     if (url.endsWith("/documents/drafts") && init?.method === "POST") {
       return reply({ document_id: "doc", document_version_id: "new-version" });

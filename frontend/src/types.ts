@@ -271,6 +271,8 @@ export interface AdminDocumentDetail {
     version_number: number;
     review_status: AdminDocumentSummary["review_status"];
     publication_date: string | null;
+    effective_from?: string | null;
+    review_note?: string | null;
     source_format: string | null;
     original_filename: string | null;
     retired: boolean;

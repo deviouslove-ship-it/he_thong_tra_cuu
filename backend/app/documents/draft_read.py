@@ -37,7 +37,9 @@ async def list_document_drafts(
                        WHERE t.document_version_id = v.id AND t.status = 'open')
                          AS open_review_tasks,
                       v.dates_detected->>'issue_date' AS detected_issue_date,
-                      v.dates_detected->>'effective_from' AS detected_effective_from,
+                      COALESCE(
+                        (v.dates_detected->>'effective_from')::date, v.effective_from
+                      ) AS detected_effective_from,
                       v.dates_detected->>'effective_quote' AS detected_effective_quote
                FROM document_versions v
                JOIN documents d ON d.id = v.document_id

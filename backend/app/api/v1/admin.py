@@ -199,6 +199,7 @@ class VersionApproveRequest(BaseModel):
     # Dates read by rule are confirmed with the approval; these correct them.
     publication_date: date | None = None
     effective_from: date | None = None
+    classification_level: str | None = Field(default=None, max_length=32)
     revision: int | None = Field(default=None, ge=1)
 
 
@@ -283,6 +284,7 @@ async def create_document_draft(
     document_number: Annotated[str | None, Form(max_length=100)] = None,
     issuing_body: Annotated[str | None, Form(max_length=300)] = None,
     publication_date: Annotated[date | None, Form()] = None,
+    effective_from: Annotated[date | None, Form()] = None,
     official_url: Annotated[str | None, Form(max_length=2000)] = None,
     document_id: Annotated[UUID | None, Form()] = None,
     revision: Annotated[int | None, Form(ge=1)] = None,
@@ -404,6 +406,7 @@ async def create_document_draft(
             document_number=(document_number.strip() or None) if document_number else None,
             issuing_body=(issuing_body.strip() or None) if issuing_body else None,
             publication_date=publication_date,
+            effective_from=effective_from,
             official_url=official_url,
             submitted_by=UUID(principal.id),
             converted=converted if converted.source_format != "pdf" else None,
@@ -627,6 +630,7 @@ async def approve_version(
             resolve_all_tasks=body.resolve_all_tasks,
             publication_date=body.publication_date,
             effective_from=body.effective_from,
+            classification_level=body.classification_level,
             revision=body.revision,
         )
     except ReviewError as exc:

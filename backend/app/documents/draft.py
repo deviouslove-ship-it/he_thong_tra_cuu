@@ -122,6 +122,7 @@ async def persist_draft(
     document_number: str | None = None,
     issuing_body: str | None = None,
     publication_date: date | None = None,
+    effective_from: date | None = None,
     official_url: str | None = None,
     submitted_by: UUID | None = None,
     converted: ConvertedSource | None = None,
@@ -224,6 +225,12 @@ async def persist_draft(
                     raise ReviewError("CLASSIFICATION_EXCEEDS_CLEARANCE", 403)
                 version_number = current["version_number"] + 1
                 source_revision = current["revision"] + 1
+                # L20: a new version keeps the dates of the version it replaces unless
+                # the uploader explicitly provides another one.
+                if effective_from is None:
+                    effective_from = current["effective_from"]
+                if publication_date is None:
+                    publication_date = current["publication_date"]
                 metadata_json = json.dumps({
                     "title": title, "doc_type": doc_type, "document_number": document_number,
                     "issuing_body": issuing_body,
@@ -238,14 +245,14 @@ async def persist_draft(
             env_meta = source.envelope
             await connection.execute(
                 """INSERT INTO document_versions
-                   (id, document_id, official_url, publication_date,
+                   (id, document_id, official_url, publication_date, effective_from,
                     original_file_path, original_file_sha256, original_filename,
                     captured_at, review_status, submitted_by, native_text_fingerprint_v1,
                     source_format, source_file_sha256, version_number, admin_metadata,
                     source_review_revision, enc_version, enc_key_id, enc_dek_wrapped, enc_nonce)
-                   VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'draft', $9, $10, $11, $12,
-                           $13, $14::jsonb, $15, $16, $17, $18, $19)""",
-                version_id, document_id, official_url, publication_date,
+                   VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'draft', $10, $11, $12,
+                           $13, $14, $15::jsonb, $16, $17, $18, $19, $20)""",
+                version_id, document_id, official_url, publication_date, effective_from,
                 f"originals/{source.sha256}.pdf", source.sha256, safe_filename,
                 captured_at, submitted_by, fingerprint, source_format, source_file_sha256,
                 version_number, metadata_json, source_revision,

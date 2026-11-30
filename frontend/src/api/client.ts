@@ -828,7 +828,10 @@ export function reextractAdminDraft(accessToken: string, versionId: string): Pro
 export function approveAdminDraft(
   accessToken: string,
   versionId: string,
-  payload: { category_ids: string[]; review_note: string; resolve_all_tasks: boolean; revision?: number },
+  payload: {
+    category_ids: string[]; review_note: string; resolve_all_tasks: boolean;
+    revision?: number; classification_level?: ClassificationLevel;
+  },
 ): Promise<{ document_id: string; document_version_id: string; status: string; approved_nodes: number }> {
   return request(`/api/v1/admin/documents/drafts/${versionId}/approve`, {
     method: "POST",

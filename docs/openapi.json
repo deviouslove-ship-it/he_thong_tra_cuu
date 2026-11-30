@@ -779,6 +779,18 @@
             ],
             "title": "Document Number"
           },
+          "effective_from": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Effective From"
+          },
           "explicit_acl_only": {
             "default": false,
             "title": "Explicit Acl Only",
@@ -7351,6 +7363,18 @@
             "minItems": 1,
             "title": "Category Ids",
             "type": "array"
+          },
+          "classification_level": {
+            "anyOf": [
+              {
+                "maxLength": 32,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Classification Level"
           },
           "effective_from": {
             "anyOf": [

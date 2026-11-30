@@ -238,6 +238,7 @@ async def approve_document_version(
     resolve_all_tasks: bool = False,
     publication_date: date | None = None,
     effective_from: date | None = None,
+    classification_level: str | None = None,
     revision: int | None = None,
 ) -> dict[str, Any]:
     if not category_ids:
@@ -364,6 +365,26 @@ async def approve_document_version(
                ) SELECT count(*) FROM updated""",
             version_id,
         )
+        if classification_level is not None:
+            try:
+                reviewed_level, reviewed_rank = normalize_classification(
+                    classification_level, allow_legacy=False,
+                )
+            except ValueError as exc:
+                raise ReviewError("INVALID_CLASSIFICATION_LEVEL", 422) from exc
+            reviewer_rank = int(await connection.fetchval(
+                "SELECT clearance_rank FROM users WHERE id = $1", reviewer_id
+            ) or 0)
+            if reviewed_rank > reviewer_rank:
+                raise ReviewError("CLASSIFICATION_EXCEEDS_CLEARANCE", 403)
+            await connection.execute(
+                """UPDATE documents
+                   SET classification_level = $2, classification_rank = $3,
+                       classified_by = COALESCE(classified_by, $4),
+                       classified_at = COALESCE(classified_at, now())
+                   WHERE id = $1""",
+                row["document_id"], reviewed_level, reviewed_rank, reviewer_id,
+            )
         # L17 Stage 1: tag approved nodes into the 11 non-domain taxonomy groups at
         # approval (rule + normative signals); a labelling failure never blocks approval.
         try:

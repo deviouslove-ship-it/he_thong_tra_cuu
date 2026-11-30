@@ -144,6 +144,7 @@ async def detail(
         readable = row["can_read"] and row["availability"] != "deleted"
         versions = await conn.fetch(
             """SELECT v.id, v.version_number, v.review_status::text, v.publication_date,
+                      v.effective_from, v.review_note,
                       CASE WHEN $2 THEN v.source_format END AS source_format,
                       CASE WHEN $2 THEN v.original_filename END AS original_filename,
                       v.retired_at IS NOT NULL AS retired

@@ -170,9 +170,10 @@ async def create_proposal(
             if not row["can_edit"] and row["can_read"]
             else None
         )
-        _ensure_editable(row, max_version)
+        # The feature switch wins over editability so the UI reports the real reason.
         if not ai_enabled:
             raise ReviewError("OCR_AI_DISABLED", 503)
+        _ensure_editable(row, max_version)
 
         existing_by_req = await conn.fetchrow(
             """SELECT * FROM document_ocr_ai_proposals

@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-11-30T12:43:37Z",
+  "generated_at": "2026-11-30T13:20:07Z",
   "checks": [
     {
       "check": "fresh install: 23 migrations applied",
@@ -109,12 +109,12 @@
     {
       "check": "search: exact document number found through the comprehensive service",
       "ok": true,
-      "detail": "['31/2024/NĐ-CP'], 31 ms"
+      "detail": "['31/2024/NĐ-CP'], 30 ms"
     },
     {
       "check": "L06: exact search finishes well inside the 45 s query timeout",
       "ok": true,
-      "detail": "31 ms"
+      "detail": "30 ms"
     },
     {
       "check": "search: topic query returns a seeded document",
@@ -124,12 +124,12 @@
     {
       "check": "L06: topic search finishes well inside the 45 s query timeout",
       "ok": true,
-      "detail": "15 ms"
+      "detail": "17 ms"
     },
     {
       "check": "concurrency: 6 queued comprehensive searches all complete",
       "ok": true,
-      "detail": "135 ms"
+      "detail": "126 ms"
     },
     {
       "check": "L43/triage: reviewer confirms a finding",
@@ -149,7 +149,7 @@
     {
       "check": "pool handles 10 concurrent transactions",
       "ok": true,
-      "detail": "158 ms"
+      "detail": "121 ms"
     },
     {
       "check": "ComprehensiveSearch keeps its 2-slot concurrency cap",
@@ -159,7 +159,7 @@
     {
       "check": "performance: 400 synthetic nodes scan within 10s",
       "ok": true,
-      "detail": "3.30s, findings=120"
+      "detail": "2.57s, findings=120"
     }
   ]
 }

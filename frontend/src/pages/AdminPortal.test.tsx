@@ -106,9 +106,13 @@ it("warns about a possible content duplicate after creating a PDF draft", async 
     permissions: [], must_change_password: false,
   }} />);
   fireEvent.change(screen.getByLabelText("Tiêu đề văn bản"), { target: { value: "Văn bản mới" } });
-  fireEvent.change(screen.getByLabelText("Tệp văn bản gốc (PDF, Word, TXT)"), {
+  const singleChooser = screen.getByLabelText("Tệp văn bản gốc (PDF, Word, TXT)");
+  fireEvent.change(singleChooser, {
     target: { files: [new File(["%PDF-"], "source.pdf", { type: "application/pdf" })] },
   });
+  // The input is cleared after selection; the form must still validate because the
+  // file lives in React state rather than in the native input value.
+  expect(singleChooser).not.toBeRequired();
   fireEvent.submit(screen.getByRole("button", { name: "Tạo bản nháp" }).closest("form")!);
   expect(await screen.findByText(/có thể trùng nội dung/i)).toHaveTextContent("Văn bản đã có");
 });
@@ -446,4 +450,89 @@ it("keeps user category scope, uses the lock endpoint and restores deleted categ
   fireEvent.click(await screen.findByRole("button", { name: /Nhật ký Kiểm toán/ }));
   expect((await screen.findAllByText(/Công vụ \(CONG_VU\)/)).length).toBeGreaterThan(0);
   confirmSpy.mockRestore();
+});
+
+
+it("carries single-file metadata into a batch and lets the user remove a file", async () => {
+  const confirmSpy = vi.spyOn(window, "confirm").mockReturnValue(true);
+  const fetcher = vi.fn().mockImplementation((url: string) => {
+    const reply = (value: unknown) =>
+      Promise.resolve(new Response(JSON.stringify(value), { status: 200 }));
+    if (url.includes("/admin/categories")) return reply([]);
+    if (url.includes("/admin/documents/drafts")) return reply([]);
+    return reply([]);
+  });
+  vi.stubGlobal("fetch", fetcher);
+  render(<AdminPortal accessToken="curator-fixture" currentUser={{
+    id: "curator", username: "curator", display_name: "Biên tập", roles: ["CURATOR"],
+    permissions: [], must_change_password: false,
+  }} />);
+  const chooser = screen.getByLabelText("Tệp văn bản gốc (PDF, Word, TXT)");
+
+  fireEvent.change(chooser, { target: { files: [
+    new File(["one"], "luat.pdf", { type: "application/pdf" }),
+  ] } });
+  fireEvent.change(screen.getByLabelText("Tiêu đề văn bản"), { target: { value: "Luật đã nhập" } });
+  fireEvent.change(chooser, { target: { files: [
+    new File(["two"], "nghi-dinh.pdf", { type: "application/pdf" }),
+    new File(["three"], "thong-tu.pdf", { type: "application/pdf" }),
+  ] } });
+
+  // The old single file is visible as row 1 with the metadata already typed.
+  expect(screen.getByRole("group", { name: "Tệp 1: luat.pdf" })).toBeInTheDocument();
+  expect(screen.getByLabelText("Tiêu đề tệp 1")).toHaveValue("Luật đã nhập");
+  expect(screen.getByRole("group", { name: "Tệp 2: nghi-dinh.pdf" })).toBeInTheDocument();
+  expect(screen.getByRole("group", { name: "Tệp 3: thong-tu.pdf" })).toBeInTheDocument();
+
+  fireEvent.click(within(screen.getByRole("group", { name: "Tệp 2: nghi-dinh.pdf" }))
+    .getByRole("button", { name: "Bỏ tệp này" }));
+  expect(screen.queryByRole("group", { name: "Tệp 2: nghi-dinh.pdf" })).not.toBeInTheDocument();
+  expect(screen.getByRole("group", { name: "Tệp 2: thong-tu.pdf" })).toBeInTheDocument();
+  confirmSpy.mockRestore();
+});
+
+
+it("clears an action error when the App-controlled tab changes (L37)", async () => {
+  const fetcher = vi.fn().mockImplementation((url: string, init?: RequestInit) => {
+    const reply = (value: unknown, status = 200) =>
+      Promise.resolve(new Response(JSON.stringify(value), { status }));
+    if (url.endsWith("/documents/drafts") && init?.method === "POST") {
+      return reply({ code: "DUPLICATE_PDF_HASH", message: "Bản PDF này đã được nhập." }, 409);
+    }
+    if (url.endsWith("/documents/drafts")) return reply([]);
+    if (url.includes("/admin/categories")) return reply([]);
+    return reply([]);
+  });
+  vi.stubGlobal("fetch", fetcher);
+  const { rerender } = render(
+    <AdminPortal
+      accessToken="curator-fixture"
+      activeTab="documents"
+      currentUser={{
+        id: "curator", username: "curator", display_name: "Biên tập", roles: ["CURATOR"],
+        permissions: [], must_change_password: false,
+      }}
+      onTabChange={() => undefined}
+    />,
+  );
+  await waitFor(() => expect(fetcher.mock.calls.length).toBeGreaterThan(0));
+  fireEvent.change(screen.getByLabelText("Tiêu đề văn bản"), { target: { value: "Văn bản" } });
+  fireEvent.change(screen.getByLabelText("Tệp văn bản gốc (PDF, Word, TXT)"), {
+    target: { files: [new File(["%PDF-"], "trung.pdf", { type: "application/pdf" })] },
+  });
+  fireEvent.submit(screen.getByRole("button", { name: "Tạo bản nháp" }).closest("form")!);
+  await screen.findByText(/Bản PDF này/);
+
+  rerender(
+    <AdminPortal
+      accessToken="curator-fixture"
+      activeTab="users"
+      currentUser={{
+        id: "curator", username: "curator", display_name: "Biên tập", roles: ["CURATOR"],
+        permissions: [], must_change_password: false,
+      }}
+      onTabChange={() => undefined}
+    />,
+  );
+  await waitFor(() => expect(screen.queryByText(/Bản PDF này/)).not.toBeInTheDocument());
 });
