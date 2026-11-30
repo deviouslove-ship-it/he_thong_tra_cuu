@@ -333,7 +333,7 @@ export function EmbeddingManager({ accessToken, onRegistryChanged }: EmbeddingMa
             <div className="form-actions">
               <button className="primary-button" disabled={busy || !profileId} type="submit">
                 <Activity aria-hidden="true" className="ui-icon" size={15} strokeWidth={1.75} />
-                {busy && !check ? "Đang kiểm tra…" : "Kiểm tra model"}
+                {busy && !check ? "Đang kiểm tra…" : "Kiểm tra kết nối"}
               </button>
             </div>
           </form>

@@ -329,6 +329,20 @@ it("keeps user category scope, uses the lock endpoint and restores deleted categ
       lock_kind: "disabled",
     },
     {
+      id: "u-2",
+      username: "canbo2",
+      display_name: "Cán bộ đã vô hiệu hóa",
+      roles: ["USER"],
+      category_ids: ["cat-2"],
+      review_category_ids: [],
+      must_change_password: false,
+      disabled: true,
+      clearance_rank: 0,
+      clearance_level: "THUONG",
+      all_categories: false,
+      lock_kind: "disabled",
+    },
+    {
       id: "u-1",
       username: "canbo1",
       display_name: "Cán bộ 1",
@@ -357,8 +371,12 @@ it("keeps user category scope, uses the lock endpoint and restores deleted categ
       ]);
     }
     if (url.includes("/admin/users/") && url.endsWith("/lock")) {
-      lockCalls.push({ url, body: JSON.parse(String(init?.body)) as Record<string, unknown> });
-      return reply({ id: "u-1", username: "canbo1", disabled: true, lock_kind: "admin_locked" });
+      const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+      lockCalls.push({ url, body });
+      return reply({
+        id: "u-1", username: "canbo1", disabled: Boolean(body.disabled),
+        lock_kind: body.disabled ? "admin_locked" : "disabled",
+      });
     }
     if (url.endsWith("/admin/users") && init?.method === "POST") {
       userPosts.push(JSON.parse(String(init.body)) as Record<string, unknown>);
@@ -367,7 +385,14 @@ it("keeps user category scope, uses the lock endpoint and restores deleted categ
     if (url.endsWith("/admin/users")) return reply(users);
     if (url.endsWith("/admin/model-registry")) return reply({ profiles: [], routes: [] });
     if (url.endsWith("/admin/audit-events")) {
-      return reply({ chain: { valid: true, checked: 0 }, events: [] });
+      return reply({
+        chain: { valid: true, checked: 1 },
+        events: [{
+          id: "ev-1", action: "admin.delete_category", target_type: "category",
+          target_id: "cat-1", metadata: { category_ids: ["cat-1"] },
+          event_hash: "a".repeat(64), occurred_at: "2026-01-01T00:00:00Z",
+        }],
+      });
     }
     return reply([]);
   });
@@ -377,6 +402,16 @@ it("keeps user category scope, uses the lock endpoint and restores deleted categ
 
   fireEvent.click(screen.getByRole("button", { name: /Tài khoản & Phân quyền/ }));
   const userRow = () => screen.getByText("Cán bộ 1").closest("tr") as HTMLElement;
+
+  // New UX: the list shows the categories a user may query and a disabled account
+  // offers "Kích hoạt lại" while its "Vô hiệu hóa" action is disabled.
+  expect(within(userRow()).getByText("Công vụ")).toBeInTheDocument();
+  const disabledRow = screen.getByText("Cán bộ đã vô hiệu hóa").closest("tr") as HTMLElement;
+  expect(within(disabledRow).getByRole("button", { name: "Kích hoạt lại" })).toBeEnabled();
+  expect(within(disabledRow).getByRole("button", { name: "Vô hiệu hóa" })).toBeDisabled();
+  fireEvent.click(within(disabledRow).getByRole("button", { name: "Kích hoạt lại" }));
+  await waitFor(() => expect(lockCalls).toHaveLength(1));
+  expect(lockCalls[0].body).toEqual({ disabled: false, reason: null });
 
   // L02: editing loads the stored category scope instead of "all categories".
   fireEvent.click(within(userRow()).getByRole("button", { name: /Sửa/ }));
@@ -389,9 +424,9 @@ it("keeps user category scope, uses the lock endpoint and restores deleted categ
 
   // L02/L35: lock goes through the dedicated endpoint, never a full user upsert.
   fireEvent.click(within(userRow()).getByRole("button", { name: "Khóa" }));
-  await waitFor(() => expect(lockCalls).toHaveLength(1));
-  expect(lockCalls[0].url).toContain("/admin/users/u-1/lock");
-  expect(lockCalls[0].body).toEqual({ disabled: true, reason: null });
+  await waitFor(() => expect(lockCalls).toHaveLength(2));
+  expect(lockCalls[1].url).toContain("/admin/users/u-1/lock");
+  expect(lockCalls[1].body).toEqual({ disabled: true, reason: null });
   expect(userPosts).toHaveLength(1);
 
   // L01: the administrator cannot lock or edit-lock their own account.
@@ -406,5 +441,9 @@ it("keeps user category scope, uses the lock endpoint and restores deleted categ
   fireEvent.click(screen.getByRole("button", { name: "Khôi phục danh mục" }));
   await waitFor(() => expect(restoreCalls).toHaveLength(1));
   expect(restoreCalls[0]).toContain("/admin/categories/cat-2/restore");
+  // L43/new UX: audit entries show category names instead of UUIDs.
+  fireEvent.click(screen.getByRole("button", { name: /Mô hình AI & Kiểm toán/ }));
+  fireEvent.click(await screen.findByRole("button", { name: /Nhật ký Kiểm toán/ }));
+  expect((await screen.findAllByText(/Công vụ \(CONG_VU\)/)).length).toBeGreaterThan(0);
   confirmSpy.mockRestore();
 });

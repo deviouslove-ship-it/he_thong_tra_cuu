@@ -85,7 +85,10 @@ def test_real_evaluation_pdfs_pass_active_content_scan() -> None:
     if not corpus_dir.is_dir():
         pytest.skip("Real evaluation PDF corpus not present")
     pdfs = sorted(corpus_dir.rglob("*.pdf"))
-    assert pdfs
+    if not pdfs:
+        pytest.skip(
+            "Real evaluation PDFs are not committed (*.pdf is ignored by .gitignore)"
+        )
     for pdf_path in pdfs:
         data = pdf_path.read_bytes()
         assert inspect_pdf_active_content(data) == (), f"Unexpected finding in {pdf_path.name}"

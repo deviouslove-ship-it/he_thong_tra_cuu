@@ -75,6 +75,17 @@ $env:EVIDENCE_BOOTSTRAP_PASSWORD = "<mật khẩu khởi tạo, chỉ cần ở 
 Script khởi động PostgreSQL `127.0.0.1:55432`, backend `127.0.0.1:8000`
 (`/health`) và web `127.0.0.1:1420`.
 
+Nếu role ứng dụng **không phải superuser**, chạy một lần bằng tài khoản quản trị DB
+để tạo hai extension trước khi cài:
+
+```powershell
+$env:DATABASE_URL = "postgresql://postgres:<mật khẩu>@127.0.0.1:55432/evidence"
+python scripts/bootstrap_extensions.py
+```
+
+Migration sẽ báo `DB_EXTENSIONS_REQUIRED` kèm hướng dẫn này nếu thiếu `pgcrypto`/`vector`;
+sau khi tạo xong, role ứng dụng thường chạy migration mà không cần quyền superuser.
+
 Lần chạy đầu trên DB trống, `scripts/seed_local_runtime.py` tạo một danh mục thử và bốn
 tài khoản dùng mật khẩu `EVIDENCE_BOOTSTRAP_PASSWORD`, bắt buộc đổi ở lần đăng nhập đầu:
 

@@ -102,6 +102,61 @@ function defaultAdminTabForUser(user: UserInfo): AdminTab {
   return "ai_audit";
 }
 
+const USER_VIEWS = ["chat", "search", "compare", "conflicts"] as const;
+type UserView = (typeof USER_VIEWS)[number];
+// F5: remember the last screen so a reload does not always return to Hỏi đáp.
+const LAST_VIEW_KEY = "evidence_last_view";
+
+function readStoredView(): {
+  surface?: "user" | "admin";
+  userView?: UserView;
+  adminTab?: AdminTab;
+} {
+  try {
+    const raw = window.sessionStorage.getItem(LAST_VIEW_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    return {
+      surface:
+        parsed.surface === "user" || parsed.surface === "admin"
+          ? parsed.surface
+          : undefined,
+      userView:
+        typeof parsed.userView === "string" &&
+        (USER_VIEWS as readonly string[]).includes(parsed.userView)
+          ? (parsed.userView as UserView)
+          : undefined,
+      adminTab:
+        typeof parsed.adminTab === "string" &&
+        Object.prototype.hasOwnProperty.call(ADMIN_TAB_TITLES, parsed.adminTab)
+          ? (parsed.adminTab as AdminTab)
+          : undefined,
+    };
+  } catch {
+    return {};
+  }
+}
+
+function writeStoredView(value: {
+  surface: "user" | "admin";
+  userView: UserView;
+  adminTab: AdminTab;
+}): void {
+  try {
+    window.sessionStorage.setItem(LAST_VIEW_KEY, JSON.stringify(value));
+  } catch {
+    // Storage disabled: only F5 persistence is lost.
+  }
+}
+
+function clearStoredView(): void {
+  try {
+    window.sessionStorage.removeItem(LAST_VIEW_KEY);
+  } catch {
+    // Storage disabled.
+  }
+}
+
 function userInitials(displayName: string, username: string): string {
   const parts = displayName.trim().split(/\s+/).filter(Boolean);
   if (parts.length >= 2) {
@@ -139,9 +194,7 @@ export default function App() {
   const [cpMessage, setCpMessage] = useState<string>();
   const [cpError, setCpError] = useState<string>();
   const [surface, setSurface] = useState<"user" | "admin">("user");
-  const [userView, setUserView] = useState<"chat" | "search" | "compare" | "conflicts">(
-    initialUserView,
-  );
+  const [userView, setUserView] = useState<UserView>(initialUserView);
   const [adminTab, setAdminTab] = useState<AdminTab>("categories");
   const [searchQuery, setSearchQuery] = useState<string>();
   const [comparePreset, setComparePreset] = useState<ComparePreset>();
@@ -151,6 +204,7 @@ export default function App() {
     setSession(undefined);
     setShowLogin(false);
     setShowChangePassword(false);
+    clearStoredView();
     setSurface("user");
     setUserView(initialUserView());
     setSearchQuery(undefined);
@@ -181,13 +235,25 @@ export default function App() {
       setPendingAuthUser(undefined);
       setShowLogin(false);
       setUserMenuOpen(false);
-      setUserView(initialUserView());
-      setAdminTab(defaultAdminTabForUser(next.user));
       setSearchQuery(undefined);
       setComparePreset(undefined);
       const hasAdmin = next.user.roles.some((role) => ADMIN_ROLES.has(role));
       const hasUser = next.user.roles.includes("USER");
-      setSurface(!hasUser && hasAdmin ? "admin" : "user");
+      const defaultSurface = !hasUser && hasAdmin ? "admin" : "user";
+      const stored = readStoredView();
+      const nextSurface =
+        stored.surface === "admin" && hasAdmin
+          ? "admin"
+          : stored.surface === "user" && hasUser
+            ? "user"
+            : defaultSurface;
+      setSurface(nextSurface);
+      setUserView(hasUser ? stored.userView ?? initialUserView() : initialUserView());
+      setAdminTab(
+        hasAdmin && stored.adminTab
+          ? stored.adminTab
+          : defaultAdminTabForUser(next.user),
+      );
     },
     [],
   );
@@ -196,6 +262,12 @@ export default function App() {
     registerUnauthorizedHandler(handleUnauthorized);
     return () => registerUnauthorizedHandler(undefined);
   }, [handleUnauthorized]);
+
+  useEffect(() => {
+    // F5: persist the current screen while a session exists (sessionStorage = this tab).
+    if (!session) return;
+    writeStoredView({ surface, userView, adminTab });
+  }, [session, surface, userView, adminTab]);
 
   useEffect(() => {
     // L19: restore the session after F5 instead of forcing a new login.
@@ -309,7 +381,9 @@ export default function App() {
 
   const roles = session?.user.roles ?? [];
   const canOpenAdmin = Boolean(session && roles.some((role) => ADMIN_ROLES.has(role)));
-  const canQuery = !session || roles.includes("USER");
+  // Only authenticated USER accounts see the tra-cứu menu; before login the page
+  // offers the login button instead of a disabled menu.
+  const canQuery = Boolean(session) && roles.includes("USER");
   const canCurate = roles.includes("CURATOR");
   const canReview = roles.includes("REVIEWER");
   const isSysAdmin = roles.includes("SYS_ADMIN");

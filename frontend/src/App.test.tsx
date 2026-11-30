@@ -296,3 +296,54 @@ it("theme controls carry a readable text label (L34)", async () => {
   expect(screen.getByText("Công vụ")).toBeInTheDocument();
   expect(screen.getByText("Ngọc")).toBeInTheDocument();
 });
+
+
+it("restores the last screen after F5 instead of always Hỏi đáp", async () => {
+  window.sessionStorage.setItem("evidence_access_token", "stored-token");
+  const fetcher = vi.fn().mockImplementation((url: string) => {
+    if (url.endsWith("/api/v1/system/mode")) {
+      return Promise.resolve(jsonResponse({ effective_mode: "LOCAL" }));
+    }
+    if (url.endsWith("/api/v1/auth/me")) return Promise.resolve(jsonResponse(RESTORED_USER));
+    if (url.includes("/api/v1/categories")) return Promise.resolve(jsonResponse([]));
+    return Promise.resolve(jsonResponse({}));
+  });
+  vi.stubGlobal("fetch", fetcher);
+
+  const first = render(<App />);
+  await screen.findByRole("button", { name: /Chuyên viên/ });
+  fireEvent.click(screen.getByRole("button", { name: "Tìm kiếm văn bản" }));
+  await waitFor(() =>
+    expect(screen.getByRole("button", { name: "Tìm kiếm văn bản" })).toHaveAttribute(
+      "aria-current",
+      "page",
+    ),
+  );
+  first.unmount();
+
+  render(<App />);
+  await screen.findByRole("button", { name: /Chuyên viên/ });
+  await waitFor(() =>
+    expect(screen.getByRole("button", { name: "Tìm kiếm văn bản" })).toHaveAttribute(
+      "aria-current",
+      "page",
+    ),
+  );
+});
+
+it("hides the tra-cứu menu before login", async () => {
+  const fetcher = vi.fn().mockImplementation((url: string) => {
+    if (url.endsWith("/api/v1/system/mode")) {
+      return Promise.resolve(jsonResponse({ effective_mode: "LOCAL" }));
+    }
+    return Promise.resolve(jsonResponse({}));
+  });
+  vi.stubGlobal("fetch", fetcher);
+
+  render(<App />);
+
+  await screen.findByRole("button", { name: "Đăng nhập" });
+  expect(
+    screen.queryByRole("navigation", { name: "Khu vực tra cứu" }),
+  ).not.toBeInTheDocument();
+});

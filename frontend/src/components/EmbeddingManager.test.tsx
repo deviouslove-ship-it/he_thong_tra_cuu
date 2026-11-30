@@ -102,7 +102,7 @@ it("requires a passing check and an explicit confirmation before queuing a rebui
   const form = await screen.findByRole("region", { name: "Chọn hoặc đổi model embedding" });
   expect(within(form).getByLabelText("Hồ sơ model embedding")).toHaveValue("embed-new");
   fireEvent.change(within(form).getByLabelText("Số nút mỗi lô"), { target: { value: "8" } });
-  fireEvent.click(within(form).getByRole("button", { name: "Kiểm tra model" }));
+  fireEvent.click(within(form).getByRole("button", { name: "Kiểm tra kết nối" }));
   const start = await within(form).findByRole("button", { name: "Tạo vector cho 40 nút…" });
   expect(within(form).getByText(/40 nút cần tạo/)).toBeInTheDocument();
   expect(within(form).getByText(/1500 nút\/phút/)).toBeInTheDocument();

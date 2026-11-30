@@ -640,12 +640,15 @@ describe("ConflictReviewPage & Phase 2 UI", () => {
     expect(await screen.findByText(/10\/2024\/NĐ-CP/)).toBeInTheDocument();
     expect(await screen.findByText(/20\/2024\/TT-BTC/)).toBeInTheDocument();
 
-    // Logout resets view back to chat and unmounts compare/conflicts state
+    // Logout hides the tra-cứu menu and returns to the login entry point.
     fireEvent.click(screen.getByRole("button", { name: "Chuyên viên" }));
     fireEvent.click(screen.getByRole("menuitem", { name: "Đăng xuất" }));
     await waitFor(() =>
-      expect(screen.getByRole("button", { name: "Hỏi đáp" })).toHaveAttribute("aria-current", "page"),
+      expect(screen.getByRole("button", { name: "Đăng nhập" })).toBeInTheDocument(),
     );
+    expect(
+      screen.queryByRole("navigation", { name: "Khu vực tra cứu" }),
+    ).not.toBeInTheDocument();
   });
 
   it("triages findings and creates draft amendments in AdminPortal ConflictTriagePanel", async () => {

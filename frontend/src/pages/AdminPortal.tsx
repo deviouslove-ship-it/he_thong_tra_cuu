@@ -216,6 +216,12 @@ export function AdminPortal({
     },
     [onTabChange],
   );
+  useEffect(() => {
+    // L37: App owns the active tab in the main shell (sidebar switches the prop);
+    // clear the previous action's banner whenever that prop changes.
+    setStatusMsg(undefined);
+    setErrorMsg(undefined);
+  }, [activeTab]);
   const [drafts, setDrafts] = useState<PdfDraftListItem[]>([]);
   const [categories, setCategories] = useState<AuthorizedCategory[]>([]);
   const [deletedCategories, setDeletedCategories] = useState<AuthorizedCategory[]>([]);
@@ -223,6 +229,27 @@ export function AdminPortal({
   const [users, setUsers] = useState<AdminUserItem[]>([]);
   const [registry, setRegistry] = useState<ModelRegistryState>({ profiles: [], routes: [] });
   const [audit, setAudit] = useState<AuditEventsResponse>();
+  const categoryLabelById = new Map(
+    [...categories, ...deletedCategories].map((category) => [
+      category.id,
+      `${category.name} (${category.code})`,
+    ]),
+  );
+  const auditCategoryName = (value: unknown): string =>
+    typeof value === "string" ? categoryLabelById.get(value) ?? value : String(value);
+  const auditTargetText = (event: AuditEventsResponse["events"][number]): string => {
+    const base = formatAuditTarget(event.target_type);
+    if (event.target_type === "category" && event.target_id) {
+      return `${base}: ${auditCategoryName(event.target_id)}`;
+    }
+    return base;
+  };
+  const auditValueText = (key: string, value: unknown): string => {
+    if (key === "category_id" || key === "category_ids" || key === "review_category_ids") {
+      return (Array.isArray(value) ? value : [value]).map(auditCategoryName).join(", ");
+    }
+    return typeof value === "object" ? JSON.stringify(value) : String(value);
+  };
   const [statusMsg, setStatusMsg] = useState<string>();
   const [errorMsg, setErrorMsg] = useState<string>();
   const [busy, setBusy] = useState(false);
@@ -586,6 +613,7 @@ export function AdminPortal({
     setErrorMsg(undefined);
     setStatusMsg(undefined);
     try {
+      const wasEditing = Boolean(editingCategoryId);
       const saveCategory = editingCategoryId
         ? (payload: { code: string; name: string }) => updateAdminCategory(accessToken, editingCategoryId, payload)
         : (payload: { code: string; name: string }) => createAdminCategory(accessToken, payload);
@@ -602,7 +630,11 @@ export function AdminPortal({
         () => setLastEditedCategoryId((current) => (current === saved.id ? undefined : current)),
         4000,
       );
-      setStatusMsg("Đã lưu danh mục tài liệu.");
+      setStatusMsg(
+        wasEditing
+          ? `Đã cập nhật danh mục "${saved.name}" (${saved.code}).`
+          : `Đã tạo danh mục "${saved.name}" (${saved.code}).`,
+      );
       await refreshAll();
     } catch (caught) {
       setErrorMsg(caught instanceof Error ? caught.message : "Không thể lưu danh mục.");
@@ -1490,6 +1522,7 @@ export function AdminPortal({
                   <tr>
                     <th>Họ tên &amp; Tài khoản</th>
                     <th>Vai trò hệ thống</th>
+                    <th>Danh mục được xem</th>
                     <th>Cấp độ mật</th>
                     <th>Trạng thái</th>
                     <th aria-label="Thao tác" />
@@ -1503,6 +1536,22 @@ export function AdminPortal({
                         <div className="table-subtext">{u.username}</div>
                       </td>
                       <td>{formatRoleList(u.roles)}</td>
+                      <td>
+                        {u.all_categories
+                          ? "Tất cả danh mục"
+                          : (u.category_ids ?? [])
+                              .map((id) => categories.find((c) => c.id === id)?.name)
+                              .filter(Boolean)
+                              .join(", ") || "Chưa cấp"}
+                        {(u.review_category_ids ?? []).length > 0 && (
+                          <div className="table-subtext">
+                            Thẩm định: {(u.review_category_ids ?? [])
+                              .map((id) => categories.find((c) => c.id === id)?.name)
+                              .filter(Boolean)
+                              .join(", ")}
+                          </div>
+                        )}
+                      </td>
                       <td>
                         <ClassificationBadge
                           level={u.clearance_level}
@@ -1543,25 +1592,31 @@ export function AdminPortal({
                           </button>
                           <button
                             className="secondary-button btn-compact"
-                            disabled={
-                              u.id === currentUser.id
-                              || (u.disabled && u.lock_kind !== "admin_locked")
-                            }
+                            disabled={u.id === currentUser.id}
                             onClick={() => void runMutation(() => handleToggleUserLock(u))}
+                            title={
+                              u.disabled
+                                ? "Kích hoạt lại tài khoản và thu hồi trạng thái vô hiệu hóa"
+                                : "Khóa tài khoản tạm thời"
+                            }
                             type="button"
                           >
                             {u.disabled
                               ? <Unlock aria-hidden="true" className="ui-icon" size={14} strokeWidth={1.75} />
                               : <LockKeyhole aria-hidden="true" className="ui-icon" size={14} strokeWidth={1.75} />}
-                            {u.disabled ? "Mở khóa" : "Khóa"}
+                            {u.disabled
+                              ? (u.lock_kind === "admin_locked" ? "Mở khóa" : "Kích hoạt lại")
+                              : "Khóa"}
                           </button>
                           <button
                             className="secondary-button btn-compact"
-                            disabled={u.id === currentUser.id}
+                            disabled={u.id === currentUser.id || u.disabled}
                             onClick={() => void runMutation(() => handleDeleteUser(u.id, u.username))}
                             title={
                               u.id === currentUser.id
                                 ? "Không thể tự xóa tài khoản đang đăng nhập"
+                                : u.disabled
+                                ? "Tài khoản đã bị vô hiệu hóa; dùng nút Kích hoạt lại để bật lại"
                                 : "Vô hiệu hóa tài khoản và giữ lịch sử kiểm toán"
                             }
                             type="button"
@@ -1575,7 +1630,7 @@ export function AdminPortal({
                   ))}
                   {filteredUsers.length === 0 && (
                     <tr>
-                      <td className="table-empty-cell" colSpan={5}>
+                      <td className="table-empty-cell" colSpan={6}>
                         Không tìm thấy tài khoản phù hợp.
                       </td>
                     </tr>
@@ -1872,7 +1927,7 @@ export function AdminPortal({
                   <div className="evidence-card compact-admin-item" key={ev.id}>
                     <div className="compact-admin-row">
                       <strong>
-                        {formatAuditAction(ev.action)} · {formatAuditTarget(ev.target_type)}
+                        {formatAuditAction(ev.action)} · {auditTargetText(ev)}
                       </strong>
                       <code>#{ev.event_hash.slice(0, 10)}</code>
                     </div>
@@ -1886,9 +1941,7 @@ export function AdminPortal({
                         {Object.entries(ev.metadata)
                           .filter(([, value]) => value !== null && value !== undefined && value !== "")
                           .slice(0, 6)
-                          .map(([key, value]) => `${key}: ${
-                            typeof value === "object" ? JSON.stringify(value) : String(value)
-                          }`)
+                          .map(([key, value]) => `${key}: ${auditValueText(key, value)}`)
                           .join(" · ")}
                       </p>
                     )}

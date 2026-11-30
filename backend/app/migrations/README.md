@@ -1,6 +1,18 @@
 # Database migrations
 
-Migrations target PostgreSQL with `pgcrypto` and `pgvector`. The backend applies them
+Migrations target PostgreSQL with `pgcrypto` and `pgvector`. A fresh database needs
+these two extensions created once by a superuser or database owner:
+
+```powershell
+$env:DATABASE_URL = "postgresql://postgres:...@127.0.0.1:5432/evidence"
+python scripts/bootstrap_extensions.py
+```
+
+The application role may then run the migrations as a normal non-superuser role; the
+runner detects missing extensions early and prints `DB_EXTENSIONS_REQUIRED` with this
+command instead of failing inside `0001_core.sql`.
+
+The backend applies them
 on startup through `runner.py`: files `NNNN_*.sql` run in name order, each in its own
 transaction, recorded in `schema_migrations` with the SHA-256 of the SQL text. A file
 changed after it was applied stops startup (`MIGRATION_CHANGED_AFTER_APPLY`) instead of

@@ -159,6 +159,45 @@ async def check_fresh_install(admin: Any) -> None:
         await drop_schema(admin, holder)
 
 
+async def check_non_superuser_install(admin: Any) -> None:
+    """A normal application role must install after the one-time extension bootstrap."""
+
+    from app.migrations.runner import apply_migrations
+
+    role = f"e2e_nosuper_{uuid.uuid4().hex[:8]}"
+    schema = f"e2e_ns_{uuid.uuid4().hex[:8]}"
+    # The documented superuser bootstrap step (scripts/bootstrap_extensions.py).
+    await admin.execute("CREATE EXTENSION IF NOT EXISTS pgcrypto")
+    await admin.execute("CREATE EXTENSION IF NOT EXISTS vector")
+    try:
+        await admin.execute(
+            f'CREATE ROLE "{role}" NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS'
+        )
+        await admin.execute(f'CREATE SCHEMA "{schema}" AUTHORIZATION "{role}"')
+        await admin.execute(f'GRANT USAGE ON SCHEMA public TO "{role}"')
+        connection = await asyncpg.connect(
+            os.environ["EVIDENCE_TEST_DATABASE_URL"],
+            server_settings={"search_path": f"{schema},public"},
+        )
+        try:
+            await connection.execute(f'SET ROLE "{role}"')
+            applied = await apply_migrations(connection)
+            total = int(
+                await connection.fetchval("SELECT count(*) FROM schema_migrations")
+            )
+        finally:
+            await connection.close()
+        check(
+            "non-superuser install works after the documented extension bootstrap",
+            len(applied) == 23 and total == 23,
+            f"applied={len(applied)}, total={total}",
+        )
+    finally:
+        await admin.execute(f'REVOKE USAGE ON SCHEMA public FROM "{role}"')
+        await admin.execute(f'DROP SCHEMA IF EXISTS "{schema}" CASCADE')
+        await admin.execute(f'DROP ROLE IF EXISTS "{role}"')
+
+
 async def check_upgrade_with_dirty_data(admin: Any) -> None:
     from app.migrations.runner import apply_migrations
 
@@ -791,6 +830,7 @@ async def main() -> int:
     admin = await asyncpg.connect(dsn)
     try:
         await check_fresh_install(admin)
+        await check_non_superuser_install(admin)
         await check_upgrade_with_dirty_data(admin)
         check_feature_contracts()
         await check_conflict_scan(admin, tmp_path)
