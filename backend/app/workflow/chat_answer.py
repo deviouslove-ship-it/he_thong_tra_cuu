@@ -442,6 +442,24 @@ def _document_name(document: AnswerDocument) -> str:
     return f"{kind} {number}"
 
 
+def _best_excerpt(document: AnswerDocument) -> str:
+    """The clause excerpt that best answers the question (direct tier first, numbers)."""
+
+    clauses = sorted(
+        document.clauses,
+        key=lambda clause: (
+            0 if clause.tier == "direct" else 1,
+            0 if any(char.isdigit() for char in clause.excerpt.text or "") else 1,
+            0 if clause.match in {"phrase", "number"} else 1,
+        ),
+    )
+    for clause in clauses:
+        text = (clause.excerpt.text or "").strip()
+        if text:
+            return text
+    return ""
+
+
 def _answer(
     *, question: str, phrases: Sequence[str], documents: Sequence[AnswerDocument],
     topics: OrderedDict[str, list[tuple[str, str]]], as_of: date, result_set_id: str | None,
@@ -483,14 +501,20 @@ def _answer(
                    f"{subject}"
                    + (f" và {len(related)} văn bản có nội dung liên quan" if related else "")
                    + ". Điều, khoản cụ thể và trích dẫn nguyên văn ở danh sách bên dưới.")
+        # N21: the summary itself carries the value/number from the clause, not only a title.
+        first_excerpt = _best_excerpt(direct[0]) if direct else ""
+        if first_excerpt:
+            summary += f" Căn cứ nêu: “{_short(first_excerpt, 240)}”."
         in_force = [item for item in direct if effectivity_rank(item) == 0]
         if in_force:
             summary += (f" Văn bản đang có hiệu lực tại ngày {as_of:%d/%m/%Y}: "
                         f"{_document_name(in_force[0])}.")
     elif related:
         outcome = "related_only"
-        summary = (f"Chưa thấy điều khoản nêu trực tiếp nội dung {subject}. Có "
-                   f"{len(related)} văn bản có nội dung liên quan, cần đọc để đối chiếu.")
+        # N24: never claim "no clause at all" while quoting a related clause below.
+        summary = (f"Chưa có kết luận trả lời trực tiếp nội dung {subject}; có "
+                   f"{len(related)} văn bản/đoạn liên quan được trích dẫn nguyên văn bên dưới "
+                   "để đối chiếu. Nếu trích đoạn trả lời đúng câu hỏi, hãy đọc kỹ điều/khoản đó.")
     else:
         outcome = "not_found"
         scope = f" ({documents_in_scope} văn bản)" if documents_in_scope else ""
@@ -504,12 +528,13 @@ def _answer(
         articles = _article_list(document)
         point = (f"{name}: {_short(document.title, 120)}"
                  + (f" — {articles}" if articles else "") + ".")
-        # L11: quote the core matching clause of the document in force so the answer
-        # itself carries the amount/deadline, not only the evidence cards.
-        if effectivity_rank(document) == 0 and document.clauses:
-            excerpt = (document.clauses[0].excerpt.text or "").strip()
-            if excerpt:
-                point += f" Trích đoạn đang áp dụng: “{_short(excerpt, 260)}”."
+        # L11/N21: quote the best clause even when effectivity is unknown, so the
+        # answer carries the amount/deadline instead of only a heading.
+        excerpt = _best_excerpt(document)
+        if excerpt:
+            label = ("Trích đoạn đang áp dụng" if document.role == "direct"
+                     else "Trích đoạn liên quan")
+            point += f" {label}: “{_short(excerpt, 260)}”."
         points.append(point)
     if extra_documents:
         notes.append(f"Còn {extra_documents} văn bản liên quan khác; xem đầy đủ ở trang Tìm kiếm "

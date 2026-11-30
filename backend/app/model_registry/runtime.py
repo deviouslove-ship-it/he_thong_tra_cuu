@@ -780,8 +780,10 @@ class RegistryRuntime:
         parsed = parse(content)
         if parsed is None:
             outcome = "unusable"
+            state.error_code = "ai_output_invalid"
         elif accept is not None and not accept(parsed):
             outcome = "rejected"
+            state.error_code = "ai_output_rejected"
         else:
             outcome = "ok"
         await record(outcome)

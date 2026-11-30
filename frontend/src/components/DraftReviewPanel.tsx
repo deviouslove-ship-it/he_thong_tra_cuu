@@ -22,6 +22,7 @@ const OCR_FLAG_LABELS: Record<string, string> = {
   SUSPECT_POINT_MARKERS: "ký hiệu điểm có thể bị đọc nhầm (ví dụ “l)” thành “1)”)",
   DOCUMENT_NUMBER_NOT_FOUND: "không thấy số hiệu văn bản đã khai báo trong chữ OCR",
   ROTATED: "trang bị xoay, đã đọc lại sau khi xoay",
+  table_layout_risk: "trang có bảng/kẻ ô, chữ OCR dễ lẫn cột — đọc lại bằng OCR AI hoặc đối chiếu bản giấy",
 };
 
 const RISK_LABELS: Record<string, string> = {

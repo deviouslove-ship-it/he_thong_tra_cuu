@@ -162,6 +162,12 @@ def query_document_number_key(raw: str) -> str | None:
         r"\b\d{1,4}/\d{4}/[0-9A-Za-zÀ-ỹĐđ]+(?:-[0-9A-Za-zÀ-ỹĐđ]+)*\b",
         normalized,
     )
+    if bare is None:
+        # N23: công văn often has no year part: "12126/VPCP-KGVX".
+        bare = re.search(
+            r"\b\d{1,6}/[A-Za-zÀ-ỹĐđ][0-9A-Za-zÀ-ỹĐđ]*(?:-[0-9A-Za-zÀ-ỹĐđ]+)*\b",
+            normalized,
+        )
     return canonical_document_number(bare.group(0)) if bare else None
 
 

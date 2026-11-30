@@ -86,6 +86,8 @@ class FocusState:
     missing: list[str] = field(default_factory=list)
     model_calls: int = 0
     model_answers: int = 0
+    # N22: the concrete reason the model did not answer (not always "not configured").
+    model_error: str | None = None
 
 
 def _cut(text: str, start: int) -> str:
@@ -461,9 +463,18 @@ def response(state: FocusState, *, result_set_id: str, disclaimer: str) -> dict[
                     "evidence_ids": [], "source": "system"}
             status = "no_valid_claims"
         else:
-            lead = {"text": "Chưa diễn giải được bằng AI lúc này (mô hình chưa được cấu hình, "
-                            "không phản hồi hoặc đã chạm giới hạn). Các căn cứ liên quan và trích "
-                            "dẫn nguyên văn ở bên dưới.",
+            reason = state.model_error
+            reason_text = {
+                "ai_not_configured": "Chưa gán mô hình AI cho công đoạn Diễn giải AI "
+                                     "(vào Mô hình AI → Phân công AI để gán model).",
+                "ai_timeout": "Mô hình AI không phản hồi trong thời gian cho phép.",
+                "ai_output_invalid": "Mô hình AI trả kết quả không đúng định dạng JSON yêu cầu.",
+                "ai_output_rejected": "Mô hình AI có trả lời nhưng không vượt qua bước kiểm tra "
+                                      "nguyên văn/căn cứ nên không hiển thị.",
+                "ai_unavailable": "Không kết nối được mô hình AI hoặc mô hình đang lỗi.",
+            }.get(reason or "", "Mô hình AI chưa phản hồi hoặc đã chạm giới hạn.")
+            lead = {"text": reason_text
+                            + " Các căn cứ liên quan và trích dẫn nguyên văn ở bên dưới.",
                     "evidence_ids": [], "source": "system"}
             status = "model_unavailable"
         gaps.extend(f"Phần chưa có căn cứ (AI ghi nhận): {item}" for item in state.missing[:2])

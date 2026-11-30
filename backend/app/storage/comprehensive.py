@@ -291,7 +291,13 @@ class ComprehensiveSearch:
         if "semantic" in channels and self.runtime is not None and not bare_number:
             query_vector, semantic_note = await self._query_vector(
                 (request.semantic_query or request.query)[:2000], principal_id)
-        concepts = await self._concepts(parsed, request, channels, principal_id)
+        # N23: a bare document number is an exact metadata lookup; semantic,
+        # concept and relation expansions only add noise and latency.
+        if bare_number:
+            channels = tuple(channel for channel in channels if channel == "exact") or ("exact",)
+        concepts = [] if bare_number else await self._concepts(
+            parsed, request, channels, principal_id
+        )
         async with self._connection(
             principal_id, clearance_rank=request.clearance_rank
         ) as connection:

@@ -189,3 +189,38 @@ it("keeps the classification filter for users cleared for classified documents (
   expect(screen.getByText("Độ mật")).toBeInTheDocument();
   expect(screen.getByLabelText("Tối mật")).toHaveAttribute("type", "checkbox");
 });
+
+
+it("clears the previous result when the next search is rate limited (N25)", async () => {
+  let comprehensiveCalls = 0;
+  const fetcher = vi.fn().mockImplementation((url: string) => {
+    if (url.endsWith("/api/v1/categories")) {
+      return Promise.resolve(new Response("[]", { status: 200 }));
+    }
+    if (url.endsWith("/api/v1/search/comprehensive")) {
+      comprehensiveCalls += 1;
+      if (comprehensiveCalls === 1) {
+        return Promise.resolve(new Response(JSON.stringify(page()), { status: 200 }));
+      }
+      return Promise.resolve(new Response(JSON.stringify({
+        code: "RATE_LIMITED",
+        message: "Bạn tìm kiếm quá nhanh. Thử lại sau vài giây.",
+      }), { status: 429 }));
+    }
+    return Promise.resolve(new Response("{}", { status: 200 }));
+  });
+  vi.stubGlobal("fetch", fetcher);
+  render(<SearchPage accessToken="token" />);
+  await searchFor("báo cáo định kỳ");
+  expect(screen.getByRole("region", { name: "Kết quả tìm kiếm" })).toBeInTheDocument();
+
+  fireEvent.change(screen.getByRole("searchbox", { name: "Nội dung cần tìm" }), {
+    target: { value: "câu hỏi mới" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Tìm kiếm" }));
+
+  expect(await screen.findByRole("alert")).toBeInTheDocument();
+  expect(
+    screen.queryByRole("region", { name: "Kết quả tìm kiếm" }),
+  ).not.toBeInTheDocument();
+});

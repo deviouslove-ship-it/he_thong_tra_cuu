@@ -54,6 +54,7 @@ class SynthesisState:
     interpretation: list[dict[str, Any]] = field(default_factory=list)
     suggestions: list[dict[str, Any]] = field(default_factory=list)
     model_calls: int = 0
+    model_error: str | None = None
 
 
 async def load_settings(connection: Any) -> dict[str, int]:
@@ -192,6 +193,7 @@ class SynthesisService:
                 metadata={"used": len(state.used), "total": total,
                           "batches_done": state.position, "batches": len(state.batches),
                           "model_calls": state.model_calls,
+                          "model_error": state.model_error,
                           "max_classification_rank": max_rank,
                           "ai_disabled_by_classification": ai_disabled},
             )
@@ -220,6 +222,8 @@ class SynthesisService:
             default=0,
         )
         ai_disabled = max_rank > self.max_ai_classification_rank
+        if self.runtime is None:
+            state.model_error = "ai_not_configured"
         budget = settings["token_budget"] * (2 if expand else 1)
         allowed = settings["max_batches_per_run"] * (2 if expand else 1)
         spent = done = 0
@@ -333,6 +337,9 @@ class SynthesisService:
         # was unusable, the batch keeps its clean "not interpreted" state.
         content = outcome.content
         if content is None:
+            state.model_error = state.model_error or (
+                outcome.error_code or "ai_output_invalid"
+            )
             return
         state.model_answers += 1
         summary, points, rejected, missing = focused.check_claims(
@@ -352,6 +359,10 @@ class SynthesisService:
             state.model_calls += 1
             # L08: the repair attempt is held to the same rule as the first answer.
             retried = outcome.content
+            if retried is None:
+                state.model_error = state.model_error or (
+                    outcome.error_code or "ai_output_invalid"
+                )
             if retried is not None:
                 summary, points, more, missing = focused.check_claims(
                     plan, retried, keys, previous)
@@ -364,6 +375,8 @@ class SynthesisService:
         for point in points:
             state.points.append({**point, "batch": batch})
         state.rejected.extend(rejected)
+        if summary is None and not points and rejected:
+            state.model_error = state.model_error or "ai_output_rejected"
         if missing and missing not in state.missing:
             state.missing.append(missing)
 

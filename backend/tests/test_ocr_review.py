@@ -24,6 +24,7 @@ from app.documents.ocr import (
     marker_anomalies,
     parse_tsv,
     suspect_tokens,
+    table_layout_risk,
 )
 from app.documents.review import (
     ReviewError,
@@ -225,3 +226,27 @@ async def test_declared_number_missing_from_ocr_text_opens_a_task(ocr_pool, tmp_
     tasks = await list_review_tasks(ocr_pool, version_id=draft.document_version_id)
     assert any(task["reason"] == "document_number_not_in_ocr_text" and task["risk"] == "high"
                for task in tasks)
+
+
+def test_table_layout_risk_flags_ruled_pages() -> None:
+    """N20: a ruled form/table is marked as high-risk even before OCR is attempted."""
+
+    from PIL import Image, ImageDraw
+
+    def png(draw_lines: bool) -> bytes:
+        picture = Image.new("L", (400, 300), 255)
+        if draw_lines:
+            canvas = ImageDraw.Draw(picture)
+            for y in (20, 100, 200, 280):
+                canvas.line((10, y, 390, y), fill=0, width=3)
+            for x in (10, 130, 260, 390):
+                canvas.line((x, 10, x, 290), fill=0, width=3)
+        output = BytesIO()
+        picture.save(output, format="PNG")
+        return output.getvalue()
+
+    assert table_layout_risk(png(True)) is True
+    assert table_layout_risk(png(False)) is False
+    diagnostic = diagnose("a", [], ink_share=0.1, table_risk=True)
+    assert diagnostic["table_risk"] is True
+    assert "table_layout_risk" in diagnostic["flags"]

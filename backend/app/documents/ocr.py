@@ -108,8 +108,46 @@ def marker_anomalies(text: str, limit: int = 10) -> list[str]:
     return found
 
 
+def table_layout_risk(image: bytes) -> bool:
+    """Detect a scanned table from long horizontal/vertical dark lines (N20).
+
+    Pixel projections are content-independent: a page with at least two long horizontal
+    and two long vertical rules is usually a form/table and OCR with ``--psm 3`` often
+    interleaves columns.  ``recognize`` retries those pages with ``--psm 6`` and keeps
+    whichever reading has better confidence.
+    """
+
+    try:
+        from PIL import Image
+    except ImportError:  # pragma: no cover - Pillow ships with the OCR option
+        return False
+    try:
+        with Image.open(io.BytesIO(image)) as picture:
+            gray = picture.convert("L")
+            gray.thumbnail((700, 700))
+            width, height = gray.size
+            if width < 20 or height < 20:
+                return False
+            data = list(gray.getdata())
+    except Exception:  # corrupted image is reported by the OCR step itself
+        return False
+    dark = 110
+
+    horizontal = 0
+    for y in range(height):
+        row = data[y * width:(y + 1) * width]
+        if sum(1 for value in row if value < dark) >= width * 0.55:
+            horizontal += 1
+    vertical = 0
+    for x in range(width):
+        column = [data[y * width + x] for y in range(height)]
+        if sum(1 for value in column if value < dark) >= height * 0.55:
+            vertical += 1
+    return horizontal >= 2 and vertical >= 2
+
+
 def diagnose(text: str, words: list[tuple[str, float]], *, ink_share: float | None,
-             rotation: int = 0) -> dict[str, Any]:
+             rotation: int = 0, table_risk: bool = False) -> dict[str, Any]:
     confidences = [conf for _, conf in words if conf >= 0]
     mean = round(sum(confidences) / len(confidences), 1) if confidences else 0.0
     low = [(word, conf) for word, conf in words if 0 <= conf < LOW_CONFIDENCE]
@@ -129,12 +167,14 @@ def diagnose(text: str, words: list[tuple[str, float]], *, ink_share: float | No
         flags.append("SUSPECT_POINT_MARKERS")
     if rotation:
         flags.append("ROTATED")
+    if table_risk:
+        flags.append("table_layout_risk")
     return {
         "engine": "tesseract", "words": len(confidences), "mean_confidence": mean,
         "low_confidence_share": share,
         "low_confidence_words": [word for word, _ in sorted(low, key=lambda item: item[1])][:15],
         "suspect_tokens": suspects, "suspect_markers": markers,
-        "ink_share": ink_share, "rotation": rotation,
+        "ink_share": ink_share, "rotation": rotation, "table_risk": table_risk,
         "flags": flags,
     }
 
@@ -223,8 +263,10 @@ class TesseractOcr:
             raise OcrError("OCR_EXECUTION_FAILED")
         return result.stdout.decode("utf-8", errors="replace")
 
-    def _read(self, image: bytes) -> tuple[str, list[tuple[str, float]]]:
-        return parse_tsv(self._run(image, "-l", self.languages, "--psm", "3", "tsv"))
+    def _read(
+        self, image: bytes, psm: str = "3",
+    ) -> tuple[str, list[tuple[str, float]]]:
+        return parse_tsv(self._run(image, "-l", self.languages, "--psm", psm, "tsv"))
 
     def _orientation(self, image: bytes) -> int:
         try:
@@ -239,9 +281,17 @@ class TesseractOcr:
         return value if value in (90, 180, 270) else 0
 
     def recognize(self, image: bytes) -> OcrResult:
+        table_risk = table_layout_risk(image)
         text, words = self._read(image)
-        rotation = 0
         mean = _mean(words)
+        if table_risk:
+            # Uniform-block mode follows a table's row order better than the default
+            # page-segmentation; only keep it when it reads at least as well.
+            table_text, table_words = self._read(image, "6")
+            if (len(table_words) >= len(words) * 0.9
+                    and _mean(table_words) >= mean):
+                text, words = table_text, table_words
+        rotation = 0
         if len(words) < MIN_WORDS or mean < RETRY_MEAN_CONFIDENCE:
             angle = self._orientation(image)
             if angle:
@@ -250,9 +300,10 @@ class TesseractOcr:
                     text_r, words_r = self._read(rotated)
                     if _mean(words_r) > mean and len(words_r) >= len(words) * 0.8:
                         text, words, rotation = text_r, words_r, angle
-        return OcrResult(text, diagnose(text, words, ink_share=ink_share(image),
-                                        rotation=rotation)
-                         | {"languages": self.languages})
+        return OcrResult(text, diagnose(
+            text, words, ink_share=ink_share(image), rotation=rotation,
+            table_risk=table_risk,
+        ) | {"languages": self.languages})
 
     def recognize_png(self, image: bytes) -> str:
         return self.recognize(image).text

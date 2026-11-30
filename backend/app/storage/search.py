@@ -60,7 +60,12 @@ from .authorized_search import (
     parse_classification_rank_filter,
     query_document_number_key,
 )
-from .search_paging import ANY_TERM_TSQUERY, NODE_FILTER, document_page_sql
+from .search_paging import (
+    ANY_TERM_TSQUERY,
+    NODE_FILTER,
+    document_page_sql,
+    number_key_sql,
+)
 from .security_context import set_user_security_context
 
 logger = logging.getLogger(__name__)
@@ -401,6 +406,9 @@ WITH matched_nodes AS (
                 AND dc.category_id = ANY($4::uuid[])))
       AND ($5::text[] IS NULL OR d.doc_type = ANY($5::text[]))
       AND ($6::text IS NULL OR position(lower($6) in lower(COALESCE(d.issuing_body, ''))) > 0)
+      -- N23: a query that names a document number only scans that number's
+      -- documents; references to the number come from the relation channel.
+      AND ($12::text = '' OR """ + number_key_sql("d.document_number") + """ = $12)
       AND (NOT $8::boolean OR COALESCE(eff.status, 'unknown') = 'active')
       -- Type anchors: every prepared statement receives all 11 parameters, so
       -- parameters unused by a specific tier still need a declared type.
@@ -793,7 +801,9 @@ class SearchService:
                 totals["capped"] = 1
             phrase_found = bool(rows[0]["phrase_found"])
             if include_approximate_count and kind == "terms" and totals["clauses"] <= 200:
-                count = await connection.fetchrow(self._approx_count_sql(), *params)
+                count = await connection.fetchrow(
+                    self._approx_count_sql(), *params, parsed.document_number or ""
+                )
                 totals["approximate"] = int(count["approximate"] or 0)
             page_rows = [row for row in rows if row["node_id"] is not None]
             doc_views, node_views, data_date = await load_effectivity(

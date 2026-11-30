@@ -18,6 +18,8 @@ def test_document_number_key_accepts_digit_suffixes() -> None:
     assert query_document_number_key("399/2026/NĐ-CP") == "399/2026/nd-cp"
     # L16: spaced hyphens are one document number.
     assert query_document_number_key("74/2025/QĐ - UBND") == "74/2025/qd-ubnd"
+    # N23: a công văn number may have no year segment.
+    assert query_document_number_key("Công văn số 12126/VPCP-KGVX") == "12126/vpcp-kgvx"
     assert query_document_number_key("không có số hiệu") is None
 
 

@@ -204,12 +204,25 @@ export function SearchPage({
 
   const reportError = useCallback((caught: unknown, resultSetId = currentResultId.current) => {
     if (resultSetId !== currentResultId.current) return;
+    // N25: an error belongs to the new query; never leave the previous query's
+    // result on screen as if it were the answer to this one.
+    setResult(undefined);
+    setDocuments([]);
+    setWeak(undefined);
+    setWeakOpen(false);
+    currentResultId.current = undefined;
     if (caught instanceof ApiRequestError && caught.code === "RESULT_SET_EXPIRED") {
-      expireResults(resultSetId);
+      setError(ERROR_MESSAGES.RESULT_SET_EXPIRED);
     } else {
-      setError(errorMessage(caught));
+      const retryAfter = caught instanceof ApiRequestError
+        ? Number(caught.details?.retry_after_seconds) : Number.NaN;
+      setError(
+        Number.isFinite(retryAfter) && retryAfter > 0
+          ? `${errorMessage(caught)} Thử lại sau ${Math.ceil(retryAfter)} giây.`
+          : errorMessage(caught),
+      );
     }
-  }, [expireResults]);
+  }, []);
 
   const search = useCallback(async (next: SearchForm = form, nextExcluded = excluded) => {
     const q = next.q.trim();
