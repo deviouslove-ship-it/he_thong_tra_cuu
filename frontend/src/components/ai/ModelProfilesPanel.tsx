@@ -58,7 +58,7 @@ function ProfileCard({ profile, registry, checking, check, onCheck, onEdit, onOp
       <div className="form-actions">
         <button className="secondary-button" disabled={checking} onClick={onCheck} type="button">
           <Activity aria-hidden="true" className="ui-icon" size={15} strokeWidth={1.75} />
-          {checking ? "Đang kiểm tra…" : "Kiểm tra"}
+          {checking ? "Đang kiểm tra…" : "Kiểm tra kết nối"}
         </button>
         <button className="secondary-button" onClick={onEdit} type="button">
           <Pencil aria-hidden="true" className="ui-icon" size={15} strokeWidth={1.75} />

@@ -35,6 +35,8 @@ export interface DocumentBrowserProps {
   onDocTypeChange?: (value: string) => void;
   selectedIds: string[];
   maxSelection?: number;
+  // L29: documents already chosen on the other side cannot be picked again.
+  excludedIds?: string[];
   relatedSourceId?: string;
   relatedSourceLabel?: string;
   onSelect: (doc: SelectedBrowserDoc) => void;
@@ -86,6 +88,7 @@ export function DocumentBrowser({
   onDocTypeChange,
   selectedIds,
   maxSelection = 20,
+  excludedIds = [],
   relatedSourceId,
   relatedSourceLabel,
   onSelect,
@@ -108,6 +111,7 @@ export function DocumentBrowser({
 
   const browseControllerRef = useRef<AbortController | null>(null);
   const relatedControllerRef = useRef<AbortController | null>(null);
+  const searchSeqRef = useRef(0);
 
   const effectiveDocType = controlledDocType !== undefined ? controlledDocType : localDocType;
 
@@ -196,6 +200,9 @@ export function DocumentBrowser({
     event.preventDefault();
     const trimmed = query.trim();
     if (!accessToken || !trimmed) return;
+    // L16: ignore stale responses so the same query always yields the same result
+    // even when a browse-page request or an older search resolves later.
+    const seq = ++searchSeqRef.current;
     setSearching(true);
     setSearchError(undefined);
     try {
@@ -210,11 +217,14 @@ export function DocumentBrowser({
         ...(effectiveDocType ? { doc_types: [effectiveDocType] } : {}),
         ...(categoryId ? { category_ids: [categoryId] } : {}),
       });
+      if (seq !== searchSeqRef.current) return;
       setSearchResults(response.documents ?? []);
+      setBrowseItems(null);
     } catch (caught) {
+      if (seq !== searchSeqRef.current) return;
       setSearchError(errorMessage(caught, "Không tìm kiếm được văn bản."));
     } finally {
-      setSearching(false);
+      if (seq === searchSeqRef.current) setSearching(false);
     }
   }
 
@@ -245,6 +255,13 @@ export function DocumentBrowser({
 
   const limitReached = mode === "multi" && selectedIds.length >= maxSelection;
   const showingSearchResults = searchResults !== undefined;
+  // L29: the document chosen on the other comparison side is not offered again.
+  const excluded = new Set(excludedIds);
+  const visibleRelated = (relatedItems ?? []).filter((item) => !excluded.has(item.id));
+  const visibleSearch = (searchResults ?? []).filter(
+    (doc) => !excluded.has(doc.document_id),
+  );
+  const visibleBrowse = (browseItems ?? []).filter((item) => !excluded.has(item.id));
 
   return (
     <div className="doc-browser">
@@ -344,12 +361,12 @@ export function DocumentBrowser({
               {relatedError}
             </p>
           )}
-          {relatedItems && relatedItems.length === 0 && (
+          {relatedItems && visibleRelated.length === 0 && (
             <p className="evidence-meta">Chưa tìm thấy văn bản liên quan khác trong phạm vi được phép.</p>
           )}
-          {relatedItems && relatedItems.length > 0 && (
+          {relatedItems && visibleRelated.length > 0 && (
             <ul className="compare-picker-results">
-              {relatedItems.map((item) => {
+              {visibleRelated.map((item) => {
                 const isSelected = selectedIds.includes(item.id);
                 const disabled = mode === "multi" && (isSelected || limitReached);
                 return (
@@ -382,7 +399,7 @@ export function DocumentBrowser({
       {showingSearchResults && (
         <>
           <div className="doc-browser-toolbar">
-            <span>Kết quả tìm kiếm theo nội dung &amp; số hiệu ({searchResults.length})</span>
+            <span>Kết quả tìm kiếm theo nội dung &amp; số hiệu ({visibleSearch.length})</span>
             <button
               className="link-button"
               onClick={() => setSearchResults(undefined)}
@@ -391,13 +408,13 @@ export function DocumentBrowser({
               Quay lại danh sách kho văn bản
             </button>
           </div>
-          {searchResults.length === 0 ? (
+          {visibleSearch.length === 0 ? (
             <p className="evidence-meta">
               Không tìm thấy văn bản phù hợp trong phạm vi được phép.
             </p>
           ) : (
             <ul className="compare-picker-results">
-              {searchResults.map((doc) => {
+              {visibleSearch.map((doc) => {
                 const isSelected = selectedIds.includes(doc.document_id);
                 const disabled = mode === "multi" && (isSelected || limitReached);
                 return (
@@ -433,16 +450,16 @@ export function DocumentBrowser({
             <span>
               {browseLoading && browseItems.length === 0
                 ? "Đang tải danh sách văn bản…"
-                : `Kho văn bản được phép: hiển thị ${browseItems.length}/${browseTotal} văn bản`}
+                : `Kho văn bản được phép: hiển thị ${visibleBrowse.length}/${browseTotal} văn bản`}
             </span>
           </div>
-          {browseItems.length === 0 ? (
+          {visibleBrowse.length === 0 ? (
             <p className="evidence-meta">
               Không có văn bản nào khớp bộ lọc hiện tại. Hãy thử từ khóa hoặc bấm &ldquo;Tìm văn bản&rdquo; để tìm sâu theo nội dung điều khoản.
             </p>
           ) : (
             <div className="doc-browser-list" role="region" aria-label="Danh sách văn bản có thể chọn">
-              {browseItems.map((item) => {
+              {visibleBrowse.map((item) => {
                 const isSelected = selectedIds.includes(item.id);
                 const disabled = mode === "multi" && (isSelected || limitReached);
                 return (
@@ -481,17 +498,17 @@ export function DocumentBrowser({
               })}
             </div>
           )}
-          {browseItems.length < browseTotal && (
+          {visibleBrowse.length < browseTotal && (
             <div>
               <button
                 className="secondary-button"
                 disabled={browseLoading}
-                onClick={() => void loadBrowsePage(browseItems.length, true)}
+                onClick={() => void loadBrowsePage(browseItems?.length ?? 0, true)}
                 type="button"
               >
                 {browseLoading
                   ? "Đang tải thêm…"
-                  : `Tải thêm (${browseTotal - browseItems.length} văn bản còn lại)`}
+                  : `Tải thêm (${browseTotal - visibleBrowse.length} văn bản còn lại)`}
               </button>
             </div>
           )}

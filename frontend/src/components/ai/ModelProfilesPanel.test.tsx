@@ -180,7 +180,7 @@ it("checks a saved profile from its card and refreshes the list", async () => {
   const { calls } = server([], AUTH_FAILED);
   const changed = mount(LEGACY);
   fireEvent.click(within(screen.getByText("lan-vllm").closest("article")!)
-    .getByRole("button", { name: "Kiểm tra" }));
+    .getByRole("button", { name: "Kiểm tra kết nối" }));
   expect(await screen.findByText(/EVIDENCE_LOCAL_AI_TOKEN/)).toBeInTheDocument();
   expect(calls[0]).toMatchObject({ method: "POST", url: "/lan-vllm/test" });
   expect(changed).toHaveBeenCalled();

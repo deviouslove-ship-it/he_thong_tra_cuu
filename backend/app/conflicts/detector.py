@@ -59,7 +59,7 @@ EXCLUDED_INACTIVE_STATUSES: frozenset[str] = frozenset(
 )
 
 TAXONOMY_SUBJECT_OVERLAP_THRESHOLD = 0.22
-SEMANTIC_SIMILARITY_THRESHOLD = 0.72
+SEMANTIC_SIMILARITY_THRESHOLD = 0.58
 OVERLAP_SIMILARITY_THRESHOLD = 0.88
 OVERLAP_SUBJECT_THRESHOLD = 0.62
 OVERLAP_BIGRAM_THRESHOLD = 0.40
@@ -183,7 +183,12 @@ _BOILERPLATE_PATTERNS: tuple[re.Pattern[str], ...] = (
 _BOILERPLATE_HEADING_RE = re.compile(
     r"^(?:dieu\s+\d+[\.:]?\s*)?(?:hieu luc thi hanh|trach nhiem thi hanh|to chuc thuc hien)\b"
 )
-_BARE_ARTICLE_TITLE_RE = re.compile(r"^dieu\s+\d+[a-z]?[\.:]?\s+")
+_BARE_ARTICLE_TITLE_RE = re.compile(r"^dieu\s+\d+[a-z]?[\.:]?\s*")
+# L17: a short article is substantive only when it states a rule cue (number/deadline/
+# obligation); otherwise it is a bare heading and must not become a candidate.
+_ARTICLE_RULE_CUE_RE = re.compile(
+    r"\d|\b(?:la|phai|duoc|khong|co trach nhiem|co hieu luc|trong thoi han)\b"
+)
 
 _MONEY_MULTIPLIERS: dict[str, float] = {
     "dong": 1.0,
@@ -191,6 +196,10 @@ _MONEY_MULTIPLIERS: dict[str, float] = {
     "ty_dong": 1_000_000_000.0,
 }
 
+_COORDINATION_RE = re.compile(
+    r"huong dan|phoi hop|chu tri|to chuc thuc hien|kiem tra viec",
+    re.IGNORECASE,
+)
 _AUTHORITY_VERBS_RE = re.compile(
     r"\b(?:quyet dinh|co tham quyen cap|"
     r"cap\s+(?:phep|giay|chung\s+nhan|bang|the|moi|lai|doi|so)|"
@@ -342,10 +351,13 @@ def is_boilerplate_normative_node(node: LogicalNode) -> bool:
     if (
         node.node_type.strip().lower() == "article"
         and "\n" not in stripped
-        and len(stripped) < 65
         and _BARE_ARTICLE_TITLE_RE.match(folded)
     ):
-        return True
+        # L17 precision: only a bare title ("Điều 5. Thẩm quyền") is boilerplate;
+        # a short article that already states a rule/deadline must stay scannable.
+        remainder = _BARE_ARTICLE_TITLE_RE.sub("", folded, count=1).strip()
+        if len(remainder) < 12 or not _ARTICLE_RULE_CUE_RE.search(remainder):
+            return True
     if _BOILERPLATE_HEADING_RE.search(folded) and len(folded) < 420:
         return True
     return any(pattern.search(folded) for pattern in _BOILERPLATE_PATTERNS)
@@ -432,6 +444,34 @@ def _jaccard(
 ) -> float:
     union = left | right
     return len(left & right) / len(union) if union else 0.0
+
+
+def _idf_weighted_overlap(
+    words_a: set[str],
+    words_b: set[str],
+    idf_map: dict[str, float],
+) -> float:
+    """L17: IDF-weighted subject similarity with containment and coverage.
+
+    Containment (intersection / smaller side) keeps a short clause comparable to a
+    longer one; coverage (intersection / larger side) stops one shared generic word
+    from looking like a full overlap.  Domain-free: weights come from the scoped set.
+    """
+
+    union = words_a | words_b
+    if not union:
+        return 0.0
+    intersection = words_a & words_b
+    if not intersection:
+        return 0.0
+
+    def mass(words: set[str]) -> float:
+        return sum(idf_map.get(word, 1.0) for word in words)
+
+    shared = mass(intersection)
+    containment = shared / max(1e-9, min(mass(words_a), mass(words_b)))
+    coverage = shared / max(1e-9, mass(union))
+    return min(1.0, 0.7 * containment + 0.3 * coverage)
 
 
 def _canonical_pair_key(id_a: UUID, id_b: UUID) -> tuple[UUID, UUID]:
@@ -540,9 +580,23 @@ def generate_candidate_pairs(
     for item in scoped_nodes:
         nid = item.node.primary_node_id
         content_words = _domain_content_words(item.node.text_original)
+        if item.node.parent_heading:
+            # L17: the Điều/Chương heading is part of the clause's subject.
+            content_words = content_words + _domain_content_words(item.node.parent_heading)
         tokens_by_id[nid] = frozenset(content_words)
         bigrams_by_id[nid] = _bigrams(content_words)
         labels_by_id[nid] = set(item.node.taxonomy_codes)
+
+    # L17: IDF weights computed from the scoped set itself (no hardcoded keywords).
+    document_frequency: dict[str, int] = {}
+    for words in tokens_by_id.values():
+        for word in words:
+            document_frequency[word] = document_frequency.get(word, 0) + 1
+    scope_size = max(1, len(tokens_by_id))
+    idf_map = {
+        word: math.log((scope_size + 1) / (count + 0.5))
+        for word, count in document_frequency.items()
+    }
 
     seen_keys: set[tuple[UUID, UUID]] = set()
     candidates: list[CandidatePair] = []
@@ -564,7 +618,12 @@ def generate_candidate_pairs(
             seen_keys.add(key)
 
             shared_labels = tuple(sorted(labels_by_id[key[0]] & labels_by_id[key[1]]))
-            subject_overlap = round(_jaccard(tokens_by_id[key[0]], tokens_by_id[key[1]]), 4)
+            subject_overlap = round(
+                _idf_weighted_overlap(
+                    set(tokens_by_id[key[0]]), set(tokens_by_id[key[1]]), idf_map
+                ),
+                4,
+            )
             lexical_bigram = round(_jaccard(bigrams_by_id[key[0]], bigrams_by_id[key[1]]), 4)
             similarity = _pair_similarity(node_a.node, node_b.node, vector_similarities)
 
@@ -675,7 +734,12 @@ def _has_deadline_divergence(sig_a: NormativeSignals, sig_b: NormativeSignals) -
         by_unit_b.setdefault(item.unit_normalized, set()).add(round(item.value_num, 6))
 
     for unit in set(by_unit_a) & set(by_unit_b):
-        if by_unit_a[unit] != by_unit_b[unit]:
+        values_a, values_b = by_unit_a[unit], by_unit_b[unit]
+        if values_a != values_b:
+            # L17 precision: one clause applying to more cases (a superset) is not
+            # a contradiction; only genuinely different values are.
+            if values_a < values_b or values_b < values_a:
+                continue
             return True
 
     # Cross-unit convertible calendar check when units differ (e.g. 1 tháng vs 15 ngày).
@@ -718,10 +782,19 @@ def _has_numeric_threshold_divergence(sig_a: NormativeSignals, sig_b: NormativeS
     for span in sig_b.amounts_and_percents:
         family, value = _quantity_family_and_value(span)
         fam_b.setdefault(family, set()).add(value)
-    return any(fam_a[family] != fam_b[family] for family in set(fam_a) & set(fam_b))
+    for family in set(fam_a) & set(fam_b):
+        values_a, values_b = fam_a[family], fam_b[family]
+        if values_a == values_b or values_a < values_b or values_b < values_a:
+            continue
+        return True
+    return False
 
 
 def _has_deontic_polarity_conflict(sig_a: NormativeSignals, sig_b: NormativeSignals) -> bool:
+    # L17 precision: an obligation in one clause and a prohibition in another are not a
+    # conflict unless both clauses talk about the same subject matter.
+    if not (sig_a.subject_tokens & sig_b.subject_tokens):
+        return False
     pol_a = sig_a.deontic_polarities
     pol_b = sig_b.deontic_polarities
     positive = {"permission", "obligation"}
@@ -797,9 +870,14 @@ def _has_authority_divergence(
     if not map_a or not map_b or set(map_a) == set(map_b):
         return (False, auth_a, auth_b)
 
+    text_a = pair.node_a.node.text_folded
+    text_b = pair.node_b.node.text_folded
+    # L17 precision: "Bộ X hướng dẫn; UBND tỉnh tổ chức kiểm tra" is a division of
+    # labour, not a conflicting assignment.
+    if _COORDINATION_RE.search(text_a) or _COORDINATION_RE.search(text_b):
+        return (False, auth_a, auth_b)
     has_authority_context = "tham_quyen_trach_nhiem" in pair.shared_labels or (
-        bool(_AUTHORITY_VERBS_RE.search(pair.node_a.node.text_folded))
-        and bool(_AUTHORITY_VERBS_RE.search(pair.node_b.node.text_folded))
+        bool(_AUTHORITY_VERBS_RE.search(text_a)) and bool(_AUTHORITY_VERBS_RE.search(text_b))
     )
     return (has_authority_context, auth_a, auth_b)
 

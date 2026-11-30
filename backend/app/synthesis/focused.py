@@ -89,14 +89,29 @@ class FocusState:
 
 
 def _cut(text: str, start: int) -> str:
-    """The part of a long clause the model sees: around the matched excerpt."""
+    """The part of a long clause the model sees: around the matched excerpt.
+
+    L08: cuts land on line boundaries so a table row or a numbered clause is not
+    split in half when the context is trimmed.
+    """
 
     if len(text) <= PROMPT_QUOTE_CHARS:
         return text
     begin = max(0, min(start - 200, len(text) - PROMPT_QUOTE_CHARS))
-    space = text.find(" ", begin) if begin else 0
-    begin = space + 1 if 0 < space < begin + 40 else begin
-    return text[begin:begin + PROMPT_QUOTE_CHARS]
+    if begin:
+        line_start = text.rfind("\n", 0, begin)
+        if begin - line_start <= 200:
+            begin = line_start + 1
+        else:
+            space = text.rfind(" ", begin - 40, begin)
+            if space >= 0:
+                begin = space + 1
+    end = begin + PROMPT_QUOTE_CHARS
+    if end < len(text):
+        line_end = text.find("\n", end)
+        if 0 <= line_end <= end + 400:
+            end = line_end
+    return text[begin:end]
 
 
 def classify(

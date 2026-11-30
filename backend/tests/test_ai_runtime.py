@@ -21,6 +21,7 @@ from app.model_registry.runtime import (
     _canonical_selection,
     validate_profile,
 )
+from app.model_registry.stages import StagePolicy
 from app.schemas import ModelParams
 
 
@@ -161,13 +162,26 @@ def test_endpoint_policy_from_env_and_strict_bounds(monkeypatch: pytest.MonkeyPa
     assert not policy.allows_endpoint("http://10.0.0.6:8000/v1", OperatingMode.LOCAL)
     assert not policy.allows_endpoint("https://api.example.test/v1", OperatingMode.LOCAL)
 
-    monkeypatch.setenv("EVIDENCE_AI_TIMEOUT_SECONDS", "30.01")
+    monkeypatch.setenv("EVIDENCE_AI_TIMEOUT_SECONDS", "120")
+    assert EndpointPolicy.from_env().timeout_seconds == 120
+    monkeypatch.setenv("EVIDENCE_AI_TIMEOUT_SECONDS", "120.01")
     with pytest.raises(ValueError, match="timeout"):
         EndpointPolicy.from_env()
+    monkeypatch.setenv("EVIDENCE_AI_TIMEOUT_SECONDS", "30")
+    assert EndpointPolicy.from_env().timeout_seconds == 30
     for invalid in ("nan", "inf", "-inf"):
         monkeypatch.setenv("EVIDENCE_AI_TIMEOUT_SECONDS", invalid)
         with pytest.raises(ValueError, match="timeout"):
             EndpointPolicy.from_env()
+
+
+def test_stage_policy_allows_cpu_generation_timeout_but_stays_bounded() -> None:
+    # L07: CPU-only generation may exceed 30 s; the cap is now 120 s.
+    policy = StagePolicy(max_attempts=2, timeout_seconds=120, stage="summarize")
+    assert policy.timeout_seconds == 120
+    with pytest.raises(ValueError, match="timeout"):
+        StagePolicy(max_attempts=2, timeout_seconds=120.5, stage="summarize")
+    assert StagePolicy(max_attempts=1, timeout_seconds=300, stage="ocr").timeout_seconds == 300
 
 
 def test_local_policy_rejects_public_and_native_ollama_endpoint() -> None:
@@ -289,7 +303,7 @@ async def test_http_timeout_covers_trickling_response_body() -> None:
     )
     adapter = OpenAICompatibleAdapter(timeout_seconds=0.02, transport=transport)
 
-    with pytest.raises(AdapterError, match="MODEL_REQUEST_FAILED"):
+    with pytest.raises(AdapterError, match="MODEL_REQUEST_TIMEOUT"):
         await adapter.generate([{"role": "user", "content": "select"}], profile)
 
 
@@ -615,4 +629,115 @@ async def test_legacy_profile_keeps_openai_payload() -> None:
     assert sent["reasoning_effort"] == "none"
     assert "think" not in sent
     assert "options" not in sent
+
+
+@pytest.mark.asyncio
+async def test_adapter_separates_timeout_from_connection_failure() -> None:
+    """L07: a slow response is not an unreachable endpoint."""
+
+    profile = ModelProfile(
+        "local",
+        "openai_compatible",
+        "http://127.0.0.1:11434/v1",
+        "m",
+        frozenset({"answer"}),
+        PrivacyZone.INTERNAL,
+        "r1",
+    )
+
+    def slow(request: httpx.Request) -> httpx.Response:
+        raise httpx.ReadTimeout("slow model", request=request)
+
+    adapter = OpenAICompatibleAdapter(
+        timeout_seconds=5, transport=httpx.MockTransport(slow)
+    )
+    with pytest.raises(AdapterError) as timed_out:
+        await adapter.generate([{"role": "user", "content": "x"}], profile)
+    assert str(timed_out.value) == "MODEL_REQUEST_TIMEOUT"
+    assert timed_out.value.unreachable is False
+
+    def refused(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("connection refused", request=request)
+
+    adapter = OpenAICompatibleAdapter(
+        timeout_seconds=5, transport=httpx.MockTransport(refused)
+    )
+    with pytest.raises(AdapterError) as unreachable:
+        await adapter.generate([{"role": "user", "content": "x"}], profile)
+    assert unreachable.value.unreachable is True
+
+
+@pytest.mark.asyncio
+async def test_runtime_timeout_does_not_cooldown_the_profile() -> None:
+    """L07: a ReadTimeout returns ai_timeout and the next stage still tries the model."""
+
+    connection = _Connection({"p1": _profile()}, _route())
+    transport, requests = _transport(
+        lambda request, _: (_ for _ in ()).throw(
+            httpx.ReadTimeout("slow model", request=request)
+        )
+    )
+    runtime = RegistryRuntime(
+        _Pool(connection),
+        OperatingMode.LOCAL,
+        attempt_limit=1,
+        policy=EndpointPolicy(timeout_seconds=5),
+        transport=transport,
+    )
+    profile = ModelProfile(
+        "p1",
+        "openai_compatible",
+        "http://127.0.0.1:11434/v1",
+        "configured-model",
+        frozenset({"answer"}),
+        PrivacyZone.INTERNAL,
+        "r1",
+    )
+
+    outcome = await runtime.generate_selection(
+        [{"role": "user", "content": "select"}],
+        principal_id=uuid4(),
+        document_ids=[uuid4()],
+    )
+
+    assert outcome.content is None
+    assert outcome.error_code == "ai_timeout"
+    assert runtime._cooling_down(profile) is False
+    assert len(requests) == 1
+
+
+@pytest.mark.asyncio
+async def test_runtime_connection_failure_sets_cooldown_and_unavailable() -> None:
+    connection = _Connection({"p1": _profile()}, _route())
+    transport, _ = _transport(
+        lambda request, _: (_ for _ in ()).throw(
+            httpx.ConnectError("refused", request=request)
+        )
+    )
+    runtime = RegistryRuntime(
+        _Pool(connection),
+        OperatingMode.LOCAL,
+        attempt_limit=1,
+        policy=EndpointPolicy(timeout_seconds=5),
+        transport=transport,
+    )
+    profile = ModelProfile(
+        "p1",
+        "openai_compatible",
+        "http://127.0.0.1:11434/v1",
+        "configured-model",
+        frozenset({"answer"}),
+        PrivacyZone.INTERNAL,
+        "r1",
+    )
+
+    outcome = await runtime.generate_selection(
+        [{"role": "user", "content": "select"}],
+        principal_id=uuid4(),
+        document_ids=[uuid4()],
+    )
+
+    assert outcome.content is None
+    assert outcome.error_code == "ai_unavailable"
+    assert runtime._cooling_down(profile) is True
 

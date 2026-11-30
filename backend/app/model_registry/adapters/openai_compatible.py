@@ -261,8 +261,12 @@ class OpenAICompatibleAdapter:
                         return b"".join(chunks)
         except AdapterError:
             raise
-        except (httpx.TransportError, TimeoutError) as exc:
+        except (httpx.ConnectError, httpx.ConnectTimeout) as exc:
+            # L07: only a failed connection means the endpoint is unreachable.
             raise AdapterError("MODEL_REQUEST_FAILED", unreachable=True) from exc
+        except (httpx.TimeoutException, TimeoutError) as exc:
+            # Read/write/pool timeouts mean "slow", not "down": no cooldown.
+            raise AdapterError("MODEL_REQUEST_TIMEOUT") from exc
         except httpx.HTTPError as exc:
             raise AdapterError("MODEL_REQUEST_FAILED") from exc
 

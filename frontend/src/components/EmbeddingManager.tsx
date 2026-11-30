@@ -238,8 +238,14 @@ export function EmbeddingManager({ accessToken, onRegistryChanged }: EmbeddingMa
               <code>{active.profile_id ?? "—"}</code> · {active.dimensions} chiều ({active.storage ? STORAGE_LABELS[active.storage] ?? active.storage : "Chưa rõ"})
             </p>
             <p className="evidence-meta">
-              {active.node_count} vector · kích hoạt {when(active.activated_at ?? active.completed_at)} ·
+              {(active.vectors ?? active.node_count)} vector đang dùng cho kho hiện tại · kích hoạt {when(active.activated_at ?? active.completed_at)} ·
               {" "}{overview.eligible_nodes} nút Điều/Khoản/Điểm đã duyệt trong kho
+              {(active.raw_vectors ?? 0) > (active.vectors ?? 0) && (
+                <>
+                  {" "}· còn {(active.raw_vectors ?? 0) - (active.vectors ?? 0)} vector của văn bản
+                  đã xóa mềm (không tính vào kho)
+                </>
+              )}
             </p>
             {(overview.missing_in_active ?? 0) > 0 && (
               <div className="form-actions">
@@ -350,7 +356,10 @@ export function EmbeddingManager({ accessToken, onRegistryChanged }: EmbeddingMa
                 <p className="evidence-meta">
                   {check.dimensions} chiều · phản hồi thử {check.latency_ms} ms ·
                   {" "}{check.eligible_nodes} nút trong kho, {check.already_embedded} đã có vector của model này,
-                  {" "}<strong>{check.to_embed} nút cần tạo</strong> · ước tính thô {duration(check.estimated_seconds)}
+                  {" "}<strong>{check.to_embed} nút cần tạo</strong> · ước tính {duration(check.estimated_seconds)}
+              {check.estimated_nodes_per_minute != null && (
+                <> (khoảng {Math.round(check.estimated_nodes_per_minute)} nút/phút)</>
+              )}
                 </p>
                 <p className="evidence-meta">
                   {check.kind === "catch_up"

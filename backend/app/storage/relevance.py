@@ -226,8 +226,9 @@ async def unit_weights(
 ) -> dict[tuple[str, ...], float]:
     """Inverse document frequency of every unit among the clauses the user may read.
 
-    A unit that no readable clause contains gets weight 0: it cannot be matched, so it
-    must not lower every score alike.
+    A unit that no readable clause contains gets the maximum weight (the general
+    formula with ``count = 0``): it cannot be matched, so a result that lacks this
+    core keyword must not be presented as a relevant match (L12).
     """
 
     if terms.empty or not versions:
@@ -240,9 +241,7 @@ async def unit_weights(
     weights: dict[tuple[str, ...], float] = {}
     for position, unit in enumerate(terms.units, start=1):
         count = df.get(position, 0)
-        weights[unit.tokens] = (
-            0.0 if count == 0 else math.log((total + 1) / (count + 0.5)) + 0.1
-        )
+        weights[unit.tokens] = math.log((total + 1) / (count + 0.5)) + 0.1
     return weights
 
 

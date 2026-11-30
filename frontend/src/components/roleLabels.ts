@@ -86,6 +86,12 @@ export const AUDIT_ACTION_LABELS: Record<string, string> = {
   "conflict_finding.create_amendment_draft": "Tạo bản nháp đề xuất sửa đổi",
   "conflict_authority_rule.create": "Tạo quy tắc thứ bậc văn bản",
   "conflict_authority_rule.update": "Cập nhật quy tắc thứ bậc văn bản",
+  // L43: authority-rule edits used to render as a generic system action.
+  "authority_rule.created": "Thêm quy tắc thứ bậc văn bản",
+  "authority_rule.updated": "Sửa quy tắc thứ bậc văn bản",
+  "admin.lock_user": "Khóa tài khoản",
+  "admin.unlock_user": "Mở khóa tài khoản",
+  "admin.restore_category": "Khôi phục danh mục",
   "embedding.job_failed": "Tác vụ tạo vector thất bại",
   "embedding.index_activated": "Kích hoạt chỉ mục vector",
 };

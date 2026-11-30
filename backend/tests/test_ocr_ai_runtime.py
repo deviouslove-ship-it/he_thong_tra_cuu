@@ -124,10 +124,14 @@ def test_ocr_timeout_does_not_relax_chat_limit() -> None:
     with pytest.raises(ValidationError):
         StagePolicyRequest(mode="LOCAL", stage="ocr", max_attempts=1, timeout_seconds=301)
 
-    with pytest.raises(ValueError, match="30"):
-        StagePolicy(max_attempts=2, timeout_seconds=31, stage="summarize")
+    assert (
+        StagePolicy(max_attempts=2, timeout_seconds=120, stage="summarize").timeout_seconds
+        == 120
+    )
+    with pytest.raises(ValueError, match="120"):
+        StagePolicy(max_attempts=2, timeout_seconds=121, stage="summarize")
     with pytest.raises(ValidationError):
-        StagePolicyRequest(mode="LOCAL", stage="summarize", max_attempts=2, timeout_seconds=31)
+        StagePolicyRequest(mode="LOCAL", stage="summarize", max_attempts=2, timeout_seconds=121)
 
     with pytest.raises(ValueError, match="only 1 attempt"):
         StagePolicy(max_attempts=2, timeout_seconds=180, stage="ocr")

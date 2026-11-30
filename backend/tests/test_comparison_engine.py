@@ -643,3 +643,45 @@ def test_diff_minor_wording_change_is_low_impact() -> None:
     assert result.change_kind == "modified"
     assert result.signals.impact_level == "low"
     assert not result.signals.modality_shifted
+
+
+# --------------------------------------------------------------- L13/L28 regression
+
+
+def test_numbers_changed_captures_table_and_quantity_numbers() -> None:
+    from app.comparison.diff import _change_signals
+
+    left = extract_normative_signals("Tốc độ tối đa 60 km/h trong khu đông dân cư.")
+    right = extract_normative_signals("Tốc độ tối đa 50 km/h trong khu đông dân cư.")
+    signals = _change_signals(left, right, "modified")
+    assert "60" in signals.numbers_changed
+    assert "50" in signals.numbers_changed
+
+    # Amounts keep their own axis and are not repeated as plain numbers.
+    amount_left = extract_normative_signals("Mức phạt là 10.000.000 đồng.")
+    amount_right = extract_normative_signals("Mức phạt là 25.000.000 đồng.")
+    amount_signals = _change_signals(amount_left, amount_right, "modified")
+    assert amount_signals.numbers_changed == ()
+    assert amount_signals.amounts_changed
+
+
+def test_table_header_unit_is_inherited_for_rows() -> None:
+    signals = extract_normative_signals(
+        "Mức lương tối thiểu (đồng/tháng)\n"
+        "Vùng I | 4.960.000\n"
+        "Vùng II | 4.410.000"
+    )
+    amounts = {(span.value_num, span.unit_normalized)
+               for span in signals.amounts_and_percents}
+    assert (4_960_000.0, "dong_thang") in amounts
+    assert (4_410_000.0, "dong_thang") in amounts
+
+
+def test_structural_key_is_rendered_in_vietnamese() -> None:
+    from app.comparison.service import format_structural_key_vi
+
+    assert format_structural_key_vi("dieu:4:") == "Điều 4"
+    assert format_structural_key_vi("chuong:I") == "Chương I"
+    assert format_structural_key_vi("phuluc::") == "Phụ lục"
+    assert format_structural_key_vi("doan") == "Đoạn văn"
+    assert format_structural_key_vi("dieu:5/khoan:2") == "Điều 5, Khoản 2"

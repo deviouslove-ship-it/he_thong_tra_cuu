@@ -197,6 +197,8 @@ export interface AuthorizedCategory {
   name: string;
   document_count?: number;
   created_at?: string;
+  deleted?: boolean;
+  deleted_at?: string | null;
 }
 
 export interface PdfDraftListItem {
@@ -205,6 +207,7 @@ export interface PdfDraftListItem {
   detected_issue_date?: string | null;
   detected_effective_from?: string | null;
   detected_effective_quote?: string | null;
+  review_note?: string | null;
   title: string;
   doc_type: string;
   document_number?: string | null;
@@ -336,6 +339,8 @@ export interface DocumentAclResponse {
   classification_level: ClassificationLevel;
   classification_rank: number;
   explicit_acl_only: boolean;
+  // L26: a soft-deleted document shows its ACL read-only.
+  deleted?: boolean;
   entries: DocumentAclEntry[];
 }
 
@@ -355,6 +360,7 @@ export interface AdminUserItem {
   clearance_expires_at?: string | null;
   clearance_note?: string | null;
   all_categories?: boolean;
+  lock_kind?: "admin_locked" | "disabled";
 }
 
 export interface ModelRegistryState {
@@ -411,6 +417,8 @@ export interface EmbeddingIndexInfo {
   state: string;
   node_count: number;
   vectors?: number;
+  /** L25: vectors of soft-deleted documents still stored in this index. */
+  raw_vectors?: number;
   storage: string | null;
   index_revision?: number;
   created_at?: string | null;
@@ -499,6 +507,8 @@ export interface EmbeddingPreflight {
   target_index_id?: string | null;
   target_index_status?: string | null;
   estimated_seconds?: number;
+  estimated_nodes_per_minute?: number;
+  estimate_basis?: string;
   open_job?: EmbeddingJob | null;
   probe_status?: string;
 }
@@ -782,6 +792,7 @@ export interface ChangeSignalsView {
   deadlines_changed: SpanView[];
   amounts_changed: SpanView[];
   dates_changed: Array<[number, number, number]>;
+  numbers_changed?: string[];
   modality_shifted: boolean;
   exception_changed: boolean;
   impact_level: CompareImpactLevel;

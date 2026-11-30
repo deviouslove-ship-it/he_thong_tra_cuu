@@ -21,7 +21,7 @@ function overview(jobs: unknown[]) {
     active_index: {
       id: "index-old", model_id: "model-old", revision: "v1", dimensions: 8,
       profile_id: "embed-old", status: "ready", is_active: true, state: "active",
-      node_count: 40, storage: "vector",
+      node_count: 40, vectors: 36, raw_vectors: 40, storage: "vector",
     },
     eligible_nodes: 40, missing_in_active: 0,
     change: { detected: true, reason: "route_changed", profile_id: "embed-new",
@@ -56,6 +56,8 @@ it("shows the serving index, the detected change, job progress and index states"
   render(<EmbeddingManager accessToken="admin" />);
   const serving = await screen.findByRole("region", { name: "Chỉ mục vector đang phục vụ" });
   expect(within(serving).getByText("model-old")).toBeInTheDocument();
+  expect(within(serving).getByText(/36 vector/)).toBeInTheDocument();
+  expect(within(serving).getByText(/còn 4 vector của văn bản đã xóa mềm/)).toBeInTheDocument();
   expect(within(serving).getByText(/khác model của chỉ mục đang dùng/)).toHaveTextContent("30 nút");
   const jobs = screen.getByRole("region", { name: "Tác vụ tạo vector" });
   expect(within(jobs).getByText("Lỗi")).toBeInTheDocument();
@@ -80,7 +82,8 @@ it("requires a passing check and an explicit confirmation before queuing a rebui
       { key: "storage", ok: true, detail: "12 chiều", code: null },
     ],
     dimensions: 12, storage: "vector", latency_ms: 40, eligible_nodes: 40,
-    already_embedded: 0, to_embed: 40, kind: "rebuild", estimated_seconds: 90, open_job: null,
+    already_embedded: 0, to_embed: 40, kind: "rebuild", estimated_seconds: 90,
+    estimated_nodes_per_minute: 1500, open_job: null,
   };
   const posted: Array<{ url: string; body: unknown }> = [];
   const fetcher = vi.fn().mockImplementation((url: string, init?: RequestInit) => {
@@ -102,6 +105,7 @@ it("requires a passing check and an explicit confirmation before queuing a rebui
   fireEvent.click(within(form).getByRole("button", { name: "Kiểm tra model" }));
   const start = await within(form).findByRole("button", { name: "Tạo vector cho 40 nút…" });
   expect(within(form).getByText(/40 nút cần tạo/)).toBeInTheDocument();
+  expect(within(form).getByText(/1500 nút\/phút/)).toBeInTheDocument();
   expect(posted.filter((item) => item.url.endsWith("/embeddings/jobs"))).toHaveLength(0);
   fireEvent.click(start);
   const dialog = within(form).getByRole("alertdialog", { name: "Xác nhận tạo lại vector" });

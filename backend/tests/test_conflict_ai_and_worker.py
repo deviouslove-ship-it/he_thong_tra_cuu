@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import os
 from collections.abc import AsyncIterator
 from datetime import date, timedelta
@@ -46,6 +47,7 @@ from app.documents.tree_parser import parse_legal_tree
 from app.migrations.runner import apply_migrations
 from app.model_registry.profiles import OperatingMode
 from app.model_registry.runtime import GenerationOutcome
+from app.storage.security_context import set_system_security_context
 
 _PASSWORD = "ConflictD4Password!2026"
 
@@ -1493,5 +1495,119 @@ async def test_worker_skips_ai_screening_for_superseded_already_and_preserves_bu
     assert "contradiction" in by_type
     assert by_type["superseded_already"]["detection_method"] == "rule"
     assert by_type["contradiction"]["detection_method"] == "rule_plus_ai"
+
+
+async def test_checkpoint_reads_run_under_force_rls_non_superuser(
+    conflict_pg_pool: asyncpg.Pool,
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """L03: with FORCE RLS and a non-superuser role the worker must see its run.
+
+    Before the fix ``_check_live_state_in_tx`` read the protected row before setting
+    the system scope, got ``None`` and aborted silently until the lease expired.
+    """
+
+    cat = await create_category(
+        conflict_pg_pool, actor_id=uuid4(), name="Danh mục RLS", code="cat_rls"
+    )
+    cat_id = UUID(cat["id"])
+    curator_id, _ = await _create_user(
+        conflict_pg_pool, "cur-rls", ["CURATOR"], [cat_id]
+    )
+    reviewer_id, rev_principal = await _create_user(
+        conflict_pg_pool, "rev-rls", ["REVIEWER", "USER"], [cat_id]
+    )
+    doc_a, _, _ = await _seed_approved_doc(
+        conflict_pg_pool,
+        tmp_path,
+        curator_id=curator_id,
+        reviewer_id=reviewer_id,
+        category_id=cat_id,
+        title="Nghị định RLS A",
+        doc_number="11/2024/NĐ-CP",
+        doc_type="decree",
+        issuing_body="Chính phủ",
+        article_text="Điều 1. Thời hạn giải quyết hồ sơ là 05 ngày làm việc.",
+        publication_date=date(2024, 1, 10),
+        effective_from=date(2024, 2, 1),
+    )
+    doc_b, _, _ = await _seed_approved_doc(
+        conflict_pg_pool,
+        tmp_path,
+        curator_id=curator_id,
+        reviewer_id=reviewer_id,
+        category_id=cat_id,
+        title="Thông tư RLS B",
+        doc_number="12/2024/TT-BTC",
+        doc_type="circular",
+        issuing_body="Bộ Tài chính",
+        article_text="Điều 1. Thời hạn giải quyết hồ sơ là 15 ngày làm việc.",
+        publication_date=date(2024, 3, 10),
+        effective_from=date(2024, 4, 1),
+    )
+    run = await create_conflict_run(
+        conflict_pg_pool,
+        rev_principal,
+        request_id="req-rls-scope",
+        document_ids=[doc_a, doc_b],
+        as_of_date=date(2025, 1, 1),
+    )
+    run_id = UUID(run["id"])
+
+    schema = str(await conflict_pg_pool.fetchval("SELECT current_schema()"))
+    role = "conf_rls_" + uuid4().hex[:10]
+    async with conflict_pg_pool.acquire() as conn:
+        await conn.execute(f"CREATE ROLE {role} NOLOGIN NOSUPERUSER NOBYPASSRLS")
+        await conn.execute(f'GRANT USAGE ON SCHEMA "{schema}" TO {role}')
+        await conn.execute(f'GRANT ALL ON ALL TABLES IN SCHEMA "{schema}" TO {role}')
+        await conn.execute(f'GRANT ALL ON ALL SEQUENCES IN SCHEMA "{schema}" TO {role}')
+        await conn.execute(f'GRANT ALL ON ALL FUNCTIONS IN SCHEMA "{schema}" TO {role}')
+
+    async def _switch_role(connection: asyncpg.Connection) -> None:
+        await connection.execute(f"SET ROLE {role}")
+
+    restricted = await asyncpg.create_pool(
+        os.environ["EVIDENCE_TEST_DATABASE_URL"],
+        min_size=1,
+        max_size=2,
+        server_settings={"search_path": f"{schema},public"},
+        init=_switch_role,
+    )
+    try:
+        worker = ConflictScanWorker(restricted, runtime=None)
+        claimed = await worker._claim_next_run()
+        assert claimed is not None
+        assert UUID(str(claimed["id"])) == run_id
+
+        state, principal = await worker._checkpoint(claimed)
+        assert state == "ok"
+        assert principal is not None
+
+        # A genuinely missing row must be logged, not silently reported as "abort".
+        async with restricted.acquire() as conn, conn.transaction():
+            await set_system_security_context(conn)
+            deleted = await conn.execute(
+                "DELETE FROM conflict_review_runs WHERE id = $1", run_id
+            )
+        assert deleted == "DELETE 1"
+        with caplog.at_level(logging.ERROR):
+            state, principal = await worker._checkpoint(claimed)
+        assert (state, principal) == ("abort", None)
+        assert any(
+            "not visible" in record.getMessage() for record in caplog.records
+        ), [record.getMessage() for record in caplog.records]
+    finally:
+        await restricted.close()
+        async with conflict_pg_pool.acquire() as conn:
+            await conn.execute(f'REVOKE ALL ON ALL TABLES IN SCHEMA "{schema}" FROM {role}')
+            await conn.execute(
+                f'REVOKE ALL ON ALL SEQUENCES IN SCHEMA "{schema}" FROM {role}'
+            )
+            await conn.execute(
+                f'REVOKE ALL ON ALL FUNCTIONS IN SCHEMA "{schema}" FROM {role}'
+            )
+            await conn.execute(f'REVOKE USAGE ON SCHEMA "{schema}" FROM {role}')
+            await conn.execute(f"DROP ROLE IF EXISTS {role}")
 
 

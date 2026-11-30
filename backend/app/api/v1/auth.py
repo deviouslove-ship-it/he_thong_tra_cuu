@@ -135,7 +135,9 @@ async def get_principal(
 
 
 def _auth_failure(exc: service.AuthError) -> Exception:
-    return api_error(exc.status_code, exc.code)
+    return api_error(
+        exc.status_code, exc.code, headers=exc.headers, details=exc.details
+    )
 
 
 @router.post("/login", response_model=LoginResponse)

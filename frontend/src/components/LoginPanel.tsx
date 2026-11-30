@@ -5,9 +5,15 @@ import type { LoginResponse, UserInfo } from "../types";
 interface LoginPanelProps {
   onAuthenticated: (session: { accessToken: string; user: UserInfo }) => void;
   onCancel?: () => void;
+  // L33: while the forced password change is open the header must not look logged out.
+  onPendingPasswordChange?: (username?: string) => void;
 }
 
-export function LoginPanel({ onAuthenticated, onCancel }: LoginPanelProps) {
+export function LoginPanel({
+  onAuthenticated,
+  onCancel,
+  onPendingPasswordChange,
+}: LoginPanelProps) {
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [pendingSession, setPendingSession] = useState<LoginResponse>();
@@ -29,6 +35,7 @@ export function LoginPanel({ onAuthenticated, onCancel }: LoginPanelProps) {
       );
       if (response.user.must_change_password) {
         setPendingSession(response);
+        onPendingPasswordChange?.(response.user.username);
       } else {
         onAuthenticated({ accessToken: response.access_token, user: response.user });
       }
@@ -50,6 +57,7 @@ export function LoginPanel({ onAuthenticated, onCancel }: LoginPanelProps) {
     setError(undefined);
     try {
       await changePassword(pendingSession.access_token, password, newPassword);
+      onPendingPasswordChange?.(undefined);
       onAuthenticated({
         accessToken: pendingSession.access_token,
         user: { ...pendingSession.user, must_change_password: false },

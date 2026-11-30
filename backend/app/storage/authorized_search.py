@@ -157,7 +157,7 @@ def query_document_number_key(raw: str) -> str | None:
         if number:
             return canonical_document_number(number)
     bare = re.search(
-        r"\b\d{1,4}/\d{4}/[A-Za-zÀ-ỹĐđ-]+(?:-[A-Za-zÀ-ỹĐđ]+)*\b", raw
+        r"\b\d{1,4}/\d{4}/[0-9A-Za-zÀ-ỹĐđ-]+(?:-[A-Za-zÀ-ỹĐđ]+)*\b", raw
     )
     return canonical_document_number(bare.group(0)) if bare else None
 

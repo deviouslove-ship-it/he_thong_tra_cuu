@@ -9,7 +9,7 @@ import {
 } from "../api/client";
 import { CompareDiffView } from "../components/CompareDiffView";
 import { DocumentBrowser } from "../components/DocumentBrowser";
-import { formatVnDate } from "../components/documentDisplay";
+import { formatStructuralKeyVi, formatVnDate } from "../components/documentDisplay";
 import { EffectivityBadges } from "../components/EffectivityBadges";
 import type {
   ChangeSignalsView,
@@ -99,6 +99,7 @@ function DocumentPicker({
   selectedId,
   relatedSourceId,
   relatedSourceLabel,
+  excludedIds = [],
 }: {
   accessToken?: string;
   label: string;
@@ -108,6 +109,7 @@ function DocumentPicker({
   selectedId?: string;
   relatedSourceId?: string;
   relatedSourceLabel?: string;
+  excludedIds?: string[];
 }) {
   return (
     <div className="compare-picker">
@@ -115,6 +117,7 @@ function DocumentPicker({
         accessToken={accessToken}
         docType={docType}
         docTypeLabel="Loại văn bản"
+        excludedIds={excludedIds}
         mode="single"
         onDocTypeChange={onDocTypeChange}
         onSelect={onPick}
@@ -130,7 +133,8 @@ function DocumentPicker({
 
 function sideCitation(doc: DocumentSide, side: SideView | null): string {
   if (!side) return "không có nội dung tương ứng";
-  const label = side.citation_label || side.structural_key || "Đoạn văn";
+  // L28: internal keys are never shown even when the API sent no citation label.
+  const label = side.citation_label || formatStructuralKeyVi(side.structural_key) || "Đoạn văn";
   const pages = side.page_start == null
     ? ""
     : side.page_end != null && side.page_end > side.page_start
@@ -152,6 +156,10 @@ function signalReportText(signals: ChangeSignalsView): string {
       .map(([day, month, year]) =>
         `${String(day).padStart(2, "0")}/${String(month).padStart(2, "0")}/${year}`)
       .join(", ")}`);
+  }
+  const changedNumbers = signals.numbers_changed ?? [];
+  if (changedNumbers.length > 0) {
+    parts.push(`số liệu: ${changedNumbers.join(", ")}`);
   }
   if (signals.modality_shifted) parts.push("thay đổi mức độ bắt buộc/cho phép/cấm");
   if (signals.exception_changed) parts.push("thay đổi ngoại lệ");
@@ -694,6 +702,7 @@ export function DocumentComparePage({ accessToken, preset }: DocumentComparePage
               label="Văn bản sửa đổi/bổ sung (vế B) — chọn thủ công"
               onDocTypeChange={setRightDocType}
               onPick={pickRight}
+              excludedIds={leftPick ? [leftPick.id] : []}
               selectedId={rightPick?.id}
             />
           </>
@@ -717,6 +726,7 @@ export function DocumentComparePage({ accessToken, preset }: DocumentComparePage
               onPick={pickRight}
               relatedSourceId={leftPick?.id}
               relatedSourceLabel="vế A"
+              excludedIds={leftPick ? [leftPick.id] : []}
               selectedId={rightPick?.id}
             />
           </div>

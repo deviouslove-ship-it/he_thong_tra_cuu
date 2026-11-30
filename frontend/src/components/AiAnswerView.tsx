@@ -1,6 +1,6 @@
 import type { FocusedAnswer, FocusedClaim, SynthesisResult } from "../api/client";
 import type { AnswerClause, AnswerDocument } from "../types";
-import { ClassificationBanner } from "./ClassificationBadge";
+import { ClassificationBadge, ClassificationBanner } from "./ClassificationBadge";
 import { citationNumbers, formatVnDate } from "./documentDisplay";
 import { STATUS_LABELS } from "./effectivityLabels";
 import { OpenOriginalButton } from "./OpenOriginalButton";
@@ -82,6 +82,13 @@ function SupportDocument({ document, numbers, anchor, accessToken, index }: {
           <p className="ai-support-name">
             {index !== undefined && <span className="doc-card-index">{index}.</span>}
             <strong>{documentName(document)}</strong>
+            {(document.classification_rank ?? 0) >= 1 && (
+              // L30: evidence cards of classified documents must show their level.
+              <ClassificationBadge
+                level={document.classification_level}
+                rank={document.classification_rank}
+              />
+            )}
             {document.kind_label && document.kind_label !== "Văn bản hợp nhất" && (
               <span className="tag kind-tag">{document.kind_label}</span>
             )}

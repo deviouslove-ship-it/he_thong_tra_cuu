@@ -12,6 +12,7 @@ import {
   LockKeyhole,
   Pencil,
   Plus,
+  RotateCcw,
   Send,
   ShieldAlert,
   ShieldCheck,
@@ -35,7 +36,9 @@ import {
   listAdminCategories,
   listAdminDrafts,
   listAdminUsers,
+  lockAdminUser,
   rejectAdminDraft,
+  restoreAdminCategory,
   submitAdminDraft,
   uploadAdminDraft,
   updateAdminCategory,
@@ -106,6 +109,8 @@ const DOC_TYPE_OPTIONS = [
   { value: "joint_circular", label: "Thông tư liên tịch" },
   { value: "directive", label: "Chỉ thị" },
   { value: "decision", label: "Quyết định" },
+  { value: "official_letter", label: "Công văn" },
+  { value: "consolidated", label: "Văn bản hợp nhất" },
   { value: "other", label: "Văn bản khác" },
 ];
 
@@ -116,6 +121,8 @@ interface BatchPdf {
   docType: string;
   docNumber: string;
   officialUrl: string;
+  publicationDate: string;
+  issuingBody: string;
   state: "ready" | "uploading" | "success" | "failed" | "unknown";
   message?: string;
 }
@@ -129,6 +136,9 @@ function draftForm(
   classificationLevel: ClassificationLevel = "THUONG",
   secretRegistryNo = "",
   explicitAclOnly = false,
+  publicationDate = "",
+  issuingBody = "",
+  resubmit?: { documentId: string; revision: number },
 ): FormData {
   const form = new FormData();
   form.append("file", file);
@@ -136,6 +146,14 @@ function draftForm(
   form.append("doc_type", type.trim());
   if (number.trim()) form.append("document_number", number.trim());
   if (url.trim()) form.append("official_url", url.trim());
+  // L22: the reviewer can confirm the dates later, but the uploader may know them.
+  if (publicationDate) form.append("publication_date", publicationDate);
+  if (issuingBody.trim()) form.append("issuing_body", issuingBody.trim());
+  // L20: an explicit resubmission creates the next version instead of a silent "Bản 2".
+  if (resubmit) {
+    form.append("document_id", resubmit.documentId);
+    form.append("revision", String(resubmit.revision));
+  }
   form.append("classification_level", classificationLevel);
   if (secretRegistryNo.trim()) form.append("secret_registry_no", secretRegistryNo.trim());
   if (explicitAclOnly) form.append("explicit_acl_only", "true");
@@ -178,6 +196,8 @@ export function AdminPortal({
   );
   const [drafts, setDrafts] = useState<PdfDraftListItem[]>([]);
   const [categories, setCategories] = useState<AuthorizedCategory[]>([]);
+  const [deletedCategories, setDeletedCategories] = useState<AuthorizedCategory[]>([]);
+  const [lastEditedCategoryId, setLastEditedCategoryId] = useState<string>();
   const [users, setUsers] = useState<AdminUserItem[]>([]);
   const [registry, setRegistry] = useState<ModelRegistryState>({ profiles: [], routes: [] });
   const [audit, setAudit] = useState<AuditEventsResponse>();
@@ -194,6 +214,9 @@ export function AdminPortal({
   const [docClassification, setDocClassification] = useState<ClassificationLevel>("THUONG");
   const [docRegistryNo, setDocRegistryNo] = useState("");
   const [docExplicitAclOnly, setDocExplicitAclOnly] = useState(false);
+  const [docPublicationDate, setDocPublicationDate] = useState("");
+  const [docIssuingBody, setDocIssuingBody] = useState("");
+  const [resubmitTarget, setResubmitTarget] = useState<PdfDraftListItem>();
   const [pdfFile, setPdfFile] = useState<File | null>(null);
   const [batchFiles, setBatchFiles] = useState<BatchPdf[]>([]);
   const [uploadProgress, setUploadProgress] = useState<{ current: number; total: number }>();
@@ -205,6 +228,9 @@ export function AdminPortal({
   const [reviewCategoryIds, setReviewCategoryIds] = useState<string[]>([]);
   const [reviewNote, setReviewNote] = useState("");
   const [reviewDraft, setReviewDraft] = useState<PdfDraftListItem>();
+  // L41: a rejection has its own required reason, separate from the review note.
+  const [rejectReason, setRejectReason] = useState("");
+  const [rejectingVersion, setRejectingVersion] = useState<string>();
 
   // Category state
   const [catCode, setCatCode] = useState("");
@@ -217,6 +243,9 @@ export function AdminPortal({
   const [uPass, setUPass] = useState("");
   const [uRoles, setURoles] = useState<string[]>(["USER"]);
   const [uReviewCats, setUReviewCats] = useState<string[]>([]);
+  const [uCategoryIds, setUCategoryIds] = useState<string[]>([]);
+  const [uAllCategories, setUAllCategories] = useState(false);
+  const [editingSelf, setEditingSelf] = useState(false);
   const [uMustChange, setUMustChange] = useState(true);
   const [uDisabled, setUDisabled] = useState(false);
   const [uClearanceRank, setUClearanceRank] = useState(0);
@@ -232,8 +261,9 @@ export function AdminPortal({
     setErrorMsg(undefined);
     try {
       if (canCurate || canReview || isSysAdmin) {
-        const cats = await listAdminCategories(accessToken);
-        setCategories(cats);
+        const cats = await listAdminCategories(accessToken, isSysAdmin);
+        setCategories(cats.filter((cat) => !cat.deleted));
+        setDeletedCategories(cats.filter((cat) => cat.deleted));
       }
       if (canCurate || canReview) {
         setDrafts(await listAdminDrafts(accessToken));
@@ -254,6 +284,16 @@ export function AdminPortal({
     void refreshAll();
   }, [refreshAll]);
 
+  // L38: after saving/restoring, bring the affected category row back into view.
+  useEffect(() => {
+    if (!lastEditedCategoryId) return;
+    const row = document.getElementById(`admin-category-${lastEditedCategoryId}`);
+    // jsdom (unit tests) has no scrollIntoView; browsers do.
+    if (row && typeof row.scrollIntoView === "function") {
+      row.scrollIntoView({ block: "nearest", behavior: "smooth" });
+    }
+  }, [lastEditedCategoryId]);
+
   useEffect(() => {
     setPdfFile(null);
     setBatchFiles([]);
@@ -269,27 +309,59 @@ export function AdminPortal({
     };
   }, [accessToken]);
 
-  function choosePdfFiles(event: React.ChangeEvent<HTMLInputElement>) {
-    const files = Array.from(event.target.files ?? []);
+  function batchItem(file: File, id: number): BatchPdf {
+    return {
+      id,
+      file,
+      title: file.name.replace(/\.(pdf|docx?|txt)$/i, "").trim() || `Tệp ${id + 1}`,
+      docType,
+      docNumber: "",
+      officialUrl: "",
+      publicationDate: "",
+      issuingBody: "",
+      state: "ready",
+    };
+  }
+
+  function addPdfFiles(incoming: File[]) {
     setErrorMsg(undefined);
     setStatusMsg(undefined);
-    if (files.length > MAX_PDF_BATCH) {
-      setPdfFile(null);
-      setBatchFiles([]);
-      event.target.value = "";
+    if (incoming.length === 0) return;
+    // L21: another selection adds to the list instead of replacing it.  A single
+    // selected file keeps the simple one-document form until a second file arrives.
+    const prior: BatchPdf[] = batchFiles.length > 0
+      ? batchFiles
+      : pdfFile
+        ? [batchItem(pdfFile, 0)]
+        : [];
+    const known = new Set(prior.map((item) => `${item.file.name}:${item.file.size}`));
+    const fresh = incoming.filter(
+      (file) => !known.has(`${file.name}:${file.size}`),
+    );
+    const items = [...prior, ...fresh.map((file, index) =>
+      batchItem(file, prior.length + index))];
+    if (items.length > MAX_PDF_BATCH) {
       setErrorMsg(`Chọn tối đa ${MAX_PDF_BATCH} tệp trong mỗi lần nhập.`);
       return;
     }
-    if (files.length <= 1) {
+    const normalized = items.map((item, id) => ({ ...item, id }));
+    if (normalized.length <= 1) {
       setBatchFiles([]);
-      setPdfFile(files[0] ?? null);
+      setPdfFile(normalized[0]?.file ?? null);
       return;
     }
+    setBatchFiles(normalized);
     setPdfFile(null);
-    setBatchFiles(files.map((file, id) => ({
-      id, file, title: file.name.replace(/\.(pdf|docx?|txt)$/i, "").trim() || `Tệp ${id + 1}`,
-      docType, docNumber: "", officialUrl: "", state: "ready",
-    })));
+  }
+
+  function choosePdfFiles(event: React.ChangeEvent<HTMLInputElement>) {
+    addPdfFiles(Array.from(event.target.files ?? []));
+    event.target.value = "";
+  }
+
+  function handlePdfDrop(event: React.DragEvent<HTMLElement>) {
+    event.preventDefault();
+    addPdfFiles(Array.from(event.dataTransfer.files ?? []));
   }
 
   function updateBatchFile(id: number, update: Partial<BatchPdf>) {
@@ -312,12 +384,23 @@ export function AdminPortal({
           docClassification,
           docRegistryNo,
           docExplicitAclOnly,
+          docPublicationDate,
+          docIssuingBody,
+          resubmitTarget
+            ? {
+                documentId: resubmitTarget.document_id,
+                revision: (resubmitTarget.source_review_revision ?? 0) + 1,
+              }
+            : undefined,
         ),
       );
       setStatusMsg(draftOutcome(created));
       setDocTitle("");
       setDocNumber("");
       setOfficialUrl("");
+      setDocPublicationDate("");
+      setDocIssuingBody("");
+      setResubmitTarget(undefined);
       setDocClassification("THUONG");
       setDocRegistryNo("");
       setDocExplicitAclOnly(false);
@@ -362,6 +445,8 @@ export function AdminPortal({
               docClassification,
               docRegistryNo,
               docExplicitAclOnly,
+              item.publicationDate,
+              item.issuingBody,
             ),
             { signal: controller.signal },
           );
@@ -426,10 +511,16 @@ export function AdminPortal({
   }
 
   async function handleRejectDraft(item: PdfDraftListItem) {
+    if (!rejectReason.trim()) {
+      setErrorMsg("Hãy nhập lý do từ chối riêng trước khi từ chối bản nháp.");
+      return;
+    }
     setErrorMsg(undefined);
     try {
       await rejectAdminDraft(accessToken, item.document_version_id,
-        reviewNote || "Không đạt yêu cầu kiểm định.", item.source_review_revision);
+        rejectReason.trim(), item.source_review_revision);
+      setRejectReason("");
+      setRejectingVersion(undefined);
       setStatusMsg("Đã từ chối phiên bản tài liệu.");
       await refreshAll();
     } catch (caught) {
@@ -445,13 +536,19 @@ export function AdminPortal({
       const saveCategory = editingCategoryId
         ? (payload: { code: string; name: string }) => updateAdminCategory(accessToken, editingCategoryId, payload)
         : (payload: { code: string; name: string }) => createAdminCategory(accessToken, payload);
-      await saveCategory({
+      const saved = await saveCategory({
         code: catCode.trim(),
         name: catName.trim(),
       });
       setCatCode("");
       setCatName("");
       setEditingCategoryId(undefined);
+      // L38: keep the edited row visible instead of silently re-sorting the list.
+      setLastEditedCategoryId(saved.id);
+      window.setTimeout(
+        () => setLastEditedCategoryId((current) => (current === saved.id ? undefined : current)),
+        4000,
+      );
       setStatusMsg("Đã lưu danh mục tài liệu.");
       await refreshAll();
     } catch (caught) {
@@ -459,17 +556,57 @@ export function AdminPortal({
     }
   }
 
-  async function handleDeleteCategory(categoryId: string, categoryName: string) {
-    if (!window.confirm(`Xóa danh mục "${categoryName}" và thu hồi quyền truy cập danh mục này của mọi tài khoản?`)) return;
+  async function handleDeleteCategory(category: AuthorizedCategory) {
+    const count = category.document_count ?? 0;
+    const question = count > 0
+      ? `Danh mục "${category.name}" còn ${count} văn bản nên hệ thống sẽ không cho xóa. Vẫn thử xóa?`
+      : `Xóa danh mục "${category.name}" (${category.code})? Quyền danh mục đã cấp được giữ lại để có thể khôi phục.`;
+    if (!window.confirm(question)) return;
     setErrorMsg(undefined);
     setStatusMsg(undefined);
     try {
-      await deleteAdminCategory(accessToken, categoryId);
-      setStatusMsg(`Đã xóa danh mục "${categoryName}".`);
+      await deleteAdminCategory(accessToken, category.id);
+      setStatusMsg(`Đã xóa danh mục "${category.name}". Có thể khôi phục ở mục danh mục đã xóa.`);
       await refreshAll();
     } catch (caught) {
       setErrorMsg(caught instanceof Error ? caught.message : "Không thể xóa danh mục.");
     }
+  }
+
+  async function handleRestoreCategory(category: AuthorizedCategory) {
+    if (!window.confirm(
+      `Khôi phục danh mục "${category.name}" (${category.code}) cùng quyền đã cấp trước đây?`,
+    )) return;
+    setErrorMsg(undefined);
+    setStatusMsg(undefined);
+    try {
+      await restoreAdminCategory(accessToken, category.id);
+      setLastEditedCategoryId(category.id);
+      window.setTimeout(
+        () => setLastEditedCategoryId((current) => (current === category.id ? undefined : current)),
+        4000,
+      );
+      setStatusMsg(`Đã khôi phục danh mục "${category.name}".`);
+      await refreshAll();
+    } catch (caught) {
+      setErrorMsg(caught instanceof Error ? caught.message : "Không thể khôi phục danh mục.");
+    }
+  }
+
+  function resetUserForm() {
+    setUName("");
+    setUDisplay("");
+    setUPass("");
+    setURoles(["USER"]);
+    setUReviewCats([]);
+    setUCategoryIds([]);
+    setUAllCategories(false);
+    setUDisabled(false);
+    setUMustChange(true);
+    setUClearanceRank(0);
+    setUClearanceExpiresAt("");
+    setUClearanceNote("");
+    setEditingSelf(false);
   }
 
   async function handleUpsertUser(event: React.FormEvent) {
@@ -491,12 +628,12 @@ export function AdminPortal({
         display_name: uDisplay.trim(),
         password: uPass || undefined,
         roles: uRoles,
-        category_ids: [],
+        category_ids: uCategoryIds,
         review_category_ids: uRoles.includes("REVIEWER") ? uReviewCats : [],
         must_change_password: uMustChange,
         disabled: uDisabled,
         clearance_rank: uClearanceRank,
-        all_categories: true,
+        all_categories: uAllCategories,
         clearance_expires_at: uClearanceExpiresAt ? new Date(uClearanceExpiresAt).toISOString() : null,
         clearance_note: uClearanceNote.trim() || null,
       });
@@ -505,13 +642,7 @@ export function AdminPortal({
           ? `Đã lưu tài khoản "${uName.trim()}" và cập nhật mật khẩu mới.`
           : `Đã cập nhật thông tin và phân quyền tài khoản "${uName.trim()}".`,
       );
-      setUName("");
-      setUDisplay("");
-      setUPass("");
-      setUDisabled(false);
-      setUClearanceRank(0);
-      setUClearanceExpiresAt("");
-      setUClearanceNote("");
+      resetUserForm();
       await refreshAll();
     } catch (caught) {
       setErrorMsg(caught instanceof Error ? caught.message : "Không thể lưu tài khoản.");
@@ -522,19 +653,11 @@ export function AdminPortal({
     setErrorMsg(undefined);
     setStatusMsg(undefined);
     try {
-      await upsertAdminUser(accessToken, {
-        username: u.username,
-        display_name: u.display_name,
-        roles: u.roles,
-        category_ids: u.category_ids,
-        review_category_ids: u.review_category_ids ?? [],
-        must_change_password: u.must_change_password,
-        disabled: !u.disabled,
-        clearance_rank: u.clearance_rank ?? 0,
-        all_categories: true,
-        clearance_expires_at: u.clearance_expires_at ?? null,
-        clearance_note: u.clearance_note ?? null,
-      });
+      // L02: a dedicated endpoint so lock/unlock cannot wipe category scope.
+      await lockAdminUser(accessToken, u.id, !u.disabled);
+      if (uName.trim().toLowerCase() === u.username.toLowerCase()) {
+        setUDisabled(!u.disabled);
+      }
       setStatusMsg(
         !u.disabled
           ? `Đã khóa tài khoản "${u.username}".`
@@ -553,9 +676,7 @@ export function AdminPortal({
     try {
       await deleteAdminUser(accessToken, userId);
       if (uName.trim().toLowerCase() === username.toLowerCase()) {
-        setUName("");
-        setUDisplay("");
-        setUPass("");
+        resetUserForm();
       }
       setStatusMsg(`Đã vô hiệu hóa tài khoản "${username}"; lịch sử kiểm toán được giữ lại.`);
       await refreshAll();
@@ -568,6 +689,9 @@ export function AdminPortal({
     if (mutationPending.current) return;
     mutationPending.current = true;
     setBusy(true);
+    // L37: a notice belongs to the action that produced it, not the next one.
+    setStatusMsg(undefined);
+    setErrorMsg(undefined);
     try { await action(); }
     finally { mutationPending.current = false; setBusy(false); }
   }
@@ -692,10 +816,28 @@ export function AdminPortal({
           {canCurate && (
             <section className="admin-card" aria-label="Nhập văn bản PDF nháp">
               <h2>Nhập văn bản nguồn</h2>
-              <form className="form-stack" onSubmit={(event) => {
-                event.preventDefault();
-                void runMutation(batchFiles.length > 0 ? handleUploadBatch : handleUploadDraft);
-              }}>
+              {resubmitTarget && (
+                <p className="admin-banner status" role="status">
+                  Nộp lại cho văn bản{" "}
+                  <strong>{resubmitTarget.document_number ?? resubmitTarget.title}</strong>:
+                  lần nhập này sẽ tạo{" "}
+                  <strong>Bản {(resubmitTarget.source_review_revision ?? 0) + 1}</strong>.
+                  <button
+                    className="link-button"
+                    onClick={() => setResubmitTarget(undefined)}
+                    type="button"
+                  >
+                    Hủy nộp lại
+                  </button>
+                </p>
+              )}
+              <form className="form-stack"
+                onDragOver={(event) => event.preventDefault()}
+                onDrop={handlePdfDrop}
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  void runMutation(batchFiles.length > 0 ? handleUploadBatch : handleUploadDraft);
+                }}>
                 {batchFiles.length === 0 && <>
                 <label className="field-label">
                   Tiêu đề văn bản
@@ -716,6 +858,27 @@ export function AdminPortal({
                     value={docNumber}
                   />
                 </label>
+                <div className="compact-form-grid">
+                  <label className="field-label">
+                    Ngày ban hành (nếu biết)
+                    <input
+                      disabled={busy}
+                      onChange={(e) => setDocPublicationDate(e.target.value)}
+                      type="date"
+                      value={docPublicationDate}
+                    />
+                  </label>
+                  <label className="field-label">
+                    Cơ quan ban hành
+                    <input
+                      disabled={busy}
+                      maxLength={300}
+                      onChange={(e) => setDocIssuingBody(e.target.value)}
+                      type="text"
+                      value={docIssuingBody}
+                    />
+                  </label>
+                </div>
                 <label className="field-label">
                   Loại văn bản
                   <select
@@ -816,6 +979,18 @@ export function AdminPortal({
                       <input aria-label={`Số hiệu tệp ${index + 1}`} maxLength={100}
                         value={item.docNumber} onChange={(event) => updateBatchFile(item.id, { docNumber: event.target.value })} />
                     </label>
+                    <div className="compact-form-grid">
+                      <label className="field-label">Ngày ban hành
+                        <input aria-label={`Ngày ban hành tệp ${index + 1}`} type="date"
+                          value={item.publicationDate}
+                          onChange={(event) => updateBatchFile(item.id, { publicationDate: event.target.value })} />
+                      </label>
+                      <label className="field-label">Cơ quan ban hành
+                        <input aria-label={`Cơ quan ban hành tệp ${index + 1}`} maxLength={300}
+                          value={item.issuingBody}
+                          onChange={(event) => updateBatchFile(item.id, { issuingBody: event.target.value })} />
+                      </label>
+                    </div>
                     <label className="field-label">Đường dẫn nguồn chính thức (HTTPS)
                       <input aria-label={`Đường dẫn nguồn tệp ${index + 1}`} type="url" maxLength={2000}
                         value={item.officialUrl} onChange={(event) => updateBatchFile(item.id, { officialUrl: event.target.value })} />
@@ -907,6 +1082,26 @@ export function AdminPortal({
                         Gửi duyệt
                       </button>
                     )}
+                    {canCurate && item.status === "rejected" && (
+                      <>
+                        {item.review_note && (
+                          <p className="evidence-meta">Lý do từ chối: {item.review_note}</p>
+                        )}
+                        <button
+                          className="secondary-button"
+                          onClick={() => {
+                            setResubmitTarget(item);
+                            setDocTitle(item.title);
+                            setDocNumber(item.document_number ?? "");
+                            setTab("documents");
+                          }}
+                          type="button"
+                        >
+                          <FileUp aria-hidden="true" className="ui-icon" size={15} strokeWidth={1.75} />
+                          Mở sửa &amp; Nộp lại
+                        </button>
+                      </>
+                    )}
                     {canReview && item.status === "pending_review" && (
                       <div className="action-group">
                         <button
@@ -927,14 +1122,51 @@ export function AdminPortal({
                           <CheckCircle2 aria-hidden="true" className="ui-icon" size={15} strokeWidth={1.75} />
                           Phê duyệt & Phát hành
                         </button>
-                        <button
-                          className="secondary-button"
-                          onClick={() => void runMutation(() => handleRejectDraft(item))}
-                          type="button"
-                        >
-                          <XCircle aria-hidden="true" className="ui-icon" size={15} strokeWidth={1.75} />
-                          Từ chối
-                        </button>
+                        {rejectingVersion === item.document_version_id ? (
+                          <div className="form-stack">
+                            <input
+                              aria-label="Lý do từ chối riêng"
+                              disabled={busy}
+                              maxLength={2000}
+                              onChange={(event) => setRejectReason(event.target.value)}
+                              placeholder="Lý do từ chối (bắt buộc)"
+                              type="text"
+                              value={rejectReason}
+                            />
+                            <div className="form-actions">
+                              <button
+                                className="primary-button"
+                                disabled={busy || !rejectReason.trim()}
+                                onClick={() => void runMutation(() => handleRejectDraft(item))}
+                                type="button"
+                              >
+                                Xác nhận từ chối
+                              </button>
+                              <button
+                                className="secondary-button"
+                                onClick={() => {
+                                  setRejectingVersion(undefined);
+                                  setRejectReason("");
+                                }}
+                                type="button"
+                              >
+                                Hủy
+                              </button>
+                            </div>
+                          </div>
+                        ) : (
+                          <button
+                            className="secondary-button"
+                            onClick={() => {
+                              setRejectingVersion(item.document_version_id);
+                              setRejectReason("");
+                            }}
+                            type="button"
+                          >
+                            <XCircle aria-hidden="true" className="ui-icon" size={15} strokeWidth={1.75} />
+                            Từ chối
+                          </button>
+                        )}
                       </div>
                     )}
                   </footer>
@@ -1050,7 +1282,14 @@ export function AdminPortal({
             <h2>Danh mục hiện có ({categories.length})</h2>
             <div className="admin-list">
               {categories.map((cat) => (
-                <div className="compact-admin-item" key={cat.id}>
+                <div
+                  className="compact-admin-item"
+                  id={`admin-category-${cat.id}`}
+                  key={cat.id}
+                  style={cat.id === lastEditedCategoryId
+                    ? { outline: "2px solid var(--accent, #2563eb)", outlineOffset: "2px" }
+                    : undefined}
+                >
                   <div className="compact-admin-main">
                     <div className="compact-admin-title">
                       <strong>{cat.name}</strong>
@@ -1070,7 +1309,7 @@ export function AdminPortal({
                     </button>
                     <button
                       className="secondary-button"
-                      onClick={() => void runMutation(() => handleDeleteCategory(cat.id, cat.name))}
+                      onClick={() => void runMutation(() => handleDeleteCategory(cat))}
                       type="button"
                     >
                       <Trash2 aria-hidden="true" className="ui-icon" size={15} strokeWidth={1.75} />
@@ -1082,6 +1321,51 @@ export function AdminPortal({
               {categories.length === 0 && <p>Chưa có danh mục nào.</p>}
             </div>
           </section>
+          {isSysAdmin && deletedCategories.length > 0 && (
+            <section className="admin-card" aria-label="Danh mục đã xóa">
+              <h2>Danh mục đã xóa ({deletedCategories.length})</h2>
+              <p className="evidence-meta">
+                Quyền tra cứu/thẩm định của các tài khoản vẫn được giữ và sẽ có hiệu lực
+                trở lại khi khôi phục danh mục.
+              </p>
+              <div className="admin-list">
+                {deletedCategories.map((cat) => (
+                  <div
+                    className="compact-admin-item"
+                    id={`admin-category-${cat.id}`}
+                    key={cat.id}
+                    style={cat.id === lastEditedCategoryId
+                      ? { outline: "2px solid var(--accent, #2563eb)", outlineOffset: "2px" }
+                      : undefined}
+                  >
+                    <div className="compact-admin-main">
+                      <div className="compact-admin-title">
+                        <strong>{cat.name}</strong>
+                        <span className="compact-badge">{cat.code}</span>
+                      </div>
+                      <div className="compact-admin-sub">
+                        Số văn bản: <strong>{cat.document_count ?? 0}</strong>
+                        {cat.deleted_at
+                          ? ` · đã xóa lúc ${new Date(cat.deleted_at).toLocaleString("vi-VN")}`
+                          : ""}
+                      </div>
+                    </div>
+                    <div className="form-actions">
+                      <button
+                        className="secondary-button"
+                        disabled={busy}
+                        onClick={() => void runMutation(() => handleRestoreCategory(cat))}
+                        type="button"
+                      >
+                        <RotateCcw aria-hidden="true" className="ui-icon" size={15} strokeWidth={1.75} />
+                        Khôi phục danh mục
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </section>
+          )}
         </div>
       )}
 
@@ -1110,18 +1394,7 @@ export function AdminPortal({
                 />
                 <button
                   className="secondary-button btn-compact"
-                  onClick={() => {
-                    setUName("");
-                    setUDisplay("");
-                    setUPass("");
-                    setURoles(["USER"]);
-                    setUReviewCats([]);
-                    setUMustChange(true);
-                    setUDisabled(false);
-                    setUClearanceRank(0);
-                    setUClearanceExpiresAt("");
-                    setUClearanceNote("");
-                  }}
+                  onClick={() => resetUserForm()}
                   type="button"
                 >
                   <UserPlus aria-hidden="true" className="ui-icon" size={15} strokeWidth={1.75} />
@@ -1157,7 +1430,9 @@ export function AdminPortal({
                       </td>
                       <td>
                         <span className={u.disabled ? "compact-badge locked" : "compact-badge active"}>
-                          {u.disabled ? "Đã khóa" : "Đang hoạt động"}
+                          {u.disabled
+                            ? (u.lock_kind === "admin_locked" ? "Đang bị khóa" : "Đã vô hiệu hóa")
+                            : "Đang hoạt động"}
                         </span>
                       </td>
                       <td>
@@ -1170,8 +1445,11 @@ export function AdminPortal({
                               setUPass("");
                               setURoles(u.roles);
                               setUReviewCats(u.review_category_ids ?? []);
+                              setUCategoryIds(u.category_ids ?? []);
+                              setUAllCategories(Boolean(u.all_categories));
                               setUMustChange(u.must_change_password);
                               setUDisabled(u.disabled);
+                              setEditingSelf(u.id === currentUser.id);
                               setUClearanceRank(u.clearance_rank ?? 0);
                               setUClearanceExpiresAt(u.clearance_expires_at ? u.clearance_expires_at.slice(0, 10) : "");
                               setUClearanceNote(u.clearance_note ?? "");
@@ -1183,7 +1461,10 @@ export function AdminPortal({
                           </button>
                           <button
                             className="secondary-button btn-compact"
-                            disabled={u.id === currentUser.id}
+                            disabled={
+                              u.id === currentUser.id
+                              || (u.disabled && u.lock_kind !== "admin_locked")
+                            }
                             onClick={() => void runMutation(() => handleToggleUserLock(u))}
                             type="button"
                           >
@@ -1312,6 +1593,38 @@ export function AdminPortal({
                   </div>
                 </fieldset>
               )}
+              <fieldset className="field-set">
+                <legend>Danh mục được tra cứu</legend>
+                <label className="checkbox-row">
+                  <input
+                    checked={uAllCategories}
+                    disabled={editingSelf && !uAllCategories}
+                    onChange={(e) => setUAllCategories(e.target.checked)}
+                    type="checkbox"
+                  />
+                  <span>Truy cập tất cả danh mục</span>
+                </label>
+                <div className="category-pills">
+                  {categories.map((cat) => (
+                    <label className="fact-chip" key={cat.id}>
+                      <input
+                        aria-label={`Tra cứu ${cat.name}`}
+                        checked={uCategoryIds.includes(cat.id)}
+                        disabled={uAllCategories}
+                        onChange={() =>
+                          setUCategoryIds((prev) =>
+                            prev.includes(cat.id)
+                              ? prev.filter((id) => id !== cat.id)
+                              : [...prev, cat.id],
+                          )
+                        }
+                        type="checkbox"
+                      />
+                      <span>{cat.name}</span>
+                    </label>
+                  ))}
+                </div>
+              </fieldset>
               <div className="compact-form-grid">
                 <label className="field-label">
                   Cấp độ mật được phép truy cập
@@ -1362,10 +1675,14 @@ export function AdminPortal({
               <label className="checkbox-row">
                 <input
                   checked={uDisabled}
+                  disabled={editingSelf}
                   onChange={(e) => setUDisabled(e.target.checked)}
                   type="checkbox"
                 />
-                <span>Khóa tài khoản (tạm ngừng quyền đăng nhập)</span>
+                <span>
+                  Khóa tài khoản (tạm ngừng quyền đăng nhập)
+                  {editingSelf ? " — không thể tự khóa chính mình" : ""}
+                </span>
               </label>
               <div className="form-actions">
                 <button className="primary-button" disabled={busy} type="submit">
@@ -1473,6 +1790,18 @@ export function AdminPortal({
                       Tài khoản: {ev.username ?? ev.principal_id ?? "hệ thống"} ·{" "}
                       {formatAuditTime(ev.occurred_at)}
                     </p>
+                    {ev.metadata && Object.keys(ev.metadata).length > 0 && (
+                      // L43: show what changed (rule name, edited field, reason…).
+                      <p className="evidence-meta">
+                        {Object.entries(ev.metadata)
+                          .filter(([, value]) => value !== null && value !== undefined && value !== "")
+                          .slice(0, 6)
+                          .map(([key, value]) => `${key}: ${
+                            typeof value === "object" ? JSON.stringify(value) : String(value)
+                          }`)
+                          .join(" · ")}
+                      </p>
+                    )}
                   </div>
                 ))}
               </div>

@@ -85,3 +85,16 @@ it("puts the answer first and links each statement to a numbered supporting clau
   fireEvent.click(screen.getByRole("button", { name: "Diễn giải tiếp" }));
   expect(onContinue).toHaveBeenCalledOnce();
 });
+
+it("shows the classification badge on evidence cards of classified documents (L30)", () => {
+  render(<AiAnswerView accessToken="t" result={result({
+    lead: { text: "Thời hạn là 10 ngày làm việc.", evidence_ids: [`ev_${NODE}`], notes: [],
+            source: "ai", status: "verified" },
+    documents: [document("9/2030/TT-BCA", "1. Thời hạn là 10 ngày làm việc.", {
+      classification_level: "TOI_MAT",
+      classification_rank: 2,
+    })],
+  })} />);
+  const support = screen.getByRole("region", { name: "Căn cứ hỗ trợ" });
+  expect(within(support).getByText(/Tối mật/)).toBeInTheDocument();
+});

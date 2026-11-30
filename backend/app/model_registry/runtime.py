@@ -127,7 +127,7 @@ class EndpointPolicy:
 
     allowed_lan_endpoints: frozenset[str] = frozenset()
     local_ai_token: str | None = field(default=None, repr=False)
-    timeout_seconds: float = 30.0
+    timeout_seconds: float = 120.0
     max_response_bytes: int = 2_000_000
     max_tokens: int = MAX_AI_OUTPUT_TOKENS
 
@@ -135,9 +135,9 @@ class EndpointPolicy:
         if (
             not math.isfinite(self.timeout_seconds)
             or self.timeout_seconds <= 0
-            or self.timeout_seconds > 30
+            or self.timeout_seconds > 120
         ):
-            raise ValueError("AI timeout must be between 0 and 30 seconds")
+            raise ValueError("AI timeout must be between 0 and 120 seconds")
         if self.max_response_bytes < 1 or self.max_response_bytes > 10_000_000:
             raise ValueError("AI response limit is invalid")
         if self.max_tokens < 1 or self.max_tokens > 16_384:
@@ -145,13 +145,13 @@ class EndpointPolicy:
 
     @classmethod
     def from_env(cls) -> EndpointPolicy:
-        timeout_text = os.getenv("EVIDENCE_AI_TIMEOUT_SECONDS", "30").strip()
+        timeout_text = os.getenv("EVIDENCE_AI_TIMEOUT_SECONDS", "120").strip()
         try:
             timeout_seconds = float(timeout_text)
         except ValueError as exc:
             raise ValueError("invalid AI timeout") from exc
-        if not math.isfinite(timeout_seconds) or timeout_seconds <= 0 or timeout_seconds > 30:
-            raise ValueError("AI timeout must be between 0 and 30 seconds")
+        if not math.isfinite(timeout_seconds) or timeout_seconds <= 0 or timeout_seconds > 120:
+            raise ValueError("AI timeout must be between 0 and 120 seconds")
 
         lan_endpoints = frozenset(
             _normalise_endpoint(item)
@@ -405,6 +405,7 @@ class GenerationOutcome:
     """What one local stage call produced, without prompt or answer details for logs."""
 
     content: str | None = None
+    error_code: str | None = None
 
 
 @dataclass(frozen=True)
@@ -442,9 +443,10 @@ class VisionGenerationOutcome:
 @dataclass
 class _CallState:
     local_sends: int = 0
+    error_code: str | None = None
 
     def outcome(self, content: str | None) -> GenerationOutcome:
-        return GenerationOutcome(content=content)
+        return GenerationOutcome(content=content, error_code=self.error_code)
 
 
 @dataclass(frozen=True)
@@ -561,10 +563,14 @@ class RegistryRuntime:
                     budget=budget,
                 )
                 if content is not None:
+                    state.error_code = None
                     return state.outcome(content)
+            if state.error_code is None:
+                state.error_code = "ai_unavailable"
         except Exception as exc:
             # Database and transport details never cross the runtime boundary.
             _LOG.warning("AI %s unavailable: %s", stage, _reason(exc))
+            state.error_code = "ai_unavailable"
         return state.outcome(None)
 
     async def embed(
@@ -750,13 +756,24 @@ class RegistryRuntime:
             task.add_done_callback(self._background.discard)
             raise
         except (AdapterError, httpx.HTTPError, TimeoutError) as exc:
-            unreachable = isinstance(exc, TimeoutError | httpx.TransportError) or (
-                isinstance(exc, AdapterError) and exc.unreachable
+            # L07: a timeout is not an unreachable model.  Only the adapter's explicit
+            # connection-failure flag may trigger the global cooldown.
+            unreachable = isinstance(exc, AdapterError) and exc.unreachable
+            timed_out = isinstance(exc, httpx.TimeoutException | TimeoutError) or (
+                isinstance(exc, AdapterError) and str(exc) == "MODEL_REQUEST_TIMEOUT"
             )
             if unreachable:
                 self._start_cooldown(profile)
-            _LOG.warning("AI %s attempt failed: %s", stage, _reason(exc))
-            await record("unreachable" if unreachable else "error")
+                outcome_label = "unreachable"
+                state.error_code = "ai_unavailable"
+            elif timed_out:
+                outcome_label = "timeout"
+                state.error_code = "ai_timeout"
+            else:
+                outcome_label = "error"
+                state.error_code = "ai_unavailable"
+            _LOG.warning("AI %s attempt failed (%s): %s", stage, outcome_label, _reason(exc))
+            await record(outcome_label)
             return None
         parsed = parse(content)
         if parsed is None:

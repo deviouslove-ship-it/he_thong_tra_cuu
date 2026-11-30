@@ -18,10 +18,42 @@ LOCKOUT = timedelta(minutes=15)
 
 
 class AuthError(Exception):
-    def __init__(self, code: str, status_code: int = 401) -> None:
+    def __init__(
+        self,
+        code: str,
+        status_code: int = 401,
+        *,
+        details: dict[str, object] | None = None,
+        headers: dict[str, str] | None = None,
+    ) -> None:
         super().__init__(code)
         self.code = code
         self.status_code = status_code
+        self.details = details or {}
+        self.headers = headers or {}
+
+
+def _disabled_error(lock_kind: str | None) -> AuthError:
+    """L35: distinguish an administrator lock from a permanent disable."""
+
+    if lock_kind == "admin_locked":
+        return AuthError("ACCOUNT_ADMINISTRATIVELY_LOCKED", 403)
+    return AuthError("ACCOUNT_DISABLED", 403)
+
+
+def _locked_error(locked_until: datetime, now: datetime) -> AuthError:
+    """L36: tell the user how long the credential lockout still lasts."""
+
+    retry_after = max(1, int((locked_until - now).total_seconds()))
+    return AuthError(
+        "ACCOUNT_LOCKED",
+        429,
+        details={
+            "locked_until": locked_until.isoformat(),
+            "retry_after_seconds": retry_after,
+        },
+        headers={"Retry-After": str(retry_after)},
+    )
 
 
 @dataclass(frozen=True)
@@ -72,8 +104,8 @@ async def login(
     async with pool.acquire() as connection:
         row = await connection.fetchrow(
             """SELECT id, username, display_name, password_hash, must_change_password,
-                      locked_until, disabled_at, clearance_rank, clearance_expires_at,
-                      all_categories
+                      locked_until, disabled_at, lock_kind, clearance_rank,
+                      clearance_expires_at, all_categories
                FROM users WHERE lower(username) = lower($1)""",
             name,
         )
@@ -85,26 +117,26 @@ async def login(
     if row is None:
         raise AuthError("INVALID_CREDENTIALS")
     if row["disabled_at"] is not None:
-        raise AuthError("ACCOUNT_DISABLED", 403)
+        raise _disabled_error(row["lock_kind"])
     if row["locked_until"] is not None and row["locked_until"] > now:
-        raise AuthError("ACCOUNT_LOCKED", 429)
+        raise _locked_error(row["locked_until"], now)
     if not valid:
         await _record_failure(pool, name)
         raise AuthError("INVALID_CREDENTIALS")
     token = secrets.token_urlsafe(32)
     async with pool.acquire() as connection, connection.transaction():
         current = await connection.fetchrow(
-            "SELECT password_hash, disabled_at, locked_until, must_change_password, "
-            "clearance_rank, clearance_expires_at, all_categories "
+            "SELECT password_hash, disabled_at, locked_until, lock_kind, "
+            "must_change_password, clearance_rank, clearance_expires_at, all_categories "
             "FROM users WHERE id = $1 FOR UPDATE", row["id"],
         )
         now = datetime.now(UTC)
         if current is None or current["password_hash"] != row["password_hash"]:
             raise AuthError("INVALID_CREDENTIALS")
         if current["disabled_at"] is not None:
-            raise AuthError("ACCOUNT_DISABLED", 403)
+            raise _disabled_error(current["lock_kind"])
         if current["locked_until"] is not None and current["locked_until"] > now:
-            raise AuthError("ACCOUNT_LOCKED", 429)
+            raise _locked_error(current["locked_until"], now)
         eff_clearance = effective_clearance(
             current["clearance_rank"], current["clearance_expires_at"], now
         )

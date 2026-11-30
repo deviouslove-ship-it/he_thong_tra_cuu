@@ -12,8 +12,10 @@ import pytest
 
 from app.effectivity.extract import (
     NodeText,
+    _clean,
     detect_dates,
     extract_relations,
+    find_doc_refs,
     item_valid_from,
     number_key,
     parse_amend_item,
@@ -636,3 +638,27 @@ def test_annex_and_form_replacement_items_reach_the_reviewer() -> None:
     assert parse_amend_item("7. Thay thế cụm từ “A” bằng cụm từ “B” tại Mẫu số 01") == [
         ("modify", "Mẫu số 01")
     ]
+
+
+# --------------------------------------------------------------- L14 regression
+
+
+def test_document_name_before_number_still_finds_the_reference() -> None:
+    cleaned = _clean(
+        "sửa đổi, bổ sung một số điều của Luật Quy hoạch đô thị và nông thôn "
+        "số 47/2024/QH15"
+    )
+    refs = find_doc_refs(cleaned)
+    assert [(ref.type_word, ref.number) for ref in refs] == [
+        ("Luật", "47/2024/QH15")
+    ]
+
+
+def test_line_broken_number_is_one_target_without_truncated_duplicate() -> None:
+    cleaned = _clean(
+        "Thay thế Thông tư số 74/2025/QĐ-\nUBND và bãi bỏ Quyết định "
+        "74/2025/QĐ – UBND"
+    )
+    numbers = [ref.number for ref in find_doc_refs(cleaned)]
+    assert numbers == ["74/2025/QĐ-UBND", "74/2025/QĐ-UBND"]
+    assert "74/2025/QĐ" not in numbers

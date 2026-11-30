@@ -319,9 +319,14 @@ def verify_claim(
         return ClaimCheck(False, "needs_review", ("EFFECTIVITY_NOT_VERIFIED",), support)
     sentence = _closest_sentence(text, quote)
     claim_negated = _has_accented(_QUOTED.sub(" ", text), _NEGATION)
-    if claim_negated and not _has_accented(quote, _NEGATION):
+    # L08: negation is judged on the closest source sentence, not on the whole
+    # (up to 900-character) quote.  A claim "không quy định mức ..." is a reversed
+    # claim when that sentence states a positive rule or a number, even if some
+    # unrelated negation exists elsewhere in the quote.
+    sentence_negated = _has_accented(sentence, _NEGATION)
+    if claim_negated and not sentence_negated:
         return ClaimCheck(False, "needs_review", ("NEGATION_REVERSED",), support)
-    if _has_accented(sentence, _NEGATION) and not claim_negated:
+    if sentence_negated and not claim_negated:
         reasons.append("NEGATION_OMITTED")
     if _has_accented(sentence, _EXCEPTION) and not _has_accented(
             text, ("trừ", "ngoại trừ", "không áp dụng", "ngoại lệ")):

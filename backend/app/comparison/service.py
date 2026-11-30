@@ -301,13 +301,48 @@ async def _amendment_links(
     ]
 
 
+_STRUCTURAL_KEY_LABELS = {
+    "dieu": "Điều", "khoan": "Khoản", "diem": "Điểm", "chuong": "Chương",
+    "muc": "Mục", "phuluc": "Phụ lục", "part": "Phần", "doan": "Đoạn văn",
+}
+
+
+def format_structural_key_vi(raw: str | None) -> str:
+    """L28: turn an internal structural key into a Vietnamese label.
+
+    ``dieu:4:`` -> "Điều 4", ``chuong:I`` -> "Chương I", ``phuluc::`` -> "Phụ lục",
+    ``doan`` -> "Đoạn văn" (also for nested keys such as ``dieu:5/khoan:1``).
+    """
+
+    key = (raw or "").strip()
+    if not key:
+        return ""
+    parts: list[str] = []
+    for token in key.split("/"):
+        piece = token.strip()
+        if not piece:
+            continue
+        if piece.lower() == "doan":
+            parts.append("Đoạn văn")
+            continue
+        name, _, value = piece.partition(":")
+        label = _STRUCTURAL_KEY_LABELS.get(name.lower())
+        if label is None:
+            continue
+        cleaned = value.strip(" :")
+        parts.append(f"{label} {cleaned}" if cleaned else label)
+    return ", ".join(parts)
+
+
 def _side_view(node: LogicalNode | None) -> dict[str, Any] | None:
     if node is None:
         return None
     return {
         "node_id": node.primary_node_id,
         "member_node_ids": list(node.member_node_ids),
-        "citation_label": node.citation_label,
+        # L28: never show an internal key to the reader.
+        "citation_label": node.citation_label or format_structural_key_vi(
+            node.structural_key) or None,
         "structural_key": node.structural_key,
         "text_original": node.text_original,
         "page_start": node.page_start,
@@ -328,6 +363,7 @@ def _signals_view(signals: ChangeSignals) -> dict[str, Any]:
             for span in signals.amounts_changed
         ],
         "dates_changed": [list(item) for item in signals.dates_changed],
+        "numbers_changed": list(signals.numbers_changed),
         "modality_shifted": signals.modality_shifted,
         "exception_changed": signals.exception_changed,
         "impact_level": signals.impact_level,
@@ -378,6 +414,9 @@ def _highlight(item: dict[str, Any]) -> str:
     if signals["dates_changed"]:
         parts.append("ngày: " + ", ".join(
             f"{day:02d}/{month:02d}/{year}" for day, month, year in signals["dates_changed"]))
+    if signals["numbers_changed"]:
+        # L13: table/speed/quantity numbers that are not amounts or dates.
+        parts.append("số liệu: " + ", ".join(signals["numbers_changed"]))
     if signals["modality_shifted"]:
         parts.append("thay đổi mức độ bắt buộc/cho phép/cấm")
     if signals["exception_changed"]:

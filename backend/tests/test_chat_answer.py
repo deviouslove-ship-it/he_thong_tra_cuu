@@ -98,3 +98,28 @@ def test_nothing_relevant_says_so_without_inventing_documents() -> None:
     assert composed.documents == [] and composed.evidence == []
     assert composed.answer is not None and composed.answer.outcome == "not_found"
     assert "100 văn bản" in composed.answer.summary
+
+
+def test_answer_puts_in_force_document_first_and_quotes_it() -> None:
+    """L11: the summary names the in-force document and the answer point carries the amount."""
+
+    active_doc, replaced_doc = str(uuid4()), str(uuid4())
+    items = [
+        _item(replaced_doc, "Điều 3", "Mức lương tối thiểu là 4.960.000 đồng.",
+              number="74/2024/NĐ-CP", rank=1),
+        _item(active_doc, "Điều 3",
+              "Mức lương tối thiểu tháng là 5.700.000 đồng.", number="399/2026/NĐ-CP",
+              rank=2),
+    ]
+    items[0]["effectivity"] = {"status": "replaced"}
+    items[1]["effectivity"] = {"status": "active"}
+    composed = compose(
+        question="Mức lương tối thiểu vùng I là bao nhiêu?",
+        phrases=["mức lương tối thiểu"], items=items, rules=[], as_of=AS_OF,
+    )
+    answer = composed.answer
+    assert answer is not None
+    assert answer.points[0].startswith("Thông tư 399/2026/NĐ-CP")
+    assert "5.700.000" in answer.points[0]
+    assert "Văn bản đang có hiệu lực" in answer.summary
+    assert "399/2026/NĐ-CP" in answer.summary

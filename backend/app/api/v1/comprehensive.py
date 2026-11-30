@@ -51,6 +51,9 @@ class ComprehensiveSearchRequest(BaseModel):
     tier: list[Literal["direct", "related", "weak", "unscored"]] = Field(
         default_factory=list, max_length=4)
     classification_levels: list[str] = Field(default_factory=list, max_length=8)
+    # L31: filter by the approved version's publication date.
+    publication_date_from: date | None = None
+    publication_date_to: date | None = None
 
 
 class ConceptRequest(BaseModel):
@@ -94,6 +97,8 @@ async def comprehensive_search(
             mode=body.mode,
             classification_levels=tuple(body.classification_levels),
             clearance_rank=principal.clearance_rank,
+            publication_date_from=body.publication_date_from,
+            publication_date_to=body.publication_date_to,
         ))
         return await service.page(
             UUID(principal.id), result, page=1, page_size=body.page_size, view=body.view,

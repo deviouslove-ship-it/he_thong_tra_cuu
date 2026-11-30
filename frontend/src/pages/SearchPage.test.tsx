@@ -164,3 +164,28 @@ it.each([
   expect(screen.queryByRole("region", { name: "Kết quả tìm kiếm" })).not.toBeInTheDocument();
   expect(screen.getByRole("searchbox", { name: "Nội dung cần tìm" })).toHaveValue("báo cáo định kỳ");
 });
+
+it("sends the publication-date range filter (L31)", async () => {
+  const fetcher = install();
+  render(<SearchPage accessToken="token" />);
+  fireEvent.change(screen.getByLabelText("Ban hành từ ngày"), {
+    target: { value: "2020-01-01" },
+  });
+  fireEvent.change(screen.getByLabelText("Đến ngày ban hành"), {
+    target: { value: "2021-12-31" },
+  });
+  await searchFor("báo cáo định kỳ");
+  expect(bodyOf(fetcher, "/api/v1/search/comprehensive")).toMatchObject({
+    publication_date_from: "2020-01-01",
+    publication_date_to: "2021-12-31",
+  });
+  expect(window.location.search).toContain("publication_date_from=2020-01-01");
+});
+
+it("keeps the classification filter for users cleared for classified documents (L31)", async () => {
+  const fetcher = install();
+  render(<SearchPage accessToken="token" userClearanceRank={2} />);
+  await waitFor(() => expect(fetcher.mock.calls.length).toBeGreaterThan(0));
+  expect(screen.getByText("Độ mật")).toBeInTheDocument();
+  expect(screen.getByLabelText("Tối mật")).toHaveAttribute("type", "checkbox");
+});

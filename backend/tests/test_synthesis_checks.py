@@ -1,4 +1,4 @@
-"""G4 code checks on AI-written points (design §7) and G3 item reading.  HƯ CẤU text."""
+﻿"""G4 code checks on AI-written points (design §7) and G3 item reading.  HƯ CẤU text."""
 
 from __future__ import annotations
 
@@ -51,3 +51,38 @@ def test_amending_items_map_to_clause_targets() -> None:
         "khoản 1 Điều 16.") == [("modify", "điểm c khoản 1 Điều 15"),
                                 ("modify", "điểm c khoản 1 Điều 16")]
     assert parse_amend_item("1. Thông tư này quy định HƯ CẤU.") == []
+
+# ---------------------------------------------------------------------------
+# L08: a negated claim is judged against the closest source sentence
+# ---------------------------------------------------------------------------
+
+def test_reversed_negation_against_positive_clause_is_dropped() -> None:
+    from app.synthesis.checks import ClaimEvidence, verify_claim
+
+    quote = (
+        "Mức lương tối thiểu tháng đối với người lao động làm việc đủ thời giờ "
+        "là 5.700.000 đồng."
+    )
+    evidence = {"e1": ClaimEvidence(given=quote, quote=quote)}
+
+    reversed_claim = verify_claim(
+        "Văn bản này không quy định mức lương tối thiểu tháng.", ["e1"], evidence
+    )
+    assert reversed_claim.keep is False
+    assert "NEGATION_REVERSED" in reversed_claim.reasons
+
+    positive_claim = verify_claim(
+        "Mức lương tối thiểu tháng là 5.700.000 đồng.", ["e1"], evidence
+    )
+    assert "NEGATION_REVERSED" not in positive_claim.reasons
+
+
+def test_negation_is_accepted_when_the_closest_sentence_is_negative() -> None:
+    from app.synthesis.checks import ClaimEvidence, verify_claim
+
+    quote = "Cơ quan nhà nước không quy định mức phí này đối với hộ gia đình."
+    evidence = {"e1": ClaimEvidence(given=quote, quote=quote)}
+    claim = verify_claim(
+        "Văn bản không quy định mức phí đối với hộ gia đình.", ["e1"], evidence
+    )
+    assert "NEGATION_REVERSED" not in claim.reasons

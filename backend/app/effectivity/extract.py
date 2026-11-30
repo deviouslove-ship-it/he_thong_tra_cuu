@@ -19,6 +19,7 @@ TYPE_WORDS: dict[str, str] = {
     "bộ luật": "law", "luật": "law", "pháp lệnh": "ordinance", "nghị quyết": "resolution",
     "nghị định": "decree", "thông tư liên tịch": "joint_circular", "thông tư": "circular",
     "quyết định": "decision", "chỉ thị": "directive", "văn bản hợp nhất": "consolidated",
+    "công văn": "official_letter",
 }
 _TYPE_ALT = "|".join(
     sorted((re.escape(word) for word in TYPE_WORDS), key=len, reverse=True)
@@ -30,6 +31,19 @@ _DATE_WORDS = (
 )
 DOC_REF = re.compile(
     rf"(?P<type>{_TYPE_ALT})\s+(?:(?P<so>số)\s+)?(?P<number>{_NUMBER})"
+    rf"(?:\s+(?P<ngay>ngày\s+)?(?:{_DATE_WORDS}))?",
+    re.IGNORECASE,
+)
+# L14: "Luật Quy hoạch đô thị và nông thôn số 47/2024/QH15" — the proper name of the
+# document sits between the type word and "số <number>".  Name words stop at relation
+# verbs and structural words so a sentence cannot swallow the relation itself.
+_BAD_NAME_WORD = (
+    r"(?!(?:số|ngày|thay|sửa|bổ|bãi|thế|điều|khoản|điểm|chương|mục|và\s+thay)\b)"
+)
+_NAMED_DOC_REF = re.compile(
+    rf"(?P<type>{_TYPE_ALT})\s+"
+    rf"(?P<name>(?:{_BAD_NAME_WORD}[^\s.;,]+(?:\s+|$)){{0,17}}?)"
+    rf"(?P<so>số)\s+(?P<number>{_NUMBER})"
     rf"(?:\s+(?P<ngay>ngày\s+)?(?:{_DATE_WORDS}))?",
     re.IGNORECASE,
 )
@@ -164,7 +178,16 @@ class Extraction:
 
 
 def _clean(text: str) -> str:
-    return re.sub(r"\s+", " ", unicode_nfc(text)).strip()
+    normalized = unicode_nfc(text)
+    # L14: a document number split across a line break ("74/2025/QĐ-\nUBND") is one
+    # number; normalize the spaces around the hyphen in the number itself.
+    normalized = re.sub(r"-\s*\n\s*", "-", normalized)
+    normalized = re.sub(
+        r"(\d{1,5}[a-z]?/(?:\d{4}/)?[A-ZĐ][0-9A-ZĐa-z&\-]*)\s*[-–—]\s*([A-ZĐ0-9]+)\b",
+        r"\1-\2",
+        normalized,
+    )
+    return re.sub(r"\s+", " ", normalized).strip()
 
 
 def _date_from(match: re.Match[str]) -> date | None:
@@ -187,20 +210,38 @@ def number_key(number: str) -> str:
 
 def find_doc_refs(text: str) -> list[DocRef]:
     refs: list[DocRef] = []
-    for match in DOC_REF.finditer(text):
-        word = match.group("type").lower()
-        number = match.group("number").rstrip("-")
-        doc_type = TYPE_WORDS.get(word, "other")
-        if "VBHN" in number.upper():
-            doc_type = "consolidated"
-        has_date = bool(match.group("d") or match.group("d2"))
-        refs.append(DocRef(
-            type_word=match.group("type"), doc_type=doc_type, number=number,
-            number_key=number_key(number), issue_date=_date_from(match),
-            start=match.start(), end=match.end(),
-            strict_row=has_date and not match.group("so") and not match.group("ngay"),
-        ))
-    return refs
+    seen: set[tuple[int, int, str]] = set()
+    for pattern in (DOC_REF, _NAMED_DOC_REF):
+        for match in pattern.finditer(text):
+            number = match.group("number").rstrip("-")
+            span = (match.start(), match.end(), number)
+            if span in seen:
+                continue
+            seen.add(span)
+            word = match.group("type").lower()
+            doc_type = TYPE_WORDS.get(word, "other")
+            if "VBHN" in number.upper():
+                doc_type = "consolidated"
+            has_date = bool(match.group("d") or match.group("d2"))
+            refs.append(DocRef(
+                type_word=match.group("type"), doc_type=doc_type, number=number,
+                number_key=number_key(number), issue_date=_date_from(match),
+                start=match.start(), end=match.end(),
+                strict_row=has_date and not match.group("so") and not match.group("ngay"),
+            ))
+    refs.sort(key=lambda ref: ref.start)
+    # L14: drop a truncated target ("74/2025/QĐ") when the full number
+    # ("74/2025/QĐ-UBND") covers the same position.
+    return [
+        ref for ref in refs
+        if not any(
+            other is not ref
+            and other.number != ref.number
+            and other.number.startswith(ref.number)
+            and other.start <= ref.start <= other.end
+            for other in refs
+        )
+    ]
 
 
 def is_consolidated(document_number: str | None, title: str) -> bool:
@@ -214,24 +255,60 @@ def is_repeal_list(title: str, first_text: str) -> bool:
     return "danh mục" in head and "hết hiệu lực" in head
 
 
-def detect_dates(nodes: Sequence[NodeText], *, doc_type: str, consolidated: bool) -> DatesDetected:
-    """Issue date and issuing body from the header; effective date from "X này có hiệu lực"."""
+_SIGNING_BODY_SKIP = ("CỘNG HÒA", "ĐỘC LẬP", "TỰ DO", "HẠNH PHÚC")
 
-    if not nodes:
+
+def _issuing_body_from_page(text: str) -> str | None:
+    """L22: uppercase agency block immediately above the "Số:" line."""
+
+    lines = [line.strip() for line in _clean(text).split("\n") if line.strip()]
+    for index, line in enumerate(lines):
+        if line.upper().startswith("SỐ"):
+            for above in reversed(lines[max(0, index - 8):index]):
+                upper = above.upper()
+                if any(skip in upper for skip in _SIGNING_BODY_SKIP):
+                    continue
+                if above == upper and any(char.isalpha() for char in above):
+                    return above.title()
+            break
+    return None
+
+
+def detect_dates(
+    nodes: Sequence[NodeText], *, doc_type: str, consolidated: bool,
+    page_texts: Sequence[str] = (),
+) -> DatesDetected:
+    """Issue date and issuing body from the header; effective date from "X này có hiệu lực".
+
+    L22: the signing date may sit on the last page and the issuing body in the
+    administrative header of the first page, so page texts are read as well.
+    """
+
+    if not nodes and not page_texts:
         return DatesDetected()
-    header = _clean(nodes[0].text)[:700]
+    header = _clean(nodes[0].text)[:700] if nodes else _clean(page_texts[0])[:700]
     issue = _ISSUE.search(header)
     issue_date = _date_from(issue) if issue else None
+    first_page = _clean(page_texts[0]) if page_texts else header
+    last_page = _clean(page_texts[-1]) if page_texts else ""
+    if issue is None and last_page:
+        issue = _ISSUE.search(last_page)
+        issue_date = _date_from(issue) if issue else None
     body = _BODY.match(header)
-    issuing_body = body.group(1).strip().title() if body else None
+    if body is not None:
+        issuing_body = body.group(1).strip().title()
+    else:
+        issuing_body = _issuing_body_from_page(first_page)
     if consolidated:
         return DatesDetected(
             issue_date=None, issue_quote=None, issuing_body=issuing_body,
         )
     own_word = next((word for word, code in TYPE_WORDS.items() if code == doc_type), None)
     fallback: tuple[re.Match[str], str] | None = None
-    for node in nodes:
-        text = _clean(node.text)
+    texts = [_clean(node.text) for node in nodes]
+    if last_page and last_page not in texts:
+        texts.append(last_page)
+    for text in texts:
         for match in _EFFECTIVE.finditer(text):
             subject = match.group("subj").lower()
             if own_word is None or subject == own_word:

@@ -1,4 +1,4 @@
-# Đề xuất mô hình AI theo từng mục cấu hình
+﻿# Đề xuất mô hình AI theo từng mục cấu hình
 
 Cập nhật 28/11/2026 (phiên bản `1.6.0` — chỉ dùng mô hình AI cục bộ / LAN theo [ADR-011](architecture-decisions/ADR-011-local-only-ai-runtime.md)). Bảng gợi ý và phép đo ban đầu bên dưới là tài liệu tham khảo thời điểm 06/11/2026, không phải cấu hình vận hành bắt buộc; tốc độ chạy Local là ước tính trên phần cứng tham chiếu và cần đo trực tiếp trên máy đích (mục 4).
 
@@ -21,7 +21,7 @@ Cập nhật 28/11/2026 (phiên bản `1.6.0` — chỉ dùng mô hình AI cục
 Giai đoạn `answer` làm một việc: nhận tối đa 8 căn cứ (mỗi căn cứ cắt 1.200 ký tự, khoảng 3.000 đến
 4.000 token) và trả JSON `{"evidence_ids":[...]}` chọn tối đa 3 căn cứ. Mô hình không viết câu trả lời, không
 viết trích dẫn. Vì vậy không cần mô hình lớn; cần hiểu tiếng Việt của văn bản hành chính, nghiệp vụ, tuân thủ
-định dạng JSON và phản hồi trong 15 giây (cấu hình `EVIDENCE_AI_TIMEOUT_SECONDS`, tối đa 30).
+định dạng JSON và phản hồi trong 15 giây (cấu hình `EVIDENCE_AI_TIMEOUT_SECONDS`, tối đa 120).
 
 ## 2. Cấu hình Local / LAN cho sinh văn bản và chọn căn cứ (`answer`, `summarize`, …)
 

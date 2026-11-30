@@ -4,6 +4,11 @@ from __future__ import annotations
 
 import re
 
+# Placeholder replaced by a node-only (document_nodes column) superset of the tier
+# condition; pushing it into ``matched_nodes`` lets PostgreSQL use the GIN index
+# before joining spans, pages and effectivity rows (L06).
+NODE_FILTER = "/*node_filter*/"
+
 _VI_UPPER = "ÀÁẠẢÃÂẦẤẬẨẪĂẰẮẶẲẴÈÉẸẺẼÊỀẾỆỂỄÌÍỊỈĨÒÓỌỎÕÔỒỐỘỔỖƠỜỚỢỞỠÙÚỤỦŨƯỪỨỰỬỮỲÝỴỶỸĐ"
 
 
@@ -89,6 +94,14 @@ _PARTIAL = f"""(
 )"""
 
 
+def _render_node_filter(base_sql: str, node_condition: str) -> str:
+    """Push the node-only tier condition into the ``matched_nodes`` CTE (L06)."""
+
+    if NODE_FILTER not in base_sql:
+        return base_sql
+    return base_sql.replace(NODE_FILTER, node_condition)
+
+
 def document_page_sql(base_sql: str, kind: str, candidate_limit: int | None = None) -> str:
     """All values are bound parameters; ``kind`` is an internal constant.
 
@@ -99,8 +112,8 @@ def document_page_sql(base_sql: str, kind: str, candidate_limit: int | None = No
     limit_sql = ""
     if candidate_limit is not None:
         limit_sql = f"\n    LIMIT {max(1, int(candidate_limit))}"
-    condition, tier, score = _tier_parts(kind)
-    return base_sql + f"""
+    condition, node_condition, tier, score = _tier_parts(kind)
+    return _render_node_filter(base_sql, node_condition) + f"""
 , candidates AS MATERIALIZED (
     SELECT base.*, {tier} AS tier, {score} AS score
     FROM base WHERE ({condition}) AND ($17::text IS NULL OR TRUE){limit_sql}
@@ -142,8 +155,8 @@ def candidates_sql(base_sql: str, kind: str, limit: int) -> str:
     Same 17 parameters as :func:`document_page_sql`; the window bounds are unused.
     """
 
-    condition, tier, score = _tier_parts(kind)
-    return base_sql + f"""
+    condition, node_condition, tier, score = _tier_parts(kind)
+    return _render_node_filter(base_sql, node_condition) + f"""
 , candidates AS MATERIALIZED (
     SELECT base.node_id, base.document_id, base.document_number, base.source_hash,
            {tier} AS tier, {score} AS score
@@ -163,17 +176,27 @@ ORDER BY COALESCE($12::text <> '' AND EXISTS (
 """
 
 
-def _tier_parts(kind: str) -> tuple[str, str, str]:
+def _tier_parts(kind: str) -> tuple[str, str, str, str]:
+    """Return ``(condition, node_condition, tier, score)`` for one internal tier.
+
+    ``condition`` is exact and may reference document columns (number match).
+    ``node_condition`` is a node-only superset pushed into ``matched_nodes`` (L06).
+    """
+
     if kind == "phrase":
         condition = (
             f"$1::text <> '' AND {_FOLDED} "
             f"AND ({_ALL_TERMS} OR ($12::text <> '' AND {_NUMBER_KEY} = $12))"
+        )
+        node_condition = (
+            f"($1::text <> '' AND {_FOLDED} AND {_ALL_TERMS}) OR ($12::text <> '')"
         )
         tier = f"CASE WHEN {_EXACT} THEN 1 ELSE 2 END"
         score = """ts_rank_cd(to_tsvector('simple'::regconfig, text_folded),
                               phraseto_tsquery('simple'::regconfig, $2))"""
     elif kind == "terms":
         condition = f"{_ALL_TERMS} OR ($12::text <> '' AND {_NUMBER_KEY} = $12)"
+        node_condition = f"{_ALL_TERMS} OR ($12::text <> '')"
         tier = "3"
         score = """GREATEST(
             ts_rank_cd(to_tsvector('simple'::regconfig, text_indexed),
@@ -182,6 +205,7 @@ def _tier_parts(kind: str) -> tuple[str, str, str]:
                        plainto_tsquery('simple'::regconfig, $17)))"""
     elif kind == "approximate":
         condition = f"{_PARTIAL} AND NOT {_ALL_TERMS}"
+        node_condition = _PARTIAL
         tier = "4"
         score = """(SELECT count(*) FROM unnest($3::text[]) AS term
             WHERE to_tsvector('simple'::regconfig, text_indexed)
@@ -190,4 +214,4 @@ def _tier_parts(kind: str) -> tuple[str, str, str]:
                       @@ plainto_tsquery('simple'::regconfig, term))::real"""
     else:
         raise ValueError("Invalid internal search tier")
-    return condition, tier, score
+    return condition, node_condition, tier, score

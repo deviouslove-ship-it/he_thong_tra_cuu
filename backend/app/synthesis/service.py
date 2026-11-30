@@ -329,8 +329,9 @@ class SynthesisService:
             parse=focused.parse_output, accept=focused.accepts(plan, keys, seen),
         )
         state.model_calls += 1
-        # Keep what the model said with its review notes when checks were partial.
-        content = outcome.content or seen.get("canonical")
+        # L08: never substitute JSON that ``accepts()`` rejected.  If the model answer
+        # was unusable, the batch keeps its clean "not interpreted" state.
+        content = outcome.content
         if content is None:
             return
         state.model_answers += 1
@@ -349,7 +350,8 @@ class SynthesisService:
                 parse=focused.parse_output, accept=focused.accepts(plan, keys, retry_seen),
             )
             state.model_calls += 1
-            retried = outcome.content or retry_seen.get("canonical")
+            # L08: the repair attempt is held to the same rule as the first answer.
+            retried = outcome.content
             if retried is not None:
                 summary, points, more, missing = focused.check_claims(
                     plan, retried, keys, previous)

@@ -48,15 +48,18 @@ async def list_authorized_categories(pool: Any, *, principal_id: UUID) -> list[d
     ]
 
 
-async def list_all_categories(pool: Any) -> list[dict[str, Any]]:
+async def list_all_categories(
+    pool: Any, *, include_deleted: bool = False
+) -> list[dict[str, Any]]:
     async with pool.acquire() as connection:
         rows = await connection.fetch(
-            """SELECT c.id, c.code, c.name, c.created_at,
+            """SELECT c.id, c.code, c.name, c.created_at, c.deleted_at,
                       (SELECT count(*) FROM document_categories dc WHERE dc.category_id = c.id)
                         AS document_count
                FROM categories c
-               WHERE c.deleted_at IS NULL
-               ORDER BY c.name ASC, c.code ASC"""
+               WHERE $1::boolean OR c.deleted_at IS NULL
+               ORDER BY c.name ASC, c.code ASC""",
+            include_deleted,
         )
     return [
         {
@@ -65,6 +68,10 @@ async def list_all_categories(pool: Any) -> list[dict[str, Any]]:
             "name": row["name"],
             "document_count": int(row["document_count"] or 0),
             "created_at": row["created_at"].isoformat(),
+            "deleted": row["deleted_at"] is not None,
+            "deleted_at": (
+                row["deleted_at"].isoformat() if row["deleted_at"] else None
+            ),
         }
         for row in rows
     ]
@@ -120,6 +127,15 @@ async def delete_category(
     category_id: UUID,
 ) -> dict[str, Any]:
     async with pool.acquire() as connection, connection.transaction():
+        document_count = int(
+            await connection.fetchval(
+                "SELECT count(*) FROM document_categories WHERE category_id = $1",
+                category_id,
+            )
+            or 0
+        )
+        if document_count > 0:
+            raise AdminServiceError("CATEGORY_IN_USE", 409)
         row = await connection.fetchrow(
             """UPDATE categories
                SET deleted_at = now()
@@ -129,19 +145,64 @@ async def delete_category(
         )
         if row is None:
             raise AdminServiceError("CATEGORY_NOT_FOUND", 404)
-        await connection.execute(
-            "DELETE FROM category_acl WHERE category_id = $1",
-            category_id,
-        )
+        # L04: category_acl is kept so a restore brings the grants back; deleted
+        # categories never grant access because authorized_categories joins on
+        # categories.deleted_at IS NULL.
         await append_audit(
             connection,
             principal_id=actor_id,
             action="admin.delete_category",
             target_type="category",
             target_id=str(row["id"]),
-            metadata={"code": row["code"], "name": row["name"]},
+            metadata={
+                "code": row["code"],
+                "name": row["name"],
+                "document_count": document_count,
+            },
         )
-    return {"id": str(row["id"]), "code": row["code"], "status": "deleted"}
+    return {
+        "id": str(row["id"]),
+        "code": row["code"],
+        "status": "deleted",
+        "document_count": document_count,
+    }
+
+
+async def restore_category(
+    pool: Any,
+    *,
+    actor_id: UUID,
+    category_id: UUID,
+) -> dict[str, Any]:
+    """L04: restore a soft-deleted category and the ACL rows kept for it."""
+
+    try:
+        async with pool.acquire() as connection, connection.transaction():
+            row = await connection.fetchrow(
+                """UPDATE categories
+                   SET deleted_at = NULL
+                   WHERE id = $1 AND deleted_at IS NOT NULL
+                   RETURNING id, code, name""",
+                category_id,
+            )
+            if row is None:
+                raise AdminServiceError("CATEGORY_NOT_FOUND", 404)
+            await append_audit(
+                connection,
+                principal_id=actor_id,
+                action="admin.restore_category",
+                target_type="category",
+                target_id=str(row["id"]),
+                metadata={"code": row["code"], "name": row["name"]},
+            )
+    except asyncpg.UniqueViolationError as exc:
+        raise AdminServiceError("CATEGORY_CODE_CONFLICT", 409) from exc
+    return {
+        "id": str(row["id"]),
+        "code": row["code"],
+        "name": row["name"],
+        "status": "active",
+    }
 
 
 async def update_category(
@@ -175,6 +236,7 @@ async def list_users(pool: Any) -> list[dict[str, Any]]:
                       u.disabled_at, u.last_login_at, u.created_at,
                       u.clearance_rank, u.clearance_expires_at, u.clearance_note,
                       u.all_categories,
+                      u.lock_kind,
                       COALESCE(
                         ARRAY(
                           SELECT ur.role_code FROM user_roles ur
@@ -216,11 +278,27 @@ async def list_users(pool: Any) -> list[dict[str, Any]]:
             ),
             "clearance_note": row["clearance_note"],
             "all_categories": bool(row["all_categories"]),
+            "lock_kind": row["lock_kind"],
             "last_login_at": row["last_login_at"].isoformat() if row["last_login_at"] else None,
             "created_at": row["created_at"].isoformat(),
         }
         for row in rows
     ]
+
+
+async def _active_sys_admin_count(connection: Any, *, excluding: UUID) -> int:
+    """Active SYS_ADMIN accounts other than ``excluding`` (last-admin safeguards)."""
+
+    return int(
+        await connection.fetchval(
+            """SELECT count(*)
+               FROM users u
+               JOIN user_roles r ON r.user_id = u.id AND r.role_code = 'SYS_ADMIN'
+               WHERE u.disabled_at IS NULL AND u.id <> $1""",
+            excluding,
+        )
+        or 0
+    )
 
 
 async def create_or_update_user(
@@ -277,10 +355,48 @@ async def create_or_update_user(
         )
         granted_by = actor_id if actor_exists else None
         existing = await connection.fetchrow(
-            "SELECT id, clearance_rank, clearance_expires_at, all_categories "
-            "FROM users WHERE lower(username) = lower($1) FOR UPDATE",
+            "SELECT id, clearance_rank, clearance_expires_at, all_categories, "
+            "disabled_at, lock_kind FROM users "
+            "WHERE lower(username) = lower($1) FOR UPDATE",
             clean_user,
         )
+        existing_roles: set[str] = set()
+        existing_category_ids: set[UUID] = set()
+        if existing is not None:
+            existing_roles = set(
+                await connection.fetchval(
+                    "SELECT array_agg(role_code) FROM user_roles WHERE user_id = $1",
+                    existing["id"],
+                )
+                or []
+            )
+            existing_category_ids = set(
+                await connection.fetchval(
+                    "SELECT array_agg(category_id) FROM category_acl "
+                    "WHERE user_id = $1 AND can_query",
+                    existing["id"],
+                )
+                or []
+            )
+            # L01/L09: an administrator may not lock themselves or grant themselves
+            # roles, clearance or all-category access through the edit form.
+            if existing["id"] == actor_id:
+                if disabled:
+                    raise AdminServiceError("CANNOT_DISABLE_SELF", 409)
+                if set(norm_roles) - existing_roles:
+                    raise AdminServiceError("CANNOT_SELF_ELEVATE", 403)
+                if norm_rank > int(existing["clearance_rank"] or 0):
+                    raise AdminServiceError("CANNOT_SELF_ELEVATE", 403)
+                if all_categories and not bool(existing["all_categories"]):
+                    raise AdminServiceError("CANNOT_SELF_ELEVATE", 403)
+            # L01: never remove (or lock) the last active SYS_ADMIN.
+            losing_admin = "SYS_ADMIN" in existing_roles and (
+                "SYS_ADMIN" not in norm_roles or disabled
+            )
+            if losing_admin and await _active_sys_admin_count(
+                connection, excluding=existing["id"]
+            ) == 0:
+                raise AdminServiceError("LAST_SYS_ADMIN_REQUIRED", 409)
         clearance_changed = False
         sessions_revoked = False
         if existing is None:
@@ -290,13 +406,14 @@ async def create_or_update_user(
                 """INSERT INTO users
                    (username, display_name, password_hash, must_change_password, disabled_at,
                     clearance_rank, clearance_expires_at, clearance_granted_by,
-                    clearance_note, all_categories)
+                    clearance_note, all_categories, lock_kind)
                    VALUES ($1, $2, $3, $4, CASE WHEN $5 THEN now() ELSE NULL END,
-                           $6, $7, $8, $9, $10)
+                           $6, $7, $8, $9, $10,
+                           CASE WHEN $5 THEN 'admin_locked' ELSE 'disabled' END)
                    RETURNING id, username, display_name, must_change_password,
                              disabled_at, last_login_at, created_at,
                              clearance_rank, clearance_expires_at, clearance_note,
-                             all_categories""",
+                             all_categories, lock_kind""",
                 clean_user,
                 clean_display,
                 pw_hash,
@@ -331,12 +448,13 @@ async def create_or_update_user(
                        clearance_expires_at = $7,
                        clearance_granted_by = $8,
                        clearance_note = $9,
-                       all_categories = $10
+                       all_categories = $10,
+                       lock_kind = CASE WHEN $5 THEN 'admin_locked' ELSE 'disabled' END
                    WHERE id = $1
                    RETURNING id, username, display_name, must_change_password,
                              disabled_at, last_login_at, created_at,
                              clearance_rank, clearance_expires_at, clearance_note,
-                             all_categories""",
+                             all_categories, lock_kind""",
                 user_id,
                 clean_display,
                 pw_hash,
@@ -348,8 +466,19 @@ async def create_or_update_user(
                 clean_note,
                 all_categories,
             )
-            downgraded = norm_rank < prev_rank or (prev_all_cat and not all_categories)
-            if disabled or pw_hash is not None or downgraded:
+            # L09: any change of roles, categories, clearance, lock state or password
+            # revokes existing sessions immediately.
+            roles_changed = set(norm_roles) != existing_roles
+            categories_changed = set(category_ids) != existing_category_ids
+            prev_disabled = existing["disabled_at"] is not None
+            if (
+                disabled
+                or pw_hash is not None
+                or clearance_changed
+                or roles_changed
+                or categories_changed
+                or prev_disabled != disabled
+            ):
                 sessions_revoked = True
                 await connection.execute(
                     "UPDATE auth_sessions SET revoked_at = now() "
@@ -429,8 +558,76 @@ async def create_or_update_user(
         ),
         "clearance_note": row["clearance_note"],
         "all_categories": bool(row["all_categories"]),
+        "lock_kind": row["lock_kind"],
         "last_login_at": row["last_login_at"].isoformat() if row["last_login_at"] else None,
         "created_at": row["created_at"].isoformat(),
+    }
+
+
+async def set_user_lock_state(
+    pool: Any,
+    *,
+    actor_id: UUID,
+    user_id: UUID,
+    disabled: bool,
+    reason: str | None = None,
+) -> dict[str, Any]:
+    """L35: administrator lock/unlock keeps roles, categories and clearance untouched."""
+
+    if user_id == actor_id and disabled:
+        raise AdminServiceError("CANNOT_DISABLE_SELF", 409)
+    async with pool.acquire() as connection, connection.transaction():
+        target = await connection.fetchrow(
+            """SELECT u.id, u.username, u.disabled_at,
+                      (SELECT array_agg(role_code) FROM user_roles
+                       WHERE user_id = u.id) AS roles
+               FROM users u WHERE u.id = $1 FOR UPDATE""",
+            user_id,
+        )
+        if target is None:
+            raise AdminServiceError("USER_NOT_FOUND", 404)
+        if (
+            disabled
+            and target["disabled_at"] is None
+            and "SYS_ADMIN" in set(target["roles"] or [])
+            and await _active_sys_admin_count(connection, excluding=user_id) == 0
+        ):
+            raise AdminServiceError("LAST_SYS_ADMIN_REQUIRED", 409)
+        row = await connection.fetchrow(
+            """UPDATE users
+               SET disabled_at = CASE WHEN $2 THEN COALESCE(disabled_at, now()) ELSE NULL END,
+                   lock_kind = CASE WHEN $2 THEN 'admin_locked' ELSE 'disabled' END,
+                   failed_login_count = 0,
+                   locked_until = NULL
+               WHERE id = $1
+               RETURNING id, username, display_name, disabled_at, lock_kind""",
+            user_id,
+            disabled,
+        )
+        if disabled:
+            await connection.execute(
+                "UPDATE auth_sessions SET revoked_at = now() "
+                "WHERE user_id = $1 AND revoked_at IS NULL",
+                user_id,
+            )
+        await append_audit(
+            connection,
+            principal_id=actor_id,
+            action="admin.lock_user" if disabled else "admin.unlock_user",
+            target_type="user",
+            target_id=str(user_id),
+            metadata={
+                "username": row["username"],
+                "disabled": disabled,
+                "reason": (reason or "").strip() or None,
+            },
+        )
+    return {
+        "id": str(row["id"]),
+        "username": row["username"],
+        "display_name": row["display_name"],
+        "disabled": row["disabled_at"] is not None,
+        "lock_kind": row["lock_kind"],
     }
 
 
@@ -444,8 +641,25 @@ async def delete_user(
     if user_id == actor_id:
         raise AdminServiceError("CANNOT_DELETE_SELF", 409)
     async with pool.acquire() as connection, connection.transaction():
+        target = await connection.fetchrow(
+            """SELECT u.id, u.username, u.disabled_at,
+                      (SELECT array_agg(role_code) FROM user_roles
+                       WHERE user_id = u.id) AS roles
+               FROM users u WHERE u.id = $1 FOR UPDATE""",
+            user_id,
+        )
+        if target is None:
+            raise AdminServiceError("USER_NOT_FOUND", 404)
+        # L01: "Vô hiệu hóa" must not remove the last active SYS_ADMIN either.
+        if (
+            target["disabled_at"] is None
+            and "SYS_ADMIN" in set(target["roles"] or [])
+            and await _active_sys_admin_count(connection, excluding=user_id) == 0
+        ):
+            raise AdminServiceError("LAST_SYS_ADMIN_REQUIRED", 409)
         existing = await connection.fetchrow(
-            "UPDATE users SET disabled_at = COALESCE(disabled_at, now()) "
+            "UPDATE users SET disabled_at = COALESCE(disabled_at, now()), "
+            "lock_kind = 'disabled' "
             "WHERE id = $1 RETURNING id, username, display_name", user_id,
         )
         if existing is None:

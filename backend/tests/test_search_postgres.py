@@ -22,8 +22,15 @@ import pytest
 
 from app.main import create_app
 from app.schemas import Scope
+from app.storage.comprehensive import _concept_hits_sql
 from app.storage.normalization import backfill_normalization, normalization_status
-from app.storage.search import SearchService, SlidingWindowRateLimiter
+from app.storage.search import (
+    _BASE_SQL,
+    NODE_FILTER,
+    SearchService,
+    SlidingWindowRateLimiter,
+)
+from app.storage.search_paging import _tier_parts, document_page_sql
 from app.vietnamese_nlp.unicode_norm import fold_text, normalize_text
 
 DSN = os.environ.get("EVIDENCE_TEST_DATABASE_URL")
@@ -627,5 +634,80 @@ async def test_search_postgres_tiers_acl_and_pagination() -> None:
     finally:
         if pool is not None:
             await pool.close()
+        await connection.execute(f'DROP SCHEMA IF EXISTS "{schema}" CASCADE')
+        await connection.close()
+
+
+async def test_base_sql_prefilters_nodes_and_concept_query_merges_expansions() -> None:
+    """L06: the FTS tier runs in ``matched_nodes`` and the concept channel is one query."""
+
+    for kind in ("phrase", "terms", "approximate"):
+        condition, node_condition, _tier, _score = _tier_parts(kind)
+        if kind == "approximate":
+            assert "document_number" not in condition
+        else:
+            assert "document_number" in condition
+        assert "document_number" not in node_condition
+        rendered = document_page_sql(_BASE_SQL, kind, 10)
+        assert NODE_FILTER not in rendered
+        assert "matched_nodes" in rendered
+        assert node_condition.splitlines()[0].strip()[:20] in rendered
+
+    assert DSN
+    schema = "test_concept_" + uuid4().hex
+    connection = await asyncpg.connect(DSN)
+    try:
+        await connection.execute(f'CREATE SCHEMA "{schema}"')
+        await connection.execute(f'SET search_path TO "{schema}", public')
+        await _apply_migrations(connection)
+
+        principal = uuid4()
+        category = uuid4()
+        await connection.execute(
+            "INSERT INTO users (id, username, display_name) VALUES ($1, 'concept', 'Concept')",
+            principal,
+        )
+        await connection.execute(
+            "INSERT INTO categories (id, name, code) VALUES ($1, 'Danh mục', 'dm')",
+            category,
+        )
+        await connection.execute(
+            "INSERT INTO category_acl (category_id, user_id) VALUES ($1, $2)",
+            category,
+            principal,
+        )
+        document_id = await _seed_document(
+            connection,
+            principal_id=principal,
+            category_id=category,
+            document_number="CONCEPT/2026/ND-CP",
+            title="Nghị định hư cấu",
+            label="Điều 1. Mức lương",
+            text="Mức lương tối thiểu vùng một được quy định tại khoản này.",
+        )
+        version_id = await connection.fetchval(
+            "SELECT id FROM document_versions WHERE document_id = $1", document_id
+        )
+
+        folded_phrase = fold_text("lương tối thiểu")
+        phrase_rows = await connection.fetch(
+            _concept_hits_sql("phrase"), [version_id], [folded_phrase], 10
+        )
+        assert phrase_rows
+        assert {row["document_id"] for row in phrase_rows} == {document_id}
+
+        terms_rows = await connection.fetch(
+            _concept_hits_sql("terms"), [version_id], [folded_phrase], 10
+        )
+        assert terms_rows
+
+        empty_rows = await connection.fetch(
+            _concept_hits_sql("phrase"),
+            [version_id],
+            [fold_text("băng tần đường sắt")],
+            10,
+        )
+        assert empty_rows == []
+    finally:
         await connection.execute(f'DROP SCHEMA IF EXISTS "{schema}" CASCADE')
         await connection.close()

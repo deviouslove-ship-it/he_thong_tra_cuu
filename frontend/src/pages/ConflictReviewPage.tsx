@@ -361,6 +361,7 @@ export function ConflictReviewPage({
         q: trimmed,
         mode: "auto",
         channels: ["exact", "semantic"],
+        tier: ["direct", "related"],
         display: "all",
         view: "documents",
         page_size: 12,
@@ -453,7 +454,7 @@ export function ConflictReviewPage({
       ...(effectiveDocTypes.length > 0 ? { doc_types: effectiveDocTypes } : {}),
       ...(taxonomyCodes.length > 0 ? { taxonomy_codes: taxonomyCodes } : {}),
       ...(asOfDate ? { as_of_date: asOfDate } : {}),
-      ...(cleanedTopic ? { topic_query: cleanedTopic } : {}),
+      ...(scopeMode === "topic" && cleanedTopic ? { topic_query: cleanedTopic } : {}),
       include_expired: includeExpired,
       use_ai: useAi,
     };
@@ -654,7 +655,7 @@ export function ConflictReviewPage({
             <input
               checked={scopeMode === "documents"}
               name="conflict-scope-mode"
-              onChange={() => setScopeMode("documents")}
+              onChange={() => { setScopeMode("documents"); setTopicQuery(""); }}
               type="radio"
             />
             <span>Chọn trực tiếp 2–20 văn bản</span>
@@ -672,7 +673,7 @@ export function ConflictReviewPage({
             <input
               checked={scopeMode === "category"}
               name="conflict-scope-mode"
-              onChange={() => setScopeMode("category")}
+              onChange={() => { setScopeMode("category"); setTopicQuery(""); }}
               type="radio"
             />
             <span>Quét theo 1 danh mục</span>

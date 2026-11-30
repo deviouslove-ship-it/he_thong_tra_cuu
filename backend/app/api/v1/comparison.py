@@ -91,6 +91,8 @@ class ChangeSignalsView(BaseModel):
     amounts_changed: list[SpanView] = []
     # (day, month, year) triples exactly as extracted; no calendar validation implied.
     dates_changed: list[tuple[int, int, int]] = []
+    # L13: plain number changes not covered by amounts/deadlines/dates.
+    numbers_changed: list[str] = []
     modality_shifted: bool = False
     exception_changed: bool = False
     impact_level: ImpactLiteral = "low"

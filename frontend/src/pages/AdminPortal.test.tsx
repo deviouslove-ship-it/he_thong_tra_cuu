@@ -2,7 +2,10 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import { afterEach, expect, it, vi } from "vitest";
 import { AdminPortal } from "./AdminPortal";
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
 
 const ADMIN = {
   id: "admin", username: "admin", display_name: "Quản trị", roles: ["SYS_ADMIN"],
@@ -113,12 +116,15 @@ it("warns about a possible content duplicate after creating a PDF draft", async 
 it("uploads several PDFs one at a time, keeps their metadata separate, and retries failures only", async () => {
   let releaseFirst!: (response: Response) => void;
   const firstResponse = new Promise<Response>((resolve) => { releaseFirst = resolve; });
-  const sent: Array<{ filename: string; title: string; number: string | null; source: string | null }> = [];
+  const sent: Array<{ filename: string; title: string; number: string | null;
+    source: string | null; publicationDate: string | null; issuingBody: string | null }> = [];
   const fetcher = vi.fn().mockImplementation((url: string, init?: RequestInit) => {
     if (url.endsWith("/documents/drafts") && init?.method === "POST") {
       const form = init.body as FormData;
       sent.push({ filename: (form.get("file") as File).name, title: String(form.get("title")),
-        number: form.get("document_number") as string | null, source: form.get("official_url") as string | null });
+        number: form.get("document_number") as string | null, source: form.get("official_url") as string | null,
+        publicationDate: form.get("publication_date") as string | null,
+        issuingBody: form.get("issuing_body") as string | null });
       if (sent.length === 1) return firstResponse;
       if (sent.length === 2) return Promise.resolve(new Response(JSON.stringify({
         code: "DUPLICATE_PDF_HASH", message: "Bản PDF này đã được nhập.",
@@ -145,26 +151,35 @@ it("uploads several PDFs one at a time, keeps their metadata separate, and retri
   ] } });
   fireEvent.change(screen.getByLabelText("Tiêu đề tệp 1"), { target: { value: "Văn bản một" } });
   fireEvent.change(screen.getByLabelText("Số hiệu tệp 1"), { target: { value: "01/2026" } });
+  fireEvent.change(screen.getByLabelText("Ngày ban hành tệp 1"), { target: { value: "2026-01-05" } });
+  fireEvent.change(screen.getByLabelText("Cơ quan ban hành tệp 1"), { target: { value: "Bộ Công an" } });
   fireEvent.change(screen.getByLabelText("Đường dẫn nguồn tệp 2"), { target: { value: "https://example.org/two" } });
+  // L21: a second selection appends instead of replacing the current batch.
+  fireEvent.change(chooser, { target: { files: [
+    new File(["four"], "bon.pdf", { type: "application/pdf" }),
+  ] } });
+  expect(screen.getByRole("group", { name: "Tệp 4: bon.pdf" })).toBeInTheDocument();
   fireEvent.submit(screen.getByRole("button", { name: /Tạo.*bản nháp/ }).closest("form")!);
   await waitFor(() => expect(sent).toHaveLength(1));
-  expect(sent[0]).toEqual({ filename: "mot.pdf", title: "Văn bản một", number: "01/2026", source: null });
+  expect(sent[0]).toEqual({ filename: "mot.pdf", title: "Văn bản một", number: "01/2026",
+    source: null, publicationDate: "2026-01-05", issuingBody: "Bộ Công an" });
   releaseFirst(new Response(JSON.stringify({
     document_id: "doc-1", document_version_id: "version-1", sha256: "a".repeat(64),
     page_count: 1, node_count: 2, review_required_pages: 0, content_check_available: true,
     potential_duplicates: [],
   }), { status: 201 }));
-  await waitFor(() => expect(sent).toHaveLength(3));
+  await waitFor(() => expect(sent).toHaveLength(4));
   expect(sent[1]).toEqual({ filename: "hai.pdf", title: "hai", number: null,
-    source: "https://example.org/two" });
+    source: "https://example.org/two", publicationDate: null, issuingBody: null });
   expect(sent[2].filename).toBe("ba.pdf");
+  expect(sent[3].filename).toBe("bon.pdf");
   const second = screen.getByRole("group", { name: "Tệp 2: hai.pdf" });
   await within(second).findByText(/Bản PDF này đã được nhập/);
   expect(within(screen.getByRole("group", { name: "Tệp 1: mot.pdf" })).getByText(/Đã lưu nháp/)).toBeInTheDocument();
   expect(within(screen.getByRole("group", { name: "Tệp 3: ba.pdf" })).getByText(/Đã lưu nháp/)).toBeInTheDocument();
   fireEvent.submit(screen.getByRole("button", { name: /Thử lại các tệp chưa thành công/ }).closest("form")!);
-  await waitFor(() => expect(sent).toHaveLength(4));
-  expect(sent[3].filename).toBe("hai.pdf");
+  await waitFor(() => expect(sent).toHaveLength(5));
+  expect(sent[4].filename).toBe("hai.pdf");
 });
 
 it("removes redundant ABAC category lookup UI and shows Vietnamese roles and audit labels", async () => {
@@ -172,8 +187,12 @@ it("removes redundant ABAC category lookup UI and shows Vietnamese roles and aud
   const fetcher = vi.fn().mockImplementation((url: string, init?: RequestInit) => {
     const reply = (value: unknown, status = 200) =>
       Promise.resolve(new Response(JSON.stringify(value), { status }));
-    if (url.endsWith("/admin/categories")) {
-      return reply([{ id: "cat-1", code: "CONG_VU", name: "Công vụ", can_query: true, can_review: true, document_count: 2 }]);
+    if (url.includes("/admin/categories")) {
+      return reply([
+        { id: "cat-1", code: "CONG_VU", name: "Công vụ", can_query: true, can_review: true, document_count: 2 },
+        { id: "cat-2", code: "AN_NINH", name: "An ninh", document_count: 0, deleted: true,
+          deleted_at: "2026-11-28T10:00:00Z" },
+      ]);
     }
     if (url.endsWith("/admin/users") && init?.method === "POST") {
       userPosts.push(JSON.parse(String(init.body)) as Record<string, unknown>);
@@ -253,7 +272,7 @@ it("removes redundant ABAC category lookup UI and shows Vietnamese roles and aud
   fireEvent.click(within(createForm).getByRole("button", { name: "Lưu tài khoản" }));
 
   await waitFor(() => expect(userPosts).toHaveLength(1));
-  expect(userPosts[0]).toMatchObject({ username: "canbo2", category_ids: [], all_categories: true });
+  expect(userPosts[0]).toMatchObject({ username: "canbo2", category_ids: [], all_categories: false });
 
   fireEvent.click(screen.getByRole("button", { name: "Mô hình AI & Kiểm toán" }));
   fireEvent.click(screen.getByRole("button", { name: /Nhật ký Kiểm toán/ }));
@@ -282,4 +301,104 @@ it("hides conflict triage tab for pure CURATOR and omits redundant draft approva
 
   expect(screen.queryByRole("button", { name: "Rà soát mâu thuẫn" })).not.toBeInTheDocument();
   expect(screen.queryByText(/Tách biệt nhiệm vụ/)).not.toBeInTheDocument();
+});
+
+it("keeps user category scope, uses the lock endpoint and restores deleted categories", async () => {
+  const userPosts: Array<Record<string, unknown>> = [];
+  const lockCalls: Array<{ url: string; body: Record<string, unknown> }> = [];
+  const restoreCalls: string[] = [];
+  const confirmSpy = vi.spyOn(window, "confirm").mockReturnValue(true);
+  const users = [
+    {
+      id: "admin",
+      username: "admin",
+      display_name: "Quản trị",
+      roles: ["SYS_ADMIN"],
+      category_ids: [],
+      must_change_password: false,
+      disabled: false,
+      clearance_rank: 0,
+      clearance_level: "THUONG",
+      all_categories: false,
+      lock_kind: "disabled",
+    },
+    {
+      id: "u-1",
+      username: "canbo1",
+      display_name: "Cán bộ 1",
+      roles: ["USER"],
+      category_ids: ["cat-1"],
+      review_category_ids: [],
+      must_change_password: false,
+      disabled: false,
+      clearance_rank: 0,
+      clearance_level: "THUONG",
+      all_categories: false,
+      lock_kind: "disabled",
+    },
+  ];
+  const fetcher = vi.fn().mockImplementation((url: string, init?: RequestInit) => {
+    const reply = (value: unknown, status = 200) =>
+      Promise.resolve(new Response(JSON.stringify(value), { status }));
+    if (url.includes("/admin/categories") && url.includes("/restore")) {
+      restoreCalls.push(url);
+      return reply({ id: "cat-2", code: "AN_NINH", name: "An ninh" });
+    }
+    if (url.includes("/admin/categories")) {
+      return reply([
+        { id: "cat-1", code: "CONG_VU", name: "Công vụ", document_count: 2 },
+        { id: "cat-2", code: "AN_NINH", name: "An ninh", document_count: 0, deleted: true },
+      ]);
+    }
+    if (url.includes("/admin/users/") && url.endsWith("/lock")) {
+      lockCalls.push({ url, body: JSON.parse(String(init?.body)) as Record<string, unknown> });
+      return reply({ id: "u-1", username: "canbo1", disabled: true, lock_kind: "admin_locked" });
+    }
+    if (url.endsWith("/admin/users") && init?.method === "POST") {
+      userPosts.push(JSON.parse(String(init.body)) as Record<string, unknown>);
+      return reply({ id: "u-1" }, 201);
+    }
+    if (url.endsWith("/admin/users")) return reply(users);
+    if (url.endsWith("/admin/model-registry")) return reply({ profiles: [], routes: [] });
+    if (url.endsWith("/admin/audit-events")) {
+      return reply({ chain: { valid: true, checked: 0 }, events: [] });
+    }
+    return reply([]);
+  });
+  vi.stubGlobal("fetch", fetcher);
+  render(<AdminPortal accessToken="admin-fixture" currentUser={ADMIN} />);
+  await waitFor(() => expect(fetcher.mock.calls.length).toBeGreaterThanOrEqual(3));
+
+  fireEvent.click(screen.getByRole("button", { name: /Tài khoản & Phân quyền/ }));
+  const userRow = () => screen.getByText("Cán bộ 1").closest("tr") as HTMLElement;
+
+  // L02: editing loads the stored category scope instead of "all categories".
+  fireEvent.click(within(userRow()).getByRole("button", { name: /Sửa/ }));
+  const form = screen.getByRole("region", { name: "Tạo hoặc cập nhật tài khoản" });
+  expect(within(form).getByLabelText("Tra cứu Công vụ")).toBeChecked();
+  expect(within(form).getByLabelText("Truy cập tất cả danh mục")).not.toBeChecked();
+  fireEvent.click(within(form).getByRole("button", { name: "Lưu tài khoản" }));
+  await waitFor(() => expect(userPosts).toHaveLength(1));
+  expect(userPosts[0]).toMatchObject({ category_ids: ["cat-1"], all_categories: false });
+
+  // L02/L35: lock goes through the dedicated endpoint, never a full user upsert.
+  fireEvent.click(within(userRow()).getByRole("button", { name: "Khóa" }));
+  await waitFor(() => expect(lockCalls).toHaveLength(1));
+  expect(lockCalls[0].url).toContain("/admin/users/u-1/lock");
+  expect(lockCalls[0].body).toEqual({ disabled: true, reason: null });
+  expect(userPosts).toHaveLength(1);
+
+  // L01: the administrator cannot lock or edit-lock their own account.
+  const adminRow = screen.getByText("Quản trị").closest("tr") as HTMLElement;
+  expect(within(adminRow).getByRole("button", { name: "Khóa" })).toBeDisabled();
+  fireEvent.click(within(adminRow).getByRole("button", { name: /Sửa/ }));
+  expect(within(form).getByLabelText(/Khóa tài khoản/)).toBeDisabled();
+
+  // L04/L38: deleted categories are listed and can be restored.
+  fireEvent.click(screen.getByRole("button", { name: /Danh mục/ }));
+  expect(screen.getByText("Danh mục đã xóa (1)")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Khôi phục danh mục" }));
+  await waitFor(() => expect(restoreCalls).toHaveLength(1));
+  expect(restoreCalls[0]).toContain("/admin/categories/cat-2/restore");
+  confirmSpy.mockRestore();
 });

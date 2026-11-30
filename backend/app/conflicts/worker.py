@@ -8,6 +8,7 @@ import json
 import logging
 from collections import defaultdict
 from collections.abc import Sequence
+from dataclasses import replace as dataclass_replace
 from datetime import date, datetime
 from typing import Any
 from uuid import UUID, uuid4
@@ -251,17 +252,26 @@ class ConflictScanWorker:
         progress_done: int | None = None,
         progress_total: int | None = None,
     ) -> tuple[str, Principal | None]:
+        # The run row is RLS-protected: set the system scope before the locked SELECT.
+        # ``_checkpoint`` opens the transaction and ``set_config(..., true)`` is
+        # transaction-local, so this cannot leak to the next request on the connection.
+        # Reading it first (as a non-superuser) returned None and aborted the scan
+        # silently until the 5-minute lease expired (L03).
+        await set_system_security_context(conn)
         live = await conn.fetchrow(
             """SELECT *, (expires_at IS NOT NULL AND expires_at <= now()) AS expired
                FROM conflict_review_runs
                WHERE id = $1 FOR UPDATE""",
             run["id"],
         )
-        if (
-            live is None
-            or live["status"] != "running"
-            or live["lease_token"] != run["lease_token"]
-        ):
+        if live is None:
+            # Only possible when the row was deleted: a missing row needs an explicit
+            # error log instead of another silent "abort" (L03).
+            _LOG.error("conflict scan run %s is not visible after setting system scope",
+                       run["id"])
+            return "abort", None
+        if live["status"] != "running" or live["lease_token"] != run["lease_token"]:
+            _LOG.info("conflict scan run %s is owned by another worker", run["id"])
             return "abort", None
         if live["expired"]:
             await conn.execute(
@@ -276,7 +286,6 @@ class ConflictScanWorker:
             )
             return "expired", None
 
-        await set_system_security_context(conn)
         principal = await _load_live_principal(conn, run["requested_by"])
         if principal is None or not principal.has(Permission.QUERY):
             await conn.execute(
@@ -473,8 +482,19 @@ class ConflictScanWorker:
 
         node_rows = await conn.fetch(
             """SELECT n.id, n.document_id, n.node_type, n.path, n.text_original,
-                      n.citation_label, n.label_original, n.page_start, n.page_end
+                      n.citation_label, n.label_original, n.page_start, n.page_end,
+                      COALESCE(
+                        CASE WHEN p1.node_type IN ('article', 'section', 'chapter', 'part')
+                             THEN COALESCE(p1.citation_label, p1.label_original) END,
+                        CASE WHEN p2.node_type IN ('article', 'section', 'chapter', 'part')
+                             THEN COALESCE(p2.citation_label, p2.label_original) END,
+                        CASE WHEN p3.node_type IN ('article', 'section', 'chapter', 'part')
+                             THEN COALESCE(p3.citation_label, p3.label_original) END
+                      ) AS parent_heading
                FROM document_nodes n
+               LEFT JOIN document_nodes p1 ON p1.id = n.parent_id
+               LEFT JOIN document_nodes p2 ON p2.id = p1.parent_id
+               LEFT JOIN document_nodes p3 ON p3.id = p2.parent_id
                WHERE n.document_version_id = ANY($1::uuid[])
                  AND n.review_status = 'approved'
                  AND node_source_text_valid(n.id)
@@ -511,6 +531,7 @@ class ConflictScanWorker:
                     page_start=nrow["page_start"],
                     page_end=nrow["page_end"],
                     taxonomy_codes=taxonomies.get(nrow["id"], ()),
+                    parent_heading=nrow["parent_heading"],
                 )
             )
 
@@ -772,6 +793,15 @@ class ConflictScanWorker:
                         detection_method = "rule_plus_ai"
                         ai_confidence = _clamp_score(screen.ai_confidence, digits=3)
                         ai_verified = screen.ai_verified
+                        if screen.downgrade_severity is not None:
+                            candidate = dataclass_replace(
+                                candidate, severity=screen.downgrade_severity
+                            )
+                        if screen.downgrade_finding_type is not None:
+                            candidate = dataclass_replace(
+                                candidate,
+                                finding_type=screen.downgrade_finding_type,
+                            )
                         signals_json["ai_screen"] = {
                             "classification": screen.ai_classification,
                             "confidence": ai_confidence,
@@ -828,6 +858,13 @@ class ConflictScanWorker:
             ai_fallbacks=ai_fallback_count,
             dropped_by_acl=inputs["dropped_by_acl"],
         )
+        # L03: a run cancelled or revoked while the scan was running must keep that
+        # terminal state and must not persist findings.  Check once more right before
+        # committing, not only between batches.
+        state, _ = await self._checkpoint(run)
+        if state != "ok":
+            _LOG.info("conflict scan %s cancelled or revoked before commit", run["id"])
+            return False
         await self._commit_completion(
             run,
             progress_total=len(pairs),
@@ -931,7 +968,7 @@ class ConflictScanWorker:
                     item["ai_confidence"],
                     item["ai_verified"],
                 )
-            await conn.execute(
+            updated = await conn.execute(
                 """UPDATE conflict_review_runs
                    SET status = 'completed',
                        progress_total = $2,
@@ -940,11 +977,13 @@ class ConflictScanWorker:
                        lease_token = NULL,
                        lease_expires_at = NULL,
                        completed_at = now()
-                   WHERE id = $1""",
+                   WHERE id = $1 AND status = 'running'""",
                 run["id"],
                 progress_total,
                 json.dumps(summary, ensure_ascii=False),
             )
+            if updated == "UPDATE 0":
+                return
             await append_audit(
                 conn,
                 principal_id=UUID(principal.id),

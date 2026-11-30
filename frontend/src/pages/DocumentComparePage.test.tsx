@@ -541,6 +541,13 @@ describe("DocumentComparePage", () => {
     fireEvent.click(searchButtons[0]);
     fireEvent.click(searchButtons[1]);
     fireEvent.click(await screen.findByRole("button", { name: /10\/2021\/TT/ }));
+    // L29: once side A is chosen, that document is not offered on side B.
+    const rightBrowser = document.querySelectorAll(
+      ".compare-cross-pickers .doc-browser",
+    )[1] as HTMLElement;
+    await waitFor(() => expect(
+      within(rightBrowser).queryByRole("button", { name: /10\/2021\/TT/ }),
+    ).not.toBeInTheDocument());
     fireEvent.click(await screen.findByRole("button", { name: /20\/2025\/TT/ }));
 
     fireEvent.click(screen.getByRole("button", { name: "So sánh" }));

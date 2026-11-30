@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import {
   approveAdminDraft, fetchAdminDocumentOriginal, fetchAdminDocumentPdf, getAdminDocument,
-  getAdminDocumentAcl, listAdminUsers, patchAdminDocument, rejectAdminDraft,
+  changeAdminDocumentAvailability, getAdminDocumentAcl, listAdminUsers,
+  patchAdminDocument, rejectAdminDraft,
   reprocessAdminDocument, submitAdminDraft, updateAdminDocumentAcl, uploadAdminDraft,
 } from "../api/client";
 import type {
@@ -133,6 +134,7 @@ export function AdminDocumentDetailPanel({
   const [aclSelectedIds, setAclSelectedIds] = useState<string[]>([]);
   const [aclExplicitOnly, setAclExplicitOnly] = useState(false);
   const [aclReason, setAclReason] = useState("");
+  const [aclSaved, setAclSaved] = useState(false);
   const heading = useRef<HTMLHeadingElement>(null);
   const editPanel = useRef<HTMLElement>(null);
   const mutating = useRef(false);
@@ -222,6 +224,26 @@ export function AdminDocumentDetailPanel({
       mutating.current = false;
       setBusy(false);
     }
+  }
+
+  async function handleAvailability(action: "suspend" | "resume") {
+    // L39: suspend/resume from the detail page, with the required reason.
+    const reason = window.prompt(
+      action === "suspend"
+        ? "Lý do tạm ngừng tra cứu văn bản:"
+        : "Lý do mở lại tra cứu văn bản:",
+    )?.trim();
+    if (!reason) return;
+    await runMutation(async () => {
+      await changeAdminDocumentAvailability(accessToken, [item.id], action, reason);
+      setStatus(
+        action === "suspend"
+          ? "Đã tạm ngừng tra cứu văn bản."
+          : "Đã mở lại tra cứu văn bản.",
+      );
+      await onChanged();
+      await reload();
+    });
   }
 
   async function reload() {
@@ -411,6 +433,14 @@ export function AdminDocumentDetailPanel({
           {(summary.review_status === "approved" || summary.review_status === "rejected") &&
             <button className="secondary-button" type="button" disabled={unavailable}
               onClick={() => setMode("upload")}>Thêm phiên bản từ tệp mới</button>}
+          {summary.availability === "active" && (
+            <button className="secondary-button" type="button" disabled={unavailable}
+              onClick={() => void handleAvailability("suspend")}>Tạm ngừng tra cứu</button>
+          )}
+          {summary.availability === "suspended" && (
+            <button className="secondary-button" type="button" disabled={unavailable}
+              onClick={() => void handleAvailability("resume")}>Mở lại tra cứu</button>
+          )}
         </div>}
         {mode === "metadata" && metadata && <section className="document-confirmation" tabIndex={-1} ref={editPanel}>
           <h3>Sửa thông tin phiên bản</h3>
@@ -659,6 +689,11 @@ export function AdminDocumentDetailPanel({
       </div>}
       {isSysAdmin && aclInfo && <div className="document-detail-section">
         <h3>Phân quyền truy cập đích danh</h3>
+        {aclInfo.deleted && (
+          <p className="admin-banner status" role="status">
+            Văn bản đã được xóa mềm: phân quyền chỉ được xem, không sửa được cho tới khi khôi phục.
+          </p>
+        )}
         <form className="form-stack" onSubmit={(event) => {
           event.preventDefault();
           void runMutation(async () => {
@@ -672,6 +707,7 @@ export function AdminDocumentDetailPanel({
               })),
             });
             setStatus("Đã cập nhật phân quyền văn bản.");
+            setAclSaved(true);
             await reload();
           });
         }}>
@@ -679,12 +715,12 @@ export function AdminDocumentDetailPanel({
             <input
               type="checkbox"
               checked={aclExplicitOnly}
-              disabled={unavailable}
+              disabled={unavailable || Boolean(aclInfo.deleted)}
               onChange={(event) => setAclExplicitOnly(event.target.checked)}
             />
             <span>Chỉ cho phép các tài khoản được chỉ định bên dưới (bỏ qua toàn bộ danh mục)</span>
           </label>
-          <fieldset className="field-set" disabled={unavailable}>
+          <fieldset className="field-set" disabled={unavailable || Boolean(aclInfo?.deleted)}>
             <legend>Tài khoản được cấp quyền xem văn bản này</legend>
             <div className="category-pills">
               {aclUsers.map((u) => (
@@ -708,15 +744,19 @@ export function AdminDocumentDetailPanel({
             <input
               type="text"
               maxLength={500}
-              disabled={unavailable}
+              disabled={unavailable || Boolean(aclInfo.deleted)}
               value={aclReason}
               onChange={(event) => setAclReason(event.target.value)}
             />
           </label>
           <div className="action-group">
-            <button className="primary-button" type="submit" disabled={unavailable}>
+            <button className="primary-button" type="submit"
+              disabled={unavailable || Boolean(aclInfo.deleted)}>
               Lưu phân quyền văn bản
             </button>
+            {aclSaved && (
+              <span className="evidence-meta" role="status">Đã lưu phân quyền văn bản.</span>
+            )}
           </div>
         </form>
       </div>}

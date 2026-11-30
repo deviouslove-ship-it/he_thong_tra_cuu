@@ -32,6 +32,8 @@ from ...admin_services import (
     list_audit_events,
     list_model_registry,
     list_users,
+    restore_category,
+    set_user_lock_state,
     update_category,
     upsert_model_profile,
     upsert_stage_policy,
@@ -173,6 +175,13 @@ class UserUpsertRequest(BaseModel):
     clearance_expires_at: datetime | None = None
     clearance_note: str | None = Field(default=None, max_length=500)
     all_categories: bool = False
+
+
+class UserLockRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    disabled: bool
+    reason: str | None = Field(default=None, max_length=500)
 
 
 class ReviewTaskResolveRequest(BaseModel):
@@ -332,17 +341,48 @@ async def create_document_draft(
         if hasattr(connection, "transaction"):
             async with connection.transaction(readonly=True):
                 await set_system_security_context(connection)
-                already_exists = await connection.fetchval(
-                    "SELECT EXISTS(SELECT 1 FROM document_versions WHERE original_file_sha256=$1)",
+                existing = await connection.fetchrow(
+                    """SELECT d.id, d.title, d.document_number, d.classification_rank,
+                              dv.version_number
+                       FROM document_versions dv JOIN documents d ON d.id = dv.document_id
+                       WHERE dv.original_file_sha256 = $1
+                       ORDER BY dv.version_number DESC LIMIT 1""",
                     sha256_bytes(content),
                 )
         else:
-            already_exists = await connection.fetchval(
-                "SELECT EXISTS(SELECT 1 FROM document_versions WHERE original_file_sha256=$1)",
-                sha256_bytes(content),
+            # Minimal test doubles only expose fetchval; keep the duplicate answer.
+            exists = bool(
+                await connection.fetchval(
+                    "SELECT EXISTS(SELECT 1 FROM document_versions "
+                    "WHERE original_file_sha256=$1)",
+                    sha256_bytes(content),
+                )
             )
-    if already_exists:
-        raise api_error(409, "DUPLICATE_PDF_HASH")
+            existing = (
+                {
+                    "id": None,
+                    "title": None,
+                    "document_number": None,
+                    "classification_rank": 0,
+                    "version_number": 1,
+                }
+                if exists
+                else None
+            )
+    if existing is not None:
+        # L40: tell the uploader which document already has this file — but never
+        # reveal a classified document's title/number they may not read.
+        details: dict[str, object] = {}
+        if existing["id"] is not None and int(
+            existing["classification_rank"] or 0
+        ) <= principal.clearance_rank:
+            details["duplicate_of"] = {
+                "document_id": str(existing["id"]),
+                "title": existing["title"],
+                "document_number": existing["document_number"],
+                "version_number": int(existing["version_number"] or 1),
+            }
+        raise api_error(409, "DUPLICATE_PDF_HASH", details=details)
     try:
         prepared = await _run_pdf_work(
             request,
@@ -616,8 +656,11 @@ async def reject_version(
 async def admin_categories(
     request: Request,
     _principal: Annotated[Principal, Depends(require_admin_or_doc_staff)],
+    include_deleted: Annotated[bool, Query()] = False,
 ) -> list[dict[str, Any]]:
-    return await list_all_categories(database_pool(request))
+    return await list_all_categories(
+        database_pool(request), include_deleted=include_deleted
+    )
 
 
 @router.post("/categories", status_code=status.HTTP_201_CREATED)
@@ -645,6 +688,22 @@ async def admin_delete_category(
 ) -> dict[str, Any]:
     try:
         return await delete_category(
+            database_pool(request),
+            actor_id=UUID(principal.id),
+            category_id=category_id,
+        )
+    except AdminServiceError as exc:
+        raise api_error(exc.status_code, exc.code) from exc
+
+
+@router.post("/categories/{category_id}/restore")
+async def admin_restore_category(
+    request: Request,
+    category_id: UUID,
+    principal: Annotated[Principal, Depends(require_admin)],
+) -> dict[str, Any]:
+    try:
+        return await restore_category(
             database_pool(request),
             actor_id=UUID(principal.id),
             category_id=category_id,
@@ -703,6 +762,36 @@ async def admin_upsert_user(
         raise api_error(exc.status_code, exc.code) from exc
     if body.disabled or body.clearance_rank is not None or body.clearance_level is not None:
         target_id = str(result["id"])
+        execution = getattr(request.app.state, "execution", None)
+        if execution is not None:
+            execution.cancel_principal(target_id)
+        memory = getattr(request.app.state, "memory", None)
+        if memory is not None:
+            memory.delete_principal(target_id)
+    return result
+
+
+@router.patch(_USERS_PATH + "/{user_id}/lock")
+async def admin_lock_user(
+    request: Request,
+    user_id: UUID,
+    body: UserLockRequest,
+    principal: Annotated[Principal, Depends(require_admin)],
+) -> dict[str, Any]:
+    """L02/L35: lock or unlock an account without touching its categories."""
+
+    try:
+        result = await set_user_lock_state(
+            database_pool(request),
+            actor_id=UUID(principal.id),
+            user_id=user_id,
+            disabled=body.disabled,
+            reason=body.reason,
+        )
+    except AdminServiceError as exc:
+        raise api_error(exc.status_code, exc.code) from exc
+    if body.disabled:
+        target_id = str(user_id)
         execution = getattr(request.app.state, "execution", None)
         if execution is not None:
             execution.cancel_principal(target_id)
@@ -1165,8 +1254,9 @@ async def admin_get_document_acl(
     async with pool.acquire() as connection, connection.transaction(readonly=True):
         await set_staff_security_context(connection, principal.id)
         doc = await connection.fetchrow(
-            """SELECT id, title, classification_level, classification_rank, explicit_acl_only
-               FROM documents WHERE id = $1 AND deleted_at IS NULL""",
+            """SELECT id, title, classification_level, classification_rank,
+                      explicit_acl_only, deleted_at
+               FROM documents WHERE id = $1""",
             document_id,
         )
         if doc is None:
@@ -1186,6 +1276,8 @@ async def admin_get_document_acl(
         "classification_level": doc["classification_level"],
         "classification_rank": int(doc["classification_rank"]),
         "explicit_acl_only": bool(doc["explicit_acl_only"]),
+        # L26: a soft-deleted document still shows its (read-only) ACL.
+        "deleted": doc["deleted_at"] is not None,
         "entries": [
             {
                 "user_id": str(item["user_id"]),

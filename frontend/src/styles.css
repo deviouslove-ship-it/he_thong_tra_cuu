@@ -493,6 +493,7 @@ code {
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  gap: 6px;
   min-width: 32px;
   height: 30px;
   padding: 0 8px;
@@ -501,6 +502,19 @@ code {
   background: transparent;
   color: var(--color-text-secondary);
   transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+
+/* L34: the theme switch keeps a visible text label next to the icon. */
+.theme-btn-text {
+  font-size: 0.78rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.auth-pending-note {
+  font-size: 0.82rem;
+  color: var(--color-text-secondary);
+  max-width: 260px;
 }
 
 .theme-icon-btn[data-theme-choice="civic"] {

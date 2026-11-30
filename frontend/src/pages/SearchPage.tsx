@@ -46,8 +46,8 @@ const KIND_OPTIONS: Array<{ value: SearchKind; label: string; hint: string }> = 
     hint: "Điều khoản chứa nguyên vẹn cụm từ đã nhập (có hoặc không dấu).",
   },
 ];
-const DOC_TYPE_OPTIONS = ["law", "decree", "circular", "joint_circular", "directive", "decision",
-  "other"];
+const DOC_TYPE_OPTIONS = ["law", "code", "decree", "circular", "joint_circular", "directive",
+  "decision", "official_letter", "consolidated", "other"];
 const RELEVANT_TIERS = ["direct", "related", "unscored"];
 const PAGE_SIZE = 10;
 const QUERY_MAX_CHARS = 500;
@@ -70,12 +70,15 @@ interface SearchForm {
   classificationLevels: ClassificationLevel[];
   docType: string;
   asOfDate: string;
+  publicationFrom: string;
+  publicationTo: string;
   display: "default" | "all" | "history";
 }
 
 const EMPTY_FORM: SearchForm = {
   q: "", kind: "semantic", categoryIds: [], classificationLevels: [],
-  docType: "", asOfDate: "", display: "default",
+  docType: "", asOfDate: "", publicationFrom: "", publicationTo: "",
+  display: "default",
 };
 
 /** Links of the former search page (?q=…&mode=phrase&category_id=…) keep working. */
@@ -90,6 +93,8 @@ function readForm(initialQuery?: string): SearchForm {
       form.categoryIds = params.getAll("category_id").filter(Boolean);
       form.docType = params.get("doc_type") ?? "";
       form.asOfDate = params.get("as_of_date") ?? "";
+      form.publicationFrom = params.get("publication_date_from") ?? "";
+      form.publicationTo = params.get("publication_date_to") ?? "";
     } catch {
       // desktop shells without a usable location keep the defaults
     }
@@ -108,6 +113,8 @@ function writeLocation(form: SearchForm) {
     for (const id of form.categoryIds) params.append("category_id", id);
     if (form.docType) params.set("doc_type", form.docType);
     if (form.asOfDate) params.set("as_of_date", form.asOfDate);
+    if (form.publicationFrom) params.set("publication_date_from", form.publicationFrom);
+    if (form.publicationTo) params.set("publication_date_to", form.publicationTo);
     const query = params.toString();
     window.history.replaceState(window.history.state, "",
       `${window.location.pathname}${query ? `?${query}` : ""}${window.location.hash}`);
@@ -224,6 +231,8 @@ export function SearchPage({
           ? next.classificationLevels : undefined,
         doc_types: next.docType ? [next.docType] : undefined,
         ...(next.asOfDate ? { as_of_date: next.asOfDate } : {}),
+        ...(next.publicationFrom ? { publication_date_from: next.publicationFrom } : {}),
+        ...(next.publicationTo ? { publication_date_to: next.publicationTo } : {}),
         view: "documents", page_size: pageSize, clauses_per_document: 3,
         tier: RELEVANT_TIERS,
       });
@@ -421,6 +430,22 @@ export function SearchPage({
                 Hiệu lực tại ngày
                 <input onChange={(event) => update({ asOfDate: event.target.value })} type="date"
                        value={form.asOfDate} />
+              </label>
+              <label className="field-label">
+                Ban hành từ ngày
+                <input
+                  onChange={(event) => update({ publicationFrom: event.target.value })}
+                  type="date"
+                  value={form.publicationFrom}
+                />
+              </label>
+              <label className="field-label">
+                Đến ngày ban hành
+                <input
+                  onChange={(event) => update({ publicationTo: event.target.value })}
+                  type="date"
+                  value={form.publicationTo}
+                />
               </label>
               <label className="field-label">
                 Phạm vi thời gian

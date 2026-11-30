@@ -60,11 +60,11 @@ export const DOC_TYPE_LABELS: Record<string, string> = {
   decision: "Quyết định",
   directive: "Chỉ thị",
   consolidated: "Văn bản hợp nhất",
+  official_letter: "Công văn",
   other: "Văn bản khác",
 };
 
-export const DOCUMENT_REVIEW_LABELS = {
-  draft: "Bản nháp",
+export const DOCUMENT_REVIEW_LABELS = {  draft: "Bản nháp",
   pending_review: "Chờ thẩm định",
   approved: "Đã phê duyệt",
   rejected: "Đã từ chối",
@@ -75,6 +75,32 @@ export const DOCUMENT_AVAILABILITY_LABELS = {
   suspended: "Tạm ngừng tra cứu",
   deleted: "Đã xóa mềm",
 };
+
+// L28: never show an internal comparison key ("dieu:4:", "phuluc::") to the reader.
+const STRUCTURAL_KEY_LABELS: Record<string, string> = {
+  dieu: "Điều", khoan: "Khoản", diem: "Điểm", chuong: "Chương", muc: "Mục",
+  phuluc: "Phụ lục", part: "Phần", doan: "Đoạn văn",
+};
+
+export function formatStructuralKeyVi(raw?: string | null): string {
+  const key = (raw ?? "").trim();
+  if (!key) return "";
+  const parts: string[] = [];
+  for (const token of key.split("/")) {
+    const piece = token.trim();
+    if (!piece) continue;
+    if (piece.toLowerCase() === "doan") {
+      parts.push("Đoạn văn");
+      continue;
+    }
+    const [name, value = ""] = piece.split(":");
+    const label = STRUCTURAL_KEY_LABELS[name.toLowerCase()];
+    if (!label) continue;
+    const cleaned = value.replace(/:/g, "").trim();
+    parts.push(cleaned ? `${label} ${cleaned}` : label);
+  }
+  return parts.join(", ");
+}
 
 export const MATCH_LABELS: Record<string, string> = {
   phrase: "Khớp đúng cụm từ",
@@ -183,6 +209,9 @@ export function fromAnswerDocument(
     role: document.role,
     relations: document.relations,
     effectivity: document.effectivity,
+    // L30: keep the classification so evidence cards can show the badge.
+    classificationLevel: document.classification_level,
+    classificationRank: document.classification_rank,
     moreClauses: document.more_clauses,
     clauses: document.clauses.map((clause) => ({
       key: clause.evidence_id,

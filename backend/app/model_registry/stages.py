@@ -24,6 +24,9 @@ GENERATION_STAGES: tuple[str, ...] = tuple(
 )
 
 MAX_STAGE_ATTEMPTS = 10
+# L07: CPU-only generation of a long answer can legitimately exceed 30 s; the cap
+# must match EndpointPolicy (EVIDENCE_AI_TIMEOUT_SECONDS) at 120 s.
+MAX_STAGE_TIMEOUT_SECONDS = 120.0
 OCR_DEFAULT_TIMEOUT_SECONDS = 180.0
 OCR_MAX_TIMEOUT_SECONDS = 300.0
 OCR_MAX_OUTPUT_TOKENS = 8_192
@@ -46,7 +49,11 @@ class StagePolicy:
             raise ValueError("ocr stage allows only 1 attempt per task")
         if self.max_output_tokens is not None and not 1 <= self.max_output_tokens <= 16_384:
             raise ValueError("stage output tokens out of range")
-        max_timeout = OCR_MAX_TIMEOUT_SECONDS if self.stage == "ocr" else 30.0
+        max_timeout = (
+            OCR_MAX_TIMEOUT_SECONDS
+            if self.stage == "ocr"
+            else MAX_STAGE_TIMEOUT_SECONDS
+        )
         if self.timeout_seconds is not None and not 0 < self.timeout_seconds <= max_timeout:
             raise ValueError(
                 f"stage timeout must be between 0 and {int(max_timeout)} seconds"

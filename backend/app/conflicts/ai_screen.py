@@ -43,7 +43,7 @@ _WS_RE = re.compile(r"[ \t\r\n\u00a0\f\v]+")
 _HORIZ_WS_RE = re.compile(r"[ \t\u00a0]+")
 _MAX_CLAUSE_CHARS = 2400
 _MAX_SUMMARY_CHARS = 1500
-_UNRELATED_DROP_CONFIDENCE = 0.75
+_UNRELATED_DROP_CONFIDENCE = 0.85
 
 _SYSTEM_PROMPT = (
     "Bạn là trợ lý phân tích xung đột quy phạm pháp luật tiếng Việt. "
@@ -83,6 +83,11 @@ class AiScreenResult:
     quote_a: str | None = None
     quote_b: str | None = None
     fallback_reason: str | None = None
+    # L17: AI may lower a deterministic finding instead of dropping it outright.
+    downgrade_severity: Literal["high", "medium", "low"] | None = None
+    downgrade_finding_type: Literal[
+        "contradiction", "overlap", "exception_refinement", "superseded_already"
+    ] | None = None
 
 
 def normalize_quote_text(text: str) -> str:
@@ -290,6 +295,20 @@ async def screen_conflict_finding(
                 quote_a=quote_a,
                 quote_b=quote_b,
             )
+        # L17: a high-severity finding built on an uncertain numeric/deontic signal is
+        # lowered (never silently dropped) when AI is certain and the quotes verify.
+        if confidence >= _UNRELATED_DROP_CONFIDENCE:
+            return AiScreenResult(
+                detection_method="rule_plus_ai",
+                ai_confidence=confidence,
+                ai_verified=False,
+                dropped=False,
+                ai_classification=classification,
+                ai_summary_vi=summary_vi,
+                quote_a=quote_a,
+                quote_b=quote_b,
+                downgrade_severity="low",
+            )
         # Never suppress a high-severity deterministic divergence; preserve for human review.
         return AiScreenResult(
             detection_method="rule_plus_ai",
@@ -300,6 +319,22 @@ async def screen_conflict_finding(
             ai_summary_vi=summary_vi,
             quote_a=quote_a,
             quote_b=quote_b,
+        )
+
+    if classification == "exception_refinement" and finding.finding_type == "contradiction":
+        # L17: the model refined a contradiction into a lawful exception — keep it, but
+        # not as a hard contradiction.
+        return AiScreenResult(
+            detection_method="rule_plus_ai",
+            ai_confidence=confidence,
+            ai_verified=True,
+            dropped=False,
+            ai_classification=classification,
+            ai_summary_vi=summary_vi,
+            quote_a=quote_a,
+            quote_b=quote_b,
+            downgrade_severity="medium",
+            downgrade_finding_type="exception_refinement",
         )
 
     return AiScreenResult(

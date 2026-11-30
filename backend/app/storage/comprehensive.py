@@ -37,7 +37,7 @@ from ..workflow.chat_answer import display_title, kind_label
 from . import search as search_module
 from .authorized_search import parse_classification_rank_filter
 from .cross_encoder import CrossEncoderClient, CrossEncoderError
-from .embeddings import active_index, missing_vectors, semantic_candidates
+from .embeddings import active_index, semantic_candidates
 from .lookup_visibility import lookup_revision
 from .relevance import TIER_ORDER, QueryTerms, analyze_terms, assess, unit_weights, word_plan
 from .search import SearchQuery, SearchQueryError, SearchService, parse_search_query
@@ -57,6 +57,40 @@ RELATION_DOCUMENTS = 20
 RELATION_CLAUSES_PER_DOCUMENT = 30
 MAX_EXPANSIONS = 6
 TERMINAL = {"repealed", "replaced", "suspended"}
+# L12: an absolute semantic floor shared with "Văn bản liên quan" (browse.py).
+SEMANTIC_MIN_COSINE = 0.45
+
+# L06: the concept channel used to call the exact channel once per expansion (up to
+# six sequential round trips).  This single query ORs every expansion; the OR-tsquery
+# is an uncorrelated InitPlan, so the GIN indexes on text_folded/text_indexed apply.
+def _concept_hits_sql(mode: str) -> str:
+    """``mode`` is an internal constant: ``phrase`` or ``terms``."""
+
+    engine = "phraseto_tsquery" if mode == "phrase" else "plainto_tsquery"
+    tsquery = f"""(SELECT to_tsquery('simple'::regconfig,
+                          string_agg({engine}('simple'::regconfig, phrase)::text, ' | '))
+                  FROM unnest($2::text[]) AS phrase)"""
+    folded = f"to_tsvector('simple'::regconfig, n.text_folded) @@ {tsquery}"
+    if mode == "phrase":
+        match = folded
+    else:
+        indexed = f"to_tsvector('simple'::regconfig, n.text_indexed) @@ {tsquery}"
+        match = f"({folded} OR {indexed})"
+    return f"""
+SELECT n.id AS node_id, n.document_id
+FROM document_nodes n
+JOIN documents d ON d.id = n.document_id
+  AND d.deleted_at IS NULL AND d.suspended_at IS NULL
+JOIN document_versions dv ON dv.id = n.document_version_id
+  AND dv.review_status = 'approved' AND dv.retired_at IS NULL
+WHERE n.document_version_id = ANY($1::uuid[])
+  AND n.review_status = 'approved'
+  AND {match}
+ORDER BY {stable_order_sql('d.document_number', 'dv.original_file_sha256',
+                           'n.path', 'n.id')}
+LIMIT $3
+"""
+
 
 # Shared by relation retrieval and group display. A reviewed relation cannot expose
 # text or metadata from a version that is no longer available for lookup.
@@ -126,6 +160,8 @@ class ResultSet:
     lookup_revision: int
     allowed_documents: frozenset[UUID]
     clearance_rank: int = 0
+    publication_date_from: date | None = None
+    publication_date_to: date | None = None
 
 
 class ResultSetStore:
@@ -190,6 +226,9 @@ class ComprehensiveRequest:
     terms_query: str | None = None
     classification_levels: tuple[str, ...] = ()
     clearance_rank: int | None = None
+    # L31: publication-date range filter on the approved version's publication_date.
+    publication_date_from: date | None = None
+    publication_date_to: date | None = None
 
 
 class ComprehensiveSearch:
@@ -233,7 +272,10 @@ class ComprehensiveSearch:
         channels = tuple(item for item in request.channels if item in CHANNELS) or CHANNELS
         query_vector: list[float] | None = None
         semantic_note: str | None = None
-        if "semantic" in channels and self.runtime is not None:
+        # L15: a bare document number is answered by the exact channel; embedding it
+        # only adds noise and latency.
+        bare_number = bool(parsed.document_number and not parsed.terms)
+        if "semantic" in channels and self.runtime is not None and not bare_number:
             query_vector, semantic_note = await self._query_vector(
                 (request.semantic_query or request.query)[:2000], principal_id)
         concepts = await self._concepts(parsed, request, channels, principal_id)
@@ -252,7 +294,9 @@ class ComprehensiveSearch:
                 )
             versions = (
                 await self.search._selected_version_ids(
-                    connection, allowed, as_of, classification_ranks=rank_filter
+                    connection, allowed, as_of, classification_ranks=rank_filter,
+                    publication_date_from=request.publication_date_from,
+                    publication_date_to=request.publication_date_to,
                 )
                 if allowed and (not request.classification_levels or rank_filter) else []
             )
@@ -272,9 +316,10 @@ class ComprehensiveSearch:
                         "model": index["model_id"] if index else None,
                         "note": semantic_note if index is not None else
                         "Chưa có chỉ mục vector; kênh theo nghĩa không chạy."}
-                info["nodes_without_vector"] = await missing_vectors(
-                    connection, index["id"] if index else None, versions
-                )
+                # L06: counting nodes without a vector used a NOT EXISTS scan over every
+                # approved node on each search (~4.6 s).  Readiness is reported from the
+                # active index instead; the count was informational only and has no UI.
+                info["nodes_without_vector"] = None
                 if index is not None and query_vector is not None:
                     hits = await semantic_candidates(
                         connection, index=index, query_vector=query_vector, version_ids=versions,
@@ -282,7 +327,13 @@ class ComprehensiveSearch:
                         top_n=self.semantic_top_n, clearance_rank=eff_clearance,
                     )
                     top = hits[0][2] if hits else 0.0
-                    kept = [hit for hit in hits if hit[2] >= top * self.semantic_relative_threshold]
+                    # L12: relative threshold alone let an out-of-corpus question
+                    # surface arbitrary top hits; require the shared absolute floor too.
+                    kept = [
+                        hit for hit in hits
+                        if hit[2] >= top * self.semantic_relative_threshold
+                        and hit[2] >= SEMANTIC_MIN_COSINE
+                    ]
                     ranked["semantic"] = [(node, doc) for node, doc, _ in kept]
                     info["returned"] = len(hits)
                     info["top_similarity"] = round(top, 4)
@@ -381,6 +432,8 @@ class ComprehensiveSearch:
             candidates=fused, effectivity=documents, node_effectivity=nodes, groups=groups,
             summary=summary, lookup_revision=revision, allowed_documents=frozenset(allowed),
             clearance_rank=max(0, eff_clearance),
+            publication_date_from=request.publication_date_from,
+            publication_date_to=request.publication_date_to,
         )
         self.store.put(result)
         await self._audit(principal_id, parsed, summary)
@@ -392,22 +445,25 @@ class ComprehensiveSearch:
     ) -> int:
         """Relevance tier of the first ``RELEVANCE_LIMIT`` candidates (relevance.py).
 
-        Candidates beyond the limit, or every candidate when the question has no word
-        found in the readable clauses (a bare document number, for example), keep the
-        tier "unscored" and their fused order.
+        Candidates beyond the limit keep the tier "unscored" and their fused order.
+        A bare document number still runs the number-match pass (L15).
         """
 
-        if not fused or not versions or terms.empty:
+        if not fused or not versions:
             return 0
-        weights = await unit_weights(connection, versions, terms)
-        plan = word_plan(terms, weights)
-        if plan.total <= 0:
+        if terms.empty and number_key is None:
             return 0
         head = fused[:RELEVANCE_LIMIT]
         rows = {row["node_id"]: row for row in await connection.fetch(
             _RELEVANCE_SQL, [UUID(item.node_id) for item in head])}
         selected = [item for item in concepts if item.get("selected")]
         approved = bool(selected) and all(item.get("status") == "approved" for item in selected)
+        plan = None
+        if not terms.empty:
+            weights = await unit_weights(connection, versions, terms)
+            plan = word_plan(terms, weights)
+            if plan.total <= 0:
+                plan = None
 
         def work() -> int:
             count = 0
@@ -415,23 +471,28 @@ class ComprehensiveSearch:
                 row = rows.get(item.node_id)
                 if row is None:
                     continue
-                headings = [row[key] for key in ("parent1", "parent2", "parent3") if row[key]]
-                if row["node_type"] in {"article", "heading"} and row["label_original"]:
-                    headings.append(row["label_original"])
-                found = assess(terms, plan, text=row["text_original"], headings=headings,
-                               title=row["title"] or "", ranks=item.ranks,
-                               approved_concept=approved)
+                if plan is not None:
+                    headings = [
+                        row[key] for key in ("parent1", "parent2", "parent3") if row[key]
+                    ]
+                    if row["node_type"] in {"article", "heading"} and row["label_original"]:
+                        headings.append(row["label_original"])
+                    found = assess(terms, plan, text=row["text_original"],
+                                   headings=headings, title=row["title"] or "",
+                                   ranks=item.ranks, approved_concept=approved)
+                    item.tier, item.match = found.tier, found.match
+                    item.relevance = found.score
+                    item.matched = tuple(found.matched)
+                    item.phrases = tuple(found.phrases)
+                    item.listing = found.listing
+                    item.excerpt = (found.excerpt_start, found.excerpt_end)
+                    item.highlights = tuple(found.highlights)
                 if number_key and row["document_number"] and canonical_document_number(
                         row["document_number"]) == number_key:
                     # The user named this document: its clauses are what was asked for.
-                    found.tier, found.match = "direct", "number"
-                item.tier, item.match = found.tier, found.match
-                item.relevance = found.score
-                item.matched = tuple(found.matched)
-                item.phrases = tuple(found.phrases)
-                item.listing = found.listing
-                item.excerpt = (found.excerpt_start, found.excerpt_end)
-                item.highlights = tuple(found.highlights)
+                    item.tier, item.match = "direct", "number"
+                    if plan is None:
+                        item.relevance = 1.0
                 count += 1
             return count
 
@@ -488,7 +549,11 @@ class ComprehensiveSearch:
         async with self._connection(principal_id) as connection:
             allowed = await self._check_current(connection, result_set)
             versions = (
-                await self.search._selected_version_ids(connection, allowed, result_set.as_of)
+                await self.search._selected_version_ids(
+                    connection, allowed, result_set.as_of,
+                    publication_date_from=result_set.publication_date_from,
+                    publication_date_to=result_set.publication_date_to,
+                )
                 if allowed and window else []
             )
             rows = {
@@ -821,25 +886,36 @@ class ComprehensiveSearch:
         self, connection: Any, concepts: list[dict[str, Any]], request: ComprehensiveRequest,
         versions: list[UUID], as_of: date,
     ) -> list[tuple[str, str]]:
-        hits: list[tuple[str, str]] = []
-        # The channel shares the request's wall-clock budget; expansions not searched
-        # in time are reported in the scope instead of failing the whole search.
-        deadline = time.monotonic() + self._timeout_ms * 1.2 / 1000
-        for item in [concept for concept in concepts if concept["selected"]][:MAX_EXPANSIONS]:
-            if time.monotonic() > deadline:
+        selected = [item for item in concepts if item["selected"]][:MAX_EXPANSIONS]
+        if not selected:
+            return []
+        # L06: one query with an OR over every expansion instead of up to six
+        # sequential candidates_sql round trips.  The tsquery is built once
+        # (uncorrelated InitPlan) so the GIN indexes on text_folded still apply.
+        phrases = list(dict.fromkeys(
+            fold_text(item["expansion"]).strip() for item in selected
+        ))
+        phrases = [phrase for phrase in phrases if phrase]
+        if not phrases:
+            return []
+        limit = CONCEPT_LIMIT * len(phrases)
+        try:
+            rows = await connection.fetch(
+                _concept_hits_sql("phrase"), versions, phrases, limit
+            )
+            if not rows:
+                # The every-word fallback finds required clauses no other channel finds;
+                # clauses added without the question's phrases land in the "weak" tier.
+                rows = await connection.fetch(
+                    _concept_hits_sql("terms"), versions, phrases, limit
+                )
+        except TimeoutError:
+            # The channel shares the request's wall-clock budget; a slow concept query
+            # must not fail the whole search.
+            for item in selected:
                 item["skipped"] = True
-                continue
-            try:
-                expansion = parse_search_query(f'"{item["expansion"]}"', "auto")
-            except SearchQueryError:
-                continue
-            # The every-word fallback stays (it finds required clauses no other channel
-            # finds); clauses it adds without the question's phrases land in the "weak"
-            # relevance tier instead of being presented as matches.
-            found, _ = await self._exact(connection, expansion, request, versions, as_of,
-                                         limit=CONCEPT_LIMIT)
-            hits.extend(found)
-        return list(dict.fromkeys(hits))
+            return []
+        return [(str(row["node_id"]), str(row["document_id"])) for row in rows]
 
     async def _relation_hits(
         self, connection: Any, document_ids: list[str], parsed: SearchQuery,

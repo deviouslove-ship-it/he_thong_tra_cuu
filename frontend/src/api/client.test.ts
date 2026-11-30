@@ -1,6 +1,13 @@
 import { afterEach, expect, it, vi } from "vitest";
 
-import { ApiRequestError, queryEvidence, runAgentTurn } from "./client";
+import {
+  ApiRequestError,
+  getCurrentUser,
+  loginWithPassword,
+  queryEvidence,
+  registerUnauthorizedHandler,
+  runAgentTurn,
+} from "./client";
 
 const payload = {
   question: "Câu hỏi kiểm thử",
@@ -14,6 +21,39 @@ const payload = {
 };
 
 afterEach(() => vi.unstubAllGlobals());
+
+it("notifies the global 401 handler but never for the login route (L18)", async () => {
+  const handler = vi.fn();
+  registerUnauthorizedHandler(handler);
+  try {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        new Response(
+          JSON.stringify({ code: "AUTH_REQUIRED", message: "Hết phiên." }),
+          { status: 401 },
+        ),
+      ),
+    );
+    await expect(getCurrentUser("stale")).rejects.toBeInstanceOf(ApiRequestError);
+    expect(handler).toHaveBeenCalledWith("AUTH_REQUIRED");
+
+    handler.mockClear();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        new Response(
+          JSON.stringify({ code: "INVALID_CREDENTIALS", message: "Sai mật khẩu." }),
+          { status: 401 },
+        ),
+      ),
+    );
+    await expect(loginWithPassword("user", "wrong")).rejects.toBeInstanceOf(ApiRequestError);
+    expect(handler).not.toHaveBeenCalled();
+  } finally {
+    registerUnauthorizedHandler(undefined);
+  }
+});
 
 it("sends the request without inventing a principal or role", async () => {
   const fetcher = vi.fn().mockResolvedValue(new Response("{}", { status: 200 }));

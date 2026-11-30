@@ -2,7 +2,21 @@ from datetime import date
 from uuid import uuid4
 
 from app.schemas import AmendmentStatus, Scope, ScopeMode
-from app.storage.authorized_search import AuthorizedNode, InMemoryAuthorizedNodeSearch
+from app.storage.authorized_search import (
+    AuthorizedNode,
+    InMemoryAuthorizedNodeSearch,
+    query_document_number_key,
+)
+
+
+def test_document_number_key_accepts_digit_suffixes() -> None:
+    """L16: the type-code segment may end with digits (QH15)."""
+
+    assert query_document_number_key("47/2024/QH15") == "47/2024/qh15"
+    assert query_document_number_key("144/2025/QH15") == "144/2025/qh15"
+    assert query_document_number_key("74/2025/QĐ-UBND") == "74/2025/qd-ubnd"
+    assert query_document_number_key("399/2026/NĐ-CP") == "399/2026/nd-cp"
+    assert query_document_number_key("không có số hiệu") is None
 
 
 async def test_selected_scope_cannot_expand_beyond_acl() -> None:

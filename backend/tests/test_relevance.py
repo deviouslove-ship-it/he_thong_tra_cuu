@@ -110,3 +110,84 @@ def test_unaccented_query_matches_accented_text() -> None:
     found = assess(terms, plan, text="Bổ nhiệm, miễn nhiệm giám định viên kỹ thuật hình sự.",
                    headings=[], title="", ranks={"exact": 1})
     assert found.tier == "direct"
+
+
+# ---------------------------------------------------------------------------
+# L12: a query unit absent from the readable corpus keeps the maximum weight
+# ---------------------------------------------------------------------------
+
+class _WeightConnection:
+    def __init__(self, document_frequency):
+        self._df = document_frequency
+
+    async def fetchval(self, *_args):
+        return 7000
+
+    async def fetch(self, *_args):
+        return [{"position": position, "df": df}
+                for position, df in enumerate(self._df, start=1)]
+
+
+def test_absent_query_unit_gets_maximum_weight() -> None:
+    import asyncio
+    import math
+    from uuid import uuid4
+
+    from app.storage.relevance import unit_weights
+
+    terms = analyze_terms("băng tần đường sắt")
+    only_first_known = _WeightConnection([0, 100])
+    weights = asyncio.run(unit_weights(only_first_known, [uuid4()], terms))
+    first, second = terms.units[0], terms.units[1]
+    expected_max = math.log(7001 / 0.5) + 0.1
+    assert weights[first.tokens] == expected_max
+    assert weights[second.tokens] < expected_max
+    assert all(weight > 0 for weight in weights.values())
+
+
+# ---------------------------------------------------------------------------
+# L15: a bare document number still marks the matching clauses as direct
+# ---------------------------------------------------------------------------
+
+class _RelevanceRows:
+    def __init__(self, rows):
+        self._rows = rows
+
+    async def fetch(self, *_args):
+        return self._rows
+
+
+def test_number_only_query_marks_direct_without_words() -> None:
+    import asyncio
+    from uuid import uuid4
+
+    from app.storage.authorized_search import query_document_number_key
+    from app.storage.comprehensive import Candidate, ComprehensiveSearch
+
+    number = "399/2026/NĐ-CP"
+    node_id = "11111111-1111-1111-1111-111111111111"
+    row = {
+        "node_id": node_id,
+        "text_original": "Mức lương tối thiểu vùng một là 5.700.000 đồng.",
+        "title": "Nghị định quy định mức lương tối thiểu",
+        "document_number": number,
+        "label_original": "Điều 3",
+        "node_type": "clause",
+        "parent1": "Điều 3. Mức lương tối thiểu",
+        "parent2": None,
+        "parent3": None,
+    }
+    candidate = Candidate(node_id=node_id, document_id="d1", ranks={"exact": 1})
+    terms = analyze_terms(number)
+    assert terms.empty
+    connection = _RelevanceRows([row])
+
+    count = asyncio.run(
+        ComprehensiveSearch._assess(
+            None, connection, terms, [candidate], [uuid4()], [],
+            query_document_number_key(number),
+        )
+    )
+    assert count == 1
+    assert candidate.tier == "direct"
+    assert candidate.match == "number"

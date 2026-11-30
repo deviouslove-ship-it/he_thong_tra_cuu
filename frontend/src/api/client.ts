@@ -50,6 +50,7 @@ import type {
   TextSpan,
   StagePolicy,
   UpdateAuthorityRuleRequest,
+  UserInfo,
 } from "../types";
 
 function resolveApiBase(): string {
@@ -74,6 +75,14 @@ export class ApiRequestError extends Error {
   ) {
     super(message);
   }
+}
+
+// L18: a global 401 handler lets any tab clear stale state and return to login.
+type UnauthorizedHandler = (code?: string) => void;
+let unauthorizedHandler: UnauthorizedHandler | undefined;
+
+export function registerUnauthorizedHandler(handler?: UnauthorizedHandler): void {
+  unauthorizedHandler = handler;
 }
 
 function bearerHeader(accessToken?: string): Record<string, string> {
@@ -123,8 +132,8 @@ async function request<T>(path: string, init: RequestInit): Promise<T> {
           // Deterministic comparison / A5 node diff run under a 60 s server statement timeout.
           : path === "/api/v1/compare/documents" ||
               /^\/api\/v1\/nodes\/[^/]+\/diff(?:\?|$)/.test(path) ? 65000
-          // AI summarize: 60 s server outer timeout around the model plus the recomparison.
-          : path === "/api/v1/compare/summarize" ? 90000
+          // AI summarize: 125 s server outer timeout around the model plus the recomparison.
+          : path === "/api/v1/compare/summarize" ? 200000
           // Conflict scan create / detail: allow extra headroom for scope resolution & large finding lists.
           : (path === "/api/v1/conflicts/scans" && init.method === "POST") ||
               (/^\/api\/v1\/conflicts\/scans\/[^/?]+(?:\?|$)/.test(path) && init.method === "GET") ? 45000
@@ -162,6 +171,15 @@ async function request<T>(path: string, init: RequestInit): Promise<T> {
     if (response.status === 204) return undefined as T;
     return (await response.json()) as T;
   } catch (caught) {
+    // L18: only the login route is excluded; every other 401 means the session is
+    // gone (revoked, downgraded clearance, expiry) and the UI must stop showing data.
+    if (
+      caught instanceof ApiRequestError
+      && caught.status === 401
+      && !path.startsWith("/api/v1/auth/login")
+    ) {
+      unauthorizedHandler?.(caught.code);
+    }
     // A client-side timeout aborts the internal signal only; surface it as a
     // readable error instead of the browser's raw "signal is aborted" message.
     if (signal.aborted && !init.signal?.aborted) {
@@ -549,6 +567,13 @@ export function loginWithPassword(
 export function logoutSession(accessToken: string): Promise<void> {
   return request<void>("/api/v1/auth/logout", {
     method: "POST",
+    headers: bearerHeader(accessToken),
+  });
+}
+
+export function getCurrentUser(accessToken: string): Promise<UserInfo> {
+  return request<UserInfo>("/api/v1/auth/me", {
+    method: "GET",
     headers: bearerHeader(accessToken),
   });
 }
@@ -995,8 +1020,12 @@ export function changeAdminDocumentAvailability(
   });
 }
 
-export function listAdminCategories(accessToken: string): Promise<AuthorizedCategory[]> {
-  return request<AuthorizedCategory[]>("/api/v1/admin/categories", {
+export function listAdminCategories(
+  accessToken: string,
+  includeDeleted = false,
+): Promise<AuthorizedCategory[]> {
+  const suffix = includeDeleted ? "?include_deleted=true" : "";
+  return request<AuthorizedCategory[]>(`/api/v1/admin/categories${suffix}`, {
     method: "GET",
     headers: bearerHeader(accessToken),
   });
@@ -1016,11 +1045,21 @@ export function createAdminCategory(
 export function deleteAdminCategory(
   accessToken: string,
   categoryId: string,
-): Promise<{ id: string; code: string; status: string }> {
+): Promise<{ id: string; code: string; status: string; document_count?: number }> {
   return request(`/api/v1/admin/categories/${encodeURIComponent(categoryId)}`, {
     method: "DELETE",
     headers: bearerHeader(accessToken),
   });
+}
+
+export function restoreAdminCategory(
+  accessToken: string,
+  categoryId: string,
+): Promise<AuthorizedCategory> {
+  return request<AuthorizedCategory>(
+    `/api/v1/admin/categories/${encodeURIComponent(categoryId)}/restore`,
+    { method: "POST", headers: bearerHeader(accessToken) },
+  );
 }
 
 export function updateAdminCategory(
@@ -1062,6 +1101,22 @@ export function upsertAdminUser(
     headers: bearerHeader(accessToken),
     body: JSON.stringify(payload),
   });
+}
+
+export function lockAdminUser(
+  accessToken: string,
+  userId: string,
+  disabled: boolean,
+  reason?: string | null,
+): Promise<AdminUserItem> {
+  return request<AdminUserItem>(
+    `/api/v1/admin/users/${encodeURIComponent(userId)}/lock`,
+    {
+      method: "PATCH",
+      headers: bearerHeader(accessToken),
+      body: JSON.stringify({ disabled, reason: reason ?? null }),
+    },
+  );
 }
 
 export function deleteAdminUser(
@@ -1239,6 +1294,7 @@ export function runComprehensiveSearch(
     q: string; as_of_date?: string; display: "default" | "all" | "history";
     channels?: string[]; excluded_concepts?: string[]; category_ids?: string[];
     doc_types?: string[]; classification_levels?: ClassificationLevel[];
+    publication_date_from?: string; publication_date_to?: string;
     page_size?: number; mode?: "auto" | "phrase" | "keywords";
     view?: "clauses" | "documents"; clauses_per_document?: number; tier?: string[];
   },

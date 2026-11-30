@@ -12,7 +12,12 @@ import asyncpg
 import httpx
 import pytest
 
-from app.admin_services import create_or_update_user
+from app.admin_services import (
+    AdminServiceError,
+    create_or_update_user,
+    delete_user,
+    list_users,
+)
 from app.documents.draft import PreparedDraft, persist_draft
 from app.documents.native_pdf import ExtractedPage
 from app.documents.tree_parser import ParsedNode
@@ -73,6 +78,7 @@ async def test_auth_admin_review_and_audit_flow_on_postgresql(tmp_path: Path) ->
                 "0020_classification_and_clearance.sql",
                 "0021_rls_and_security_audit.sql",
                 "0022_authorized_categories_all_categories.sql",
+                "0023_admin_safeguards.sql",
             ]
             assert await apply_migrations(conn) == []
 
@@ -328,6 +334,298 @@ async def test_auth_admin_review_and_audit_flow_on_postgresql(tmp_path: Path) ->
             audit_body = audit_resp.json()
             assert audit_body["chain"]["valid"] is True
             assert audit_body["chain"]["checked"] >= 8
+    finally:
+        if pool is not None:
+            await pool.close()
+        await connection.execute(f'DROP SCHEMA IF EXISTS "{schema}" CASCADE')
+        await connection.close()
+
+
+async def test_admin_lock_self_guards_categories_and_lockout_details(
+    tmp_path: Path,
+) -> None:
+    """L01/L02/L04/L09/L35/L36 regression: admin safeguards and lock reporting."""
+
+    assert DSN
+    schema = "test_admin_guard_" + uuid4().hex
+    connection = await asyncpg.connect(DSN)
+    pool: asyncpg.Pool | None = None
+    try:
+        await connection.execute(f'CREATE SCHEMA "{schema}"')
+        pool = await asyncpg.create_pool(
+            DSN,
+            min_size=1,
+            max_size=4,
+            server_settings={"search_path": f"{schema},public"},
+        )
+        async with pool.acquire() as conn:
+            await apply_migrations(conn)
+
+        bootstrap = uuid4()
+        root = await create_or_update_user(
+            pool,
+            actor_id=bootstrap,
+            username="root",
+            display_name="Quản trị hệ thống",
+            password="RootPassword!2026",
+            roles=["SYS_ADMIN", "AUDITOR"],
+            category_ids=[],
+            must_change_password=False,
+        )
+        root_id = UUID(root["id"])
+
+        # L01: the service refuses to disable the acting administrator.
+        with pytest.raises(AdminServiceError) as self_lock:
+            await create_or_update_user(
+                pool,
+                actor_id=root_id,
+                username="root",
+                display_name="Quản trị hệ thống",
+                password=None,
+                roles=["SYS_ADMIN", "AUDITOR"],
+                category_ids=[],
+                disabled=True,
+            )
+        assert self_lock.value.code == "CANNOT_DISABLE_SELF"
+
+        # L01: and refuses to remove the last active SYS_ADMIN from any path.
+        with pytest.raises(AdminServiceError) as last_admin:
+            await create_or_update_user(
+                pool,
+                actor_id=uuid4(),
+                username="root",
+                display_name="Quản trị hệ thống",
+                password=None,
+                roles=["SYS_ADMIN", "AUDITOR"],
+                category_ids=[],
+                disabled=True,
+            )
+        assert last_admin.value.code == "LAST_SYS_ADMIN_REQUIRED"
+        with pytest.raises(AdminServiceError) as last_admin_delete:
+            await delete_user(pool, actor_id=uuid4(), user_id=root_id)
+        assert last_admin_delete.value.code == "LAST_SYS_ADMIN_REQUIRED"
+
+        app = create_app()
+        app.state.settings = app.state.settings.__class__(
+            database_url=DSN,
+            programs_root=app.state.settings.programs_root,
+            operating_mode="LOCAL",
+            llm_attempt_budget=2,
+            session_ttl_seconds=1800,
+            retention_approved=False,
+            dev_allow_in_memory_store=False,
+            allowed_origins=app.state.settings.allowed_origins,
+            max_upload_bytes=app.state.settings.max_upload_bytes,
+            max_preview_pages=app.state.settings.max_preview_pages,
+            document_store_root=str(tmp_path),
+        )
+        app.state.db_pool = pool
+        app.state.search_authorized_nodes = PostgresAuthorizedNodeSearch(pool)
+        app.state.pipeline = FixedPipeline(
+            dependencies=PipelineDependencies(
+                search_authorized_nodes=app.state.search_authorized_nodes
+            ),
+            operating_mode="LOCAL",
+            llm_attempt_budget=2,
+        )
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+            login = await client.post(
+                "/api/v1/auth/login",
+                json={"username": "root", "password": "RootPassword!2026"},
+            )
+            assert login.status_code == 200
+            headers = {"Authorization": f"Bearer {login.json()['access_token']}"}
+
+            category_ids: dict[str, str] = {}
+            for code in ("CAT_A", "CAT_B", "CAT_C"):
+                response = await client.post(
+                    "/api/v1/admin/categories",
+                    headers=headers,
+                    json={"code": code, "name": f"Danh mục {code}"},
+                )
+                assert response.status_code == 201
+                category_ids[code] = response.json()["id"]
+
+            created = await client.post(
+                "/api/v1/admin/users",
+                headers=headers,
+                json={
+                    "username": "target",
+                    "display_name": "Chuyên viên",
+                    "password": "TargetPass!2026",
+                    "roles": ["USER"],
+                    "category_ids": [category_ids["CAT_A"]],
+                    "must_change_password": False,
+                },
+            )
+            assert created.status_code == 201
+            target_id = created.json()["id"]
+            assert created.json()["category_ids"] == [category_ids["CAT_A"]]
+            assert created.json()["all_categories"] is False
+
+            # L02: the dedicated lock endpoint must not touch categories.
+            locked = await client.patch(
+                f"/api/v1/admin/users/{target_id}/lock",
+                headers=headers,
+                json={"disabled": True, "reason": "Vi phạm quy trình"},
+            )
+            assert locked.status_code == 200
+            assert locked.json()["lock_kind"] == "admin_locked"
+            users = await client.get("/api/v1/admin/users", headers=headers)
+            target = next(item for item in users.json() if item["id"] == target_id)
+            assert target["disabled"] is True
+            assert target["lock_kind"] == "admin_locked"
+            assert target["category_ids"] == [category_ids["CAT_A"]]
+            assert target["all_categories"] is False
+
+            # L35: login reports an administrator lock, not a permanent disable.
+            locked_login = await client.post(
+                "/api/v1/auth/login",
+                json={"username": "target", "password": "TargetPass!2026"},
+            )
+            assert locked_login.status_code == 403
+            assert locked_login.json()["code"] == "ACCOUNT_ADMINISTRATIVELY_LOCKED"
+
+            unlocked = await client.patch(
+                f"/api/v1/admin/users/{target_id}/lock",
+                headers=headers,
+                json={"disabled": False},
+            )
+            assert unlocked.status_code == 200
+            assert unlocked.json()["lock_kind"] == "disabled"
+            assert (
+                await client.post(
+                    "/api/v1/auth/login",
+                    json={"username": "target", "password": "TargetPass!2026"},
+                )
+            ).status_code == 200
+
+            # L01: no self-lock through the lock endpoint either.
+            self_locked = await client.patch(
+                f"/api/v1/admin/users/{root_id}/lock",
+                headers=headers,
+                json={"disabled": True},
+            )
+            assert self_locked.status_code == 409
+            assert self_locked.json()["code"] == "CANNOT_DISABLE_SELF"
+
+            # L09: no self role elevation through the edit form.
+            elevated = await client.post(
+                "/api/v1/admin/users",
+                headers=headers,
+                json={
+                    "username": "root",
+                    "display_name": "Quản trị hệ thống",
+                    "roles": ["SYS_ADMIN", "AUDITOR", "USER"],
+                    "category_ids": [],
+                },
+            )
+            assert elevated.status_code == 403
+            assert elevated.json()["code"] == "CANNOT_SELF_ELEVATE"
+
+            # L04: a category holding documents cannot be deleted.
+            async with pool.acquire() as conn:
+                document_id = uuid4()
+                await conn.execute(
+                    "INSERT INTO documents (id, doc_type, title) VALUES ($1, 'decree', $2)",
+                    document_id,
+                    "Văn bản thuộc danh mục",
+                )
+                await conn.execute(
+                    "INSERT INTO document_categories (document_id, category_id) "
+                    "VALUES ($1, $2)",
+                    document_id,
+                    UUID(category_ids["CAT_C"]),
+                )
+            in_use = await client.delete(
+                f"/api/v1/admin/categories/{category_ids['CAT_C']}", headers=headers
+            )
+            assert in_use.status_code == 409
+            assert in_use.json()["code"] == "CATEGORY_IN_USE"
+
+            # L04: soft delete keeps the ACL; the code becomes reusable; restore is safe.
+            await client.post(
+                "/api/v1/admin/users",
+                headers=headers,
+                json={
+                    "username": "target",
+                    "display_name": "Chuyên viên",
+                    "roles": ["USER"],
+                    "category_ids": [category_ids["CAT_A"], category_ids["CAT_B"]],
+                },
+            )
+            deleted = await client.delete(
+                f"/api/v1/admin/categories/{category_ids['CAT_B']}", headers=headers
+            )
+            assert deleted.status_code == 200
+            listed = await client.get(
+                "/api/v1/admin/categories?include_deleted=true", headers=headers
+            )
+            deleted_row = next(
+                item for item in listed.json() if item["id"] == category_ids["CAT_B"]
+            )
+            assert deleted_row["deleted"] is True
+
+            recreated = await client.post(
+                "/api/v1/admin/categories",
+                headers=headers,
+                json={"code": "CAT_B", "name": "Danh mục tái sử dụng"},
+            )
+            assert recreated.status_code == 201
+            conflict = await client.post(
+                f"/api/v1/admin/categories/{category_ids['CAT_B']}/restore",
+                headers=headers,
+            )
+            assert conflict.status_code == 409
+            assert conflict.json()["code"] == "CATEGORY_CODE_CONFLICT"
+
+            await client.delete(
+                f"/api/v1/admin/categories/{recreated.json()['id']}", headers=headers
+            )
+            restored = await client.post(
+                f"/api/v1/admin/categories/{category_ids['CAT_B']}/restore",
+                headers=headers,
+            )
+            assert restored.status_code == 200
+            users = await client.get("/api/v1/admin/users", headers=headers)
+            target = next(item for item in users.json() if item["id"] == target_id)
+            assert set(target["category_ids"]) == {
+                category_ids["CAT_A"],
+                category_ids["CAT_B"],
+            }
+
+            # L36: lockout reports how long the user must wait.
+            for _ in range(5):
+                failed = await client.post(
+                    "/api/v1/auth/login",
+                    json={"username": "target", "password": "WrongPassword!2026"},
+                )
+                assert failed.status_code == 401
+            blocked_login = await client.post(
+                "/api/v1/auth/login",
+                json={"username": "target", "password": "WrongPassword!2026"},
+            )
+            assert blocked_login.status_code == 429
+            details = blocked_login.json()["details"]
+            assert details["retry_after_seconds"] > 0
+            assert details["locked_until"]
+            assert int(blocked_login.headers["Retry-After"]) > 0
+
+            # L02: locking through the list does not change category scope.
+            await client.patch(
+                f"/api/v1/admin/users/{target_id}/lock",
+                headers=headers,
+                json={"disabled": True},
+            )
+            users = await list_users(pool)
+            target = next(item for item in users if item["id"] == target_id)
+            assert set(target["category_ids"]) == {
+                category_ids["CAT_A"],
+                category_ids["CAT_B"],
+            }
+            assert target["all_categories"] is False
+            assert target["lock_kind"] == "admin_locked"
     finally:
         if pool is not None:
             await pool.close()

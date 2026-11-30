@@ -34,12 +34,13 @@ DOC_TYPE_LABELS = {
     "law": "Luật", "code": "Bộ luật", "ordinance": "Pháp lệnh", "resolution": "Nghị quyết",
     "decree": "Nghị định", "circular": "Thông tư", "joint_circular": "Thông tư liên tịch",
     "decision": "Quyết định", "directive": "Chỉ thị", "consolidated": "Văn bản hợp nhất",
+    "official_letter": "Công văn",
     "other": "Văn bản khác",
 }
 # Leading words of a stored title that only repeat the document type ("Thông Tư Quy định…").
 _TITLE_KIND_WORDS = (
     "thong tu lien tich", "van ban hop nhat", "thong tu", "nghi dinh", "quyet dinh",
-    "chi thi", "nghi quyet", "phap lenh", "bo luat", "luat", "ke hoach",
+    "chi thi", "nghi quyet", "phap lenh", "bo luat", "luat", "ke hoach", "cong van",
 )
 _TITLE_KEEP_WORDS = frozenset({"ke hoach"})
 _ARTICLE_LABEL = re.compile(r"^\s*(Điều\s+\d+[a-zđ]?)\s*[.:]?\s*(.*)$", re.IGNORECASE | re.S)
@@ -447,8 +448,22 @@ def _answer(
     extra_documents: int, weak_count: int, documents_in_scope: int | None,
     missing_aspect: tuple[str, str] | None = None,
 ) -> ChatAnswer:
-    direct = [item for item in documents if item.role == "direct"]
-    related = [item for item in documents if item.role == "related"]
+    def effectivity_rank(item: AnswerDocument) -> int:
+        """L11: documents in force are listed before replaced/repealed ones."""
+
+        status = item.effectivity.status if item.effectivity else None
+        if status in (AmendmentStatus.ACTIVE, AmendmentStatus.MODIFIED):
+            return 0
+        if status is None:
+            return 1
+        return 2
+
+    direct = sorted(
+        (item for item in documents if item.role == "direct"), key=effectivity_rank
+    )
+    related = sorted(
+        (item for item in documents if item.role == "related"), key=effectivity_rank
+    )
     references = [item for item in documents if item.role == "reference"]
     subject = f"“{_short(question, 160)}”"
     points: list[str] = []
@@ -468,6 +483,10 @@ def _answer(
                    f"{subject}"
                    + (f" và {len(related)} văn bản có nội dung liên quan" if related else "")
                    + ". Điều, khoản cụ thể và trích dẫn nguyên văn ở danh sách bên dưới.")
+        in_force = [item for item in direct if effectivity_rank(item) == 0]
+        if in_force:
+            summary += (f" Văn bản đang có hiệu lực tại ngày {as_of:%d/%m/%Y}: "
+                        f"{_document_name(in_force[0])}.")
     elif related:
         outcome = "related_only"
         summary = (f"Chưa thấy điều khoản nêu trực tiếp nội dung {subject}. Có "
@@ -483,8 +502,15 @@ def _answer(
     for document in [*direct, *related]:
         name = _document_name(document)
         articles = _article_list(document)
-        points.append(f"{name}: {_short(document.title, 120)}"
-                      + (f" — {articles}" if articles else "") + ".")
+        point = (f"{name}: {_short(document.title, 120)}"
+                 + (f" — {articles}" if articles else "") + ".")
+        # L11: quote the core matching clause of the document in force so the answer
+        # itself carries the amount/deadline, not only the evidence cards.
+        if effectivity_rank(document) == 0 and document.clauses:
+            excerpt = (document.clauses[0].excerpt.text or "").strip()
+            if excerpt:
+                point += f" Trích đoạn đang áp dụng: “{_short(excerpt, 260)}”."
+        points.append(point)
     if extra_documents:
         notes.append(f"Còn {extra_documents} văn bản liên quan khác; xem đầy đủ ở trang Tìm kiếm "
                      "văn bản.")

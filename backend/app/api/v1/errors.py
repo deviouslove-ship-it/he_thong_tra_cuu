@@ -132,6 +132,7 @@ _MESSAGES = {
     "DATABASE_NOT_CONFIGURED": "Cơ sở dữ liệu chưa được cấu hình.",
     "INVALID_CREDENTIALS": "Tên đăng nhập hoặc mật khẩu không đúng.",
     "ACCOUNT_DISABLED": "Tài khoản đã bị vô hiệu hóa.",
+    "ACCOUNT_ADMINISTRATIVELY_LOCKED": "Tài khoản đang bị khóa bởi quản trị viên.",
     "ACCOUNT_LOCKED": "Tài khoản tạm khóa do đăng nhập sai nhiều lần. Vui lòng thử lại sau.",
     "PASSWORD_CHANGE_REQUIRED": "Bạn cần đổi mật khẩu lần đầu trước khi sử dụng chức năng này.",
     "PASSWORD_TOO_SHORT": "Mật khẩu mới phải có ít nhất 12 ký tự.",
@@ -163,6 +164,18 @@ _MESSAGES = {
     "PROVIDER_NOT_FOUND": "Không tìm thấy provider.",
     "PROFILE_NOT_FOUND": "Không tìm thấy hồ sơ model.",
     "DUPLICATE_RESOURCE": "Bản ghi đã tồn tại.",
+    "CANNOT_DISABLE_SELF": "Bạn không thể khóa hoặc vô hiệu hóa chính tài khoản đang dùng.",
+    "CANNOT_DELETE_SELF": "Bạn không thể vô hiệu hóa chính tài khoản đang dùng.",
+    "CANNOT_SELF_ELEVATE": (
+        "Bạn không thể tự thêm nhóm quyền hoặc nâng quyền cho chính tài khoản đang dùng."
+    ),
+    "LAST_SYS_ADMIN_REQUIRED": (
+        "Không thể khóa, gỡ quyền hoặc vô hiệu hóa Quản trị hệ thống đang hoạt động cuối cùng."
+    ),
+    "CATEGORY_IN_USE": "Danh mục còn văn bản trực thuộc; hãy chuyển văn bản trước khi xóa.",
+    "CATEGORY_CODE_CONFLICT": (
+        "Đã có danh mục đang hoạt động dùng mã này; không thể khôi phục danh mục đã xóa."
+    ),
     "QUERY_EMPTY": "Vui lòng nhập từ khóa hoặc cụm từ cần tìm.",
     "QUERY_TOO_LONG": "Câu tìm kiếm quá dài. Rút gọn câu tìm kiếm rồi thử lại.",
     "TOO_MANY_TERMS": "Câu tìm kiếm có quá nhiều từ. Giữ tối đa 20 từ.",

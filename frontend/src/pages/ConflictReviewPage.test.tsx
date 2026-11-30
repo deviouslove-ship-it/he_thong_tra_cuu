@@ -360,6 +360,101 @@ describe("ConflictReviewPage & Phase 2 UI", () => {
     expect(screen.getByText(/Vế B bổ sung ngoại lệ/)).toBeInTheDocument();
   });
 
+  it("marks topic scans as direct+related and clears the topic when leaving topic mode", async () => {
+    const postedPayloads: Array<Record<string, unknown>> = [];
+    const topicSearchPayloads: Array<Record<string, unknown>> = [];
+    const fetcher = vi.fn().mockImplementation((url: string, init?: RequestInit) => {
+      const reply = (value: unknown, status = 200) =>
+        Promise.resolve(new Response(JSON.stringify(value), { status }));
+      if (url.endsWith("/api/v1/categories")) {
+        return reply([{ id: "cat-1", code: "THUE", name: "Thuế" }]);
+      }
+      if (url.includes("/api/v1/conflicts/scans?") && (!init?.method || init.method === "GET")) {
+        return reply({ total: 0, items: [] });
+      }
+      if (url.endsWith("/api/v1/search/comprehensive")) {
+        if (init?.method === "POST") {
+          topicSearchPayloads.push(JSON.parse(String(init.body)) as Record<string, unknown>);
+        }
+        return reply({
+          result_set_id: "rs-topic",
+          query: "trục xuất",
+          as_of_date: "2026-01-15",
+          page: 1,
+          page_size: 8,
+          view: "documents",
+          total_items: 2,
+          has_more: false,
+          items: [],
+          documents: [
+            {
+              rank: 1, document_id: "doc-a", document_version_id: "doc-a-v1",
+              document_number: "10/2024/NĐ-CP", title: "Nghị định A", doc_type: "decree",
+              best_tier: "direct", tier_counts: {}, listing: false,
+              matched_clause_count: 1, has_more_clauses: false, clauses: [], groups: [],
+            },
+            {
+              rank: 2, document_id: "doc-b", document_version_id: "doc-b-v1",
+              document_number: "20/2024/TT-BTC", title: "Thông tư B", doc_type: "circular",
+              best_tier: "related", tier_counts: {}, listing: false,
+              matched_clause_count: 1, has_more_clauses: false, clauses: [], groups: [],
+            },
+          ],
+          hidden_items: 0,
+          scope: { documents_in_scope: 2, categories: [], as_of_date: "2026-01-15", statement: "" },
+          channels: {},
+          totals: { clauses: 0, documents: 2, only_semantic: 0, only_relation: 0, only_concept: 0 },
+          ranking: { reranked: false, reranked_count: 0, total: 2 },
+          concepts: [],
+          sections: [],
+          display: "all",
+        });
+      }
+      if (url.endsWith("/api/v1/conflicts/scans") && init?.method === "POST") {
+        postedPayloads.push(JSON.parse(String(init.body)) as Record<string, unknown>);
+        return reply({
+          run_id: "run-topic", status: "queued", scope_document_count: 2,
+          created_at: "2026-01-15T08:00:00Z", deduplicated: false,
+        }, 202);
+      }
+      if (url.endsWith("/api/v1/conflicts/scans/run-topic")) {
+        return reply(makeScanDetail({ status: "completed", findings: [], total_findings: 0 }));
+      }
+      return reply({});
+    });
+    vi.stubGlobal("fetch", fetcher);
+
+    render(<ConflictReviewPage accessToken="tok-user" />);
+    await waitFor(() =>
+      expect(fetcher.mock.calls.some(([u]) => String(u).endsWith("/api/v1/categories"))).toBe(true),
+    );
+
+    fireEvent.click(screen.getByLabelText("Tìm nhanh theo chủ đề"));
+    fireEvent.change(screen.getByLabelText("Chủ đề / nội dung cần rà soát"), {
+      target: { value: "trục xuất" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Tìm văn bản liên quan" }));
+    await screen.findByText(/Đã chọn 2\/20 văn bản liên quan/);
+
+    vi.useFakeTimers();
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Bắt đầu rà soát mâu thuẫn" }));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(postedPayloads).toHaveLength(1);
+    expect(postedPayloads[0].topic_query).toBe("trục xuất");
+    // L17: the topic search itself asks for both direct and related tiers.
+    expect(topicSearchPayloads).toHaveLength(1);
+    expect(topicSearchPayloads[0].tier).toEqual(["direct", "related"]);
+
+    // L27: leaving topic mode clears the field so an old topic cannot leak.
+    fireEvent.click(screen.getByLabelText("Chọn trực tiếp 2–20 văn bản"));
+    fireEvent.click(screen.getByLabelText("Tìm nhanh theo chủ đề"));
+    expect(screen.getByLabelText("Chủ đề / nội dung cần rà soát")).toHaveValue("");
+  });
+
   it("cancels an active scan and stops polling", async () => {
     let pollCount = 0;
     const fetcher = vi.fn().mockImplementation((url: string, init?: RequestInit) => {

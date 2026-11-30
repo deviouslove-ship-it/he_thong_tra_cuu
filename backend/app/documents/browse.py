@@ -63,6 +63,18 @@ def _escape_like(text: str) -> str:
     return text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
 
+# ``documents`` has no publication_date/effective_from: both live on document_versions
+# (0001_core.sql + 0011_effectivity.sql).  The list shows the newest approved, non-retired
+# version.  ``valid_from`` is version selection, never the effectivity date (L05).
+_LATEST_APPROVED_VERSION = """JOIN LATERAL (
+              SELECT v.publication_date, v.effective_from
+              FROM document_versions v
+              WHERE v.document_id = d.id
+                AND v.review_status = 'approved' AND v.retired_at IS NULL
+              ORDER BY v.version_number DESC LIMIT 1
+            ) dv ON TRUE"""
+
+
 async def browse_authorized_documents(
     pool: Any,
     principal: Principal,
@@ -161,7 +173,7 @@ async def browse_authorized_documents(
             )
             rows = await conn.fetch(
                 f"""SELECT d.id, d.document_number, d.title, d.doc_type, d.issuing_body,
-                           d.publication_date, d.effective_from,
+                           dv.publication_date, dv.effective_from,
                            d.classification_level, d.classification_rank,
                            ARRAY(
                              SELECT dc.category_id::text
@@ -171,8 +183,10 @@ async def browse_authorized_documents(
                            ) AS category_ids
                     FROM documents d
                     JOIN ({ALLOWED_DOCUMENTS_SQL}) allowed ON allowed.document_id = d.id
+                    {_LATEST_APPROVED_VERSION}
                     {fts_where}
-                    ORDER BY d.publication_date DESC NULLS LAST, d.created_at DESC, d.id ASC
+                    ORDER BY dv.publication_date DESC NULLS LAST,
+                             d.created_at DESC, d.id ASC
                     LIMIT $4 OFFSET $5""",
                 cat_param,
                 type_param,
@@ -184,7 +198,7 @@ async def browse_authorized_documents(
 
         rows = await conn.fetch(
             f"""SELECT d.id, d.document_number, d.title, d.doc_type, d.issuing_body,
-                       d.publication_date, d.effective_from,
+                       dv.publication_date, dv.effective_from,
                        d.classification_level, d.classification_rank,
                        ARRAY(
                          SELECT dc.category_id::text
@@ -194,11 +208,12 @@ async def browse_authorized_documents(
                        ) AS category_ids
                 FROM documents d
                 JOIN ({ALLOWED_DOCUMENTS_SQL}) allowed ON allowed.document_id = d.id
+                {_LATEST_APPROVED_VERSION}
                 {where_sql}
                 ORDER BY
                     CASE WHEN $5::text IS NOT NULL AND {num_key} LIKE $5 ESCAPE '\\'
                          THEN 0 ELSE 1 END,
-                    d.publication_date DESC NULLS LAST,
+                    dv.publication_date DESC NULLS LAST,
                     d.created_at DESC,
                     d.id ASC
                 LIMIT $6 OFFSET $7""",
@@ -378,7 +393,7 @@ async def list_related_documents(
 
         candidate_rows = await conn.fetch(
             f"""SELECT d.id, d.document_number, d.title, d.doc_type, d.issuing_body,
-                       d.publication_date, d.effective_from,
+                       dv.publication_date, dv.effective_from,
                        d.classification_level, d.classification_rank,
                        ARRAY(
                          SELECT dc.category_id::text
@@ -388,8 +403,9 @@ async def list_related_documents(
                        ) AS category_ids
                 FROM documents d
                 JOIN ({ALLOWED_DOCUMENTS_SQL}) allowed ON allowed.document_id = d.id
+                {_LATEST_APPROVED_VERSION}
                 WHERE d.id <> $1
-                ORDER BY d.publication_date DESC NULLS LAST, d.created_at DESC
+                ORDER BY dv.publication_date DESC NULLS LAST, d.created_at DESC
                 LIMIT 400""",
             document_id,
         )

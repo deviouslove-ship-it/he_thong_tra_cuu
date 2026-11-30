@@ -155,9 +155,15 @@ async def detect_and_store_dates(connection: Any, version_id: UUID) -> dict[str,
     if meta is None:
         return {}
     nodes = await load_node_texts(connection, version_id)
+    page_rows = await connection.fetch(
+        """SELECT text_original FROM source_pages
+           WHERE document_version_id = $1 ORDER BY page_number""",
+        version_id,
+    )
     dates = detect_dates(
         nodes, doc_type=meta["doc_type"],
         consolidated=is_consolidated(meta["document_number"], meta["title"]),
+        page_texts=[row["text_original"] or "" for row in page_rows],
     )
     detected = dates.to_json()
     await connection.execute(

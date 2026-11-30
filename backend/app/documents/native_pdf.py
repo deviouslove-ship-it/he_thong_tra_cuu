@@ -17,6 +17,32 @@ _MAX_PAGE_CHARACTERS = 50_000
 # (469-page technical regulations reach about 600,000 characters).
 _DEFAULT_MAX_DOCUMENT_CHARACTERS = 2_000_000
 _MAX_RENDER_PIXELS = 25_000_000
+# L24: scanned pages are rendered at 250-300 DPI, the red seal ink is masked out and
+# the grayscale contrast is normalized before Tesseract sees the image.
+_OCR_RENDER_DPI = 300
+_OCR_FALLBACK_DPI = 200
+
+
+def _preprocess_scan_image(image: Any) -> Any:
+    """Mask red seal ink, then normalize the grayscale contrast of a scanned page.
+
+    Uses Pillow channel operations only: numpy is not a runtime dependency here.
+    """
+
+    from PIL import Image, ImageChops, ImageOps
+
+    red, green, blue = image.convert("RGB").split()
+    # Pixels where red dominates both other channels and is bright enough to be ink.
+    red_spread = ImageChops.darker(
+        ImageChops.subtract(red, green), ImageChops.subtract(red, blue)
+    ).point(lambda value: 255 if value > 35 else 0)
+    bright_red = red.point(lambda value: 255 if value > 110 else 0)
+    seal_mask = ImageChops.darker(red_spread, bright_red)
+    red = ImageChops.lighter(red, seal_mask)
+    green = ImageChops.lighter(green, seal_mask)
+    blue = ImageChops.lighter(blue, seal_mask)
+    gray = Image.merge("RGB", (red, green, blue)).convert("L")
+    return ImageOps.autocontrast(gray, cutoff=2)
 
 
 @dataclass(frozen=True)
@@ -108,12 +134,17 @@ def _extract_locked(
                 if quality == "needs_ocr" and ocr_engine is not None:
                     try:
                         width, height = page.get_size()
-                        if width * height * (200 / 72) ** 2 > _MAX_RENDER_PIXELS:
+                        dpi = _OCR_RENDER_DPI
+                        while (width * height * (dpi / 72) ** 2 > _MAX_RENDER_PIXELS
+                               and dpi > _OCR_FALLBACK_DPI):
+                            dpi -= 50
+                        if width * height * (dpi / 72) ** 2 > _MAX_RENDER_PIXELS:
                             raise ValueError("PDF_RESOURCE_LIMIT_EXCEEDED")
-                        bitmap = page.render(scale=200 / 72, grayscale=True)
+                        bitmap = page.render(scale=dpi / 72, grayscale=False)
                         try:
+                            prepared = _preprocess_scan_image(bitmap.to_pil())
                             output = BytesIO()
-                            bitmap.to_pil().save(output, format="PNG")
+                            prepared.save(output, format="PNG")
                         finally:
                             bitmap.close()
                         reader = getattr(ocr_engine, "recognize", None)
@@ -123,6 +154,8 @@ def _extract_locked(
                         else:
                             recognized = ocr_engine.recognize_png(output.getvalue())
                             diagnostics = {"suspect_tokens": suspect_tokens(recognized)}
+                        diagnostics["preprocessing"] = "red_seal_mask,autocontrast"
+                        diagnostics["render_dpi"] = dpi
                         if recognized:
                             text = recognized
                             method = "local_ocr"

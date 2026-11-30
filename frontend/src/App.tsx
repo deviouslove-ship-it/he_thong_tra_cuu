@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import {
   AlertTriangle,
   Building2,
@@ -23,7 +23,13 @@ import {
   Users,
 } from "lucide-react";
 
-import { changePassword, getSystemMode, logoutSession } from "./api/client";
+import {
+  changePassword,
+  getCurrentUser,
+  getSystemMode,
+  logoutSession,
+  registerUnauthorizedHandler,
+} from "./api/client";
 import { ClassificationBadge } from "./components/ClassificationBadge";
 import { LoginPanel } from "./components/LoginPanel";
 import { formatRoleList } from "./components/roleLabels";
@@ -41,6 +47,35 @@ import {
 import type { ComparePreset, UserInfo } from "./types";
 
 const ADMIN_ROLES = new Set(["CURATOR", "REVIEWER", "SYS_ADMIN", "AUDITOR"]);
+
+// L19: the access token survives a page reload; the session is re-validated with
+// /auth/me before any protected screen renders.
+const SESSION_TOKEN_KEY = "evidence_access_token";
+const THEME_TEXT: Record<string, string> = { civic: "Công vụ", archival: "Ngọc" };
+
+function readStoredToken(): string | undefined {
+  try {
+    return window.sessionStorage.getItem(SESSION_TOKEN_KEY) ?? undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function writeStoredToken(token: string): void {
+  try {
+    window.sessionStorage.setItem(SESSION_TOKEN_KEY, token);
+  } catch {
+    // Storage disabled: the session still works for this tab only.
+  }
+}
+
+function clearStoredToken(): void {
+  try {
+    window.sessionStorage.removeItem(SESSION_TOKEN_KEY);
+  } catch {
+    // Storage disabled: nothing was stored.
+  }
+}
 
 const USER_VIEW_TITLES: Record<"chat" | "search" | "compare" | "conflicts", string> = {
   chat: "Hỏi đáp có căn cứ",
@@ -92,6 +127,9 @@ export default function App() {
   const userMenuRef = useRef<HTMLDivElement | null>(null);
 
   const [session, setSession] = useState<{ accessToken: string; user: UserInfo }>();
+  const [sessionEpoch, setSessionEpoch] = useState(0);
+  const [pendingAuthUser, setPendingAuthUser] = useState<string>();
+  const [authNotice, setAuthNotice] = useState<string>();
   const [showLogin, setShowLogin] = useState(false);
   const [showChangePassword, setShowChangePassword] = useState(false);
   const [cpCurrent, setCpCurrent] = useState("");
@@ -106,6 +144,75 @@ export default function App() {
   const [adminTab, setAdminTab] = useState<AdminTab>("categories");
   const [searchQuery, setSearchQuery] = useState<string>();
   const [comparePreset, setComparePreset] = useState<ComparePreset>();
+
+  const clearSessionState = useCallback(() => {
+    clearStoredToken();
+    setSession(undefined);
+    setShowLogin(false);
+    setShowChangePassword(false);
+    setSurface("user");
+    setUserView(initialUserView());
+    setSearchQuery(undefined);
+    setComparePreset(undefined);
+    setPendingAuthUser(undefined);
+    setUserMenuOpen(false);
+    setMobileNavOpen(false);
+    // Bumping the epoch unmounts every screen so revoked data cannot stay on screen.
+    setSessionEpoch((current) => current + 1);
+  }, []);
+
+  const handleUnauthorized = useCallback((code?: string) => {
+    clearSessionState();
+    setAuthNotice(
+      code === "PASSWORD_CHANGE_REQUIRED"
+        ? "Phiên đăng nhập cần đổi mật khẩu trước khi tiếp tục sử dụng."
+        : "Phiên đăng nhập đã hết hiệu lực hoặc quyền truy cập đã thay đổi. Vui lòng đăng nhập lại.",
+    );
+    setShowLogin(true);
+  }, [clearSessionState]);
+
+  const onAuthenticated = useCallback(
+    (next: { accessToken: string; user: UserInfo }) => {
+      writeStoredToken(next.accessToken);
+      setSession(next);
+      setSessionEpoch((current) => current + 1);
+      setAuthNotice(undefined);
+      setPendingAuthUser(undefined);
+      setShowLogin(false);
+      setUserMenuOpen(false);
+      setUserView(initialUserView());
+      setAdminTab(defaultAdminTabForUser(next.user));
+      setSearchQuery(undefined);
+      setComparePreset(undefined);
+      const hasAdmin = next.user.roles.some((role) => ADMIN_ROLES.has(role));
+      const hasUser = next.user.roles.includes("USER");
+      setSurface(!hasUser && hasAdmin ? "admin" : "user");
+    },
+    [],
+  );
+
+  useEffect(() => {
+    registerUnauthorizedHandler(handleUnauthorized);
+    return () => registerUnauthorizedHandler(undefined);
+  }, [handleUnauthorized]);
+
+  useEffect(() => {
+    // L19: restore the session after F5 instead of forcing a new login.
+    const token = readStoredToken();
+    if (!token) return undefined;
+    let cancelled = false;
+    void (async () => {
+      try {
+        const user = await getCurrentUser(token);
+        if (!cancelled) onAuthenticated({ accessToken: token, user });
+      } catch {
+        if (!cancelled) clearStoredToken();
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [onAuthenticated]);
 
   useEffect(() => {
     if (!userMenuOpen) return undefined;
@@ -131,14 +238,8 @@ export default function App() {
 
   const handleLogout = useCallback(async () => {
     const token = session?.accessToken;
-    setSession(undefined);
-    setSurface("user");
-    setUserView("chat");
-    setSearchQuery(undefined);
-    setComparePreset(undefined);
-    setShowLogin(false);
-    setUserMenuOpen(false);
-    setMobileNavOpen(false);
+    clearSessionState();
+    setAuthNotice(undefined);
     if (token) {
       try {
         await logoutSession(token);
@@ -146,7 +247,7 @@ export default function App() {
         // Ignore network failure during logout; local state is already cleared.
       }
     }
-  }, [session?.accessToken]);
+  }, [clearSessionState, session?.accessToken]);
 
   const openSearch = useCallback((query?: string) => {
     const trimmed = query?.trim();
@@ -196,19 +297,6 @@ export default function App() {
   const canReview = roles.includes("REVIEWER");
   const isSysAdmin = roles.includes("SYS_ADMIN");
   const isAuditor = roles.includes("AUDITOR") || isSysAdmin;
-
-  function onAuthenticated(next: { accessToken: string; user: UserInfo }) {
-    setSession(next);
-    setShowLogin(false);
-    setUserMenuOpen(false);
-    setUserView(initialUserView());
-    setAdminTab(defaultAdminTabForUser(next.user));
-    setSearchQuery(undefined);
-    setComparePreset(undefined);
-    const hasAdmin = next.user.roles.some((r) => ADMIN_ROLES.has(r));
-    const hasUser = next.user.roles.includes("USER");
-    setSurface(!hasUser && hasAdmin ? "admin" : "user");
-  }
 
   async function handleTopbarChangePassword(event: React.FormEvent) {
     event.preventDefault();
@@ -572,6 +660,7 @@ export default function App() {
                             ) : (
                               <Leaf aria-hidden="true" className="ui-icon" size={16} strokeWidth={1.85} />
                             )}
+                            <span className="theme-btn-text">{THEME_TEXT[opt.id] ?? opt.label}</span>
                           </button>
                         ))}
                       </div>
@@ -628,35 +717,52 @@ export default function App() {
                       ) : (
                         <Leaf aria-hidden="true" className="ui-icon" size={16} strokeWidth={1.85} />
                       )}
+                      <span className="theme-btn-text">{THEME_TEXT[opt.id] ?? opt.label}</span>
                     </button>
                   ))}
                 </div>
-                <button
-                  className="primary-button topbar-login-btn"
-                  onClick={() => setShowLogin((prev) => !prev)}
-                  type="button"
-                >
-                  <LogIn aria-hidden="true" className="ui-icon" size={15} strokeWidth={1.75} />
-                  {showLogin ? "Đóng đăng nhập" : "Đăng nhập"}
-                </button>
+                {pendingAuthUser ? (
+                  <span className="auth-pending-note" role="status">
+                    Đang đổi mật khẩu bắt buộc: <strong>{pendingAuthUser}</strong>
+                  </span>
+                ) : (
+                  <button
+                    className="primary-button topbar-login-btn"
+                    onClick={() => setShowLogin((prev) => !prev)}
+                    type="button"
+                  >
+                    <LogIn aria-hidden="true" className="ui-icon" size={15} strokeWidth={1.75} />
+                    {showLogin ? "Đóng đăng nhập" : "Đăng nhập"}
+                  </button>
+                )}
               </div>
             )}
           </div>
         </header>
 
         <main className="app-main">
+          {authNotice && (
+            <div className="admin-banner status" role="status">
+              {authNotice}
+            </div>
+          )}
           {showLogin && !session && (
             <div
               className="login-backdrop"
               onClick={(event) => {
                 if (event.target === event.currentTarget) {
+                  setPendingAuthUser(undefined);
                   setShowLogin(false);
                 }
               }}
             >
               <LoginPanel
                 onAuthenticated={onAuthenticated}
-                onCancel={() => setShowLogin(false)}
+                onPendingPasswordChange={setPendingAuthUser}
+                onCancel={() => {
+                  setPendingAuthUser(undefined);
+                  setShowLogin(false);
+                }}
               />
             </div>
           )}
@@ -717,7 +823,8 @@ export default function App() {
               </section>
             </div>
           )}
-          {session && surface === "admin" && canOpenAdmin ? (
+          <Fragment key={sessionEpoch}>
+            {session && surface === "admin" && canOpenAdmin ? (
             <AdminPortal
               accessToken={session.accessToken}
               activeTab={adminTab}
@@ -769,6 +876,7 @@ export default function App() {
               )}
             </>
           )}
+          </Fragment>
         </main>
 
         <footer className="app-footer">

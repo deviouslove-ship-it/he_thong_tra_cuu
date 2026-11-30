@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 import json
+import os
+from datetime import date
 from types import SimpleNamespace
 from typing import Any
-from uuid import uuid4
+from uuid import UUID, uuid4
 
+import asyncpg
 import pytest
 
 from app.analysis.signals import NodeRecord
@@ -30,6 +33,7 @@ from app.documents.browse import (
     browse_authorized_documents,
     list_related_documents,
 )
+from app.migrations.runner import apply_migrations
 from app.schemas import AmendmentStatus
 from app.synthesis.checks import has_valid_vietnamese_diacritics
 
@@ -413,3 +417,109 @@ async def test_delete_and_cleanup_conflict_runs_permission_guards() -> None:
     with pytest.raises(ConflictStoreError) as exc_clean:
         await cleanup_conflict_runs(None, no_query_principal)
     assert exc_clean.value.code == "QUERY_REQUIRED"
+
+
+async def test_browse_dates_come_from_newest_approved_version() -> None:
+    """L05: lists read publication/effective dates from document_versions (not documents).
+
+    Also covers a retired newer version (must be ignored) and that
+    ``list_related_documents`` runs against the same schema.
+    """
+
+    dsn = os.getenv("EVIDENCE_TEST_DATABASE_URL")
+    if not dsn:
+        pytest.skip("Disposable PostgreSQL not configured")
+    schema = "test_browse_" + uuid4().hex
+    connection = await asyncpg.connect(dsn)
+    pool: asyncpg.Pool | None = None
+    try:
+        await connection.execute(f'CREATE SCHEMA "{schema}"')
+        await connection.execute(f'SET search_path TO "{schema}", public')
+        await apply_migrations(connection)
+
+        user_id = uuid4()
+        category = uuid4()
+        await connection.execute(
+            "INSERT INTO users (id, username, display_name) VALUES ($1, 'brw', 'Browse')",
+            user_id,
+        )
+        await connection.execute(
+            "INSERT INTO categories (id, name, code) VALUES ($1, 'Danh mục', 'dm')",
+            category,
+        )
+        await connection.execute(
+            "INSERT INTO category_acl (category_id, user_id) VALUES ($1, $2)",
+            category,
+            user_id,
+        )
+        source_doc = uuid4()
+        other_doc = uuid4()
+        for doc_id, number, title in (
+            (source_doc, "01/2024/NĐ-CP", "Nghị định nguồn"),
+            (other_doc, "02/2024/NĐ-CP", "Nghị định khác"),
+        ):
+            await connection.execute(
+                "INSERT INTO documents (id, doc_type, title, document_number) "
+                "VALUES ($1, 'decree', $2, $3)",
+                doc_id,
+                title,
+                number,
+            )
+            await connection.execute(
+                "INSERT INTO document_categories (document_id, category_id) VALUES ($1, $2)",
+                doc_id,
+                category,
+            )
+
+        async def _version(
+            doc_id: UUID,
+            number: int,
+            publication: date | None,
+            effective: date | None,
+            *,
+            retired: bool = False,
+        ) -> None:
+            await connection.execute(
+                """INSERT INTO document_versions (
+                       id, document_id, version_number, publication_date, effective_from,
+                       valid_from, original_file_path, original_file_sha256,
+                       original_filename, review_status, retired_at)
+                   VALUES ($1, $2, $3, $4, $5, '2019-01-01', 'fixture.pdf', $6,
+                           'fixture.pdf', 'approved', $7)""",
+                uuid4(),
+                doc_id,
+                number,
+                publication,
+                effective,
+                uuid4().hex + uuid4().hex,
+                None if not retired else date(2023, 1, 1),
+            )
+
+        await _version(source_doc, 1, date(2020, 1, 1), date(2020, 2, 1))
+        await _version(other_doc, 1, date(2020, 1, 1), date(2020, 2, 1))
+        await _version(other_doc, 2, date(2021, 3, 3), date(2021, 4, 4))
+        # The newest version is retired: it must not drive the displayed dates.
+        await _version(other_doc, 3, date(2022, 5, 5), date(2022, 6, 6), retired=True)
+
+        pool = await asyncpg.create_pool(
+            dsn,
+            min_size=1,
+            max_size=2,
+            server_settings={"search_path": f"{schema},public"},
+        )
+        principal = Principal(id=str(user_id), roles=frozenset({"USER"}))
+
+        listed = await browse_authorized_documents(pool, principal)
+        by_number = {item["document_number"]: item for item in listed["items"]}
+        assert by_number["02/2024/NĐ-CP"]["publication_date"] == "2021-03-03"
+        assert by_number["02/2024/NĐ-CP"]["effective_from"] == "2021-04-04"
+
+        related = await list_related_documents(pool, principal, source_doc)
+        assert related["source_document_id"] == str(source_doc)
+        related_by_number = {item["document_number"]: item for item in related["items"]}
+        assert related_by_number["02/2024/NĐ-CP"]["publication_date"] == "2021-03-03"
+    finally:
+        if pool is not None:
+            await pool.close()
+        await connection.execute(f'DROP SCHEMA IF EXISTS "{schema}" CASCADE')
+        await connection.close()

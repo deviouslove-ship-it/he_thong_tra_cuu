@@ -30,7 +30,7 @@ from .service import (
 
 MAX_SUMMARY_ITEMS = 15
 _PROMPT_QUOTE_CHARS = 900
-_AI_TIMEOUT_SECONDS = 60.0
+_AI_TIMEOUT_SECONDS = 125.0
 _SYSTEM_PROMPT = (
     "Tóm tắt các thay đổi giữa hai văn bản pháp luật tiếng Việt: bên A (left) và bên B "
     "(right), dựa trên các mục thay đổi được cung cấp. BẮT BUỘC viết bằng TIẾNG VIỆT CHUẨN "
@@ -208,6 +208,9 @@ async def _ai_summary(
     except Exception:
         return _fallback(base, "ai_error")
     if outcome.content is None:
+        # L07: report a slow model as a timeout, not as "cannot call the model".
+        if outcome.error_code == "ai_timeout":
+            return _fallback(base, "ai_timeout")
         return _fallback(base, "ai_unavailable")
     payload = json.loads(outcome.content)
     known_keys = {item["item_key"] for item in top}

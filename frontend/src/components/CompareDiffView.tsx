@@ -11,7 +11,7 @@ import {
   COMPARE_IMPACT_LABELS,
   COMPARE_KIND_LABELS,
 } from "../types";
-import { formatVnDate } from "./documentDisplay";
+import { formatStructuralKeyVi, formatVnDate } from "./documentDisplay";
 import { ClassificationBadge } from "./ClassificationBadge";
 import { EffectivityBadges } from "./EffectivityBadges";
 import { OpenOriginalButton } from "./OpenOriginalButton";
@@ -100,13 +100,17 @@ function signalChips(item: ComparisonItem): string[] {
     chips.push(spanChipText("Mức tiền/số lượng", signals.amounts_changed, item.left, item.right));
   }
   if (signals.dates_changed.length > 0) chips.push(dateChipText(signals.dates_changed));
+  const changedNumbers = signals.numbers_changed ?? [];
+  if (changedNumbers.length > 0) {
+    chips.push(`Số liệu: ${changedNumbers.join(", ")}`);
+  }
   if (signals.modality_shifted) chips.push("Tính bắt buộc thay đổi");
   if (signals.exception_changed) chips.push("Thay đổi ngoại lệ");
   return chips;
 }
 
 function sideLabel(side: SideView): string {
-  return side.citation_label || side.structural_key || "Đoạn văn";
+  return side.citation_label || formatStructuralKeyVi(side.structural_key) || "Đoạn văn";
 }
 
 function pageText(side: SideView): string | undefined {

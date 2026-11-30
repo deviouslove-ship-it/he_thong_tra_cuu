@@ -54,7 +54,20 @@ _DEADLINE = re.compile(
 # before its number and is kept.
 _MONTH_YEAR = re.compile(r"\btháng\s+\d{1,2}\s+năm\s+\d{4}\b", re.IGNORECASE)
 _DAY_MONTH = re.compile(r"\bngày\s+\d{1,2}\s+tháng\s+\d{1,2}\b", re.IGNORECASE)
-_MONEY = re.compile(r"(\d+(?:[.,]\d+)*)\s*(triệu\s+đồng|tỷ\s+đồng|đồng)", re.IGNORECASE)
+_MONEY = re.compile(
+    r"(\d+(?:[.,]\d+)*)\s*"
+    r"(triệu\s+đồng|tỷ\s+đồng|nghìn\s+đồng|vnđ|vnd|đồng|đ)"
+    r"(?:\s*/\s*([^\s,;.()]{1,15}))?",
+    re.IGNORECASE,
+)
+# L13: a table header may declare the unit once ("Mức lương (đồng/tháng)") and the
+# rows below only carry numbers; the unit is inherited from that header line.
+_HEADER_UNIT = re.compile(
+    r"(triệu\s+đồng|tỷ\s+đồng|nghìn\s+đồng|vnđ|vnd|đồng|đ)"
+    r"\s*(?:/\s*([^\s,;.()|]{1,15}))?",
+    re.IGNORECASE,
+)
+_BARE_NUMBER = re.compile(r"\d{1,3}(?:[.,]\d{3})*(?:[.,]\d+)?")
 _PERCENT = re.compile(r"(\d+(?:[.,]\d+)?)\s*%")
 _COUNT_UNITS = ("bản", "bộ", "người", "lần", "chiếc", "cái")
 _COUNT = re.compile(
@@ -107,6 +120,8 @@ class LogicalNode:
     ordinal: int
     embedding: tuple[float, ...] | None = None
     taxonomy_codes: tuple[str, ...] = ()
+    # L17: nearest Điều/Mục/Chương heading, used for subject and taxonomy matching.
+    parent_heading: str | None = None
 
 
 @dataclass(frozen=True)
@@ -127,6 +142,7 @@ class NodeRecord:
     page_end: int | None = None
     embedding: tuple[float, ...] | None = None
     taxonomy_codes: tuple[str, ...] = ()
+    parent_heading: str | None = None
 
 
 def stitch_logical_nodes(records: Sequence[NodeRecord]) -> list[LogicalNode]:
@@ -173,6 +189,7 @@ def _build_logical_node(group: list[NodeRecord], ordinal: int) -> LogicalNode:
         page_end=max(ends) if ends else None,
         ordinal=ordinal,
         embedding=first.embedding,
+        parent_heading=first.parent_heading,
         taxonomy_codes=first.taxonomy_codes,
     )
 
@@ -238,6 +255,52 @@ def _unit_key(unit: str) -> str:
     return fold_text(unit).replace(" ", "_")
 
 
+_MONEY_UNITS = frozenset({"d", "dong", "vnd", "vnđ"})
+
+
+def _money_unit_key(unit: str, divisor: str | None) -> str:
+    """Fold a money unit (+ optional divisor) into one stable signal key."""
+
+    key = _unit_key(unit)
+    if key in _MONEY_UNITS:
+        key = "dong"
+    if divisor:
+        return f"{key}_{_unit_key(divisor)}"
+    return key
+
+
+def _inherit_table_units(normalized: str, amounts: list[QuantitySpan]) -> None:
+    """L13: read numbers whose unit was declared once in a table header above them."""
+
+    inherited: tuple[str, str] | None = None
+    for line in normalized.splitlines():
+        money = list(_MONEY.finditer(line))
+        if money:
+            last = money[-1]
+            inherited = (
+                _money_unit_key(last.group(2), None).split("_")[0],
+                last.group(3) or "",
+            )
+            continue
+        header = _HEADER_UNIT.search(line)
+        if header and not _BARE_NUMBER.search(line) and ("(" in line or "|" in line):
+            inherited = (
+                _money_unit_key(header.group(1), None).split("_")[0],
+                header.group(2) or "",
+            )
+            continue
+        if inherited is None or "|" not in line:
+            inherited = None
+            continue
+        for number in _BARE_NUMBER.finditer(line):
+            unit = inherited[0] + (f"_{_unit_key(inherited[1])}" if inherited[1] else "")
+            amounts.append(QuantitySpan(
+                _parse_vi_number(number.group(0)), unit,
+                f"{number.group(0)} {inherited[0]}",
+            ))
+        # Keep the header unit for the following rows of the same table.
+
+
 def extract_normative_signals(text: str) -> NormativeSignals:
     """Deterministic normative signals for one node text (no LLM, no network).
 
@@ -261,10 +324,14 @@ def extract_normative_signals(text: str) -> NormativeSignals:
         for match in _DEADLINE.finditer(stripped)
     )
     amounts: list[QuantitySpan] = [
-        QuantitySpan(_parse_vi_number(match.group(1)), _unit_key(match.group(2)),
-                     match.group(0))
+        QuantitySpan(
+            _parse_vi_number(match.group(1)),
+            _money_unit_key(match.group(2), match.group(3)),
+            match.group(0),
+        )
         for match in _MONEY.finditer(normalized)
     ]
+    _inherit_table_units(normalized, amounts)
     amounts.extend(
         QuantitySpan(_parse_vi_number(match.group(1)), "percent", match.group(0))
         for match in _PERCENT.finditer(normalized)

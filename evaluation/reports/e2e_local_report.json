@@ -1,0 +1,150 @@
+{
+  "generated_at": "2026-11-30T11:02:48Z",
+  "checks": [
+    {
+      "check": "fresh install: 23 migrations applied",
+      "ok": true,
+      "detail": "applied_now=23, total=23"
+    },
+    {
+      "check": "fresh install: FORCE RLS on protected tables",
+      "ok": true,
+      "detail": "document_nodes, document_versions, documents"
+    },
+    {
+      "check": "fresh install: L04 partial unique index",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "check": "fresh install: L02 lock_kind check constraint",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "check": "upgrade: simulated install stops at 0022",
+      "ok": true,
+      "detail": "0022_authorized_categories_all_categories.sql"
+    },
+    {
+      "check": "upgrade: lock_kind backfilled for pre-0023 users",
+      "ok": true,
+      "detail": "{\"e2e-old-lock\": \"disabled\", \"e2e-active\": \"disabled\"}"
+    },
+    {
+      "check": "upgrade: category_acl of deleted category preserved (L04)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "check": "upgrade: deleted category code is reusable, active duplicates still blocked",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "check": "upgrade: lock_kind CHECK constraint blocks invalid values",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "check": "L06: search statement timeout is 15s",
+      "ok": true,
+      "detail": "15000"
+    },
+    {
+      "check": "L15/L16: both 399/2026/NĐ-CP and 47/2024/QH15 extracted",
+      "ok": true,
+      "detail": "399/2026/NĐ-CP, 47/2024/QH15"
+    },
+    {
+      "check": "L11/L12: stage timeout cap is 120s",
+      "ok": true,
+      "detail": "120.0"
+    },
+    {
+      "check": "L08: summarize AI timeout stays above endpoint timeout",
+      "ok": true,
+      "detail": "125.0"
+    },
+    {
+      "check": "L17: semantic candidate floor is 0.58",
+      "ok": true,
+      "detail": "0.58"
+    },
+    {
+      "check": "L42: embedding ETA matches measured 8.4-minute rebuild",
+      "ok": true,
+      "detail": "504s"
+    },
+    {
+      "check": "L03: worker completes a queued scan",
+      "ok": true,
+      "detail": "status=completed"
+    },
+    {
+      "check": "conflict scan: candidate pairs evaluated > 0",
+      "ok": true,
+      "detail": "pairs=1"
+    },
+    {
+      "check": "conflict scan finds exactly the deliberate contradiction",
+      "ok": true,
+      "detail": "{\"overlap\": 0, \"contradiction\": 1, \"superseded_already\": 0, \"exception_refinement\": 0}"
+    },
+    {
+      "check": "search: exact document number found through the comprehensive service",
+      "ok": true,
+      "detail": "['31/2024/NĐ-CP'], 32 ms"
+    },
+    {
+      "check": "L06: exact search finishes well inside the 45 s query timeout",
+      "ok": true,
+      "detail": "32 ms"
+    },
+    {
+      "check": "search: topic query returns a seeded document",
+      "ok": true,
+      "detail": "1 docs"
+    },
+    {
+      "check": "L06: topic search finishes well inside the 45 s query timeout",
+      "ok": true,
+      "detail": "17 ms"
+    },
+    {
+      "check": "concurrency: 6 queued comprehensive searches all complete",
+      "ok": true,
+      "detail": "133 ms"
+    },
+    {
+      "check": "L43/triage: reviewer confirms a finding",
+      "ok": true,
+      "detail": "status=confirmed"
+    },
+    {
+      "check": "L32: default bootstrap creates CHUNG and no sample category",
+      "ok": true,
+      "detail": "{\"codes\": [\"CHUNG\"], \"users\": 4}"
+    },
+    {
+      "check": "L32: sample bootstrap uses PUBLIC_PDF_TEST only when explicitly asked",
+      "ok": true,
+      "detail": "{\"codes\": [\"PUBLIC_PDF_TEST\"], \"users\": 4}"
+    },
+    {
+      "check": "pool handles 10 concurrent transactions",
+      "ok": true,
+      "detail": "157 ms"
+    },
+    {
+      "check": "ComprehensiveSearch keeps its 2-slot concurrency cap",
+      "ok": true,
+      "detail": "first=True, second=True, blocked=True"
+    },
+    {
+      "check": "performance: 400 synthetic nodes scan within 10s",
+      "ok": true,
+      "detail": "1.64s, findings=120"
+    }
+  ]
+}

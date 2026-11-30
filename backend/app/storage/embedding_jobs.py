@@ -21,7 +21,6 @@ import asyncio
 import contextlib
 import json
 import logging
-import math
 import os
 import socket
 import time
@@ -176,7 +175,18 @@ async def embedding_overview(
                       i.completed_at, i.activated_at, i.retired_at, i.verified_at,
                       i.last_error,
                       (SELECT count(*) FROM node_embeddings e
-                       WHERE e.embedding_index_id = i.id) AS vectors
+                       WHERE e.embedding_index_id = i.id) AS raw_vectors,
+                      (SELECT count(*) FROM node_embeddings e
+                       JOIN document_nodes n ON n.id = e.document_node_id
+                       JOIN documents d ON d.id = n.document_id AND d.deleted_at IS NULL
+                       JOIN LATERAL (
+                         SELECT v.id FROM document_versions v
+                         WHERE v.document_id = n.document_id
+                           AND v.review_status = 'approved' AND v.retired_at IS NULL
+                         ORDER BY v.version_number DESC LIMIT 1) latest
+                         ON latest.id = n.document_version_id
+                       WHERE e.embedding_index_id = i.id
+                         AND n.review_status = 'approved') AS active_vectors
                FROM embedding_indices i ORDER BY i.index_revision DESC LIMIT 50"""
         )
         jobs = await connection.fetch(_JOB_SELECT + " ORDER BY j.created_at DESC LIMIT 20")
@@ -222,15 +232,21 @@ async def embedding_overview(
         change["open_job_id"] = next(
             (str(row["id"]) for row in open_jobs if row["profile_key"] == target), None
         )
+    active_vectors = next(
+        (row["active_vectors"] for row in indices
+         if active is not None and str(row["id"]) == str(active["id"])), None,
+    )
     return {
         "mode": mode,
         "route_profile_id": route,
-        "active_index": _index_view(active, None) if active else None,
+        "active_index": _index_view(active, active_vectors) if active else None,
         "eligible_nodes": eligible,
         "missing_in_active": missing if active else None,
         "change": change,
         "profiles": profiles,
-        "indices": [_index_view(row, row["vectors"]) for row in indices],
+        # L25: "vectors" counts only rows of documents still in the corpus;
+        # "raw_vectors" keeps the old total for the soft-deleted note.
+        "indices": [_index_view(row, row["active_vectors"]) for row in indices],
         "jobs": [_job_view(row) for row in jobs],
         "worker": worker.status() if worker is not None else {"enabled": False,
                                                               "alive": False},
@@ -250,6 +266,8 @@ def _index_view(row: Any, vectors: Any) -> dict[str, Any]:
     }
     if vectors is not None:
         view["vectors"] = int(vectors)
+    if "raw_vectors" in row.keys():
+        view["raw_vectors"] = int(row["raw_vectors"] or 0)
     for key in ("index_revision", "created_at", "activated_at", "retired_at",
                 "verified_at", "last_error"):
         if key in row.keys():
@@ -266,6 +284,15 @@ def _storage(dimensions: int) -> str | None:
 
 
 # ------------------------------------------------------------- preflight
+
+def estimate_embedding_seconds(to_embed: int, latency_seconds: float) -> int:
+    """L42: measured CPU embedding cost is about one probe latency per node.
+
+    Keeping the formula in a pure helper makes the ETA auditable and testable.
+    """
+
+    return round(max(0, to_embed) * max(0.0, latency_seconds))
+
 
 async def preflight(
     pool: Any, runtime: Any, *, profile_key: str, rebuild: bool, mode: str,
@@ -362,7 +389,10 @@ async def preflight(
             )
     same_as_active = bool(target is not None and active is not None
                           and target["id"] == active["id"])
-    batches = math.ceil(to_embed / max(1, batch_size))
+    # L42: measured embedding on CPU is roughly one probe latency per node (the batch
+    # is encoded text by text); the previous "batch_size / 4" factor over-promised by
+    # ~4-5x against the observed 670 nodes/minute.
+    estimated_seconds = estimate_embedding_seconds(to_embed, latency)
     result.update({
         "ok": not problems,
         "eligible_nodes": eligible,
@@ -372,8 +402,9 @@ async def preflight(
         "target_index_id": str(target["id"]) if target else None,
         "target_index_status": target["status"] if target else None,
         "active_index": _index_view(active, None) if active else None,
-        # Rough: one test text took ``latency``; a batch costs more on CPU models.
-        "estimated_seconds": round(batches * latency * max(1.0, batch_size / 4)),
+        "estimated_seconds": estimated_seconds,
+        "estimated_nodes_per_minute": round(60 / latency, 1) if latency else None,
+        "estimate_basis": "probe_latency_per_node",
         "open_job": _job_view(open_job) if open_job else None,
     })
     return result

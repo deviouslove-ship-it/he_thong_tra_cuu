@@ -83,6 +83,9 @@ class ChangeSignals:
     deadlines_changed: tuple[DeadlineSpan, ...] = ()
     amounts_changed: tuple[QuantitySpan, ...] = ()
     dates_changed: tuple[tuple[int, int, int], ...] = ()
+    # L13: plain numbers (table cells, speeds, quantities) whose value changed but that
+    # are not already reported as amounts, deadlines or dates.
+    numbers_changed: tuple[str, ...] = ()
     modality_shifted: bool = False
     exception_changed: bool = False
     impact_level: Literal["high", "medium", "low"] = "low"
@@ -120,12 +123,53 @@ def _span_key(span: DeadlineSpan | QuantitySpan) -> tuple[float, str]:
     return (span.value_num, span.unit_normalized)
 
 
+def _canonical_number(raw: str) -> str:
+    """Normalize a plain number so "05", "5" and "4.960.000" compare by value."""
+
+    cleaned = raw.replace(".", "").replace(",", ".")
+    try:
+        value = float(cleaned)
+    except ValueError:
+        return raw
+    return str(int(value)) if value.is_integer() else f"{value:g}"
+
+
+def _canonical_value(value: float) -> str:
+    """Canonical text of an already parsed value (never uses scientific notation)."""
+
+    return str(int(value)) if float(value).is_integer() else f"{value:g}"
+
+
+def _numbers_changed(left: NormativeSignals, right: NormativeSignals) -> tuple[str, ...]:
+    """L13: changed plain numbers, excluding values already reported elsewhere."""
+
+    covered: set[str] = set()
+    for spans in (left.deadlines, left.amounts_and_percents,
+                  right.deadlines, right.amounts_and_percents):
+        for span in spans:
+            covered.add(_canonical_value(span.value_num))
+    for day, month, year in (*left.dates, *right.dates):
+        covered.update({str(day), str(month), str(year)})
+    left_keys = {_canonical_number(item): item for item in left.plain_numbers}
+    right_keys = {_canonical_number(item): item for item in right.plain_numbers}
+    changed: list[str] = []
+    for key in sorted(set(left_keys) ^ set(right_keys)):
+        if key in covered or key == "0":
+            continue
+        # Four-digit years belong to the date axis (already stripped by _facts).
+        if len(key) == 4 and key.isdigit() and 1900 <= int(key) <= 2100:
+            continue
+        changed.append(left_keys.get(key) or right_keys[key])
+    return tuple(changed)
+
+
 def _change_signals(
     left: NormativeSignals, right: NormativeSignals, kind: ChangeKind
 ) -> ChangeSignals:
     deadlines = _span_diff(left.deadlines, right.deadlines, _span_key)
     amounts = _span_diff(left.amounts_and_percents, right.amounts_and_percents, _span_key)
     dates = tuple(sorted(left.dates ^ right.dates))
+    numbers = _numbers_changed(left, right)
     modality = left.deontic_polarities != right.deontic_polarities
     exception = left.has_exception != right.has_exception or (
         set(left.exception_phrases) != set(right.exception_phrases)
@@ -135,7 +179,7 @@ def _change_signals(
         impact = "high"
     elif kind in ("added", "removed", "moved_or_renumbered"):
         impact = "medium"
-    elif dates or left.plain_numbers != right.plain_numbers:
+    elif dates or numbers:
         impact = "medium"
     else:
         impact = "low"
@@ -143,6 +187,7 @@ def _change_signals(
         deadlines_changed=deadlines,
         amounts_changed=amounts,
         dates_changed=dates,
+        numbers_changed=numbers,
         modality_shifted=modality,
         exception_changed=exception,
         impact_level=impact,

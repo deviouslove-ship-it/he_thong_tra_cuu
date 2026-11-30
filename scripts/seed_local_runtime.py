@@ -36,9 +36,20 @@ async def seed() -> dict[str, int]:
             if not password:
                 raise RuntimeError('EVIDENCE_BOOTSTRAP_PASSWORD required for first bootstrap')
             actor = uuid4()
-            category = await create_category(
-                pool, actor_id=actor, code='PUBLIC_PDF_TEST', name='Tài liệu thử chưa duyệt'
-            )
+            # L32: the internal sample category must not leak to end users unless the
+            # operator explicitly asks for test data (EVIDENCE_SEED_SAMPLE_CATEGORY).
+            seed_sample = os.environ.get(
+                'EVIDENCE_SEED_SAMPLE_CATEGORY', ''
+            ).strip().lower() in {'1', 'true', 'yes'}
+            if seed_sample:
+                category = await create_category(
+                    pool, actor_id=actor, code='PUBLIC_PDF_TEST',
+                    name='Tài liệu thử chưa duyệt',
+                )
+            else:
+                category = await create_category(
+                    pool, actor_id=actor, code='CHUNG', name='Danh mục chung',
+                )
             for name, roles in [('admin', ['SYS_ADMIN', 'AUDITOR']),
                                 ('curator', ['CURATOR']), ('reviewer', ['REVIEWER']),
                                 ('chuyenvien', ['USER'])]:

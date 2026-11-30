@@ -5,8 +5,25 @@ import App from "./App";
 
 afterEach(() => {
   window.location.hash = "";
+  window.sessionStorage.clear();
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
 });
+
+const RESTORED_USER = {
+  id: "00000000-0000-0000-0000-000000000002",
+  username: "chuyenvien",
+  display_name: "Chuyên viên",
+  roles: ["USER"],
+  permissions: ["rag.query"],
+  must_change_password: false,
+  clearance_rank: 0,
+  clearance_level: "THUONG",
+};
+
+function jsonResponse(value: unknown, status = 200): Response {
+  return new Response(JSON.stringify(value), { status });
+}
 
 it("hides the operating mode badge even when the backend responds", async () => {
   vi.stubGlobal(
@@ -92,7 +109,7 @@ it("keeps Admin Portal hidden for a pure USER and exposes it for SYS_ADMIN", asy
         ),
       );
     }
-    if (url.endsWith("/api/v1/categories") || url.endsWith("/api/v1/admin/categories")) {
+    if (url.endsWith("/api/v1/categories") || url.includes("/api/v1/admin/categories")) {
       return Promise.resolve(new Response(JSON.stringify([]), { status: 200 }));
     }
     if (url.endsWith("/api/v1/admin/users")) {
@@ -136,4 +153,118 @@ it("keeps Admin Portal hidden for a pure USER and exposes it for SYS_ADMIN", asy
   expect(document.documentElement.getAttribute("data-theme")).toBe("archival");
   fireEvent.click(within(menu).getByRole("menuitemradio", { name: "Xanh Công Vụ" }));
   expect(document.documentElement.getAttribute("data-theme")).toBe("civic");
+});
+
+it("restores the session from sessionStorage after a reload (L19)", async () => {
+  window.sessionStorage.setItem("evidence_access_token", "stored-token");
+  const fetcher = vi.fn().mockImplementation((url: string) => {
+    if (url.endsWith("/api/v1/system/mode")) {
+      return Promise.resolve(jsonResponse({ effective_mode: "LOCAL" }));
+    }
+    if (url.endsWith("/api/v1/auth/me")) return Promise.resolve(jsonResponse(RESTORED_USER));
+    if (url.includes("/api/v1/categories")) return Promise.resolve(jsonResponse([]));
+    return Promise.resolve(jsonResponse({}));
+  });
+  vi.stubGlobal("fetch", fetcher);
+
+  render(<App />);
+
+  expect(
+    await screen.findByRole("button", { name: /Chuyên viên/ }),
+  ).toBeInTheDocument();
+  expect(
+    fetcher.mock.calls.some(([url]) => String(url).endsWith("/api/v1/auth/me")),
+  ).toBe(true);
+  expect(screen.queryByRole("button", { name: "Đăng nhập" })).not.toBeInTheDocument();
+});
+
+it("clears the screen and returns to login on a global 401 (L18)", async () => {
+  window.sessionStorage.setItem("evidence_access_token", "stored-token");
+  let unauthorized = false;
+  const fetcher = vi.fn().mockImplementation((url: string) => {
+    if (url.endsWith("/api/v1/system/mode")) {
+      return Promise.resolve(jsonResponse({ effective_mode: "LOCAL" }));
+    }
+    if (url.endsWith("/api/v1/auth/me")) return Promise.resolve(jsonResponse(RESTORED_USER));
+    if (url.includes("/api/v1/categories")) {
+      return unauthorized
+        ? Promise.resolve(jsonResponse({ code: "AUTH_REQUIRED", message: "Hết phiên." }, 401))
+        : Promise.resolve(jsonResponse([]));
+    }
+    return Promise.resolve(jsonResponse({}));
+  });
+  vi.stubGlobal("fetch", fetcher);
+
+  render(<App />);
+  await screen.findByRole("button", { name: /Chuyên viên/ });
+
+  unauthorized = true;
+  fireEvent.click(screen.getByRole("button", { name: /Tìm kiếm văn bản/ }));
+
+  expect(
+    await screen.findByRole("region", { name: "Đăng nhập hệ thống" }),
+  ).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: /Chuyên viên/ })).not.toBeInTheDocument();
+  expect(
+    screen.getByText(/Phiên đăng nhập đã hết hiệu lực/),
+  ).toBeInTheDocument();
+  expect(window.sessionStorage.getItem("evidence_access_token")).toBeNull();
+});
+
+it("header shows the forced password change state instead of a login button (L33)", async () => {
+  const fetcher = vi.fn().mockImplementation((url: string) => {
+    if (url.endsWith("/api/v1/system/mode")) {
+      return Promise.resolve(jsonResponse({ effective_mode: "LOCAL" }));
+    }
+    if (url.endsWith("/api/v1/auth/login")) {
+      return Promise.resolve(
+        jsonResponse({
+          access_token: "tok_pending",
+          token_type: "bearer",
+          expires_at: "2026-12-01T00:00:00Z",
+          user: {
+            ...RESTORED_USER,
+            username: "nhanvienmoi",
+            display_name: "Nhân viên mới",
+            must_change_password: true,
+          },
+        }),
+      );
+    }
+    if (url.includes("/api/v1/categories")) return Promise.resolve(jsonResponse([]));
+    return Promise.resolve(jsonResponse({}));
+  });
+  vi.stubGlobal("fetch", fetcher);
+
+  render(<App />);
+  fireEvent.click(screen.getByRole("button", { name: "Đăng nhập" }));
+  fireEvent.change(screen.getByLabelText("Tên đăng nhập"), {
+    target: { value: "nhanvienmoi" },
+  });
+  fireEvent.change(screen.getByLabelText("Mật khẩu"), {
+    target: { value: "Password!2026" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Đăng nhập" }));
+
+  expect(
+    await screen.findByRole("region", { name: "Đổi mật khẩu lần đầu" }),
+  ).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Đăng nhập" })).not.toBeInTheDocument();
+  expect(screen.getByText(/Đang đổi mật khẩu bắt buộc/)).toBeInTheDocument();
+});
+
+it("theme controls carry a readable text label (L34)", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn().mockImplementation((url: string) => {
+      if (url.endsWith("/api/v1/system/mode")) {
+        return Promise.resolve(jsonResponse({ effective_mode: "LOCAL" }));
+      }
+      return Promise.resolve(jsonResponse({}));
+    }),
+  );
+  render(<App />);
+  await waitFor(() => expect(fetch).toHaveBeenCalled());
+  expect(screen.getByText("Công vụ")).toBeInTheDocument();
+  expect(screen.getByText("Ngọc")).toBeInTheDocument();
 });

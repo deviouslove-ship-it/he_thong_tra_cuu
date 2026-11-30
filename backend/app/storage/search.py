@@ -60,7 +60,7 @@ from .authorized_search import (
     parse_classification_rank_filter,
     query_document_number_key,
 )
-from .search_paging import ANY_TERM_TSQUERY, document_page_sql
+from .search_paging import ANY_TERM_TSQUERY, NODE_FILTER, document_page_sql
 from .security_context import set_user_security_context
 
 logger = logging.getLogger(__name__)
@@ -343,6 +343,8 @@ FROM (
       AND (dv.valid_from IS NULL OR dv.valid_from <= $2::date)
       AND (dv.valid_to IS NULL OR dv.valid_to > $2::date)
       AND ($3::smallint[] IS NULL OR d.classification_rank = ANY($3::smallint[]))
+      AND ($4::date IS NULL OR dv.publication_date >= $4::date)
+      AND ($5::date IS NULL OR dv.publication_date <= $5::date)
     ORDER BY dv.document_id, dv.version_number DESC
 ) sv
 JOIN source_provenance prov
@@ -351,8 +353,23 @@ JOIN source_provenance prov
 
 # $11 holds the version ids returned by ``_SELECTED_VERSIONS_SQL``; nodes are
 # restricted to them once, and the version row is then a primary-key lookup.
+#
+# L06: the FTS condition runs in ``matched_nodes`` (GIN index on document_nodes),
+# before the span/page/effectivity joins.  ``NODE_FILTER`` is replaced per tier by
+# ``search_paging`` with a node-only superset of the tier condition; the tier
+# condition itself still runs in ``candidates`` so scoring stays exact.
 _BASE_SQL = """
-WITH base AS (
+WITH matched_nodes AS (
+    SELECT n.id, n.document_id, n.document_version_id, n.citation_label,
+           n.label_original, n.text_original, n.text_normalized, n.text_folded,
+           n.text_indexed, n.page_start, n.page_end, n.source_span_id
+    FROM document_nodes n
+    WHERE n.document_version_id = ANY($11::uuid[])
+      AND n.review_status = 'approved'
+      AND (
+""" + NODE_FILTER + """
+      )
+), base AS (
     SELECT n.id AS node_id, n.document_id, n.document_version_id,
            COALESCE(n.citation_label, n.label_original) AS label,
            n.text_original, n.text_normalized,
@@ -362,8 +379,9 @@ WITH base AS (
            sv.official_url, sv.original_file_sha256 AS source_hash,
            COALESCE(sp.page_number, n.page_start) AS page_number,
            COALESCE(eff.status, 'unknown') AS amendment_state
-    FROM document_nodes n
+    FROM matched_nodes n
     JOIN document_versions sv ON sv.id = n.document_version_id
+      AND sv.review_status = 'approved' AND sv.retired_at IS NULL
     JOIN documents d ON d.id = n.document_id
       AND d.deleted_at IS NULL AND d.suspended_at IS NULL
     JOIN source_spans ss
@@ -377,10 +395,7 @@ WITH base AS (
                    FOR ss.original_length) = ss.text_original
     LEFT JOIN LATERAL (""" + EFFECTIVE_STATUS_LATERAL.format(as_of="$7") + """
     ) eff ON TRUE
-    WHERE n.document_version_id = ANY($11::uuid[])
-      AND n.review_status = 'approved'
-      AND sv.review_status = 'approved' AND sv.retired_at IS NULL
-      AND ($4::uuid[] IS NULL OR EXISTS (
+    WHERE ($4::uuid[] IS NULL OR EXISTS (
               SELECT 1 FROM document_categories dc
               WHERE dc.document_id = n.document_id
                 AND dc.category_id = ANY($4::uuid[])))
@@ -396,6 +411,12 @@ WITH base AS (
       AND ($10::text IS NULL OR TRUE)
 )
 """
+
+# Node-only superset of the approximate tier condition, pushed into matched_nodes.
+_APPROX_NODE_FILTER = f"""(
+    to_tsvector('simple'::regconfig, text_indexed) @@ {ANY_TERM_TSQUERY}
+    OR to_tsvector('simple'::regconfig, text_folded) @@ {ANY_TERM_TSQUERY}
+)"""
 
 # One OR-tsquery over all terms lets PostgreSQL use the GIN indexes; a per-term
 # EXISTS re-parsed every clause once per term (> 5 s on 100,000 nodes when no
@@ -842,6 +863,8 @@ class SearchService:
         as_of_date: date,
         *,
         classification_ranks: list[int] | None = None,
+        publication_date_from: date | None = None,
+        publication_date_to: date | None = None,
     ) -> list[UUID]:
         return [
             row["version_id"]
@@ -850,11 +873,15 @@ class SearchService:
                 list(allowed_doc_ids),
                 as_of_date,
                 classification_ranks or None,
+                publication_date_from,
+                publication_date_to,
             )
         ]
 
     def _approx_count_sql(self) -> str:
-        return _APPROX_COUNT_SQL_TEMPLATE.format(limit=self._approximate_count_limit)
+        return _APPROX_COUNT_SQL_TEMPLATE.replace(
+            NODE_FILTER, _APPROX_NODE_FILTER
+        ).format(limit=self._approximate_count_limit)
 
     def _params(
         self,
