@@ -110,13 +110,23 @@ def _search_service(http_request: Request) -> SearchService:
     return cast(SearchService, service)
 
 
+def _search_query_error(exc: SearchQueryError) -> Exception:
+    """Map a search error, including the rate-limit wait the limiter computed."""
+
+    retry = exc.details.get("retry_after_seconds")
+    headers = None
+    if isinstance(retry, int) and retry > 0:
+        headers = {"Retry-After": str(retry)}
+    return api_error(exc.status_code, exc.code, details=exc.details, headers=headers)
+
+
 async def _check_search_rate(http_request: Request, principal: Principal) -> None:
     limiter = getattr(http_request.app.state, "search_rate", None)
     if limiter is not None:
         try:
             await limiter.check(UUID(principal.id))
         except SearchQueryError as exc:
-            raise api_error(exc.status_code, exc.code) from exc
+            raise _search_query_error(exc) from exc
 
 
 @router.get("/search", response_model=SearchResponse, dependencies=[Depends(no_store)])

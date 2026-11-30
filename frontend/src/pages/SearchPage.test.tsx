@@ -205,6 +205,7 @@ it("clears the previous result when the next search is rate limited (N25)", asyn
       return Promise.resolve(new Response(JSON.stringify({
         code: "RATE_LIMITED",
         message: "Bạn tìm kiếm quá nhanh. Thử lại sau vài giây.",
+        details: { retry_after_seconds: 17 },
       }), { status: 429 }));
     }
     return Promise.resolve(new Response("{}", { status: 200 }));
@@ -219,7 +220,9 @@ it("clears the previous result when the next search is rate limited (N25)", asyn
   });
   fireEvent.click(screen.getByRole("button", { name: "Tìm kiếm" }));
 
-  expect(await screen.findByRole("alert")).toBeInTheDocument();
+  const alert = await screen.findByRole("alert");
+  expect(alert).toHaveTextContent("Bạn tìm kiếm quá nhanh. Thử lại sau 17 giây.");
+  expect(alert).not.toHaveTextContent("vài giây");
   expect(
     screen.queryByRole("region", { name: "Kết quả tìm kiếm" }),
   ).not.toBeInTheDocument();

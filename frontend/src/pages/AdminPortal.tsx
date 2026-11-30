@@ -56,8 +56,10 @@ import type {
 import { CLASSIFICATION_OPTIONS } from "../components/classification";
 import { ClassificationBadge } from "../components/ClassificationBadge";
 import {
+  AUDIT_ACTION_LABELS,
   ROLE_LABELS,
   formatAuditAction,
+  formatAuditDetails,
   formatAuditTarget,
   formatAuditTime,
   formatRoleList,
@@ -229,27 +231,31 @@ export function AdminPortal({
   const [users, setUsers] = useState<AdminUserItem[]>([]);
   const [registry, setRegistry] = useState<ModelRegistryState>({ profiles: [], routes: [] });
   const [audit, setAudit] = useState<AuditEventsResponse>();
+  const [auditFilters, setAuditFilters] = useState({
+    action: "", username: "", from: "", to: "",
+  });
+  const [auditQuery, setAuditQuery] = useState({
+    action: "", username: "", from: "", to: "", offset: 0,
+  });
   const categoryLabelById = new Map(
     [...categories, ...deletedCategories].map((category) => [
       category.id,
       `${category.name} (${category.code})`,
     ]),
   );
-  const auditCategoryName = (value: unknown): string =>
-    typeof value === "string" ? categoryLabelById.get(value) ?? value : String(value);
   const auditTargetText = (event: AuditEventsResponse["events"][number]): string => {
     const base = formatAuditTarget(event.target_type);
-    if (event.target_type === "category" && event.target_id) {
-      return `${base}: ${auditCategoryName(event.target_id)}`;
-    }
-    return base;
+    const named = event.target_label
+      ?? (event.target_type === "category" && event.target_id
+        ? categoryLabelById.get(event.target_id) : undefined);
+    return named ? `${base}: ${named}` : base;
   };
-  const auditValueText = (key: string, value: unknown): string => {
-    if (key === "category_id" || key === "category_ids" || key === "review_category_ids") {
-      return (Array.isArray(value) ? value : [value]).map(auditCategoryName).join(", ");
-    }
-    return typeof value === "object" ? JSON.stringify(value) : String(value);
-  };
+  const auditDetailText = (event: AuditEventsResponse["events"][number]): string =>
+    formatAuditDetails(event.metadata, {
+      resolved: event.resolved,
+      action: event.action,
+      categoryName: (id) => categoryLabelById.get(id),
+    });
   const [statusMsg, setStatusMsg] = useState<string>();
   const [errorMsg, setErrorMsg] = useState<string>();
   const [busy, setBusy] = useState(false);
@@ -343,12 +349,18 @@ export function AdminPortal({
         setRegistry(await getAdminModelRegistry(accessToken));
       }
       if (isAuditor) {
-        setAudit(await listAdminAuditEvents(accessToken));
+        setAudit(await listAdminAuditEvents(accessToken, {
+          action: auditQuery.action || undefined,
+          username: auditQuery.username || undefined,
+          occurredFrom: auditQuery.from || undefined,
+          occurredTo: auditQuery.to || undefined,
+          offset: auditQuery.offset || undefined,
+        }));
       }
     } catch (caught) {
       setErrorMsg(caught instanceof Error ? caught.message : "Không thể tải dữ liệu quản trị.");
     }
-  }, [accessToken, canCurate, canReview, isAuditor, isSysAdmin]);
+  }, [accessToken, auditQuery, canCurate, canReview, isAuditor, isSysAdmin]);
 
   useEffect(() => {
     void refreshAll();
@@ -411,6 +423,13 @@ export function AdminPortal({
     setErrorMsg(undefined);
     setStatusMsg(undefined);
     if (incoming.length === 0) return;
+    // N-D1: one file stays in one-document mode. Replacing it must not ask to start a
+    // batch or wipe the title and number already typed.
+    if (incoming.length === 1 && batchFiles.length === 0) {
+      setPdfFile(incoming[0]);
+      setBatchNotice(undefined);
+      return;
+    }
     // L21: another selection adds to the list instead of replacing it.  Moving from
     // the one-file form to a batch is confirmed because it changes how files are paired
     // with metadata; the old file is shown as row 1 with the values already typed.
@@ -464,8 +483,11 @@ export function AdminPortal({
   }
 
   function choosePdfFiles(event: React.ChangeEvent<HTMLInputElement>) {
-    addPdfFiles(Array.from(event.target.files ?? []));
-    event.target.value = "";
+    const files = Array.from(event.target.files ?? []);
+    // Keep a single chosen file in the control so the browser shows its name (N-D1).
+    const keepNativeName = files.length === 1 && batchFiles.length === 0;
+    addPdfFiles(files);
+    if (!keepNativeName) event.target.value = "";
   }
 
   function handlePdfDrop(event: React.DragEvent<HTMLElement>) {
@@ -804,7 +826,9 @@ export function AdminPortal({
       setStatusMsg(
         !u.disabled
           ? `Đã khóa tài khoản "${u.username}".`
-          : `Đã mở khóa tài khoản "${u.username}".`,
+          : u.lock_kind === "admin_locked"
+            ? `Đã mở khóa tài khoản "${u.username}".`
+            : `Đã kích hoạt lại tài khoản "${u.username}".`,
       );
       await refreshAll();
     } catch (caught) {
@@ -1101,6 +1125,9 @@ export function AdminPortal({
                     type="file"
                   />
                 </label>
+                {batchFiles.length === 0 && pdfFile && (
+                  <p className="evidence-meta" role="status">Đã chọn tệp: {pdfFile.name}</p>
+                )}
                 {batchFiles.length > 0 && <>
                   <p>Tiêu đề tạm lấy từ tên tệp; kiểm tra thông tin riêng cho từng văn bản trước khi nhập.</p>
                   {batchNotice && (
@@ -1948,7 +1975,7 @@ export function AdminPortal({
                 type="button"
               >
                 <ShieldCheck aria-hidden="true" className="ui-icon" size={15} strokeWidth={1.75} />
-                3. Nhật ký Kiểm toán ({audit?.events.length ?? 0})
+                3. Nhật ký Kiểm toán ({audit?.total ?? audit?.events.length ?? 0})
               </button>
             )}
           </div>
@@ -1990,9 +2017,64 @@ export function AdminPortal({
                     : "Cảnh báo đứt chuỗi"}
                 </span>
               </div>
+              <form className="compact-form-grid" aria-label="Lọc nhật ký kiểm toán" onSubmit={(event) => {
+                event.preventDefault();
+                if (auditFilters.from && auditFilters.to && auditFilters.from > auditFilters.to) {
+                  setErrorMsg("Ngày bắt đầu không được sau ngày kết thúc.");
+                  return;
+                }
+                setAuditQuery({ ...auditFilters, offset: 0 });
+              }}>
+                <label className="field-label">Loại thao tác
+                  <select aria-label="Lọc theo loại thao tác" value={auditFilters.action}
+                    onChange={(event) => setAuditFilters((current) => ({
+                      ...current, action: event.target.value,
+                    }))}>
+                    <option value="">Tất cả thao tác</option>
+                    {Object.entries(AUDIT_ACTION_LABELS)
+                      .map(([value, label]) => ({ value, label }))
+                      .sort((left, right) => left.label.localeCompare(right.label, "vi"))
+                      .map((option) => (
+                        <option key={option.value} value={option.value}>{option.label}</option>
+                      ))}
+                  </select>
+                </label>
+                <label className="field-label">Tài khoản
+                  <input aria-label="Lọc theo tài khoản" value={auditFilters.username}
+                    onChange={(event) => setAuditFilters((current) => ({
+                      ...current, username: event.target.value,
+                    }))} />
+                </label>
+                <label className="field-label">Từ ngày
+                  <input aria-label="Từ ngày" type="date" value={auditFilters.from}
+                    onChange={(event) => setAuditFilters((current) => ({
+                      ...current, from: event.target.value,
+                    }))} />
+                </label>
+                <label className="field-label">Đến ngày
+                  <input aria-label="Đến ngày" type="date" value={auditFilters.to}
+                    onChange={(event) => setAuditFilters((current) => ({
+                      ...current, to: event.target.value,
+                    }))} />
+                </label>
+                <div className="form-actions">
+                  <button className="secondary-button" type="submit">Áp dụng bộ lọc</button>
+                </div>
+              </form>
               <div className="admin-list">
-                {audit?.events.map((ev) => (
-                  <div className="evidence-card compact-admin-item" key={ev.id}>
+                {(() => {
+                  const total = audit?.total ?? audit?.events.length ?? 0;
+                  const offset = audit?.offset ?? auditQuery.offset;
+                  const shown = audit?.events.length ?? 0;
+                  return <p className="evidence-meta">
+                    {total === 0
+                      ? "Không có sự kiện khớp bộ lọc."
+                      : `Đang xem ${offset + 1}–${offset + shown} / ${total} sự kiện`}
+                  </p>;
+                })()}
+                {audit?.events.map((ev) => {
+                  const detail = auditDetailText(ev);
+                  return <div className="evidence-card compact-admin-item" key={ev.id}>
                     <div className="compact-admin-row">
                       <strong>
                         {formatAuditAction(ev.action)} · {auditTargetText(ev)}
@@ -2000,21 +2082,32 @@ export function AdminPortal({
                       <code>#{ev.event_hash.slice(0, 10)}</code>
                     </div>
                     <p className="evidence-meta">
-                      Tài khoản: {ev.username ?? ev.principal_id ?? "hệ thống"} ·{" "}
-                      {formatAuditTime(ev.occurred_at)}
+                      Tài khoản: {ev.username ?? "hệ thống"} · {formatAuditTime(ev.occurred_at)}
                     </p>
+                    {detail && <p className="evidence-meta">{detail}</p>}
                     {ev.metadata && Object.keys(ev.metadata).length > 0 && (
-                      // L43: show what changed (rule name, edited field, reason…).
-                      <p className="evidence-meta">
-                        {Object.entries(ev.metadata)
-                          .filter(([, value]) => value !== null && value !== undefined && value !== "")
-                          .slice(0, 6)
-                          .map(([key, value]) => `${key}: ${auditValueText(key, value)}`)
-                          .join(" · ")}
-                      </p>
+                      <details>
+                        <summary>Dữ liệu gốc</summary>
+                        <pre className="ocr-page-text">{JSON.stringify(ev.metadata, null, 2)}</pre>
+                      </details>
                     )}
-                  </div>
-                ))}
+                  </div>;
+                })}
+                <div className="action-group">
+                  <button className="secondary-button" type="button"
+                    disabled={(audit?.offset ?? auditQuery.offset) <= 0}
+                    onClick={() => setAuditQuery((current) => ({
+                      ...current, offset: Math.max(0, current.offset - 100),
+                    }))}>Trang trước</button>
+                  <button className="secondary-button" type="button"
+                    disabled={
+                      (audit?.offset ?? auditQuery.offset) + (audit?.events.length ?? 0)
+                      >= (audit?.total ?? audit?.events.length ?? 0)
+                    }
+                    onClick={() => setAuditQuery((current) => ({
+                      ...current, offset: current.offset + 100,
+                    }))}>Trang sau</button>
+                </div>
               </div>
             </section>
           )}

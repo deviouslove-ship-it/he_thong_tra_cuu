@@ -17,6 +17,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import logging
+import math
 import re
 import time
 from collections import deque
@@ -83,10 +84,17 @@ _TOKEN_RE = re.compile(r"[0-9a-zA-ZÀ-ỹĐđ]+")
 class SearchQueryError(ValueError):
     """A validation/rate/timeout error mapped to a stable API error code."""
 
-    def __init__(self, code: str, status_code: int = 422) -> None:
+    def __init__(
+        self,
+        code: str,
+        status_code: int = 422,
+        *,
+        details: dict[str, object] | None = None,
+    ) -> None:
         super().__init__(code)
         self.code = code
         self.status_code = status_code
+        self.details = details or {}
 
 
 @dataclass(frozen=True)
@@ -1138,5 +1146,12 @@ class SlidingWindowRateLimiter:
             while bucket and bucket[0] <= now - self._window:
                 bucket.popleft()
             if len(bucket) >= self._limit:
-                raise SearchQueryError("RATE_LIMITED", 429)
+                # Seconds until the oldest hit leaves the window (N25).
+                remaining = bucket[0] + self._window - now
+                retry_after = max(1, int(math.ceil(remaining)))
+                raise SearchQueryError(
+                    "RATE_LIMITED",
+                    429,
+                    details={"retry_after_seconds": retry_after},
+                )
             bucket.append(now)

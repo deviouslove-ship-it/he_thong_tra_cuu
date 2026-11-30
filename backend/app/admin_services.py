@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import asyncio
 import json
-from datetime import datetime
+import re
+from datetime import date, datetime, time, timedelta, timezone
 from typing import Any
 from uuid import UUID
 
@@ -19,6 +20,11 @@ from .model_registry.stages import ACTIVE_STAGES, STAGES, StagePolicy
 from .storage.security_context import set_user_security_context
 
 _VALID_ROLES = frozenset({"USER", "CURATOR", "REVIEWER", "SYS_ADMIN", "AUDITOR"})
+# Vietnam (Asia/Saigon) is UTC+7 year-round; a fixed offset needs no tz database.
+_VN_TZ = timezone(timedelta(hours=7))
+_UUID_RE = re.compile(
+    r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+)
 
 
 class AdminServiceError(Exception):
@@ -1089,35 +1095,183 @@ def _validate_fallbacks(
             visit(key, frozenset({profile_id}), 1)
 
 
-async def list_audit_events(pool: Any, *, limit: int = 100) -> dict[str, Any]:
-    async with pool.acquire() as connection:
-        rows = await connection.fetch(
-            """SELECT a.id, a.principal_id, u.username, a.action, a.target_type,
-                      a.target_id, a.metadata, a.previous_hash, a.event_hash, a.occurred_at
-               FROM audit_events a
-               LEFT JOIN users u ON u.id = a.principal_id
-               ORDER BY a.occurred_at DESC, a.id DESC
-               LIMIT $1""",
-            min(max(limit, 1), 500),
+def _contains_pattern(value: str) -> str:
+    escaped = value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+    return f"%{escaped}%"
+
+
+def _document_label(number: str | None, title: str | None) -> str:
+    parts = [part.strip() for part in (number, title) if part and part.strip()]
+    return " · ".join(parts)
+
+
+def _collect_uuids(value: Any, found: set[str]) -> None:
+    if isinstance(value, str) and _UUID_RE.fullmatch(value):
+        found.add(value.lower())
+    elif isinstance(value, dict):
+        for item in value.values():
+            _collect_uuids(item, found)
+    elif isinstance(value, list):
+        for item in value:
+            _collect_uuids(item, found)
+
+
+def _vn_bounds(
+    occurred_from: date | None, occurred_to: date | None,
+) -> tuple[datetime | None, datetime | None]:
+    """Inclusive calendar dates in Vietnam, as a half-open timestamptz range."""
+
+    start = (
+        datetime.combine(occurred_from, time.min, tzinfo=_VN_TZ) if occurred_from else None
+    )
+    end = (
+        datetime.combine(occurred_to, time.min, tzinfo=_VN_TZ) + timedelta(days=1)
+        if occurred_to else None
+    )
+    return start, end
+
+
+async def _resolve_audit_labels(connection: Any, ids: set[str]) -> dict[str, str]:
+    """Map stored ids to the name a person would recognize (N04)."""
+
+    uuids: list[UUID] = []
+    for item in ids:
+        try:
+            uuids.append(UUID(item))
+        except ValueError:
+            continue
+    if not uuids:
+        return {}
+    labels: dict[str, str] = {}
+    documents = await connection.fetch(
+        """SELECT id::text AS id, document_number, title
+           FROM documents WHERE id = ANY($1::uuid[])""",
+        uuids,
+    )
+    for row in documents:
+        label = _document_label(row["document_number"], row["title"])
+        if label:
+            labels[row["id"]] = label
+    versions = await connection.fetch(
+        """SELECT v.id::text AS id, v.version_number, d.document_number, d.title
+           FROM document_versions v
+           JOIN documents d ON d.id = v.document_id
+           WHERE v.id = ANY($1::uuid[])""",
+        uuids,
+    )
+    for row in versions:
+        base = _document_label(row["document_number"], row["title"])
+        if not base:
+            continue
+        labels.setdefault(row["id"], f"{base} · Bản {int(row['version_number'])}")
+    categories = await connection.fetch(
+        "SELECT id::text AS id, name, code FROM categories WHERE id = ANY($1::uuid[])",
+        uuids,
+    )
+    for row in categories:
+        labels.setdefault(row["id"], f"{row['name']} ({row['code']})")
+    users = await connection.fetch(
+        """SELECT id::text AS id, username, display_name
+           FROM users WHERE id = ANY($1::uuid[])""",
+        uuids,
+    )
+    for row in users:
+        username = row["username"] or ""
+        display = row["display_name"] or username
+        if username and display and display != username:
+            labels.setdefault(row["id"], f"{display} ({username})")
+        elif username or display:
+            labels.setdefault(row["id"], username or display)
+    rules = await connection.fetch(
+        """SELECT id::text AS id, rule_code, authority_tier_label
+           FROM legal_authority_rules WHERE id = ANY($1::uuid[])""",
+        uuids,
+    )
+    for row in rules:
+        labels.setdefault(
+            row["id"], f"{row['authority_tier_label']} ({row['rule_code']})",
         )
+    return labels
+
+
+async def list_audit_events(
+    pool: Any,
+    *,
+    limit: int = 100,
+    offset: int = 0,
+    action: str | None = None,
+    username: str | None = None,
+    occurred_from: date | None = None,
+    occurred_to: date | None = None,
+) -> dict[str, Any]:
+    """Recent audit events, with names resolved and optional filters (N04, paging)."""
+
+    page_limit = min(max(limit, 1), 500)
+    page_offset = max(offset, 0)
+    action_filter = action.strip() if action and action.strip() else None
+    username_filter = _contains_pattern(username.strip()) if username and username.strip() else None
+    start, end = _vn_bounds(occurred_from, occurred_to)
+    where = """
+        WHERE ($1::text IS NULL OR a.action = $1)
+          AND ($2::text IS NULL OR u.username ILIKE $2 ESCAPE '\\')
+          AND ($3::timestamptz IS NULL OR a.occurred_at >= $3)
+          AND ($4::timestamptz IS NULL OR a.occurred_at < $4)
+    """
+    async with pool.acquire() as connection:
+        total = int(await connection.fetchval(
+            f"""SELECT count(*) FROM audit_events a
+                LEFT JOIN users u ON u.id = a.principal_id
+                {where}""",
+            action_filter, username_filter, start, end,
+        ) or 0)
+        rows = await connection.fetch(
+            f"""SELECT a.id, a.principal_id, u.username, a.action, a.target_type,
+                       a.target_id, a.metadata, a.previous_hash, a.event_hash, a.occurred_at
+                FROM audit_events a
+                LEFT JOIN users u ON u.id = a.principal_id
+                {where}
+                ORDER BY a.occurred_at DESC, a.id DESC
+                LIMIT $5 OFFSET $6""",
+            action_filter, username_filter, start, end, page_limit, page_offset,
+        )
+        referenced: set[str] = set()
+        parsed: list[dict[str, Any]] = []
+        for row in rows:
+            metadata = json.loads(row["metadata"]) if isinstance(row["metadata"], str) \
+                else dict(row["metadata"] or {})
+            if row["target_id"]:
+                _collect_uuids(row["target_id"], referenced)
+            _collect_uuids(metadata, referenced)
+            parsed.append({"row": row, "metadata": metadata})
+        labels = await _resolve_audit_labels(connection, referenced)
         chain = await verify_audit_chain(connection)
+    events = []
+    for item in parsed:
+        row = item["row"]
+        metadata = item["metadata"]
+        ids: set[str] = set()
+        if row["target_id"]:
+            _collect_uuids(row["target_id"], ids)
+        _collect_uuids(metadata, ids)
+        target_key = row["target_id"].lower() if isinstance(row["target_id"], str) else ""
+        events.append({
+            "id": str(row["id"]),
+            "principal_id": str(row["principal_id"]) if row["principal_id"] else None,
+            "username": row["username"],
+            "action": row["action"],
+            "target_type": row["target_type"],
+            "target_id": row["target_id"],
+            "target_label": labels.get(target_key),
+            "resolved": {key: labels[key] for key in ids if key in labels},
+            "metadata": metadata,
+            "previous_hash": row["previous_hash"],
+            "event_hash": row["event_hash"],
+            "occurred_at": row["occurred_at"].isoformat(),
+        })
     return {
         "chain": chain,
-        "events": [
-            {
-                "id": str(row["id"]),
-                "principal_id": str(row["principal_id"]) if row["principal_id"] else None,
-                "username": row["username"],
-                "action": row["action"],
-                "target_type": row["target_type"],
-                "target_id": row["target_id"],
-                "metadata": json.loads(row["metadata"])
-                if isinstance(row["metadata"], str)
-                else dict(row["metadata"] or {}),
-                "previous_hash": row["previous_hash"],
-                "event_hash": row["event_hash"],
-                "occurred_at": row["occurred_at"].isoformat(),
-            }
-            for row in rows
-        ],
+        "total": total,
+        "limit": page_limit,
+        "offset": page_offset,
+        "events": events,
     }

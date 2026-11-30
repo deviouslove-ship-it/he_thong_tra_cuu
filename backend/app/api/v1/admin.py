@@ -1137,8 +1137,23 @@ async def get_audit_events(
     request: Request,
     _principal: Annotated[Principal, Depends(require_admin_or_auditor)],
     limit: Annotated[int, Query(ge=1, le=500)] = 100,
+    offset: Annotated[int, Query(ge=0, le=100_000)] = 0,
+    action: Annotated[str | None, Query(max_length=120)] = None,
+    username: Annotated[str | None, Query(max_length=80)] = None,
+    occurred_from: Annotated[date | None, Query()] = None,
+    occurred_to: Annotated[date | None, Query()] = None,
 ) -> dict[str, Any]:
-    return await list_audit_events(database_pool(request), limit=limit)
+    if occurred_from is not None and occurred_to is not None and occurred_from > occurred_to:
+        raise api_error(422, "INVALID_REQUEST")
+    return await list_audit_events(
+        database_pool(request),
+        limit=limit,
+        offset=offset,
+        action=action,
+        username=username,
+        occurred_from=occurred_from,
+        occurred_to=occurred_to,
+    )
 
 
 class DocumentOcrEdit(BaseModel):

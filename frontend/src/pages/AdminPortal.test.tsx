@@ -416,6 +416,8 @@ it("keeps user category scope, uses the lock endpoint and restores deleted categ
   fireEvent.click(within(disabledRow).getByRole("button", { name: "Kích hoạt lại" }));
   await waitFor(() => expect(lockCalls).toHaveLength(1));
   expect(lockCalls[0].body).toEqual({ disabled: false, reason: null });
+  expect(await screen.findByText('Đã kích hoạt lại tài khoản "canbo2".')).toBeInTheDocument();
+  expect(screen.queryByText(/Đã mở khóa tài khoản "canbo2"/)).not.toBeInTheDocument();
 
   // L02: editing loads the stored category scope instead of "all categories".
   fireEvent.click(within(userRow()).getByRole("button", { name: /Sửa/ }));
@@ -489,6 +491,131 @@ it("carries single-file metadata into a batch and lets the user remove a file", 
   expect(screen.queryByRole("group", { name: "Tệp 2: nghi-dinh.pdf" })).not.toBeInTheDocument();
   expect(screen.getByRole("group", { name: "Tệp 2: thong-tu.pdf" })).toBeInTheDocument();
   confirmSpy.mockRestore();
+});
+
+
+it("shows a single chosen filename and does not ask to start a batch (N-D1)", async () => {
+  const confirmSpy = vi.spyOn(window, "confirm");
+  const fetcher = vi.fn().mockImplementation((url: string) => {
+    const reply = (value: unknown) =>
+      Promise.resolve(new Response(JSON.stringify(value), { status: 200 }));
+    if (url.includes("/admin/categories")) return reply([]);
+    if (url.includes("/admin/documents/drafts")) return reply([]);
+    return reply([]);
+  });
+  vi.stubGlobal("fetch", fetcher);
+  render(<AdminPortal accessToken="curator-fixture" currentUser={{
+    id: "curator", username: "curator", display_name: "Biên tập", roles: ["CURATOR"],
+    permissions: [], must_change_password: false,
+  }} />);
+  fireEvent.change(screen.getByLabelText("Tiêu đề văn bản"), { target: { value: "Nghị định thử" } });
+  fireEvent.change(screen.getByLabelText(/Số hiệu/), { target: { value: "01/2026/NĐ-CP" } });
+  const chooser = screen.getByLabelText("Tệp văn bản gốc (PDF, Word, TXT)") as HTMLInputElement;
+  fireEvent.change(chooser, { target: { files: [
+    new File(["one"], "nghi-dinh-thu.pdf", { type: "application/pdf" }),
+  ] } });
+  expect(confirmSpy).not.toHaveBeenCalled();
+  expect(screen.getByText("Đã chọn tệp: nghi-dinh-thu.pdf")).toBeInTheDocument();
+  expect(chooser.files?.[0]?.name).toBe("nghi-dinh-thu.pdf");
+  expect(screen.getByLabelText("Tiêu đề văn bản")).toHaveValue("Nghị định thử");
+  expect(screen.getByLabelText(/Số hiệu/)).toHaveValue("01/2026/NĐ-CP");
+
+  fireEvent.change(chooser, { target: { files: [
+    new File(["two"], "khac.pdf", { type: "application/pdf" }),
+  ] } });
+  expect(confirmSpy).not.toHaveBeenCalled();
+  expect(screen.getByText("Đã chọn tệp: khac.pdf")).toBeInTheDocument();
+  expect(screen.queryByText("Đã chọn tệp: nghi-dinh-thu.pdf")).not.toBeInTheDocument();
+  expect(screen.getByLabelText("Tiêu đề văn bản")).toHaveValue("Nghị định thử");
+  expect(screen.getByLabelText(/Số hiệu/)).toHaveValue("01/2026/NĐ-CP");
+  expect(screen.queryByRole("group", { name: /Tệp 1/ })).not.toBeInTheDocument();
+  confirmSpy.mockRestore();
+});
+
+
+it("filters and pages the audit log with readable names (N04)", async () => {
+  const fetcher = vi.fn().mockImplementation((url: string) => {
+    const reply = (value: unknown) =>
+      Promise.resolve(new Response(JSON.stringify(value), { status: 200 }));
+    if (url.includes("/admin/categories")) return reply([]);
+    if (url.includes("/admin/users")) return reply([]);
+    if (url.includes("/admin/model-registry")) return reply({ profiles: [], routes: [] });
+    if (url.includes("/admin/audit-events")) {
+      const params = new URL(url, "http://localhost").searchParams;
+      const offset = Number(params.get("offset") ?? "0");
+      if (params.get("action") === "authority_rule.updated") {
+        return reply({
+          chain: { valid: true, checked: 849 },
+          total: 1, limit: 100, offset: 0,
+          events: [{
+            id: "rule-1",
+            action: "authority_rule.updated",
+            target_type: "legal_authority_rule",
+            target_label: "Bộ luật (Quốc hội) (code_national_assembly)",
+            username: "admin",
+            event_hash: "abc1234567890fff",
+            occurred_at: "2026-11-30T10:00:00Z",
+            metadata: {
+              rule_code: "code_national_assembly",
+              authority_tier_label: "Bộ luật (Quốc hội)",
+              changes: [{ field: "note", from: "ghi chú gốc", to: "ghi chú mới" }],
+            },
+          }],
+        });
+      }
+      return reply({
+        chain: { valid: true, checked: 849 },
+        total: 849, limit: 100, offset,
+        events: [{
+          id: `ev-${offset}`,
+          action: "document.delete",
+          target_type: "document",
+          target_label: "46/2026/TT-BYT · Bản thử",
+          username: "admin",
+          event_hash: "def1234567890fff",
+          occurred_at: "2026-11-30T09:00:00Z",
+          resolved: { "98ac950e-1111-4111-8111-111111111111": "46/2026/TT-BYT · Bản thử" },
+          metadata: {
+            document_id: "98ac950e-1111-4111-8111-111111111111",
+            reason: "Nhập nhầm",
+          },
+        }],
+      });
+    }
+    return reply([]);
+  });
+  vi.stubGlobal("fetch", fetcher);
+  render(<AdminPortal accessToken="admin-fixture" currentUser={ADMIN} />);
+  fireEvent.click(screen.getByRole("button", { name: "Mô hình AI & Kiểm toán" }));
+  fireEvent.click(await screen.findByRole("button", { name: /Nhật ký Kiểm toán \(849\)/ }));
+  const card = (await screen.findByText(/Xóa mềm văn bản · Văn bản: 46\/2026\/TT-BYT/))
+    .closest("div.evidence-card") as HTMLElement;
+  expect(card).toHaveTextContent("46/2026/TT-BYT · Bản thử");
+  const summary = within(card).getAllByText(/./, { selector: "p" })
+    .map((node) => node.textContent ?? "").join(" ");
+  expect(summary).toContain("Lý do: Nhập nhầm");
+  expect(summary).toContain("Văn bản: 46/2026/TT-BYT · Bản thử");
+  expect(summary).not.toContain("98ac950e");
+  expect(summary).not.toContain("document_id");
+  expect(within(card).getByText("Dữ liệu gốc")).toBeInTheDocument();
+
+  fireEvent.click(screen.getByRole("button", { name: "Trang sau" }));
+  await waitFor(() => expect(fetcher.mock.calls.some(([url]) => String(url).includes("offset=100"))).toBe(true));
+  expect(await screen.findByText(/Đang xem 101–101 \/ 849 sự kiện/)).toBeInTheDocument();
+
+  fireEvent.change(screen.getByLabelText("Lọc theo loại thao tác"), {
+    target: { value: "authority_rule.updated" },
+  });
+  fireEvent.change(screen.getByLabelText("Lọc theo tài khoản"), { target: { value: "admin" } });
+  fireEvent.click(screen.getByRole("button", { name: "Áp dụng bộ lọc" }));
+  await waitFor(() => expect(fetcher.mock.calls.some(([url]) => {
+    const text = String(url);
+    return text.includes("action=authority_rule.updated") && text.includes("username=admin");
+  })).toBe(true));
+  expect(await screen.findByText(/Sửa quy tắc thứ bậc văn bản · Quy tắc thứ bậc văn bản:/)).toBeInTheDocument();
+  expect(screen.getAllByText(/Bộ luật \(Quốc hội\)/).length).toBeGreaterThan(0);
+  expect(screen.getByText(/Ghi chú: ghi chú gốc → ghi chú mới/)).toBeInTheDocument();
+  expect(screen.queryByText(/is_active/)).not.toBeInTheDocument();
 });
 
 
