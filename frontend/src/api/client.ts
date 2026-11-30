@@ -9,6 +9,7 @@ import type {
   AdminOcrAiProposal,
   AdminUserItem,
   AnswerDocument,
+  AuditEventQuery,
   AuditEventsResponse,
   AuthorityRuleListResponse,
   AuthorityRuleView,
@@ -157,6 +158,19 @@ async function request<T>(path: string, init: RequestInit): Promise<T> {
         trace_id?: string;
         details?: Record<string, unknown>;
       };
+      const retryHeader = Number(response.headers.get("Retry-After"));
+      const details = body.details ? { ...body.details } : undefined;
+      if (
+        Number.isFinite(retryHeader) && retryHeader > 0
+        && (details?.retry_after_seconds === undefined || details?.retry_after_seconds === null)
+      ) {
+        if (details) details.retry_after_seconds = retryHeader;
+      }
+      const merged = details ?? (
+        Number.isFinite(retryHeader) && retryHeader > 0
+          ? { retry_after_seconds: retryHeader }
+          : undefined
+      );
       throw new ApiRequestError(
         typeof body.message === "string"
           ? body.message
@@ -166,7 +180,7 @@ async function request<T>(path: string, init: RequestInit): Promise<T> {
         response.status,
         body.code ?? "REQUEST_FAILED",
         body.trace_id,
-        body.details,
+        merged,
       );
     }
     if (response.status === 204) return undefined as T;
@@ -1550,11 +1564,22 @@ export function controlAdminEmbeddingJob(
   );
 }
 
-export function listAdminAuditEvents(accessToken: string): Promise<AuditEventsResponse> {
-  return request<AuditEventsResponse>("/api/v1/admin/audit-events", {
-    method: "GET",
-    headers: bearerHeader(accessToken),
-  });
+export function listAdminAuditEvents(
+  accessToken: string,
+  query: AuditEventQuery = {},
+): Promise<AuditEventsResponse> {
+  const params = new URLSearchParams();
+  if (query.limit && query.limit !== 100) params.set("limit", String(query.limit));
+  if (query.offset) params.set("offset", String(query.offset));
+  if (query.action) params.set("action", query.action);
+  if (query.username) params.set("username", query.username);
+  if (query.occurredFrom) params.set("occurred_from", query.occurredFrom);
+  if (query.occurredTo) params.set("occurred_to", query.occurredTo);
+  const suffix = params.toString();
+  return request<AuditEventsResponse>(
+    `/api/v1/admin/audit-events${suffix ? `?${suffix}` : ""}`,
+    { method: "GET", headers: bearerHeader(accessToken) },
+  );
 }
 
 /** Search v1 query parameters; every optional filter is omitted when unset. */

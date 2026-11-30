@@ -526,6 +526,15 @@ export interface StagePolicy {
   updated_at?: string;
 }
 
+export interface AuditEventQuery {
+  limit?: number;
+  offset?: number;
+  action?: string;
+  username?: string;
+  occurredFrom?: string;
+  occurredTo?: string;
+}
+
 export interface AuditEventsResponse {
   chain: {
     valid: boolean | null;
@@ -533,6 +542,9 @@ export interface AuditEventsResponse {
     checked: number;
     broken_at?: number | null;
   };
+  total?: number;
+  limit?: number;
+  offset?: number;
   events: Array<{
     id: string;
     principal_id?: string | null;
@@ -540,6 +552,8 @@ export interface AuditEventsResponse {
     action: string;
     target_type: string;
     target_id?: string | null;
+    target_label?: string | null;
+    resolved?: Record<string, string>;
     metadata: Record<string, unknown>;
     previous_hash?: string | null;
     event_hash: string;

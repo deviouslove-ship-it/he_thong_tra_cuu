@@ -163,7 +163,11 @@ def test_search_rate_limit_is_enforced() -> None:
         second = client.get("/api/v1/search", headers=HEADERS, params={"q": "x"})
     assert first.status_code == 200
     assert second.status_code == 429
-    assert second.json()["code"] == "RATE_LIMITED"
+    body = second.json()
+    assert body["code"] == "RATE_LIMITED"
+    retry = body["details"]["retry_after_seconds"]
+    assert isinstance(retry, int) and 1 <= retry <= 60
+    assert int(second.headers["Retry-After"]) == retry
 
 
 def test_approximate_endpoint_uses_approximate_method() -> None:

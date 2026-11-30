@@ -57,6 +57,25 @@ function metadataOf(detail: AdminDocumentDetail): AdminDocumentMetadata {
     effective_from: detail.effective_from ?? null, official_url: detail.official_url ?? null };
 }
 
+function sentence(text: string): string {
+  const trimmed = text.trim();
+  if (!trimmed) return "";
+  return /[.!?…]$/.test(trimmed) ? trimmed : `${trimmed}.`;
+}
+
+/** #23: one sentence, a space before "ở", and no doubled period after the reason. */
+function versionUploadNotice(
+  reviewStatus: string,
+  reviewNote: string | null | undefined,
+  nextVersion: number,
+): string {
+  const reason = reviewStatus === "rejected" && reviewNote?.trim()
+    ? `Bản này bị từ chối với lý do: ${sentence(reviewNote)} `
+    : "";
+  return `${reason}Tệp mới sẽ tạo Bản ${nextVersion} ở trạng thái nháp; `
+    + "ngày ban hành và ngày bắt đầu có hiệu lực của bản hiện tại được giữ lại nếu bạn không sửa.";
+}
+
 function metadataValue(key: keyof AdminDocumentMetadata, value: string | null): string {
   if (!value) return "Chưa có";
   if (key === "doc_type") return DOC_TYPE_LABELS[value] ?? "Văn bản khác";
@@ -427,6 +446,11 @@ export function AdminDocumentDetailPanel({
         <span className="compact-badge">{DOCUMENT_AVAILABILITY_LABELS[summary.availability]}</span>
         {version?.retired && <span className="compact-badge">Đã được thay bằng bản sửa</span>}
       </div>
+      {summary.review_status === "rejected" && version?.review_note && (
+        <p className="admin-banner status" role="status">
+          Lý do từ chối: {version.review_note}
+        </p>
+      )}
     </header>
     {error && <div className="admin-banner error" role="alert">
       <p>{error}</p>
@@ -587,12 +611,11 @@ export function AdminDocumentDetailPanel({
             ? "Nộp lại bản mới từ tệp"
             : "Thêm phiên bản từ tệp mới"}</h3>
           <p className="admin-banner status">
-            {summary.review_status === "rejected" && version?.review_note
-              ? `Bản này bị từ chối với lý do: ${version.review_note}. `
-              : ""}
-            Tệp mới sẽ tạo Bản {(detail.versions[0]?.version_number ?? summary.version_number) + 1}
-            ở trạng thái nháp; ngày ban hành và ngày bắt đầu có hiệu lực của bản hiện tại
-            được giữ lại nếu bạn không sửa.
+            {versionUploadNotice(
+              summary.review_status,
+              version?.review_note,
+              (detail.versions[0]?.version_number ?? summary.version_number) + 1,
+            )}
           </p>
           <p>Hệ thống lưu tệp mới thành bản nháp của văn bản này và giữ lại các phiên bản trước.</p>
           <form className="form-stack" onSubmit={(event) => {

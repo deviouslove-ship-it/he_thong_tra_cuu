@@ -16,9 +16,15 @@ import pypdfium2 as pdfium
 import pytest
 from fastapi.testclient import TestClient
 
-from app.admin_services import create_category, create_or_update_user, delete_user
+from app.admin_services import (
+    create_category,
+    create_or_update_user,
+    delete_user,
+    list_audit_events,
+)
 from app.auth_acl import service as auth_service
 from app.auth_acl.passwords import verify_password
+from app.conflicts.store import update_authority_rule
 from app.documents.draft import PreparedDraft, persist_draft
 from app.documents.native_pdf import ExtractedPage
 from app.documents.reextract import apply_reextracted_draft
@@ -418,6 +424,42 @@ async def test_reextract_recovers_missing_page_without_approving_or_inventing_te
         await apply_reextracted_draft(
             audit_pool, prepared=prepared, version_id=draft.document_version_id, curator_id=curator,
         )
+
+
+async def test_audit_list_resolves_names_pages_and_records_rule_diff(audit_pool) -> None:
+    actor = await _user(audit_pool, "audit_admin", ["SYS_ADMIN", "AUDITOR"])
+    created = await create_category(
+        audit_pool, actor_id=actor, code="E2E_TAM2", name="Danh mục tạm 2",
+    )
+    updated = await update_authority_rule(
+        audit_pool,
+        actor_id=actor,
+        rule_code="code_national_assembly",
+        note="Ghi chú thử nhật ký",
+    )
+    assert updated["note"] == "Ghi chú thử nhật ký"
+    listed = await list_audit_events(audit_pool, limit=20)
+    assert listed["total"] >= 2
+    rule = next(event for event in listed["events"] if event["action"] == "authority_rule.updated")
+    note = next(item for item in rule["metadata"]["changes"] if item["field"] == "note")
+    assert note["to"] == "Ghi chú thử nhật ký"
+    assert note["from"] != note["to"]
+    assert "authority_rank" not in {item["field"] for item in rule["metadata"]["changes"]}
+    assert "Bộ luật (Quốc hội)" in (rule["target_label"] or "")
+    category = next(
+        event for event in listed["events"] if event["target_id"] == created["id"]
+    )
+    assert category["target_label"] == "Danh mục tạm 2 (E2E_TAM2)"
+    filtered = await list_audit_events(
+        audit_pool, action="admin.create_category", username="audit_admin",
+    )
+    assert filtered["total"] >= 1
+    assert {event["action"] for event in filtered["events"]} == {"admin.create_category"}
+    first = await list_audit_events(audit_pool, limit=1, offset=0)
+    second = await list_audit_events(audit_pool, limit=1, offset=1)
+    assert first["total"] == second["total"]
+    assert len(first["events"]) == 1 and len(second["events"]) == 1
+    assert first["events"][0]["id"] != second["events"][0]["id"]
 
 
 def test_unconfigured_mutations_do_not_claim_success() -> None:

@@ -1377,6 +1377,35 @@ async def create_authority_rule(
     return _serialize_authority_rule(inserted)
 
 
+_AUTHORITY_RULE_DIFF_FIELDS = (
+    "issuing_body_pattern",
+    "authority_rank",
+    "authority_tier_label",
+    "is_ambiguous_without_issuer",
+    "match_priority",
+    "note",
+    "is_active",
+)
+
+
+def _audit_scalar(value: Any) -> Any:
+    if value is None or isinstance(value, bool | int | float | str):
+        return value
+    return str(value)
+
+
+def authority_rule_field_changes(before: Any, after: Any) -> list[dict[str, Any]]:
+    """Fields whose stored value actually changed, with the old and new value (L43)."""
+
+    changes: list[dict[str, Any]] = []
+    for field in _AUTHORITY_RULE_DIFF_FIELDS:
+        old = _audit_scalar(before[field])
+        new = _audit_scalar(after[field])
+        if old != new:
+            changes.append({"field": field, "from": old, "to": new})
+    return changes
+
+
 async def update_authority_rule(
     pool: Any,
     *,
@@ -1476,16 +1505,19 @@ async def update_authority_rule(
             next_active,
             actor_id,
         )
+        changes = authority_rule_field_changes(existing, updated)
+        metadata: dict[str, Any] = {
+            "rule_code": updated["rule_code"],
+            "authority_tier_label": updated["authority_tier_label"],
+        }
+        if changes:
+            metadata["changes"] = changes
         await append_audit(
             conn,
             principal_id=actor_id,
             action="authority_rule.updated",
             target_type="legal_authority_rule",
             target_id=str(updated["id"]),
-            metadata={
-                "rule_code": updated["rule_code"],
-                "authority_rank": next_rank,
-                "is_active": next_active,
-            },
+            metadata=metadata,
         )
     return _serialize_authority_rule(updated)

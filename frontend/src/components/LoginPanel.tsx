@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { changePassword, loginWithPassword } from "../api/client";
 import type { LoginResponse, UserInfo } from "../types";
+import { loginFailureMessage } from "./loginMessages";
 
 interface LoginPanelProps {
   onAuthenticated: (session: { accessToken: string; user: UserInfo }) => void;
@@ -40,7 +41,7 @@ export function LoginPanel({
         onAuthenticated({ accessToken: response.access_token, user: response.user });
       }
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Không thể đăng nhập.");
+      setError(loginFailureMessage(caught));
     } finally {
       setBusy(false);
     }

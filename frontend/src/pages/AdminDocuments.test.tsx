@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { AdminPortal } from "./AdminPortal";
 
@@ -149,4 +149,35 @@ it("adds a new source as a draft under the existing document and opens the new v
   expect(form.get("revision")).toBe("5");
   expect(form.get("title")).toBe(item.title);
   expect((form.get("file") as File).name).toBe("van-ban.txt");
+});
+
+it("shows a rejection reason before resubmit and spaces the version sentence", async () => {
+  const rejected = {
+    ...item, review_status: "rejected", version_id: "rejected-1", version_number: 1,
+  };
+  const fetcher = vi.fn((url: string) => {
+    if (url.includes("/documents?")) return reply({ items: [rejected], total: 1, page_size: 20 });
+    if (url.includes("/documents/doc?")) return reply({
+      document: rejected,
+      versions: [{
+        id: "rejected-1", version_number: 1, review_status: "rejected",
+        review_note: "Thiếu căn cứ, nộp lại.",
+      }],
+      categories: [], page_count: 1, node_count: 0, nodes: [], page: null, history: [],
+      revision: 3, embedding: { indexed_nodes: 0, total_nodes: 0, index_ready: false },
+      can_submit: false, can_review: false,
+    });
+    return reply([]);
+  });
+  openManagement("CURATOR", fetcher);
+  fireEvent.click(await screen.findByRole("button", { name: `Chi tiết ${item.document_number}` }));
+  const page = await screen.findByRole("region", { name: "Hồ sơ văn bản" });
+  expect(await within(page).findByText(/Lý do từ chối: Thiếu căn cứ, nộp lại\./)).toBeInTheDocument();
+  expect(within(page).queryByText(/Bản 2ở/)).not.toBeInTheDocument();
+  fireEvent.click(await within(page).findByRole("button", { name: "Nộp lại bản mới từ tệp" }));
+  const notice = within(page).getByText(/Tệp mới sẽ tạo Bản/);
+  expect(notice).toHaveTextContent("Bản này bị từ chối với lý do: Thiếu căn cứ, nộp lại.");
+  expect(notice).toHaveTextContent("Tệp mới sẽ tạo Bản 2 ở trạng thái nháp");
+  expect(notice.textContent).not.toContain("..");
+  expect(notice.textContent).not.toContain("2ở");
 });

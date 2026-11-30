@@ -128,6 +128,16 @@ function errorMessage(caught: unknown): string {
   return "Mất kết nối tới máy chủ. Nội dung bạn nhập vẫn được giữ.";
 }
 
+/** N25: replace the vague "vài giây" with the server's retry wait, in seconds. */
+function withRetryWait(message: string, caught: unknown): string {
+  if (!(caught instanceof ApiRequestError)) return message;
+  const retryAfter = Number(caught.details?.retry_after_seconds);
+  if (!Number.isFinite(retryAfter) || retryAfter <= 0) return message;
+  const seconds = Math.max(1, Math.ceil(retryAfter));
+  if (message.includes("vài giây")) return message.replace("vài giây", `${seconds} giây`);
+  return message;
+}
+
 interface SearchPageProps {
   accessToken?: string;
   initialQuery?: string;
@@ -214,13 +224,7 @@ export function SearchPage({
     if (caught instanceof ApiRequestError && caught.code === "RESULT_SET_EXPIRED") {
       setError(ERROR_MESSAGES.RESULT_SET_EXPIRED);
     } else {
-      const retryAfter = caught instanceof ApiRequestError
-        ? Number(caught.details?.retry_after_seconds) : Number.NaN;
-      setError(
-        Number.isFinite(retryAfter) && retryAfter > 0
-          ? `${errorMessage(caught)} Thử lại sau ${Math.ceil(retryAfter)} giây.`
-          : errorMessage(caught),
-      );
+      setError(withRetryWait(errorMessage(caught), caught));
     }
   }, []);
 
