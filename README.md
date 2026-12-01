@@ -39,6 +39,16 @@ tài khoản dùng mật khẩu `EVIDENCE_BOOTSTRAP_PASSWORD`, bắt buộc đ�
 | `reviewer` | `REVIEWER` | Thẩm định, phê duyệt/từ chối bản nháp |
 | `chuyenvien` | `USER` | Hỏi đáp và tìm kiếm văn bản |
 
+Quy trình nghiệp vụ mẫu: `chuyenvien` tra cứu được ngay khi đã có văn bản được duyệt;
+`curator` nạp tệp và gửi bản nháp; `reviewer` (phải là người khác) thẩm định rồi phê duyệt —
+người gửi không thể tự duyệt bản của chính mình; `admin` cấp danh mục tra cứu cho `curator`,
+và cấp cho `reviewer` cả danh mục tra cứu lẫn **Danh mục được xác nhận hiệu lực (người duyệt)**
+trong **Tài khoản & Phân quyền**.
+
+Với gói Portable phát hành sẵn, mật khẩu demo của từng tài khoản nằm trong `Acount_Demo.md` ở
+thư mục gốc của gói ZIP. Đó là mật khẩu demo, không phải mật khẩu vận hành: đổi ngay sau khi
+nhận, hoặc đặt lại trong Admin Portal → **Tài khoản & Phân quyền** trước khi dùng thật.
+
 ### Gói chạy sẵn để chép sang máy khác (không cần cài đặt)
 
 Máy phát triển tạo một gói sạch, chạy được trên bất kỳ Windows 64-bit nào (kể cả máy chưa

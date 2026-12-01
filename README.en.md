@@ -36,6 +36,17 @@ On the first run against an empty database, `scripts/seed_local_runtime.py` crea
 | `reviewer` | `REVIEWER` | Review, approve or reject drafts |
 | `chuyenvien` | `USER` | Q&A and document search |
 
+Sample business workflow: `chuyenvien` can search as soon as an approved document exists;
+`curator` uploads files and submits drafts; `reviewer` (must be a different person) reviews and
+approves — a submitter cannot approve their own draft; `admin` grants lookup categories to
+`curator`, and grants `reviewer` both the lookup categories and the
+**Danh mục được xác nhận hiệu lực (người duyệt)** (effectivity-confirmation categories) in
+**Tài khoản & Phân quyền** (Accounts & Permissions).
+
+For a pre-built Portable package, the demo password of each account is in `Acount_Demo.md` at
+the root of the ZIP. Those are demo passwords, not operational ones: change them right after
+receiving the package, or reset them in Admin Portal → **Tài khoản & Phân quyền** before real use.
+
 ### Ready-to-run package to copy to another machine (no installation)
 
 The development machine builds a clean package that runs on any 64-bit Windows machine (even without Python, PostgreSQL or Node):
