@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import io
 import re
 from datetime import date
 from pathlib import Path
@@ -13,6 +14,7 @@ from ..effectivity.extract import _issuing_body_from_page, detect_dates
 from ..vietnamese_nlp.unicode_norm import unicode_nfc
 from .convert import decode_text, detect_format, doc_paragraphs, docx_paragraphs
 from .native_pdf import _PDFIUM_LOCK
+from .ocr import TesseractOcr, configured_ocr_engine
 
 _DOC_NUMBER_RE = re.compile(
     r"(?i)\bS[ốôo]\s*:?\s*"
@@ -65,7 +67,15 @@ _DATE_VI_RE = re.compile(
     re.IGNORECASE,
 )
 _HEADING_STOP_RE = re.compile(
-    r"^(?:căn\s+cứ|theo\s+đề\s+nghị|điều\s+1\b|chương\s+i\b|mục\s+1\b|kính\s+gửi)\b",
+    r"^(?:căn\s+cứ|theo\s+đề\s+nghị|xét\s+đề\s+nghị|thực\s+hiện|thi\s+hành|"
+    r"điều\s+1\b|chương\s+i\b|mục\s+1\b|kính\s+gửi)\b",
+    re.IGNORECASE,
+)
+_TITLE_EXTRA_STOP_RE = re.compile(
+    r"^(?:bộ\s+trưởng|thủ\s+tướng|chính\s+phủ|quốc\s+hội|ủy\s+ban|hội\s+đồng|chủ\s+tịch|"
+    r"quyết\s+định\s*:|nghị\s+quyết\s*:|"
+    r"(?:thông\s+tư|nghị\s+định|quyết\s+định|luật|nghị\s+quyết|chỉ\s+thị|pháp\s+lệnh)\s+"
+    r"(?:này|số\s+\d))\b",
     re.IGNORECASE,
 )
 _UPPER_ENACTING_BODY_RE = re.compile(
@@ -306,6 +316,38 @@ def _clean_preview_text(text: str) -> str:
     return re.sub(r"[\ufffe\uffff]", "", cleaned)
 
 
+def _ocr_first_page_preview(pdf: Any) -> str:
+    """Best-effort fast OCR of page 1 for scanned PDFs when local Tesseract is configured."""
+    ocr = configured_ocr_engine()
+    if ocr is None or len(pdf) == 0:
+        return ""
+    fast_ocr = TesseractOcr(
+        executable=ocr.executable,
+        languages=ocr.languages,
+        timeout_seconds=min(ocr.timeout_seconds, 15),
+        tessdata=ocr.tessdata,
+    )
+    page = pdf[0]
+    try:
+        width, height = page.get_size()
+        longest = max(float(width), float(height), 1.0)
+        scale = min(200.0 / 72.0, 2200.0 / longest)
+        bitmap = page.render(scale=scale, grayscale=True)
+        try:
+            pil_image = bitmap.to_pil()
+            buf = io.BytesIO()
+            pil_image.save(buf, format="PNG")
+            png_bytes = buf.getvalue()
+        finally:
+            bitmap.close()
+    finally:
+        page.close()
+    try:
+        return _clean_preview_text(fast_ocr.recognize_png(png_bytes) or "")
+    except Exception:
+        return ""
+
+
 def _extract_preview_pages(filename: str | None, content: bytes) -> tuple[str | None, list[str]]:
     if not content:
         return None, []
@@ -334,6 +376,10 @@ def _extract_preview_pages(filename: str | None, content: bytes) -> tuple[str | 
                             page.close()
                         if text.strip():
                             pages.append(text[:8000])
+                    if not pages and total_pages > 0:
+                        ocr_first = _ocr_first_page_preview(pdf)
+                        if ocr_first.strip():
+                            pages.append(ocr_first[:8000])
                 finally:
                     pdf.close()
             return source_format, pages
@@ -478,7 +524,7 @@ def _extract_header_title(first_page: str) -> tuple[str | None, str | None, str 
                     inline_tail = collapsed[prefix_len:].strip(" .:-–")
                 subtitle: list[str] = [inline_tail] if inline_tail else []
                 for next_line in non_empty[idx + 1: idx + 8]:
-                    if _HEADING_STOP_RE.match(next_line):
+                    if _HEADING_STOP_RE.match(next_line) or _TITLE_EXTRA_STOP_RE.match(next_line):
                         break
                     if (
                         next_line == next_line.upper()
@@ -489,8 +535,34 @@ def _extract_header_title(first_page: str) -> tuple[str | None, str | None, str 
                         break
                     if re.match(r"^(?:Số|CỘNG HÒA|ĐỘC LẬP|Hà Nội,|TP\.|Thành phố)\b", next_line):
                         continue
+                    if subtitle:
+                        prev_joined = " ".join(subtitle)
+                        # Stop before opening body/consolidated preamble paragraphs in DOCX/PDF.
+                        has_preamble_cue = bool(
+                            re.search(
+                                r"\b(?:được\s+sửa\s+đổi|có\s+hiệu\s+lực)\b",
+                                next_line,
+                                re.I,
+                            )
+                        )
+                        if (
+                            prev_joined.rstrip().endswith((".", ";", ":"))
+                            or next_line.rstrip().endswith((";", ":"))
+                            or (
+                                len(next_line) > 160
+                                and (". " in next_line or "; " in next_line)
+                            )
+                            or len(prev_joined) + 1 + len(next_line) > 220
+                            or has_preamble_cue
+                        ):
+                            break
+                    elif next_line.rstrip().endswith(";"):
+                        break
+                    elif len(next_line) > 260 and ". " in next_line:
+                        # Single overly long DOCX paragraph: take only the first clause/sentence.
+                        next_line = next_line.split(". ", 1)[0].strip()
                     subtitle.append(next_line)
-                    if len(" ".join(subtitle)) > 260:
+                    if len(" ".join(subtitle)) > 200:
                         break
                 joined_sub = re.sub(r"\s+", " ", " ".join(subtitle)).strip()
                 if joined_sub:

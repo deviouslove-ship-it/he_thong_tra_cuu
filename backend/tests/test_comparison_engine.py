@@ -892,5 +892,27 @@ def test_comparison_ignores_point_clause_article_lists_and_paren_ordinals() -> N
     assert "2" not in res_fig.signals.numbers_changed
     assert "9" not in res_fig.signals.numbers_changed
 
+    # NFD Unicode, Icelandic Ð, and Oxford comma (", và") before structural numbers.
+    import unicodedata
+
+    left_nfd = _node(
+        "dieu:4/khoan:1/diem:c",
+        unicodedata.normalize(
+            "NFD",
+            "c) Theo quy định tại các khoản 1, 2, và 9 Ðiều 4; các điều, khoản: 1, 2, 9.",
+        ),
+        ordinal=3,
+    )
+    right_nfd = _node(
+        "dieu:4/khoan:1/diem:c",
+        unicodedata.normalize("NFD", "c) Theo quy định tại khoản 3 Điều 5."),
+        ordinal=3,
+    )
+    res_nfd = diff_pair(
+        AlignedPair(left=left_nfd, right=right_nfd, alignment_method="structural_key")
+    )
+    assert res_nfd.signals.numbers_changed == ()
+
+
 
 

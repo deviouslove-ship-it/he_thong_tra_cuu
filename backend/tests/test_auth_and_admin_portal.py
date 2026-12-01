@@ -80,6 +80,7 @@ async def test_auth_admin_review_and_audit_flow_on_postgresql(tmp_path: Path) ->
                 "0021_rls_and_security_audit.sql",
                 "0022_authorized_categories_all_categories.sql",
                 "0023_admin_safeguards.sql",
+                "0024_rls_search_performance.sql",
             ]
             assert await apply_migrations(conn) == []
 

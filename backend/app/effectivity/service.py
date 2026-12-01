@@ -160,20 +160,26 @@ def _deduplicate_proposal_rows(rows: Sequence[Any]) -> list[Any]:
             and any(k.startswith(nkey + "-") for k in full_keys_by_source.get(src, ()))
         ):
             continue
-        is_draft = row["review_status"] == "draft"
+        is_draft = row["review_status"] in ("draft", "pending_review")
         valid_sig = (
             row["valid_from"].isoformat()
             if hasattr(row.get("valid_from"), "isoformat")
             else str(row.get("valid_from") or "")
         )
+        target_sig = (
+            str(row["target_document_id"])
+            if row.get("target_document_id")
+            else nkey
+        )
+        norm_path = re.sub(r"[\s,.;:]+", " ", str(row["target_path"] or "")).strip().lower()
         # For drafts, collapse duplicate proposals from the same source document targeting
         # the same action, target document, target path and effective date across clauses.
         dedup_key = (
             src,
             "" if is_draft else str(row["id"]),
             str(row["action"]),
-            nkey,
-            str(row["target_path"] or "").strip().lower(),
+            target_sig,
+            norm_path,
             valid_sig if is_draft else "",
         )
         existing = best.get(dedup_key)
@@ -635,7 +641,8 @@ async def extract_all(pool: Any, *, actor_id: UUID | None) -> dict[str, Any]:
         await set_system_security_context(connection)
         versions = await connection.fetch(
             """SELECT DISTINCT ON (document_id) id, document_id FROM document_versions
-               WHERE review_status = 'approved' ORDER BY document_id, version_number DESC"""
+               WHERE review_status = 'approved' AND retired_at IS NULL
+               ORDER BY document_id, version_number DESC"""
         )
     for version in versions:
         async with pool.acquire() as connection, connection.transaction():
@@ -658,7 +665,12 @@ async def extract_all(pool: Any, *, actor_id: UUID | None) -> dict[str, Any]:
                 totals["dates_detected"] = totals.get("dates_detected", 0) + 1
             await connection.execute(
                 """DELETE FROM node_amendments a
-                   WHERE a.source_document_id = $1
+                   WHERE (
+                         a.source_document_id = $1
+                         OR a.source_node_id IN (
+                             SELECT id FROM document_nodes WHERE document_id = $1
+                         )
+                     )
                      AND a.review_status = 'draft'
                      AND a.proposed_by = 'rule'
                      AND a.superseded_by IS NULL

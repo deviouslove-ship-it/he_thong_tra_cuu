@@ -395,4 +395,82 @@ async def test_chat_retrieval_raises_timeout_when_channels_timed_out_with_no_hit
     assert exc_info.value.status_code == 504
 
 
+def test_first_sentence_carries_figure_even_when_scope_clause_is_direct() -> None:
+    """Bug 1 (retest): first sentence of summary must state the asked figure directly."""
+    doc_id = str(uuid4())
+    scope_clause = {
+        **_item(
+            doc_id, "Điều 1. Phạm vi điều chỉnh",
+            "Điều 1. Phạm vi điều chỉnh: Nghị định này quy định mức lương tối thiểu vùng.",
+            rank=1, number="74/2024/NĐ-CP",
+            title="Nghị định quy định mức lương tối thiểu", tier="direct",
+        ),
+        "node_type": "article",
+        "path": "000001:dieu:1",
+    }
+    scope_clause["effectivity"] = {"status": "active"}
+    table_clause = {
+        **_item(
+            doc_id, "Khoản 1 Điều 3",
+            "1. Vùng I: 4.960.000 đồng/tháng; Vùng II: 4.410.000 đồng/tháng.",
+            rank=2, number="74/2024/NĐ-CP",
+            title="Nghị định quy định mức lương tối thiểu", tier="related",
+        ),
+        "node_type": "clause",
+        "path": "000003:dieu:3/khoan:1",
+    }
+    table_clause["effectivity"] = {"status": "active"}
+
+    composed = compose(
+        question="Lương tối thiểu vùng hiện đang áp dụng là bao nhiêu?",
+        phrases=["lương tối thiểu vùng"],
+        items=[scope_clause, table_clause],
+        rules=[],
+        as_of=AS_OF,
+    )
+    assert composed.answer is not None
+    assert "4.960.000" in composed.answer.summary, composed.answer.summary
+    assert not composed.answer.summary.startswith("Tìm thấy"), composed.answer.summary
+
+
+def test_repealed_via_verified_relations_or_second_clause_is_demoted_from_direct() -> None:
+    """Bug 2 (retest): doc repealed via verified_relations or mixed clause status leaves direct."""
+    from app.schemas import DocumentRelation
+
+    live_id = str(uuid4())
+    old_id = str(uuid4())
+    live_item = _item(
+        live_id, "Khoản 1 Điều 3", "1. Mức lương tối thiểu vùng I là 4.960.000 đồng/tháng.",
+        rank=2, number="74/2024/NĐ-CP", title="Nghị định 74/2024",
+    )
+    live_item["effectivity"] = {"status": "active"}
+    old_item = _item(
+        old_id, "Khoản 1 Điều 3", "1. Mức lương tối thiểu vùng I là 4.680.000 đồng/tháng.",
+        rank=1, number="38/2022/NĐ-CP", title="Nghị định 38/2022",
+    )
+    old_item["effectivity"] = {"status": "unknown"}
+
+    composed = compose(
+        question="Quy định hiện hành về mức lương tối thiểu vùng?",
+        phrases=["mức lương tối thiểu"],
+        items=[old_item, live_item],
+        rules=[],
+        as_of=AS_OF,
+        verified_relations={
+            live_id: [
+                DocumentRelation(
+                    kind="replace", label="Thay thế 38/2022/NĐ-CP",
+                    target_number="38/2022/NĐ-CP", verified=True, source="Đã xác minh",
+                )
+            ]
+        },
+    )
+    by_num = {doc.document_number: doc for doc in composed.documents}
+    assert by_num["74/2024/NĐ-CP"].role == "direct"
+    assert by_num["38/2022/NĐ-CP"].role == "related"
+    assert composed.answer is not None
+    assert composed.answer.counts["direct"] == 1
+
+
+
 

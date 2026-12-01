@@ -272,6 +272,8 @@ async def extract_version_relations(connection: Any, version_id: UUID) -> dict[s
         document_number=meta["document_number"], effective_from=meta["effective_from"],
     )
     counts["ai_candidates"] = len(extraction.ai_candidates)
+    seen_db_relations: set[tuple[str, str, str, str]] = set()
+    skip_keys: set[tuple[str, str, str]] = set()
     for proposal in extraction.relations:
         assert proposal.target is not None
         state, target, matched_number = await match_target_with_number(
@@ -282,11 +284,25 @@ async def extract_version_relations(connection: Any, version_id: UUID) -> dict[s
             if (matched_number and TRUNCATED_NUMBER_RE.match(proposal.target.number))
             else proposal.target.number
         )
+        effective_nkey = number_key(effective_number)
         effective_key = (
-            proposal.key.replace(proposal.target.number_key, number_key(effective_number), 1)
+            proposal.key.replace(proposal.target.number_key, effective_nkey, 1)
             if effective_number != proposal.target.number
             else proposal.key
         )
+        norm_path = re.sub(r"[\s,.;:]+", " ", (proposal.target_path or "")).strip().lower()
+        target_sig = str(target) if target is not None else effective_nkey
+        date_sig = (
+            proposal.valid_from.isoformat()
+            if (proposal.valid_from is not None and not proposal.from_own_effective)
+            else ""
+        )
+        db_sig = (proposal.action, target_sig, norm_path, date_sig)
+        if db_sig in seen_db_relations:
+            continue
+        seen_db_relations.add(db_sig)
+        skip_keys.add((proposal.action, target_sig, norm_path))
+        skip_keys.add((proposal.action, effective_nkey, norm_path))
         target_node = (
             await _resolve_node_path(connection, target, proposal.target_path)
             if target and proposal.target_path else None
@@ -301,7 +317,13 @@ async def extract_version_relations(connection: Any, version_id: UUID) -> dict[s
                VALUES ($1, $2, $3, $19, $18, $4, $5, $6, 'draft', $7, $8, $9, $10, $11,
                        $12, $13, 'rule', $14, $15, $16, $17, $6)
                ON CONFLICT (source_node_id, extraction_key) WHERE extraction_key IS NOT NULL
-               DO NOTHING RETURNING id""",
+               DO UPDATE SET condition_text = COALESCE(
+                   node_amendments.condition_text, EXCLUDED.condition_text
+               )
+               WHERE node_amendments.review_status = 'draft'
+                 AND node_amendments.condition_text IS NULL
+                 AND EXCLUDED.condition_text IS NOT NULL
+               RETURNING id""",
             UUID(proposal.source_node_id), meta["id"], target, proposal.action,
             proposal.valid_from, EXTRACTOR_REVISION, effective_number,
             proposal.target.doc_type, proposal.target.issue_date, proposal.target_path,
@@ -327,12 +349,6 @@ async def extract_version_relations(connection: Any, version_id: UUID) -> dict[s
             reference.kind, reference.target.number, reference.quote, reference.key,
         )
         counts["references"] += int(inserted is not None)
-    skip_keys = {
-        (proposal.source_node_id, proposal.action, proposal.target.number_key,
-         (proposal.target_path or "").strip().lower())
-        for proposal in extraction.relations
-        if proposal.target is not None
-    }
     counts["node_dates"] = await _store_node_dates(connection, meta, nodes)
     counts["node_relations"] = await _store_node_amendments(
         connection, meta, nodes, own_key, skip_keys=skip_keys,
@@ -346,18 +362,18 @@ async def _store_node_amendments(
     nodes: Sequence[NodeText],
     own_key: str | None,
     *,
-    skip_keys: set[tuple[str, str, str, str]] | frozenset[tuple[str, str, str, str]] = frozenset(),
+    skip_keys: set[tuple[str, str, str]] | frozenset[tuple[str, str, str]] = frozenset(),
 ) -> int:
     """G3: "Sửa đổi khoản X Điều Y như sau" -> node-level proposal matched on the tree."""
 
     added = 0
     targets: dict[str, tuple[str, UUID | None, str | None]] = {}
-    seen_item_keys: set[tuple[str, str, str, str]] = set(skip_keys)
+    by_id = {n.node_id: n for n in nodes}
+    seen_item_keys: set[tuple[str, str, str]] = set(skip_keys)
     for node, ref, action, path in node_amendment_items(nodes, own_number_key=own_key):
-        dedup_key = (node.node_id, action, ref.number_key, path.strip().lower())
-        if dedup_key in seen_item_keys:
+        norm_path = re.sub(r"[\s,.;:]+", " ", path).strip().lower()
+        if (action, ref.number_key, norm_path) in seen_item_keys:
             continue
-        seen_item_keys.add(dedup_key)
         if ref.number_key not in targets:
             targets[ref.number_key] = await match_target_with_number(
                 connection, ref, exclude_document=meta["id"]
@@ -369,15 +385,21 @@ async def _store_node_amendments(
             else ref.number
         )
         effective_nkey = number_key(effective_number)
-        if effective_nkey != ref.number_key:
-            upgraded_key = (node.node_id, action, effective_nkey, path.strip().lower())
-            if upgraded_key in seen_item_keys:
-                continue
-            seen_item_keys.add(upgraded_key)
+        target_sig = str(document) if document is not None else effective_nkey
+        if (
+            (action, effective_nkey, norm_path) in seen_item_keys
+            or (action, target_sig, norm_path) in seen_item_keys
+        ):
+            continue
+        seen_item_keys.add((action, ref.number_key, norm_path))
+        seen_item_keys.add((action, effective_nkey, norm_path))
+        seen_item_keys.add((action, target_sig, norm_path))
         target_node = await _resolve_node_path(connection, document, path) if document else None
         from .extract import _clean, extract_condition
 
-        item_condition = extract_condition(_clean(node.text))
+        parent_node = by_id.get(node.parent_id or "")
+        parent_text = _clean(parent_node.text) if parent_node is not None else None
+        item_condition = extract_condition(_clean(node.text), parent_text)
         inserted = await connection.fetchval(
             """INSERT INTO node_amendments
                  (source_node_id, source_document_id, target_document_id, target_node_id,
@@ -388,7 +410,13 @@ async def _store_node_amendments(
                VALUES ($1, $2, $3, $4, 'node', $5, $6, $7, 'draft', $8, $9, $10, $11, $12,
                        $16, 'rule', 0.85, $13, $14, $15, $7)
                ON CONFLICT (source_node_id, extraction_key) WHERE extraction_key IS NOT NULL
-               DO NOTHING RETURNING id""",
+               DO UPDATE SET condition_text = COALESCE(
+                   node_amendments.condition_text, EXCLUDED.condition_text
+               )
+               WHERE node_amendments.review_status = 'draft'
+                 AND node_amendments.condition_text IS NULL
+                 AND EXCLUDED.condition_text IS NOT NULL
+               RETURNING id""",
             UUID(node.node_id), meta["id"], document, target_node, action,
             item_valid_from(node.text, meta["effective_from"]), EXTRACTOR_REVISION,
             effective_number, ref.doc_type, path,

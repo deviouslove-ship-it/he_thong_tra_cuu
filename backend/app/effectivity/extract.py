@@ -96,9 +96,11 @@ _SUBJECT_BEFORE = re.compile(
     r"(?:^|\d+[a-z]?\.|[a-zđ]\)|[-•–]|\bvà|,|;|:)\s*(?:các\s+)?$", re.IGNORECASE,
 )
 _CONDITION = re.compile(
-    r"trừ\s+(?:các\s+)?(?:trường\s+hợp|quy\s+định|nội\s+dung|khi|việc|điều|khoản|điểm)"
-    r"|ngoại\s+trừ|cho\s+đến\s+khi|đến\s+hết\s+ngày|chuyển\s+tiếp"
-    r"|tiếp\s+tục\s+(?:được\s+)?(?:áp\s+dụng|thực\s+hiện|sử\s+dụng)|trong\s+thời\s+hạn",
+    r"\btrừ\s+(?:các\s+|những\s+|một\s+số\s+)?"
+    r"(?:trường\s+hợp|quy\s+định|nội\s+dung|khi|việc|điều|khoản|điểm|mục|chương|phần|"
+    r"phụ\s+lục|biểu|mẫu|văn\s+bản|đối\s+tượng)\b"
+    r"|\bngoại\s+trừ\b|\bcho\s+đến\s+khi\b|\bđến\s+hết\s+ngày\b|\bchuyển\s+tiếp\b"
+    r"|\btiếp\s+tục\s+(?:được\s+)?(?:áp\s+dụng|thực\s+hiện|sử\s+dụng)\b|\btrong\s+thời\s+hạn\b",
     re.IGNORECASE,
 )
 _MOTTO_HEADER_RE = re.compile(
@@ -106,6 +108,10 @@ _MOTTO_HEADER_RE = re.compile(
     r"|ĐỘC\s+LẬP\s*[-–—]\s*TỰ\s+DO\s*[-–—]\s*HẠNH\s+PHÚC",
     re.IGNORECASE,
 )
+
+
+def _norm_target_path(path: str | None) -> str:
+    return re.sub(r"[\s,.;:]+", " ", (path or "")).strip().lower()
 
 
 def extract_condition(*segments: str | None) -> str | None:
@@ -913,17 +919,34 @@ def extract_relations(
     all_doc_refs: dict[str, DocRef] = {}
     first_article_seen = False
     # Propagate list lead-in context ("2. Bãi bỏ các văn bản sau:") to immediately
-    # following sibling list items when the parser attached them under the same parent.
+    # following sibling list items when the parser attached them under the same parent,
+    # and collect trailing exception/transitional clauses ("Trừ trường hợp...") from
+    # adjacent sibling or child nodes.
     sibling_context: dict[str, tuple[str, str]] = {}
+    sibling_condition: dict[str, str] = {}
     active_sibling_ctx: str | None = None
     active_sibling_lead: str = ""
     active_sibling_parent: str | None = None
-    for orig_node in nodes:
+    active_list_members: list[str] = []
+    for idx_orig, orig_node in enumerate(nodes):
         orig_text = _clean(orig_node.text)
+        # If this node starts with an exception ("Trừ ...", "Ngoại trừ ..."), propagate
+        # its condition back to the immediately preceding sibling or list group.
+        if re.match(
+            r"^(?:\d+[a-z]?\.\s*|[a-zđ]\)\s*)?(?:trừ\b|ngoại\s+trừ\b)",
+            orig_text,
+            re.IGNORECASE,
+        ) and _CONDITION.search(orig_text):
+            if active_list_members:
+                for member_id in active_list_members:
+                    sibling_condition.setdefault(member_id, orig_text)
+            elif idx_orig > 0 and nodes[idx_orig - 1].parent_id == orig_node.parent_id:
+                sibling_condition.setdefault(nodes[idx_orig - 1].node_id, orig_text)
         if orig_node.node_type in {"article", "chapter", "section", "heading"}:
             active_sibling_ctx = None
             active_sibling_lead = ""
             active_sibling_parent = None
+            active_list_members = []
             continue
         if (
             active_sibling_ctx is not None
@@ -934,6 +957,7 @@ def extract_relations(
             )
         ):
             sibling_context[orig_node.node_id] = (active_sibling_ctx, active_sibling_lead)
+            active_list_members.append(orig_node.node_id)
             continue
         lead_ctx = _context_verb(orig_text) if orig_text.rstrip().endswith(":") else None
         if lead_ctx is not None and not [
@@ -942,11 +966,24 @@ def extract_relations(
             active_sibling_ctx = lead_ctx
             active_sibling_lead = orig_text
             active_sibling_parent = orig_node.parent_id
+            active_list_members = []
         else:
             active_sibling_ctx = None
             active_sibling_lead = ""
             active_sibling_parent = None
+            active_list_members = []
+    # Also propagate condition text from a child node ("a) Trừ trường hợp...") up to its parent.
+    for orig_node in nodes:
+        if orig_node.parent_id:
+            orig_text = _clean(orig_node.text)
+            if _CONDITION.search(orig_text) and re.match(
+                r"^(?:\d+[a-z]?\.\s*|[a-zđ]\)\s*)?(?:trừ\b|ngoại\s+trừ\b)",
+                orig_text,
+                re.IGNORECASE,
+            ):
+                sibling_condition.setdefault(orig_node.parent_id, orig_text)
     has_structured_body = any(n.node_type in {"article", "clause"} for n in nodes)
+    first_node_clean = _clean(nodes[0].text) if nodes else ""
     # The articles state relations with their dates; the preamble repeats them, so
     # it is read last and only adds what the articles did not say.
     if not consolidated:
@@ -959,11 +996,12 @@ def extract_relations(
         if node.node_type == "article":
             first_article_seen = True
         if (
-            node.node_type == "paragraph"
-            and not consolidated
-            and not repeal_list
-            and has_structured_body
+            not consolidated
             and _MOTTO_HEADER_RE.search(text)
+            and (
+                (node.node_type == "paragraph" and has_structured_body and not repeal_list)
+                or (not repeal_list and not re.search(r"\bĐiều\s+\d+", text, re.IGNORECASE))
+            )
         ):
             continue
         refs = [ref for ref in find_doc_refs(text) if ref.number_key != own_number_key]
@@ -978,7 +1016,7 @@ def extract_relations(
                     _add_reference(result, seen, node, "consolidation", ref, text)
             continue
         if repeal_list:
-            list_condition = extract_condition(text)
+            list_condition = extract_condition(text, first_node_clean)
             for ref in refs:
                 if not ref.strict_row:
                     continue
@@ -998,6 +1036,7 @@ def extract_relations(
                 if context is not None:
                     context_lead_text = parent_clean
                 parent = by_id.get(parent.parent_id or "")
+        node_extra_cond = sibling_condition.get(node.node_id)
         if context and (
             node.node_type in {"clause", "point"}
             or (
@@ -1025,7 +1064,7 @@ def extract_relations(
                     if (context == "repeal" and (item_path or item_partial))
                     else context
                 )
-                condition = extract_condition(part, context_lead_text)
+                condition = extract_condition(part, context_lead_text, node_extra_cond)
                 for target_path in _split_target_paths(item_path):
                     _add_relation(
                         result, seen, node, item_action, ref, target_path,
@@ -1051,6 +1090,13 @@ def extract_relations(
                 if next_clause is not None:
                     trailing_after_list = tail[next_clause.start() + 1:].strip()
                     tail = tail[:next_clause.start() + 1]
+            if not trailing_after_list:
+                trailing_exc = re.search(
+                    r"(?:\.\s+)((?:trừ|ngoại\s+trừ)\b.+)$", tail, re.IGNORECASE
+                )
+                if trailing_exc is not None:
+                    trailing_after_list = trailing_exc.group(1).strip()
+                    tail = tail[:trailing_exc.start() + 1]
             parts = _split_list_items(tail)
             handled_inline = False
             for part in parts:
@@ -1072,7 +1118,9 @@ def extract_relations(
                     if (inline_ctx == "repeal" and (item_path or item_partial))
                     else inline_ctx
                 )
-                condition = extract_condition(part, lead, trailing_after_list or None)
+                condition = extract_condition(
+                    part, lead, trailing_after_list or None, node_extra_cond
+                )
                 for target_path in _split_target_paths(item_path):
                     _add_relation(
                         result, seen, node, item_action, first_ref, target_path,
@@ -1103,7 +1151,14 @@ def extract_relations(
                 if (
                     next_sentence
                     and _CONDITION.search(next_sentence)
-                    and not _RELATION_WORDS.search(next_sentence[:80])
+                    and (
+                        re.match(
+                            r"^(?:\d+[a-z]?\.\s*|[a-zđ]\)\s*)?(?:trừ\b|ngoại\s+trừ\b|riêng\b|đối\s+với\b)",
+                            next_sentence,
+                            re.IGNORECASE,
+                        )
+                        or not _RELATION_WORDS.search(next_sentence[:80])
+                    )
                 )
                 else None
             )
@@ -1140,7 +1195,7 @@ def extract_relations(
                 src_path = explicit_src or _infer_node_source_path(src_node, by_id)
                 explicit = _explicit_date(sentence, ref, span=(start, end))
                 own = explicit is None and effective_from is not None
-                condition = extract_condition(sentence, trailing_cond)
+                condition = extract_condition(sentence, trailing_cond, node_extra_cond)
                 confidence = (
                     0.7 if partial_replace else 0.9 if verdict in {"repeal", "replace"} else 0.8
                 )
@@ -1185,7 +1240,7 @@ def extract_relations(
                 target = upgraded
             elif any(k.startswith(target.number_key + "-") for k in full_keys):
                 continue
-        norm_target_path = (rel.target_path or "").strip().lower()
+        norm_target_path = _norm_target_path(rel.target_path)
         explicit_date_sig = (
             rel.valid_from.isoformat()
             if (rel.valid_from is not None and not rel.from_own_effective)
@@ -1436,7 +1491,14 @@ def parse_amend_item(text: str) -> list[tuple[str, str]]:
     if cut:
         head = head[: cut.start()]
     head = _QUOTE_BLOCK.sub(" ", head)
-    head = head.split("“", 1)[0]
+    head = head.split("“", 1)[0].split('"', 1)[0]
+    colon_cut = re.search(r":\s*(?:\d+[a-z]?\.\s|[a-zđ]\)\s|Điều\s+\d+)", head, re.IGNORECASE)
+    if colon_cut:
+        head = head[:colon_cut.start()]
+    if len(head) > 350:
+        first_period = re.search(r"\.\s+[A-ZĐÀ-Ỹ]", head)
+        if first_period is not None:
+            head = head[:first_period.start()]
     # Trim any trailing document reference ("... của Thông tư số 55/2021/TT-BCA ...")
     doc_ref_match = DOC_REF.search(head)
     if doc_ref_match is not None:
@@ -1547,7 +1609,7 @@ def node_amendment_items(
             if ref.number_key != own_number_key:
                 all_doc_refs.setdefault(ref.number_key, ref)
     found: list[tuple[NodeText, DocRef, str, str]] = []
-    seen_items: set[tuple[str, str, str, str]] = set()
+    seen_items: set[tuple[str, str, str]] = set()
     for node in nodes:
         if node.node_type not in {"clause", "point"}:
             continue
@@ -1576,7 +1638,7 @@ def node_amendment_items(
             continue
         target_ref = _upgrade_truncated_ref(target_refs[0], all_doc_refs) or target_refs[0]
         for action, path in parse_amend_item(node.text):
-            key = (node.node_id, target_ref.number_key, action, path.lower())
+            key = (target_ref.number_key, action, _norm_target_path(path))
             if key in seen_items:
                 continue
             seen_items.add(key)

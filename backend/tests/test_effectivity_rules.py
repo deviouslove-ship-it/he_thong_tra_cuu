@@ -1076,4 +1076,75 @@ def test_duplicate_whole_doc_drafts_and_motto_header_are_deduplicated() -> None:
     assert deduped[0]["id"] == "r-clause"
 
 
+def test_condition_propagates_from_sibling_clause_and_relation_word_exception() -> None:
+    """Bug 4 (retest): 'Trừ trường hợp...' in sibling clause or sentence with 'hết hiệu lực'."""
+    parent = _article("Điều 5. Hiệu lực thi hành", "a1")
+    c1 = NodeText(
+        "c1", "clause", "000001:a1:c1",
+        "1. Bãi bỏ Thông tư số 12/2021/TT-BNV ngày 01 tháng 01 năm 2021.",
+        parent_id="a1",
+    )
+    c2 = NodeText(
+        "c2", "clause", "000001:a1:c2",
+        "2. Trừ trường hợp hồ sơ nộp trước ngày 01/01/2025 thì tiếp tục áp dụng.",
+        parent_id="a1",
+    )
+    rels = _relations(parent, c1, c2)
+    assert len(rels) == 1
+    assert rels[0].condition and "trừ trường hợp" in rels[0].condition.lower()
+
+    # Exception sentence that itself mentions "hết hiệu lực".
+    a2 = _article(
+        "Điều 6. Bãi bỏ Thông tư số 15/2021/TT-BNV ngày 02 tháng 02 năm 2021. "
+        "Trừ trường hợp quy định tại Điều 7 thì hết hiệu lực từ ngày 01/01/2026.",
+        "a2",
+    )
+    rels2 = _relations(a2)
+    assert len(rels2) == 1
+    assert rels2[0].condition and "trừ trường hợp" in rels2[0].condition.lower()
+
+
+def test_parse_amend_item_stops_before_embedded_body_and_dedups_across_nodes() -> None:
+    """Bug 5 (retest): embedded quoted/colon body never spawns fake node rows; dedup by target."""
+    from app.effectivity.extract import node_amendment_items
+    from app.effectivity.service import _deduplicate_proposal_rows
+
+    # Unclosed straight quote / colon body must not scrape Điều 10, Điều 11 from body text.
+    body_text = (
+        '1. Sửa đổi khoản 2 Điều 4: "2. Cơ quan thực hiện theo Điều 10, Điều 11 và Điều 12.'
+    )
+    assert parse_amend_item(body_text) == [("modify", "khoản 2 Điều 4")]
+
+    # Parent clause and child point targeting the same path emit only 1 node_amendment_item.
+    head = _article("Điều 1. Sửa đổi, bổ sung Thông tư số 55/2021/TT-BCA như sau:", "a1")
+    c1 = NodeText(
+        "c1", "clause", "000001:a1:c1", "1. Sửa đổi khoản 2 Điều 4 như sau:", parent_id="a1"
+    )
+    p1 = NodeText(
+        "p1", "point", "000001:a1:c1:p1", "a) Sửa đổi khoản 2 Điều 4 như sau:", parent_id="c1"
+    )
+    items = node_amendment_items([head, c1, p1], own_number_key="99/2025/tt-bca")
+    assert len(items) == 1
+
+    # Queue dedup merges rows with same target_document_id and equivalent target_path punctuation.
+    row_a = {
+        "id": "r1", "action": "modify", "scope": "node", "valid_from": None, "valid_to": None,
+        "review_status": "draft", "proposed_by": "rule", "confidence": 0.85,
+        "condition_text": None, "source_quote": "Sửa đổi khoản 1, Điều 4",
+        "source_page": 1, "source_label": "Khoản 1 Điều 1", "source_node_id": "n1",
+        "source_document_id": "src-1", "target_number": "04/2022/NQ-HĐND",
+        "target_path": "Khoản 1, Điều 4", "target_expression": "Nghị quyết 04/2022/NQ-HĐND",
+        "resolution_state": "resolved", "target_document_id": "tgt-1",
+        "target_doc_number": "04/2022/NQ-HĐND", "target_title": "NQ 04",
+        "target_node_id": None, "target_label": None, "model_version": "rule:effectivity-v1",
+        "reviewer": None, "reviewed_at": None, "review_note": None, "review_batch_id": None,
+    }
+    row_b = {
+        **row_a, "id": "r2", "source_node_id": "n2", "target_number": "4/2022/NQ-HĐND",
+        "target_path": "khoản 1 Điều 4",
+    }
+    assert len(_deduplicate_proposal_rows([row_a, row_b])) == 1
+
+
+
 

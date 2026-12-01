@@ -158,3 +158,64 @@ def test_extract_upload_metadata_scan_filename_strips_prefix_and_reads_date() ->
     assert meta2["publication_date"] == "2024-06-30"
 
 
+def test_extract_upload_metadata_docx_does_not_swallow_opening_paragraph() -> None:
+    """Bug 6a: DOCX title stops before long opening/consolidated preamble paragraphs."""
+    xml = (
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+        "<w:body>"
+        "<w:p><w:r><w:t>BỘ CÔNG AN</w:t></w:r></w:p>"
+        "<w:p><w:r><w:t>Số: 79/2024/TT-BCA</w:t></w:r></w:p>"
+        "<w:p><w:r><w:t>Hà Nội, ngày 15 tháng 11 năm 2024</w:t></w:r></w:p>"
+        "<w:p><w:r><w:t>THÔNG TƯ</w:t></w:r></w:p>"
+        "<w:p><w:r><w:t>Quy định về cấp, thu hồi chứng nhận đăng ký xe</w:t></w:r></w:p>"
+        "<w:p><w:r><w:t>"
+        "Thông tư số 79/2024/TT-BCA ngày 15 tháng 11 năm 2024 của Bộ trưởng Bộ Công an "
+        "có hiệu lực thi hành kể từ ngày 01 tháng 01 năm 2025, được sửa đổi, bổ sung bởi "
+        "nhiều văn bản khác trong giai đoạn 2025-2026 và áp dụng thống nhất toàn quốc."
+        "</w:t></w:r></w:p>"
+        "</w:body>"
+        "</w:document>"
+    )
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as zf:
+        zf.writestr("word/document.xml", xml)
+
+    meta = extract_upload_metadata("79-2024-TT-BCA.docx", buf.getvalue())
+    assert meta["title"] == "Thông tư quy định về cấp, thu hồi chứng nhận đăng ký xe"
+    assert "có hiệu lực" not in (meta["title"] or "")
+
+
+def test_extract_upload_metadata_scanned_pdf_uses_page1_ocr_when_available(monkeypatch) -> None:
+    """Bug 6b: scanned PDF without text layer uses fast page-1 OCR for title & pub date."""
+    import pypdfium2 as pdfium
+
+    from app.documents import metadata_extract as mod
+
+    # Build a valid 1-page blank PDF (no text layer, like a scan).
+    pdf = pdfium.PdfDocument.new()
+    pdf.new_page(595, 842)
+    out = io.BytesIO()
+    pdf.save(out)
+    pdf.close()
+
+    ocr_text = (
+        "BỘ TÀI CHÍNH\n"
+        "CỘNG HÒA XÃ HỘI CHỦ NGHĨA VIỆT NAM\n"
+        "Số: 104/2021/TT-BTC\n"
+        "Hà Nội, ngày 18 tháng 11 năm 2021\n"
+        "THÔNG TƯ\n"
+        "Hướng dẫn phương pháp xác định yếu tố cấu thành doanh thu\n"
+        "Căn cứ Luật Quản lý thuế;\n"
+    )
+    monkeypatch.setattr(mod, "_ocr_first_page_preview", lambda _pdf: ocr_text)
+
+    meta = extract_upload_metadata("scan_001.pdf", out.getvalue())
+    assert meta["document_number"] == "104/2021/TT-BTC"
+    assert meta["doc_type"] == "circular"
+    assert meta["issuing_body"] == "Bộ Tài chính"
+    assert meta["publication_date"] == "2021-11-18"
+    assert meta["title"] and "xác định yếu tố cấu thành doanh thu" in meta["title"].lower()
+
+
+

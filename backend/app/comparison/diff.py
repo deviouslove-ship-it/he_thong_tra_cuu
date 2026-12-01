@@ -147,18 +147,20 @@ _STRUCTURAL_UNIT_WORDS = (
     r"khóa|kỳ\s+họp\s+thứ|lần\s+thứ|tập|bước|vùng|hạng|bậc|nhóm|loại|cấp"
 )
 _STRUCTURAL_LIST_RE = re.compile(
-    rf"(?i)\b(?:{_STRUCTURAL_UNIT_WORDS})\s*:?\s*(?:số\s+|từ\s+|thứ\s+|các\s+)*"
+    rf"(?i)\b(?:{_STRUCTURAL_UNIT_WORDS})"
+    rf"(?:\s*[,;/]\s*(?:{_STRUCTURAL_UNIT_WORDS}))*\s*:?\s*(?:số\s+|từ\s+|thứ\s+|các\s+)*"
     r"([\(\[\"“]?[0-9a-zđ]+(?:\.[0-9]+)*[\)\]\"”]?"
-    r"(?:\s*(?:,|;|/|đến|[-–—\u2010\u2011\u2012\u2013\u2014~]|\.{2,3}|…|"
+    r"(?:\s*(?:[,;]\s*(?:và\s*/\s*hoặc|hoặc\s*/\s*và|và|hoặc|đến)|"
+    r",|;|/|đến|[-–—\u2010\u2011\u2012\u2013\u2014~]|\.{2,3}|…|"
     r"(?:và\s*/\s*hoặc|hoặc\s*/\s*và|và|hoặc)(?!\s*\d+\s*"
     r"(?:ngày|tháng|năm|giờ|phút|%|đồng|triệu|tỷ|nghìn|trăm|đối\s+tượng|lần|người|km|kg|lít|m\b|cm\b|mm\b)))"
-    rf"\s*(?:(?:các|của|tại)\s+)?(?:{_STRUCTURAL_UNIT_WORDS}|số|thứ)?\s*:?\s*"
+    rf"\s*(?:(?:các|của|tại|theo)\s+)?(?:{_STRUCTURAL_UNIT_WORDS}|số|thứ)?\s*:?\s*"
     r"[\(\[\"“]?[0-9a-zđ]+(?:\.[0-9]+)*[\)\]\"”]?)*)"
 )
 _PRECEDING_STRUCTURAL_LIST_RE = re.compile(
     r"(?i)(?:tại|theo|ở|các|từ)\s+"
-    r"(\d+(?:\s*(?:,|;|và\s*/\s*hoặc|và|hoặc|đến|[-–—])\s*\d+)+)"
-    r"\s+(?:của\s+)?(?:điều|khoản|điểm|chương|mục|phần|phụ\s+lục)\b"
+    r"(\d+(?:\s*(?:[,;]\s*(?:và\s*/\s*hoặc|và|hoặc|đến)|,|;|và\s*/\s*hoặc|và|hoặc|đến|[-–—])\s*\d+)*)"
+    r"\s+(?:của\s+)?(?:điều|khoản|điểm|chương|mục|tiết|đoạn|phần|phụ\s+lục)\b"
 )
 _LEGISLATIVE_COUNT_RE = re.compile(
     r"(?i)\b(\d{1,4})\s+(?:bộ\s+luật|luật|pháp\s+lệnh|nghị\s+quyết|nghị\s+định|"
@@ -193,7 +195,7 @@ _DECLARED_MONEY_UNIT = re.compile(
 def _structural_numbers(*texts: str) -> set[str]:
     numbers: set[str] = set()
     for raw in texts:
-        text = raw or ""
+        text = normalize_text(raw or "").replace("Ð", "Đ").replace("ð", "đ")
         for match in _STRUCTURAL_LIST_RE.finditer(text):
             seg = match.group(1)
             for num in re.findall(r"\b(\d+(?:[.,]\d+)*)[a-zđ]?\b", seg, re.IGNORECASE):
