@@ -8,6 +8,8 @@ import re
 # condition; pushing it into ``matched_nodes`` lets PostgreSQL use the GIN index
 # before joining spans, pages and effectivity rows (L06).
 NODE_FILTER = "/*node_filter*/"
+TIER_KIND = "/*tier_kind*/"
+TERMS_FOLDED_EXPR = "/*terms_folded*/"
 
 _VI_UPPER = "ÀÁẠẢÃÂẦẤẬẨẪĂẰẮẶẲẴÈÉẸẺẼÊỀẾỆỂỄÌÍỊỈĨÒÓỌỎÕÔỒỐỘỔỖƠỜỚỢỞỠÙÚỤỦŨƯỪỨỰỬỮỲÝỴỶỸĐ"
 _NUM_FOLD_FROM = (
@@ -113,12 +115,22 @@ _PARTIAL = f"""(
 )"""
 
 
-def _render_node_filter(base_sql: str, node_condition: str) -> str:
+def _render_node_filter(
+    base_sql: str,
+    node_condition: str,
+    *,
+    kind: str = "phrase",
+    terms_folded_expr: str = "$17::text",
+) -> str:
     """Push the node-only tier condition into the ``matched_nodes`` CTE (L06)."""
 
-    if NODE_FILTER not in base_sql:
-        return base_sql
-    return base_sql.replace(NODE_FILTER, node_condition)
+    rendered = (
+        base_sql.replace(TIER_KIND, kind)
+        .replace(TERMS_FOLDED_EXPR, terms_folded_expr)
+    )
+    if NODE_FILTER not in rendered:
+        return rendered
+    return rendered.replace(NODE_FILTER, node_condition)
 
 
 def document_page_sql(base_sql: str, kind: str, candidate_limit: int | None = None) -> str:
@@ -132,7 +144,7 @@ def document_page_sql(base_sql: str, kind: str, candidate_limit: int | None = No
     if candidate_limit is not None:
         limit_sql = f"\n    LIMIT {max(1, int(candidate_limit))}"
     condition, node_condition, tier, score = _tier_parts(kind)
-    return _render_node_filter(base_sql, node_condition) + f"""
+    return _render_node_filter(base_sql, node_condition, kind=kind) + f"""
 , candidates AS MATERIALIZED (
     SELECT base.*, {tier} AS tier, {score} AS score
     FROM base WHERE ({condition}) AND ($17::text IS NULL OR TRUE){limit_sql}
@@ -175,7 +187,7 @@ def candidates_sql(base_sql: str, kind: str, limit: int) -> str:
     """
 
     condition, node_condition, tier, score = _tier_parts(kind)
-    return _render_node_filter(base_sql, node_condition) + f"""
+    return _render_node_filter(base_sql, node_condition, kind=kind) + f"""
 , candidates AS MATERIALIZED (
     SELECT base.node_id, base.document_id, base.document_number, base.source_hash,
            {tier} AS tier, {score} AS score

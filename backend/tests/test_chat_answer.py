@@ -275,3 +275,124 @@ def test_chat_filters_spaced_form_headers_and_unrelated_unnumbered_paragraphs() 
     assert labels == ["Khoản 1 Điều 5"]
 
 
+def test_summary_ignores_calendar_date_and_quotes_salary_figure() -> None:
+    """Bug 2: '01 tháng' inside a date must not stop excerpt expansion before salary amount."""
+    full_clause = (
+        "1. Từ ngày 01 tháng 7 năm 2024, áp dụng chế độ tiền lương mới đối với cán bộ, công chức, "
+        "viên chức và lực lượng vũ trang theo quy định của Chính phủ và hướng dẫn của Bộ Nội vụ. "
+        "Mức lương cơ sở là 2.340.000 đồng/tháng để làm căn cứ tính mức lương trong các bảng lương."
+    )
+    truncated_excerpt = full_clause[:190]  # Ends right around "Mức lương", contains "01 tháng"
+    assert "01 tháng" in truncated_excerpt
+    assert "2.340.000" not in truncated_excerpt
+
+    doc_id = str(uuid4())
+    item = _item(
+        doc_id, "Khoản 1 Điều 3", full_clause,
+        number="73/2024/NĐ-CP", title="Nghị định quy định mức lương cơ sở",
+    )
+    item["effectivity"] = {"status": "active"}
+    item["excerpt"] = {
+        **item["excerpt"], "end": len(truncated_excerpt), "text": truncated_excerpt,
+        "truncated_after": True,
+    }
+    composed = compose(
+        question="Mức lương cơ sở hiện đang áp dụng là bao nhiêu?",
+        phrases=["mức lương cơ sở"],
+        items=[item],
+        rules=[],
+        as_of=AS_OF,
+    )
+    answer = composed.answer
+    assert answer is not None
+    assert "2.340.000 đồng/tháng" in answer.summary, answer.summary
+    assert "2.340.000 đồng/tháng" in answer.points[0], answer.points[0]
+
+
+def test_terminated_documents_demoted_out_of_direct_for_current_question() -> None:
+    """Bug 3: repealed/replaced docs must move out of 'direct' when asking current rules."""
+    active_doc = _item(
+        str(uuid4()), "Khoản 1 Điều 3",
+        "1. Mức lương tối thiểu vùng I là 4.960.000 đồng/tháng.",
+        rank=2, number="74/2024/NĐ-CP", title="Nghị định quy định mức lương tối thiểu 2024",
+    )
+    active_doc["effectivity"] = {"status": "active"}
+    replaced_doc = _item(
+        str(uuid4()), "Khoản 1 Điều 3",
+        "1. Mức lương tối thiểu vùng I là 4.680.000 đồng/tháng.",
+        rank=1, number="38/2022/NĐ-CP", title="Nghị định quy định mức lương tối thiểu 2022",
+    )
+    replaced_doc["effectivity"] = {"status": "replaced"}
+    repealed_doc = _item(
+        str(uuid4()), "Khoản 1 Điều 3",
+        "1. Mức lương tối thiểu vùng I là 4.420.000 đồng/tháng.",
+        rank=3, number="90/2019/NĐ-CP", title="Nghị định quy định mức lương tối thiểu 2019",
+    )
+    repealed_doc["effectivity"] = {"status": "repealed"}
+
+    composed = compose(
+        question="Mức lương tối thiểu vùng hiện đang áp dụng là bao nhiêu?",
+        phrases=["mức lương tối thiểu"],
+        items=[replaced_doc, active_doc, repealed_doc],
+        rules=[],
+        as_of=AS_OF,
+    )
+    by_num = {doc.document_number: doc for doc in composed.documents}
+    assert by_num["74/2024/NĐ-CP"].role == "direct"
+    assert by_num["38/2022/NĐ-CP"].role == "related"
+    assert by_num["90/2019/NĐ-CP"].role == "related"
+    assert all(c.tier == "related" for c in by_num["38/2022/NĐ-CP"].clauses)
+    assert composed.answer is not None
+    assert composed.answer.counts["direct"] == 1
+    assert composed.answer.counts["related"] == 2
+    assert "4.960.000" in composed.answer.summary
+    assert all(
+        "Trích đoạn đang áp dụng" not in pt
+        for pt in composed.answer.points
+        if "38/2022/NĐ-CP" in pt or "90/2019/NĐ-CP" in pt
+    )
+
+
+async def test_chat_retrieval_raises_timeout_when_channels_timed_out_with_no_hits() -> None:
+    """Bug 4: retrieval channel timeout with 0 hits raises SEARCH_TIMEOUT, not INSUFFICIENT."""
+    from types import SimpleNamespace
+
+    import pytest
+
+    from app.schemas import Scope, ScopeMode
+    from app.storage.chat_retrieval import ChatRetrieval
+    from app.storage.search import SearchQueryError
+
+    class FakeComprehensive:
+        async def run(self, principal_id: object, request: object) -> object:
+            return SimpleNamespace(
+                id="rs_timeout",
+                as_of=AS_OF,
+                candidates=[],
+                summary={
+                    "channels": {
+                        "exact": {"enabled": True, "count": 0},
+                        "semantic": {"enabled": True, "count": 0, "timed_out": True},
+                        "concept": {"enabled": True, "count": 0, "timed_out": False},
+                        "relation": {"enabled": True, "count": 0},
+                    },
+                    "understood": {"phrases": []},
+                    "scope": {"documents_in_scope": 10},
+                },
+            )
+
+        def filtered(self, result: object, **kwargs: object) -> list[object]:
+            return []
+
+    retrieval = ChatRetrieval(FakeComprehensive())  # type: ignore[arg-type]
+    with pytest.raises(SearchQueryError) as exc_info:
+        await retrieval.run(
+            principal_id=uuid4(),
+            scope=Scope(scope_mode=ScopeMode.ALL_AUTHORIZED, as_of_date=AS_OF),
+            question="mức lương cơ sở",
+        )
+    assert exc_info.value.code == "SEARCH_TIMEOUT"
+    assert exc_info.value.status_code == 504
+
+
+

@@ -27,13 +27,34 @@ _FILENAME_TAIL_STOP = (
     r"bo|sung|huong|dan|thong|tu|nghi|quyet|luat|vbhn|hop|nhat|nam|ngay)"
     r"(?![A-Za-zÀ-ỹĐđ0-9])"
 )
+_FN_TYPE_CODES = r"(?:TTLT|VBHN|UBTVQH|QH\d*|NĐ|ND|NQ|TT|QĐ|QD|CT|PL|VPCP|CV)"
 _FILENAME_YEAR_NUM_RE = re.compile(
-    r"(?i)(?:^|[^0-9])(\d{1,5}[a-z]?)[/\-_](\d{4})[/\-_]"
-    rf"([A-Za-zÀ-ỹĐđ0-9]+(?:[\-_](?!{_FILENAME_TAIL_STOP})[A-Za-zÀ-ỹĐđ0-9]+){{0,3}})"
+    r"(?i)(?:^|[^0-9])(\d{1,5}[a-z]?)[/\-_]((?:19|20)\d{2})[/\-_]"
+    rf"({_FN_TYPE_CODES}(?:[\-_](?!{_FILENAME_TAIL_STOP}|(?:19|20)\d{{6}}\b|\d{{4,8}}\b)"
+    r"[A-Za-zÀ-ỹĐđ0-9]+){0,3})"
 )
 _FILENAME_NOYEAR_NUM_RE = re.compile(
     r"(?i)(?:^|[^0-9])(\d{1,5})[/\-_](QĐ|QD|TT|NĐ|ND|NQ|CT|CV|VPCP)[\-_]"
-    rf"([A-Za-zÀ-ỹĐđ0-9]+(?:[\-_](?!{_FILENAME_TAIL_STOP})[A-Za-zÀ-ỹĐđ0-9]+){{0,2}})"
+    rf"((?!{_FILENAME_TAIL_STOP}|\d{{4,8}}\b)[A-Za-zÀ-ỹĐđ0-9]+"
+    rf"(?:[\-_](?!{_FILENAME_TAIL_STOP}|\d{{4,8}}\b)[A-Za-zÀ-ỹĐđ0-9]+){{0,2}})"
+)
+_FN_DATE_NGAY_RE = re.compile(
+    r"(?i)(?:^|[^0-9A-Za-zÀ-ỹĐđ])ng[aà]y[_\-\s.]?(\d{1,2})[_\-\s.](\d{1,2})[_\-\s.]((?:19|20)\d{2})(?!\d)"
+)
+_FN_DATE_YMD_RE = re.compile(
+    r"(?<!\d)((?:19|20)\d{2})[_\-.](\d{2})[_\-.](\d{2})(?!\d)"
+)
+_FN_DATE_DMY_RE = re.compile(
+    r"(?<!\d)(\d{2})[_\-.](\d{2})[_\-.]((?:19|20)\d{2})(?!\d)"
+)
+_FN_DATE_COMPACT_RE = re.compile(
+    r"(?<!\d)((?:19|20)\d{2})(\d{2})(\d{2})(?!\d)"
+)
+_FN_LEADING_PREFIX_RE = re.compile(
+    r"^\s*(?:(?:19|20)\d{2}[_\-.]\d{2}[_\-.]\d{2}|\d{2}[_\-.]\d{2}[_\-.](?:19|20)\d{2}"
+    r"|(?:19|20)\d{6}|(?:stt|vb|doc|file|scan)?[_\-\s]*\d{1,4})[_\-\s.]+"
+    r"(?=[A-Za-zÀ-ỹĐđ0-9])",
+    re.IGNORECASE,
 )
 _DATE_SLASH_RE = re.compile(
     r"ngày\s*(\d{1,2})\s*[/.\-]\s*(\d{1,2})\s*[/.\-]\s*(\d{4})",
@@ -100,18 +121,18 @@ _AGENCY_FROM_SUFFIX: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"-VKSNDTC$", re.IGNORECASE), "Viện kiểm sát nhân dân tối cao"),
     (re.compile(r"-KTNN$", re.IGNORECASE), "Kiểm toán nhà nước"),
 )
-_KNOWN_UPPER_AGENCIES: tuple[tuple[re.Pattern[str], str], ...] = (
-    (re.compile(r"\bỦY\s+BAN\s+THƯỜNG\s+VỤ\s+QUỐC\s+HỘI\b"), "Ủy ban Thường vụ Quốc hội"),
-    (re.compile(r"\bQUỐC\s+HỘI\b"), "Quốc hội"),
-    (re.compile(r"\bTHỦ\s+TƯỚNG\s+CHÍNH\s+PHỦ\b"), "Thủ tướng Chính phủ"),
-    (re.compile(r"\bCHÍNH\s+PHỦ\b"), "Chính phủ"),
+# Specific ministries, ministerial agencies and judicial/audit organs MUST be checked
+# before generic top-level organs ("CHÍNH PHỦ", "THỦ TƯỚNG CHÍNH PHỦ", "QUỐC HỘI") so a
+# ministry/agency header is never misclassified as Government/Prime Minister.
+_SPECIFIC_UPPER_AGENCIES: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"\bVĂN\s+PHÒNG\s+CHÍNH\s+PHỦ\b"), "Văn phòng Chính phủ"),
-    (re.compile(r"\bNGÂN\s+HÀNG\s+NHÀ\s+NƯỚC(?:\s+VIỆT\s+NAM)?\b"), "Ngân hàng Nhà nước Việt Nam"),
     (re.compile(r"\bTHANH\s+TRA\s+CHÍNH\s+PHỦ\b"), "Thanh tra Chính phủ"),
+    (re.compile(r"\bNGÂN\s+HÀNG\s+NHÀ\s+NƯỚC(?:\s+VIỆT\s+NAM)?\b"), "Ngân hàng Nhà nước Việt Nam"),
     (re.compile(r"\bTÒA\s+ÁN\s+NHÂN\s+DÂN\s+TỐI\s+CAO\b"), "Tòa án nhân dân tối cao"),
     (re.compile(r"\bVIỆN\s+KIỂM\s+SÁT\s+NHÂN\s+DÂN\s+TỐI\s+CAO\b"),
      "Viện kiểm sát nhân dân tối cao"),
     (re.compile(r"\bKIỂM\s+TOÁN\s+NHÀ\s+NƯỚC\b"), "Kiểm toán nhà nước"),
+    (re.compile(r"\bỦY\s+BAN\s+DÂN\s+TỘC\b"), "Ủy ban Dân tộc"),
     (re.compile(r"\bBỘ\s+CÔNG\s+AN\b"), "Bộ Công an"),
     (re.compile(r"\bBỘ\s+TÀI\s+CHÍNH\b"), "Bộ Tài chính"),
     (re.compile(r"\bBỘ\s+TƯ\s+PHÁP\b"), "Bộ Tư pháp"),
@@ -135,6 +156,26 @@ _KNOWN_UPPER_AGENCIES: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"\bBỘ\s+VĂN\s+HÓA,?\s+THỂ\s+THAO\s+VÀ\s+DU\s+LỊCH\b"),
      "Bộ Văn hóa, Thể thao và Du lịch"),
     (re.compile(r"\bBỘ\s+DÂN\s+TỘC\s+VÀ\s+TÔN\s+GIÁO\b"), "Bộ Dân tộc và Tôn giáo"),
+)
+_TOP_LEVEL_UPPER_AGENCIES: tuple[tuple[re.Pattern[str], str], ...] = (
+    (re.compile(r"\bỦY\s+BAN\s+THƯỜNG\s+VỤ\s+QUỐC\s+HỘI\b"), "Ủy ban Thường vụ Quốc hội"),
+    (re.compile(r"\bQUỐC\s+HỘI\b"), "Quốc hội"),
+    (re.compile(r"\bTHỦ\s+TƯỚNG\s+CHÍNH\s+PHỦ\b"), "Thủ tướng Chính phủ"),
+    (re.compile(r"\bCHÍNH\s+PHỦ\b"), "Chính phủ"),
+)
+_KNOWN_UPPER_AGENCIES: tuple[tuple[re.Pattern[str], str], ...] = (
+    *_SPECIFIC_UPPER_AGENCIES,
+    *_TOP_LEVEL_UPPER_AGENCIES,
+)
+_GENERIC_TOP_BODIES = frozenset({
+    "Chính phủ",
+    "Thủ tướng Chính phủ",
+    "Quốc hội",
+    "Ủy ban Thường vụ Quốc hội",
+})
+_HEADER_TYPE_BOUNDARY_RE = re.compile(
+    r"^(?:VĂN\s+BẢN\s+HỢP\s+NHẤT|THÔNG\s+TƯ\s+LIÊN\s+TỊCH|NGHỊ\s+QUYẾT|NGHỊ\s+ĐỊNH|"
+    r"THÔNG\s+TƯ|QUYẾT\s+ĐỊNH|CHỈ\s+THỊ|PHÁP\s+LỆNH|BỘ\s+LUẬT|LUẬT|CÔNG\s+VĂN)\b"
 )
 
 
@@ -171,9 +212,35 @@ def _doc_type_from_number(doc_number: str | None) -> str | None:
     return None
 
 
-def _guess_from_filename(filename: str | None) -> tuple[str | None, str | None, str | None]:
+def _extract_date_from_filename(filename: str | None) -> str | None:
     if not filename:
-        return None, None, None
+        return None
+    stem = Path(filename).stem.strip()
+    if not stem:
+        return None
+    candidates: list[tuple[int, int, int]] = []
+    for m in _FN_DATE_NGAY_RE.finditer(stem):
+        candidates.append((int(m.group(3)), int(m.group(2)), int(m.group(1))))
+    for m in _FN_DATE_YMD_RE.finditer(stem):
+        candidates.append((int(m.group(1)), int(m.group(2)), int(m.group(3))))
+    for m in _FN_DATE_DMY_RE.finditer(stem):
+        candidates.append((int(m.group(3)), int(m.group(2)), int(m.group(1))))
+    for m in _FN_DATE_COMPACT_RE.finditer(stem):
+        candidates.append((int(m.group(1)), int(m.group(2)), int(m.group(3))))
+    for year, month, day in candidates:
+        if 1945 <= year <= 2100:
+            try:
+                return date(year, month, day).isoformat()
+            except ValueError:
+                continue
+    return None
+
+
+def _guess_from_filename(
+    filename: str | None,
+) -> tuple[str | None, str | None, str | None, str | None]:
+    if not filename:
+        return None, None, None, None
     stem = Path(filename).stem.strip()
     doc_number: str | None = None
     m_year = _FILENAME_YEAR_NUM_RE.search(stem)
@@ -214,12 +281,29 @@ def _guess_from_filename(filename: str | None) -> tuple[str | None, str | None, 
         elif "cong-van" in folded:
             doc_type = "official_letter"
 
-    cleaned_title = re.sub(r"[_\-]+", " ", stem).strip()
-    return doc_number, doc_type, cleaned_title or None
+    fn_date = _extract_date_from_filename(filename)
+    title_stem = stem
+    for _ in range(3):
+        stripped = _FN_LEADING_PREFIX_RE.sub("", title_stem, count=1).strip(" _-.")
+        if not stripped or stripped == title_stem:
+            break
+        title_stem = stripped
+    cleaned_title = re.sub(r"[_\-]+", " ", title_stem).strip() or re.sub(
+        r"[_\-]+", " ", stem
+    ).strip()
+    return doc_number, doc_type, cleaned_title or None, fn_date
 
 
 def _clean_preview_text(text: str) -> str:
-    return unicode_nfc(text).replace("\u00a0", " ")
+    cleaned = unicode_nfc(text).replace("\u00a0", " ")
+    # Restore PDFium soft-break U+FFFE hyphens inside document numbers.
+    cleaned = re.sub(
+        r"(\d{1,5}[a-z]?/\d{4}/(?:TTLT|TT|QĐ|NĐ|NQ|CT|VBHN))[\ufffe\uffff]\s*(?=[A-ZĐÀ-Ỹ])",
+        r"\1-",
+        cleaned,
+    )
+    cleaned = re.sub(r"[\ufffe\uffff]\s*\r?\n\s*", " ", cleaned)
+    return re.sub(r"[\ufffe\uffff]", "", cleaned)
 
 
 def _extract_preview_pages(filename: str | None, content: bytes) -> tuple[str | None, list[str]]:
@@ -282,23 +366,53 @@ def _extract_preview_pages(filename: str | None, content: bytes) -> tuple[str | 
         return source_format, []
 
 
+def _is_predominantly_upper(text: str) -> bool:
+    letters = [ch for ch in text if ch.isalpha()]
+    if not letters:
+        return False
+    upper_count = sum(1 for ch in letters if ch.isupper())
+    return upper_count / len(letters) >= 0.75
+
+
 def _extract_header_issuing_body(first_page: str) -> str | None:
-    stripped_lines: list[str] = []
+    """Detect issuing body strictly from the uppercase agency header above the body/preamble."""
+    header_lines: list[str] = []
+    upper_header_lines: list[str] = []
     for raw_line in first_page.splitlines():
+        collapsed = _collapse_spaced_caps(re.sub(r"\s+", " ", raw_line).strip())
+        if not collapsed:
+            continue
+        if _HEADING_STOP_RE.match(collapsed) or re.match(
+            r"^(?:xét\s+đề\s+nghị|v/v|về\s+việc)\b", collapsed, re.IGNORECASE
+        ):
+            break
+        if _HEADER_TYPE_BOUNDARY_RE.match(collapsed) and header_lines:
+            break
         line = re.sub(
-            r"\s*(?:CỘNG\s+HÒA\s+XÃ\s+HỘI|ĐỘC\s+LẬP\s*[-–]|Số\s*:).*$",
+            r"\s*(?:CỘNG\s+HÒA\s+XÃ\s+HỘI|ĐỘC\s+LẬP\s*[-–—]|Số\s*:|"
+            r"(?:Hà\s+Nội|TP\.|Thành\s+phố)[^,\n]{0,40},\s*ngày\s+\d).*$",
             "",
-            raw_line,
+            collapsed,
             flags=re.IGNORECASE,
-        ).strip()
-        if line:
-            stripped_lines.append(line)
-    top_block = "\n".join(stripped_lines[:18])
-    top_upper = re.sub(r"\s+", " ", top_block).upper()
-    for pattern, canonical in _KNOWN_UPPER_AGENCIES:
+        ).strip(" -–—_:|")
+        if not line:
+            continue
+        if _HEADER_TYPE_BOUNDARY_RE.match(line):
+            break
+        header_lines.append(line)
+        if _is_predominantly_upper(line):
+            upper_header_lines.append(line)
+        if len(header_lines) >= 10:
+            break
+
+    # Match strictly on ALL-CAPS header lines first so lowercase preamble mentions
+    # ("của Chính phủ") can never override the real issuing agency.
+    scan_block = " ".join(upper_header_lines)
+    top_upper = re.sub(r"\s+", " ", scan_block).upper()
+    for pattern, canonical in _SPECIFIC_UPPER_AGENCIES:
         if pattern.search(top_upper):
             return canonical
-    # Check multi-line UBND / HĐND header in the top block.
+    # Check multi-line UBND / HĐND header BEFORE generic Chính phủ / Thủ tướng.
     m_local = re.search(
         r"\b(ỦY\s+BAN\s+NHÂN\s+DÂN|HỘI\s+ĐỒNG\s+NHÂN\s+DÂN)\s+"
         r"((?:TỈNH|THÀNH\s+PHỐ|HUYỆN|QUẬN|THỊ\s+XÃ|XÃ|PHƯỜNG|THỊ\s+TRẤN)"
@@ -316,10 +430,15 @@ def _extract_header_issuing_body(first_page: str) -> str | None:
             locality,
         )
         return f"{body_kind} {locality}"
-    body = _issuing_body_from_page("\n".join(stripped_lines))
-    if body:
-        return body
-    return _issuing_body_from_page(first_page)
+    # Check generic top-level organs ONLY in the uppercase header lines.
+    for pattern, canonical in _TOP_LEVEL_UPPER_AGENCIES:
+        if pattern.search(top_upper):
+            return canonical
+    if upper_header_lines:
+        body = _issuing_body_from_page("\n".join(upper_header_lines))
+        if body:
+            return body
+    return None
 
 
 def _collapse_spaced_caps(line: str) -> str:
@@ -437,7 +556,7 @@ def extract_upload_metadata(filename: str | None, content: bytes) -> dict[str, A
     """Extract editable document metadata from the first 1-2 pages or filename."""
 
     source_format, pages = _extract_preview_pages(filename, content)
-    fn_num, fn_type, fn_title = _guess_from_filename(filename)
+    fn_num, fn_type, fn_title, fn_date = _guess_from_filename(filename)
 
     if not pages:
         return {
@@ -445,9 +564,11 @@ def extract_upload_metadata(filename: str | None, content: bytes) -> dict[str, A
             "doc_type": fn_type,
             "document_number": fn_num,
             "issuing_body": _issuing_body_from_suffix(fn_num),
-            "publication_date": None,
+            "publication_date": fn_date,
             "source_format": source_format,
-            "detected_from": "filename" if (fn_num or fn_type or fn_title) else "none",
+            "detected_from": (
+                "filename" if (fn_num or fn_type or fn_title or fn_date) else "none"
+            ),
         }
 
     first_page = pages[0]
@@ -458,8 +579,21 @@ def extract_upload_metadata(filename: str | None, content: bytes) -> dict[str, A
 
     heading_type, content_title, _ = _extract_header_title(first_page)
     doc_type = heading_type or _doc_type_from_number(doc_number) or fn_type
-    issuing_body = _extract_header_issuing_body(first_page) or _issuing_body_from_suffix(doc_number)
-    publication_date = _extract_pub_date(pages, doc_type)
+    header_body = _extract_header_issuing_body(first_page)
+    suffix_body = _issuing_body_from_suffix(doc_number)
+    issuing_body: str | None
+    if (
+        suffix_body is not None
+        and suffix_body not in _GENERIC_TOP_BODIES
+        and (
+            header_body is None
+            or header_body in _GENERIC_TOP_BODIES
+        )
+    ):
+        issuing_body = suffix_body
+    else:
+        issuing_body = header_body or suffix_body
+    publication_date = _extract_pub_date(pages, doc_type) or fn_date
     title = content_title or fn_title
 
     return {

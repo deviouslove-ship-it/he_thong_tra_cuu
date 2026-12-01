@@ -96,10 +96,30 @@ _SUBJECT_BEFORE = re.compile(
     r"(?:^|\d+[a-z]?\.|[a-zđ]\)|[-•–]|\bvà|,|;|:)\s*(?:các\s+)?$", re.IGNORECASE,
 )
 _CONDITION = re.compile(
-    r"trừ\s+trường\s+hợp|cho\s+đến\s+khi|đến\s+hết\s+ngày|chuyển\s+tiếp"
+    r"trừ\s+(?:các\s+)?(?:trường\s+hợp|quy\s+định|nội\s+dung|khi|việc|điều|khoản|điểm)"
+    r"|ngoại\s+trừ|cho\s+đến\s+khi|đến\s+hết\s+ngày|chuyển\s+tiếp"
     r"|tiếp\s+tục\s+(?:được\s+)?(?:áp\s+dụng|thực\s+hiện|sử\s+dụng)|trong\s+thời\s+hạn",
     re.IGNORECASE,
 )
+_MOTTO_HEADER_RE = re.compile(
+    r"CỘNG\s+HÒA\s+XÃ\s+HỘI\s+CHỦ\s+NGHĨA\s+VIỆT\s+NAM"
+    r"|ĐỘC\s+LẬP\s*[-–—]\s*TỰ\s+DO\s*[-–—]\s*HẠNH\s+PHÚC",
+    re.IGNORECASE,
+)
+
+
+def extract_condition(*segments: str | None) -> str | None:
+    """Return the first condition/exception clause found across the given text segments."""
+    for seg in segments:
+        if not seg:
+            continue
+        found = _CONDITION.search(seg)
+        if found is None:
+            continue
+        if found.start() >= 500:
+            return seg[max(0, found.start() - 80): found.start() + 520].strip()
+        return seg[:600].strip()
+    return None
 _RELATION_WORDS = re.compile(
     r"bãi\s+bỏ|thay\s+thế|hết\s+hiệu\s+lực|sửa\s+đổi|bổ\s+sung|ngưng\s+hiệu\s+lực",
     re.IGNORECASE,
@@ -248,6 +268,23 @@ class Extraction:
 def _clean(text: str) -> str:
     normalized = unicode_nfc(text)
     normalized = re.sub(r"[\u200b\u200c\u200d\u2060\ufeff]", "", normalized)
+    # PDFium emits U+FFFE as a soft line-break hyphen ("12/2021/TT\ufffe\nBNV" or
+    # "12/2021/TT\ufffe-BNV").  Restore the hyphen inside document numbers before
+    # removing remaining soft-break markers from ordinary words.
+    normalized = re.sub(rf"[{_HYPHENS}]\s*[\ufffe\uffff]\s*(?:\r?\n\s*)?", "-", normalized)
+    normalized = re.sub(rf"[\ufffe\uffff]\s*[{_HYPHENS}]\s*(?:\r?\n\s*)?", "-", normalized)
+    normalized = re.sub(
+        rf"(\d{{1,5}}[a-z]?/\d{{4}}/(?:TTLT|TT|QĐ|NĐ|NQ|CT|VBHN))[\ufffe\uffff]\s*(?={_AGENCY_SEG}\b)",
+        r"\1-",
+        normalized,
+    )
+    normalized = re.sub(
+        rf"(\d{{1,5}}[a-z]?/\d{{4}}/[A-ZĐÐÀ-Ỹ][0-9A-Za-zÀ-Ỹà-ỹĐđÐ&{_HYPHENS}]+)[\ufffe\uffff]\s*(?={_AGENCY_SEG}\b)",
+        r"\1-",
+        normalized,
+    )
+    normalized = re.sub(r"[\ufffe\uffff]\s*\r?\n\s*", " ", normalized)
+    normalized = re.sub(r"[\ufffe\uffff]", "", normalized)
     normalized = re.sub(r"[\u00a0\u2007\u2008\u2009\u200a\u202f]", " ", normalized)
     # Collapse stray spaces around "/" inside document numbers ("12 / 2021 / TT-BTC").
     normalized = re.sub(
@@ -877,13 +914,15 @@ def extract_relations(
     first_article_seen = False
     # Propagate list lead-in context ("2. Bãi bỏ các văn bản sau:") to immediately
     # following sibling list items when the parser attached them under the same parent.
-    sibling_context: dict[str, str] = {}
+    sibling_context: dict[str, tuple[str, str]] = {}
     active_sibling_ctx: str | None = None
+    active_sibling_lead: str = ""
     active_sibling_parent: str | None = None
     for orig_node in nodes:
         orig_text = _clean(orig_node.text)
         if orig_node.node_type in {"article", "chapter", "section", "heading"}:
             active_sibling_ctx = None
+            active_sibling_lead = ""
             active_sibling_parent = None
             continue
         if (
@@ -894,17 +933,20 @@ def extract_relations(
                 or _LIST_MARKER_START.match(orig_text) is not None
             )
         ):
-            sibling_context[orig_node.node_id] = active_sibling_ctx
+            sibling_context[orig_node.node_id] = (active_sibling_ctx, active_sibling_lead)
             continue
         lead_ctx = _context_verb(orig_text) if orig_text.rstrip().endswith(":") else None
         if lead_ctx is not None and not [
             r for r in find_doc_refs(orig_text) if r.number_key != own_number_key
         ]:
             active_sibling_ctx = lead_ctx
+            active_sibling_lead = orig_text
             active_sibling_parent = orig_node.parent_id
         else:
             active_sibling_ctx = None
+            active_sibling_lead = ""
             active_sibling_parent = None
+    has_structured_body = any(n.node_type in {"article", "clause"} for n in nodes)
     # The articles state relations with their dates; the preamble repeats them, so
     # it is read last and only adds what the articles did not say.
     if not consolidated:
@@ -916,6 +958,14 @@ def extract_relations(
         text = _clean(node.text)
         if node.node_type == "article":
             first_article_seen = True
+        if (
+            node.node_type == "paragraph"
+            and not consolidated
+            and not repeal_list
+            and has_structured_body
+            and _MOTTO_HEADER_RE.search(text)
+        ):
+            continue
         refs = [ref for ref in find_doc_refs(text) if ref.number_key != own_number_key]
         for ref in refs:
             all_doc_refs.setdefault(ref.number_key, ref)
@@ -928,19 +978,25 @@ def extract_relations(
                     _add_reference(result, seen, node, "consolidation", ref, text)
             continue
         if repeal_list:
+            list_condition = extract_condition(text)
             for ref in refs:
                 if not ref.strict_row:
                     continue
                 _add_relation(
                     result, seen, node, "repeal_partial" if partial_list else "repeal",
-                    ref, None, None, False, None, _window(text, ref.start, ref.end), 0.5,
+                    ref, None, None, False, list_condition, _window(text, ref.start, ref.end), 0.5,
                 )
             continue
-        context: str | None = sibling_context.get(node.node_id)
+        ctx_entry = sibling_context.get(node.node_id)
+        context: str | None = ctx_entry[0] if ctx_entry is not None else None
+        context_lead_text: str | None = ctx_entry[1] if ctx_entry is not None else None
         if context is None and node.node_type != "article":
             parent = by_id.get(node.parent_id or "")
             while parent is not None and context is None:
-                context = _context_verb(_clean(parent.text))
+                parent_clean = _clean(parent.text)
+                context = _context_verb(parent_clean)
+                if context is not None:
+                    context_lead_text = parent_clean
                 parent = by_id.get(parent.parent_id or "")
         if context and (
             node.node_type in {"clause", "point"}
@@ -969,7 +1025,7 @@ def extract_relations(
                     if (context == "repeal" and (item_path or item_partial))
                     else context
                 )
-                condition = part[:600] if _CONDITION.search(part) else None
+                condition = extract_condition(part, context_lead_text)
                 for target_path in _split_target_paths(item_path):
                     _add_relation(
                         result, seen, node, item_action, ref, target_path,
@@ -987,11 +1043,13 @@ def extract_relations(
             lead_start, colon_idx, inline_ctx = inline_found
             lead = text[lead_start:colon_idx + 1]
             tail = text[colon_idx + 1:].strip()
+            trailing_after_list = ""
             # If the lead-in was a numbered clause inside an article ("2. Bãi bỏ...:")
             # followed by a), b) items, stop before the next numbered clause ("3. ...").
             if re.match(r"^\d+[a-z]?\.\s", lead) and re.search(r"(?:^|\s)[a-zđ]\)\s", tail, re.I):
                 next_clause = re.search(r"\.\s+(\d+[a-z]?\.\s+[A-ZĐÀ-Ỹ])", tail)
                 if next_clause is not None:
+                    trailing_after_list = tail[next_clause.start() + 1:].strip()
                     tail = tail[:next_clause.start() + 1]
             parts = _split_list_items(tail)
             handled_inline = False
@@ -1014,7 +1072,7 @@ def extract_relations(
                     if (inline_ctx == "repeal" and (item_path or item_partial))
                     else inline_ctx
                 )
-                condition = part[:600] if _CONDITION.search(part) else None
+                condition = extract_condition(part, lead, trailing_after_list or None)
                 for target_path in _split_target_paths(item_path):
                     _add_relation(
                         result, seen, node, item_action, first_ref, target_path,
@@ -1033,7 +1091,22 @@ def extract_relations(
                     r for r in find_doc_refs(text_for_sentences)
                     if r.number_key != own_number_key
                 ]
-        for sentence_start, sentence in _sentences(text_for_sentences):
+        sentences_list = _sentences(text_for_sentences)
+        for sent_idx, (sentence_start, sentence) in enumerate(sentences_list):
+            next_sentence = (
+                sentences_list[sent_idx + 1][1]
+                if sent_idx + 1 < len(sentences_list)
+                else None
+            )
+            trailing_cond = (
+                next_sentence
+                if (
+                    next_sentence
+                    and _CONDITION.search(next_sentence)
+                    and not _RELATION_WORDS.search(next_sentence[:80])
+                )
+                else None
+            )
             sentence_refs = [
                 ref for ref in refs
                 if sentence_start <= ref.start < sentence_start + len(sentence)
@@ -1067,7 +1140,7 @@ def extract_relations(
                 src_path = explicit_src or _infer_node_source_path(src_node, by_id)
                 explicit = _explicit_date(sentence, ref, span=(start, end))
                 own = explicit is None and effective_from is not None
-                condition = sentence[:600] if _CONDITION.search(sentence) else None
+                condition = extract_condition(sentence, trailing_cond)
                 confidence = (
                     0.7 if partial_replace else 0.9 if verdict in {"repeal", "replace"} else 0.8
                 )
@@ -1086,7 +1159,7 @@ def extract_relations(
     # "12/2021/TT") when a unique full number ("74/2025/QĐ-UBND", "12/2021/TT-BTC")
     # appears in the same document, and deduplicate against already-full proposals.
     cleaned_relations: list[RelationProposal] = []
-    seen_final: set[tuple[str, str, str, str]] = set()
+    seen_final: dict[tuple[str, str, str, str, str], int] = {}
     full_keys = set(all_doc_refs)
     for rel in result.relations:
         target = rel.target
@@ -1112,15 +1185,46 @@ def extract_relations(
                 target = upgraded
             elif any(k.startswith(target.number_key + "-") for k in full_keys):
                 continue
+        norm_target_path = (rel.target_path or "").strip().lower()
+        explicit_date_sig = (
+            rel.valid_from.isoformat()
+            if (rel.valid_from is not None and not rel.from_own_effective)
+            else ""
+        )
+        src_sig = (
+            (rel.source_path or "").strip().lower()
+            if (norm_target_path and explicit_date_sig)
+            else ""
+        )
         dedup_sig = (
-            rel.source_node_id,
             rel.action,
             target.number_key if target else "",
-            (rel.target_path or "").strip().lower(),
+            norm_target_path,
+            explicit_date_sig,
+            src_sig,
         )
-        if dedup_sig in seen_final:
+        existing_idx = seen_final.get(dedup_sig)
+        if existing_idx is not None:
+            prior = cleaned_relations[existing_idx]
+            if prior.condition is None and rel.condition is not None:
+                cleaned_relations[existing_idx] = RelationProposal(
+                    source_node_id=prior.source_node_id,
+                    action=prior.action,
+                    scope=prior.scope,
+                    target=prior.target,
+                    target_path=prior.target_path,
+                    valid_from=prior.valid_from,
+                    from_own_effective=prior.from_own_effective,
+                    condition=rel.condition,
+                    quote=prior.quote,
+                    page=prior.page,
+                    confidence=max(prior.confidence, rel.confidence),
+                    key=prior.key,
+                    source_path=prior.source_path,
+                    quote_node_id=prior.quote_node_id,
+                )
             continue
-        seen_final.add(dedup_sig)
+        seen_final[dedup_sig] = len(cleaned_relations)
         cleaned_relations.append(rel)
     result.relations = cleaned_relations
     return result
@@ -1205,14 +1309,37 @@ def _add_relation(
         priors = [
             item for item in result.relations if item.key.split("|src=", 1)[0] == base_key
         ]
-        # A whole-document relation says nothing about which unit states it, so a clause
-        # or point restating the sentence its article already stated is the same relation,
-        # not a second queue row (L14).
-        if not partial and path is None and any(
-            item.source_node_id in ancestors for item in priors
-        ):
-            return
-        if any(_same_statement(item, source_path, valid_from, own) for item in priors):
+        # Whole-document relations (no specific target_path) repeated across clauses of
+        # the same source document are the same document-level statement unless they
+        # state distinct explicit effective dates.
+        same_check_source = None if path is None else source_path
+        matching_prior = next(
+            (
+                item for item in priors
+                if (not partial and path is None and item.source_node_id in ancestors)
+                or _same_statement(item, same_check_source, valid_from, own)
+            ),
+            None,
+        )
+        if matching_prior is not None:
+            if matching_prior.condition is None and condition is not None:
+                idx = result.relations.index(matching_prior)
+                result.relations[idx] = RelationProposal(
+                    source_node_id=matching_prior.source_node_id,
+                    action=matching_prior.action,
+                    scope=matching_prior.scope,
+                    target=matching_prior.target,
+                    target_path=matching_prior.target_path,
+                    valid_from=matching_prior.valid_from,
+                    from_own_effective=matching_prior.from_own_effective,
+                    condition=condition,
+                    quote=matching_prior.quote,
+                    page=matching_prior.page,
+                    confidence=max(matching_prior.confidence, confidence),
+                    key=matching_prior.key,
+                    source_path=matching_prior.source_path,
+                    quote_node_id=matching_prior.quote_node_id,
+                )
             return
         # A different source unit or a different stated date is a different relation:
         # keep it under a distinct key (the plain key stays unchanged for old rows).

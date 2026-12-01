@@ -64,6 +64,8 @@ from .authorized_search import (
 from .search_paging import (
     ANY_TERM_TSQUERY,
     NODE_FILTER,
+    TERMS_FOLDED_EXPR,
+    TIER_KIND,
     document_page_sql,
     number_key_sql,
 )
@@ -392,11 +394,17 @@ _MATCHED_NUMBER_VERSIONS_SQL = (
 # ``search_paging`` with a node-only superset of the tier condition; the tier
 # condition itself still runs in ``candidates`` so scoring stays exact.
 _BASE_SQL = """
-WITH matched_nodes AS (
+WITH fts_ids AS MATERIALIZED (
+    SELECT node_id FROM app_search_matched_node_ids(
+        $11::uuid[], $1::text, $2::text, $3::text[],
+        $10::text, """ + TERMS_FOLDED_EXPR + """, $12::text, '""" + TIER_KIND + """', FALSE
+    )
+), matched_nodes AS MATERIALIZED (
     SELECT n.id, n.document_id, n.document_version_id, n.citation_label,
            n.label_original, n.text_original, n.text_normalized, n.text_folded,
            n.text_indexed, n.page_start, n.page_end, n.source_span_id
-    FROM document_nodes n
+    FROM fts_ids f
+    JOIN document_nodes n ON n.id = f.node_id
     WHERE n.document_version_id = ANY($11::uuid[])
       AND n.review_status = 'approved'
       AND (
@@ -449,11 +457,17 @@ WITH matched_nodes AS (
 """
 
 _FAST_EXACT_BASE_SQL = """
-WITH matched_nodes AS (
+WITH fts_ids AS MATERIALIZED (
+    SELECT node_id FROM app_search_matched_node_ids(
+        $11::uuid[], $1::text, $2::text, $3::text[],
+        $10::text, """ + TERMS_FOLDED_EXPR + """, $12::text, '""" + TIER_KIND + """', TRUE
+    )
+), matched_nodes AS MATERIALIZED (
     SELECT n.id, n.document_id, n.document_version_id, n.citation_label,
            n.label_original, n.text_original, n.text_normalized, n.text_folded,
            n.text_indexed, n.page_start, n.page_end, n.source_span_id
-    FROM document_nodes n
+    FROM fts_ids f
+    JOIN document_nodes n ON n.id = f.node_id
     WHERE n.document_version_id = ANY($11::uuid[])
       AND n.review_status = 'approved'
       AND n.source_span_id IS NOT NULL
@@ -1001,6 +1015,8 @@ class SearchService:
     def _approx_count_sql(self) -> str:
         return (
             _APPROX_COUNT_SQL_TEMPLATE
+            .replace(TIER_KIND, "approximate")
+            .replace(TERMS_FOLDED_EXPR, "''::text")
             .replace(NODE_FILTER, _APPROX_NODE_FILTER)
             .replace("/*limit*/", str(self._approximate_count_limit))
         )

@@ -855,3 +855,42 @@ def test_legislative_counts_and_preamble_citations_not_flagged_as_numbers() -> N
     assert res_pre.signals.numbers_changed == ()
 
 
+def test_comparison_ignores_point_clause_article_lists_and_paren_ordinals() -> None:
+    """Bug 5: point/clause/article lists ('1, 2, 9') are structural refs, never 'số liệu'."""
+    left = _node(
+        "dieu:4/khoan:1/diem:c",
+        "c) Áp dụng quy định tại các khoản: 1, 2 và/hoặc 9 Điều 4; tiết 1, 2; "
+        "các trường hợp (1), (2) và (9) của đoạn 1, 2, ..., 9.",
+        ordinal=1,
+    )
+    right = _node(
+        "dieu:4/khoan:1/diem:c",
+        "c) Áp dụng quy định tại khoản 3 Điều 5; tiết 4; "
+        "các trường hợp (3) và (4) tại 5, 6 của Điều 8.",
+        ordinal=1,
+    )
+    res = diff_pair(AlignedPair(left=left, right=right, alignment_method="structural_key"))
+    assert res.signals.numbers_changed == ()
+
+    # Genuine data figures must still be detected when changed.
+    left_fig = _node(
+        "dieu:4/khoan:1/diem:c",
+        "c) Mức phụ cấp quy định tại khoản 1 Điều 4: 4.960.000.",
+        ordinal=2,
+    )
+    right_fig = _node(
+        "dieu:4/khoan:1/diem:c",
+        "c) Mức phụ cấp quy định tại khoản 2 Điều 9: 5.310.000.",
+        ordinal=2,
+    )
+    res_fig = diff_pair(
+        AlignedPair(left=left_fig, right=right_fig, alignment_method="structural_key")
+    )
+    assert "4.960.000" in res_fig.signals.numbers_changed
+    assert "5.310.000" in res_fig.signals.numbers_changed
+    assert "1" not in res_fig.signals.numbers_changed
+    assert "2" not in res_fig.signals.numbers_changed
+    assert "9" not in res_fig.signals.numbers_changed
+
+
+

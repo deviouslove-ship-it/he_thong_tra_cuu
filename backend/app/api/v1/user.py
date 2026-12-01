@@ -97,7 +97,12 @@ async def evidence(
             timeout=http_request.app.state.settings.query_timeout_seconds,
         )
     except SearchQueryError as exc:
-        raise api_error(exc.status_code, exc.code) from exc
+        code = "QUERY_TIMEOUT" if exc.code == "SEARCH_TIMEOUT" else exc.code
+        raise api_error(exc.status_code, code) from exc
+    except Exception as exc:
+        if isinstance(exc, TimeoutError) or exc.__class__.__name__ == "QueryCanceledError":
+            raise api_error(status.HTTP_504_GATEWAY_TIMEOUT, "QUERY_TIMEOUT") from exc
+        raise
     if pool is not None and await lookup_revision(pool) != revision:
         raise api_error(status.HTTP_410_GONE, "RESULT_SET_EXPIRED")
     return cast(QueryResponse, result)

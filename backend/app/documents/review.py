@@ -192,6 +192,16 @@ async def resolve_review_task(
             raise ReviewError("DRAFT_NOT_FOUND", 404)
         if row["status"] != "open":
             raise ReviewError("REVIEW_TASK_ALREADY_RESOLVED", 409)
+        doc_meta = await connection.fetchrow(
+            "SELECT document_number, title FROM documents WHERE id = $1",
+            version["document_id"],
+        )
+        doc_audit_fields = {
+            "document_id": str(version["document_id"]),
+            "document_version_id": str(row["document_version_id"]),
+            "document_number": doc_meta["document_number"] if doc_meta else None,
+            "title": doc_meta["title"] if doc_meta else None,
+        }
         page_task = PAGE_TASK.match(row["reason"] or "")
         if page_task:
             # The reviewer compared this page's extracted (OCR) text with the scan.  Only
@@ -215,7 +225,7 @@ async def resolve_review_task(
             await append_audit(
                 connection, principal_id=reviewer_id, action="document.confirm_page_text",
                 target_type="source_page", target_id=str(page["id"]),
-                metadata={"document_version_id": str(row["document_version_id"]),
+                metadata={**doc_audit_fields,
                           "page_number": int(page_task.group(1)),
                           "extraction_method": page["extraction_method"],
                           "previous_quality": page["text_quality"],
@@ -235,7 +245,7 @@ async def resolve_review_task(
             action="document.resolve_review_task",
             target_type="curator_review_task",
             target_id=str(task_id),
-            metadata={"document_version_id": str(row["document_version_id"])},
+            metadata={**doc_audit_fields, "reason": row["reason"]},
         )
     return {"task_id": str(task_id), "status": "resolved"}
 

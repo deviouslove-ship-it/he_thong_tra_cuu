@@ -988,3 +988,92 @@ async def test_match_target_with_number_repairs_truncated_circular_from_corpus()
     assert full_num == "45/2021/TT-BTC"
 
 
+def test_repeal_with_exception_populates_condition_text() -> None:
+    """Bug 6: 'trừ trường hợp...' in lead, item, or trailing sentence populates condition."""
+    # Case 1: Inline list with condition in the lead-in.
+    node_lead = _article(
+        "Điều 5. 2. Bãi bỏ các văn bản sau đây, trừ trường hợp quy định tại Điều 6: "
+        "a) Thông tư số 12/2021/TT-BNV ngày 01 tháng 01 năm 2021; "
+        "b) Thông tư số 15/2021/TT-BNV ngày 02 tháng 02 năm 2021.",
+        "a1",
+    )
+    rels = _relations(node_lead)
+    assert len(rels) == 2
+    assert all(r.condition and "trừ trường hợp" in r.condition.lower() for r in rels)
+
+    # Case 2: Condition in immediately following sentence.
+    node_trail = _article(
+        "Điều 5. Bãi bỏ Thông tư số 12/2021/TT-BNV ngày 01 tháng 01 năm 2021. "
+        "Trừ các trường hợp hồ sơ đã tiếp nhận trước ngày 01/01/2025 thì tiếp tục áp dụng.",
+        "a2",
+    )
+    rels_trail = _relations(node_trail)
+    assert len(rels_trail) == 1
+    assert rels_trail[0].condition is not None
+    assert "trừ các trường hợp" in rels_trail[0].condition.lower()
+
+
+def test_hidden_ufffe_soft_hyphen_repairs_line_wrapped_doc_number() -> None:
+    """Bug 7: U+FFFE between type code and agency ('TT\\ufffe\\nBNV') is not truncated."""
+    node = _article(
+        "Điều 4. Bãi bỏ Thông tư số 12/2021/TT\ufffe\nBNV ngày 10 tháng 5 năm 2021 "
+        "và Quyết định số 74/2025/QĐ\ufffe-\nUBND ngày 01 tháng 6 năm 2025.",
+        "a1",
+    )
+    rels = _relations(node)
+    numbers = {r.target.number for r in rels if r.target is not None}
+    assert "12/2021/TT-BNV" in numbers
+    assert "74/2025/QĐ-UBND" in numbers
+    assert "12/2021/TT" not in numbers
+
+
+def test_duplicate_whole_doc_drafts_and_motto_header_are_deduplicated() -> None:
+    """Bug 8: repeated whole-doc relations & motto header never produce duplicate drafts."""
+    from app.effectivity.service import _deduplicate_proposal_rows
+
+    motto = NodeText(
+        "p0", "paragraph", "000001:doan",
+        "CỘNG HÒA XÃ HỘI CHỦ NGHĨA VIỆT NAM\nĐộc lập - Tự do - Hạnh phúc\n"
+        "THÔNG TƯ Sửa đổi, bổ sung một số điều của Thông tư số 12/2021/TT-BNV",
+    )
+    art1 = _article("Điều 1. Sửa đổi, bổ sung một số điều của Thông tư số 12/2021/TT-BNV.", "a1")
+    art2 = _article(
+        "Điều 2. Sửa đổi, bổ sung Thông tư số 12/2021/TT-BNV, trừ trường hợp quy định tại Điều 3.",
+        "a2",
+    )
+    art3 = _article("Điều 3. Sửa đổi Thông tư số 12/2021/TT-BNV.", "a3")
+    rels = _relations(motto, art1, art2, art3)
+    assert len(rels) == 1
+    assert "CỘNG HÒA" not in rels[0].quote
+    assert rels[0].condition and "trừ trường hợp" in rels[0].condition.lower()
+
+    # Queue-level deduplication also collapses legacy duplicate drafts across source_node_ids.
+    base_row = {
+        "action": "modify", "scope": "document", "valid_from": None, "valid_to": None,
+        "review_status": "draft", "proposed_by": "rule", "confidence": 0.8,
+        "source_page": 1, "source_label": "Điều 1", "source_document_id": "src-1",
+        "target_number": "12/2021/TT-BNV", "target_path": None,
+        "target_expression": "Thông tư 12/2021/TT-BNV", "resolution_state": "resolved",
+        "target_document_id": "tgt-1", "target_doc_number": "12/2021/TT-BNV",
+        "target_title": "Thông tư 12", "target_node_id": None, "target_label": None,
+        "model_version": "rule:effectivity-v1", "reviewer": None, "reviewed_at": None,
+        "review_note": None, "review_batch_id": None,
+    }
+    motto_row = {
+        **base_row, "id": "r-motto", "source_node_id": "n0", "condition_text": None,
+        "source_quote": (
+            "CỘNG HÒA XÃ HỘI CHỦ NGHĨA VIỆT NAM THÔNG TƯ Sửa đổi Thông tư 12/2021/TT-BNV"
+        ),
+        "confidence": 0.9,
+    }
+    clause_row = {
+        **base_row, "id": "r-clause", "source_node_id": "n2",
+        "condition_text": "trừ trường hợp hồ sơ cũ",
+        "source_quote": "Điều 2. Sửa đổi Thông tư 12/2021/TT-BNV, trừ trường hợp hồ sơ cũ.",
+    }
+    deduped = _deduplicate_proposal_rows([motto_row, clause_row])
+    assert len(deduped) == 1
+    assert deduped[0]["id"] == "r-clause"
+
+
+

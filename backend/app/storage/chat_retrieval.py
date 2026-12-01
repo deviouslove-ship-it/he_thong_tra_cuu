@@ -22,7 +22,7 @@ from ..workflow.chat_answer import Composition, Rule, compose
 from .authorized_search import ALLOWED_DOCUMENTS_SQL
 from .comprehensive import _HYDRATE_SQL, ComprehensiveRequest, ComprehensiveSearch, heading_of
 from .relevance import analyze_terms, assess, unit_weights, word_plan
-from .search import MAX_QUERY_CHARS, MAX_TERMS
+from .search import MAX_QUERY_CHARS, MAX_TERMS, SearchQueryError
 from .security_context import set_user_security_context
 
 _TOKEN_RE = re.compile(r"[0-9A-Za-zÀ-ỹĐđ]+")
@@ -88,6 +88,12 @@ class ChatRetrieval:
             classification_levels=tuple(getattr(scope, "classification_levels", ()) or ()),
         ))
         relevant = self.comprehensive.filtered(result, tiers=("direct", "related"))
+        channels_info = result.summary.get("channels") or {}
+        if not relevant and any(
+            isinstance(ch, dict) and ch.get("enabled") and ch.get("timed_out")
+            for ch in channels_info.values()
+        ):
+            raise SearchQueryError("SEARCH_TIMEOUT", 504)
         weak = sum(1 for item in result.candidates if item.tier == "weak")
         counts: dict[str, int] = {}
         for item in relevant:

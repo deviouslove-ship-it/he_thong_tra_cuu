@@ -375,15 +375,18 @@ async def _store_node_amendments(
                 continue
             seen_item_keys.add(upgraded_key)
         target_node = await _resolve_node_path(connection, document, path) if document else None
+        from .extract import _clean, extract_condition
+
+        item_condition = extract_condition(_clean(node.text))
         inserted = await connection.fetchval(
             """INSERT INTO node_amendments
                  (source_node_id, source_document_id, target_document_id, target_node_id,
                   scope, action, valid_from, evidence_source, review_status, target_number,
                   target_doc_type, target_path, target_expression, resolution_state,
-                  proposed_by, confidence, source_quote, source_page, extraction_key,
-                  model_version)
+                  condition_text, proposed_by, confidence, source_quote, source_page,
+                  extraction_key, model_version)
                VALUES ($1, $2, $3, $4, 'node', $5, $6, $7, 'draft', $8, $9, $10, $11, $12,
-                       'rule', 0.85, $13, $14, $15, $7)
+                       $16, 'rule', 0.85, $13, $14, $15, $7)
                ON CONFLICT (source_node_id, extraction_key) WHERE extraction_key IS NOT NULL
                DO NOTHING RETURNING id""",
             UUID(node.node_id), meta["id"], document, target_node, action,
@@ -394,6 +397,7 @@ async def _store_node_amendments(
                                             "unresolved"),
             re.sub(r"\s+", " ", node.text)[:1200], node.page,
             f"node|{action}|{effective_nkey}|{path.lower()}",
+            item_condition,
         )
         added += int(inserted is not None)
     return added

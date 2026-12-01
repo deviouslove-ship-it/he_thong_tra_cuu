@@ -98,6 +98,21 @@ _EFFECTIVITY_QUESTION_RE = re.compile(
     r"\b(?:hiệu\s+lực|bãi\s+bỏ|thay\s+thế|hết\s+hiệu\s+lực)\b",
     re.IGNORECASE,
 )
+_CURRENT_QUESTION_RE = re.compile(
+    r"\b(?:hiện\s+đang|hiện\s+nay|hiện\s+hành|đang\s+áp\s+dụng|đang\s+có\s+hiệu\s+lực|"
+    r"đang\s+thực\s+hiện|mới\s+nhất)\b",
+    re.IGNORECASE,
+)
+_HISTORICAL_QUESTION_RE = re.compile(
+    r"\b(?:trước\s+đây|trước\s+ngày|đã\s+bị\s+bãi\s+bỏ|đã\s+bị\s+thay\s+thế|"
+    r"đã\s+hết\s+hiệu\s+lực|quy\s+định\s+cũ|văn\s+bản\s+cũ|lịch\s+sử)\b",
+    re.IGNORECASE,
+)
+_TERMINAL_STATUSES = frozenset({
+    AmendmentStatus.REPEALED,
+    AmendmentStatus.REPLACED,
+    AmendmentStatus.SUSPENDED,
+})
 
 
 def _folded_words(text: str) -> str:
@@ -227,13 +242,62 @@ def _short(text: str, limit: int) -> str:
     return clean[: cut if cut > limit * 0.6 else limit].rstrip(" ,;:") + "…"
 
 
-# A figure worth quoting: thousands-separated amounts ("5.700.000"), decimals
-# ("12,5%") and a number with its unit ("10 ngày", "25%").  A clause's own numbering
-# ("1.", "a)") and its dates or document numbers are not figures.
-_FIGURE = re.compile(
-    r"\d{1,3}(?:\.\d{3})+|\d+,\d+|\d+\s*(?:đồng|ngày|tháng|năm|giờ|tuần|lần|km|%)\b",
+# Patterns for dates, document numbers, and legal structural indices that must NOT be
+# mistaken for a substantive figure (e.g. "01 tháng" inside "ngày 01 tháng 7 năm 2024").
+_DATE_NOISE_RE = re.compile(
+    r"(?:ngày\s+\d{1,2}\s+tháng\s+\d{1,2}(?:\s+năm\s+\d{4})?"
+    r"|tháng\s+\d{1,2}\s+năm\s+\d{4}"
+    r"|\b\d{1,2}[./-]\d{1,2}[./-]\d{2,4}\b"
+    r"|\bnăm\s+\d{4}\b)",
     re.IGNORECASE,
 )
+_DOC_NUM_NOISE_RE = re.compile(
+    r"\b\d{1,5}[a-zđ]?/\d{4}/[0-9A-Za-zĐđ\-]+\b",
+    re.IGNORECASE,
+)
+_STRUCT_NOISE_RE = re.compile(
+    r"\b(?:điều|khoản|điểm|mục|chương|phần)\s+\d+[a-zđ]?\b",
+    re.IGNORECASE,
+)
+
+# A figure worth quoting: strong figures (thousands-separated amounts like "2.340.000 đồng/tháng",
+# decimals like "12,5%", monetary/percent units) take priority over plain durations ("10 ngày").
+_STRONG_FIGURE = re.compile(
+    r"\d{1,3}(?:\.\d{3})+(?:\s*(?:đồng(?:\s*/\s*(?:tháng|giờ|ngày|năm|lần))?|triệu|tỷ|nghìn|ngàn|vnđ|vnd))?"
+    r"|\d+,\d+(?:\s*(?:%|đồng(?:\s*/\s*(?:tháng|giờ|ngày|năm|lần))?|triệu|tỷ|lần|tháng|năm|ngày|giờ|km|m2|ha|kg))?"
+    r"|\d+\s*(?:%|đồng(?:\s*/\s*(?:tháng|giờ|ngày|năm|lần))?|triệu(?:\s+đồng)?|tỷ(?:\s+đồng)?|nghìn(?:\s+đồng)?|ngàn(?:\s+đồng)?|vnđ|vnd)\b",
+    re.IGNORECASE,
+)
+_DURATION_FIGURE = re.compile(
+    r"\d+\s*(?:ngày|tháng|năm|giờ|tuần|lần|km|m2|ha|kg)\b",
+    re.IGNORECASE,
+)
+_FIGURE = _STRONG_FIGURE
+
+
+def _mask_non_figures(text: str) -> str:
+    """Replace dates, doc numbers, and structural labels with same-length spaces."""
+    masked = text
+    for pattern in (_DATE_NOISE_RE, _DOC_NUM_NOISE_RE, _STRUCT_NOISE_RE):
+        masked = pattern.sub(lambda m: " " * (m.end() - m.start()), masked)
+    return masked
+
+
+def _find_figure(text: str) -> re.Match[str] | None:
+    """Return the best substantive figure match (strong amount/percent before duration)."""
+    masked = _mask_non_figures(text)
+    strong = _STRONG_FIGURE.search(masked)
+    if strong is not None:
+        return strong
+    return _DURATION_FIGURE.search(masked)
+
+
+def _has_strong_figure(text: str) -> bool:
+    return bool(_STRONG_FIGURE.search(_mask_non_figures(text)))
+
+
+def _has_figure(text: str) -> bool:
+    return _find_figure(text) is not None
 
 
 def _quote_with_figure(text: str, limit: int) -> str:
@@ -241,23 +305,32 @@ def _quote_with_figure(text: str, limit: int) -> str:
 
     N21: "Căn cứ nêu: …" stopped at the first 240 characters, which in a wage clause ends
     at "… như sau:" and drops "Vùng I: 5.700.000 đồng".  The window moves to the figure
-    instead; a clause without a figure is quoted from its beginning as before.
+    instead (ignoring calendar dates like "01 tháng 7 năm 2024"); a clause without a
+    figure is quoted from its beginning as before.
     """
 
     clean = " ".join((text or "").split())
     if len(clean) <= limit:
         return clean
-    found = _FIGURE.search(clean)
+    found = _find_figure(clean)
     if found is None:
         return _short(clean, limit)
-    begin = max(0, min(found.start() - limit // 3, len(clean) - limit))
+    # Keep ~1/3 context before the figure so labels like "Mức lương cơ sở là" stay attached,
+    # while ensuring the full matched figure and trailing unit/value fit inside the window.
+    fig_len = found.end() - found.start()
+    lead = min(limit // 3, max(24, limit - fig_len - 40))
+    begin = max(0, min(found.start() - lead, len(clean) - limit))
     if begin:
         space = clean.rfind(" ", 0, begin)  # never cut inside a word
         begin = space + 1 if space >= 0 else begin
-    raw_end = begin + limit
+    raw_end = max(begin + limit, found.end() + 24)
     if raw_end < len(clean):
-        cut = clean.rfind(" ", begin, raw_end)
-        end = cut if cut > begin + limit * 0.6 else raw_end
+        cut = clean.rfind(" ", found.end(), raw_end)
+        if cut < found.end():
+            next_space = clean.find(" ", found.end())
+            end = next_space if next_space != -1 else len(clean)
+        else:
+            end = cut
     else:
         end = len(clean)
     window = clean[begin:end].strip(" ,;:")
@@ -290,6 +363,26 @@ def compose(
         by_document.setdefault(item["document_id"], []).append(item)
 
     asks_form = bool(question and _ASK_FORM_RE.search(question))
+    asks_current = bool(question and _CURRENT_QUESTION_RE.search(question))
+    asks_historical = bool(question and _HISTORICAL_QUESTION_RE.search(question))
+
+    def doc_status(members: list[dict[str, Any]]) -> AmendmentStatus | None:
+        for m in members:
+            eff = _effectivity(m.get("effectivity"))
+            if eff is not None:
+                return eff.status
+        return None
+
+    def doc_effectivity_rank(document_id: str) -> int:
+        status = doc_status(by_document[document_id])
+        if status in (AmendmentStatus.ACTIVE, AmendmentStatus.MODIFIED):
+            return 0
+        if status is None or status in (
+            AmendmentStatus.UNKNOWN,
+            AmendmentStatus.NOT_YET_EFFECTIVE,
+        ):
+            return 1
+        return 2
 
     def role(members: list[dict[str, Any]]) -> str:
         if all(member.get("listing") for member in members):
@@ -310,8 +403,28 @@ def compose(
         return "reference"
 
     roles = {document: role(members) for document, members in by_document.items()}
-    ordered = ([d for d in by_document if roles[d] == "direct"]
-               + [d for d in by_document if roles[d] == "related"])
+    # Repealed/replaced/suspended documents must not stay in the "nêu trực tiếp" (direct)
+    # group when asking about currently applicable rules (or whenever an active/non-terminated
+    # direct document already answers the question).
+    if not asks_historical:
+        has_live_direct = any(
+            roles[d] == "direct" and doc_status(by_document[d]) not in _TERMINAL_STATUSES
+            for d in by_document
+        )
+        if has_live_direct or asks_current:
+            for d, members in by_document.items():
+                if roles[d] == "direct" and doc_status(members) in _TERMINAL_STATUSES:
+                    roles[d] = "related"
+
+    direct_ids = sorted(
+        (d for d in by_document if roles[d] == "direct"),
+        key=doc_effectivity_rank,
+    )
+    related_ids = sorted(
+        (d for d in by_document if roles[d] == "related"),
+        key=doc_effectivity_rank,
+    )
+    ordered = direct_ids + related_ids
     chosen = ordered[:max_documents]
     references = [d for d in by_document if roles[d] == "reference"][:max_reference_documents]
 
@@ -352,6 +465,7 @@ def compose(
             excerpt = item["excerpt"]
             tier: Literal["direct", "related", "reference"] = (
                 "reference" if document_role == "reference" or item.get("listing")
+                else "related" if document_role == "related"
                 else "direct" if item["tier"] == "direct" else "related")
             topics = [] if tier == "reference" else [name for name, _ in topics_of(
                 rules, _topic_heading(item), item["quote_exact"])]
@@ -513,12 +627,17 @@ def _pick_clauses(
             return True
         return bool(codes & FRAMEWORK_GROUPS) or form
 
-    def lacks_figure(item: dict[str, Any]) -> bool:
+    def lacks_figure(item: dict[str, Any]) -> int:
         if not asks_figure:
-            return False
-        return not bool(_FIGURE.search(item.get("quote_exact") or ""))
+            return 0
+        text = item.get("quote_exact") or ""
+        if _has_strong_figure(text):
+            return 0
+        if _has_figure(text):
+            return 1
+        return 2
 
-    def order(item: dict[str, Any]) -> tuple[bool, bool, bool, bool, float, int]:
+    def order(item: dict[str, Any]) -> tuple[bool, bool, bool, int, float, int]:
         return (
             item.get("tier") != "direct",
             _is_unnumbered_paragraph(item),
@@ -595,8 +714,11 @@ def _best_excerpt(
     def clause_text(clause: AnswerClause) -> str:
         full = (quotes or {}).get(clause.evidence_id) or ""
         excerpt = (clause.excerpt.text or "").strip()
-        if full and not _FIGURE.search(excerpt) and _FIGURE.search(full):
-            return full.strip()
+        if full:
+            if not _has_strong_figure(excerpt) and _has_strong_figure(full):
+                return full.strip()
+            if not _has_figure(excerpt) and _has_figure(full):
+                return full.strip()
         return excerpt or full.strip()
 
     def is_noisy(clause: AnswerClause) -> bool:
@@ -612,7 +734,8 @@ def _best_excerpt(
         key=lambda clause: (
             1 if is_noisy(clause) else 0,
             0 if clause.tier == "direct" else 1,
-            0 if _FIGURE.search(clause_text(clause)) else 1,
+            0 if _has_strong_figure(clause_text(clause)) else 1,
+            0 if _has_figure(clause_text(clause)) else 1,
             0 if any(char.isdigit() for char in clause_text(clause)) else 1,
             0 if clause.match in {"phrase", "number"} else 1,
         ),
@@ -662,15 +785,33 @@ def _answer(
                    "các văn bản này không dùng để suy ra " + aspect + ".")
     elif direct:
         outcome = "direct"
-        summary = (f"Tìm thấy {len(direct)} văn bản có điều khoản nêu trực tiếp nội dung "
-                   f"{subject}"
-                   + (f" và {len(related)} văn bản có nội dung liên quan" if related else "")
-                   + ". Điều, khoản cụ thể và trích dẫn nguyên văn ở danh sách bên dưới.")
-        # N21: the summary itself carries the value/number from the clause, not only a title.
-        first_excerpt = _best_excerpt(direct[0], quotes=quotes) if direct else ""
-        if first_excerpt:
-            summary += f" Căn cứ nêu: “{_quote_with_figure(first_excerpt, 240)}”."
         in_force = [item for item in direct if effectivity_rank(item) == 0]
+        asks_figure = bool(question and _ASK_FIGURE_RE.search(question))
+        lead_pool = in_force or direct
+        lead_doc = lead_pool[0]
+        first_excerpt = _best_excerpt(lead_doc, quotes=quotes)
+        if asks_figure and not _has_strong_figure(first_excerpt):
+            for candidate_doc in lead_pool[1:]:
+                cand_excerpt = _best_excerpt(candidate_doc, quotes=quotes)
+                if _has_strong_figure(cand_excerpt):
+                    lead_doc = candidate_doc
+                    first_excerpt = cand_excerpt
+                    break
+        if first_excerpt:
+            quoted_summary = _quote_with_figure(first_excerpt, 260)
+            summary = (
+                f"Tìm thấy {len(direct)} văn bản có điều khoản nêu trực tiếp nội dung "
+                f"{subject}"
+                + (f" và {len(related)} văn bản có nội dung liên quan" if related else "")
+                + f". Căn cứ nêu: “{quoted_summary}”."
+            )
+        else:
+            summary = (
+                f"Tìm thấy {len(direct)} văn bản có điều khoản nêu trực tiếp nội dung "
+                f"{subject}"
+                + (f" và {len(related)} văn bản có nội dung liên quan" if related else "")
+                + ". Điều, khoản cụ thể và trích dẫn nguyên văn ở danh sách bên dưới."
+            )
         if in_force:
             summary += (f" Văn bản đang có hiệu lực tại ngày {as_of:%d/%m/%Y}: "
                         f"{_document_name(in_force[0])}.")
@@ -680,6 +821,9 @@ def _answer(
         summary = (f"Chưa có kết luận trả lời trực tiếp nội dung {subject}; có "
                    f"{len(related)} văn bản/đoạn liên quan được trích dẫn nguyên văn bên dưới "
                    "để đối chiếu. Nếu trích đoạn trả lời đúng câu hỏi, hãy đọc kỹ điều/khoản đó.")
+        rel_excerpt = _best_excerpt(related[0], quotes=quotes)
+        if rel_excerpt and _has_strong_figure(rel_excerpt):
+            summary += f" Căn cứ liên quan nêu: “{_quote_with_figure(rel_excerpt, 240)}”."
     else:
         outcome = "not_found"
         scope = f" ({documents_in_scope} văn bản)" if documents_in_scope else ""
@@ -697,8 +841,17 @@ def _answer(
         # answer carries the amount/deadline instead of only a heading.
         excerpt = _best_excerpt(document, quotes=quotes)
         if excerpt:
-            label = ("Trích đoạn đang áp dụng" if document.role == "direct"
-                     else "Trích đoạn liên quan")
+            status_note = (
+                _STATUS_TEXT.get(document.effectivity.status)
+                if document.effectivity is not None
+                else None
+            )
+            if status_note:
+                label = f"Trích đoạn ({status_note})"
+            elif document.role == "direct":
+                label = "Trích đoạn đang áp dụng"
+            else:
+                label = "Trích đoạn liên quan"
             point += f" {label}: “{_quote_with_figure(excerpt, 260)}”."
         points.append(point)
     if extra_documents:

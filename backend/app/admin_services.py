@@ -1196,6 +1196,34 @@ async def _resolve_audit_labels(connection: Any, ids: set[str]) -> dict[str, str
         labels.setdefault(
             row["id"], f"{row['authority_tier_label']} ({row['rule_code']})",
         )
+    source_pages = await connection.fetch(
+        """SELECT sp.id::text AS id, sp.page_number, v.version_number,
+                  d.document_number, d.title
+           FROM source_pages sp
+           JOIN document_versions v ON v.id = sp.document_version_id
+           JOIN documents d ON d.id = v.document_id
+           WHERE sp.id = ANY($1::uuid[])""",
+        uuids,
+    )
+    for row in source_pages:
+        base = _document_label(row["document_number"], row["title"])
+        if base:
+            labels.setdefault(
+                row["id"],
+                f"{base} · Bản {int(row['version_number'])} · Trang {int(row['page_number'])}",
+            )
+    review_tasks = await connection.fetch(
+        """SELECT t.id::text AS id, v.version_number, d.document_number, d.title
+           FROM curator_review_tasks t
+           JOIN document_versions v ON v.id = t.document_version_id
+           JOIN documents d ON d.id = v.document_id
+           WHERE t.id = ANY($1::uuid[])""",
+        uuids,
+    )
+    for row in review_tasks:
+        base = _document_label(row["document_number"], row["title"])
+        if base:
+            labels.setdefault(row["id"], f"{base} · Bản {int(row['version_number'])}")
     return labels
 
 
@@ -1266,7 +1294,29 @@ async def list_audit_events(
             raw_doc_num if isinstance(raw_doc_num, str) else None,
             raw_title if isinstance(raw_title, str) else None,
         )
-        target_label = labels.get(target_key) or (meta_doc_label or None)
+        version_key = (
+            metadata["document_version_id"].lower()
+            if isinstance(metadata.get("document_version_id"), str)
+            else ""
+        )
+        doc_key = (
+            metadata["document_id"].lower()
+            if isinstance(metadata.get("document_id"), str)
+            else ""
+        )
+        target_label = (
+            labels.get(target_key)
+            or (meta_doc_label or None)
+            or labels.get(version_key)
+            or labels.get(doc_key)
+        )
+        if (
+            row["action"] == "document.confirm_page_text"
+            and target_label
+            and isinstance(metadata.get("page_number"), int)
+            and "Trang " not in target_label
+        ):
+            target_label = f"{target_label} · Trang {metadata['page_number']}"
         events.append({
             "id": str(row["id"]),
             "principal_id": str(row["principal_id"]) if row["principal_id"] else None,

@@ -71,7 +71,9 @@ def fold_text(text: str) -> str:
 def canonical_document_number(value: str) -> str:
     """Return a search key without destroying the source number."""
 
-    raw = fold_text(value)
+    raw = re.sub(r"[\ufffe\uffff]\s*(?=[A-ZĐÀ-Ỹa-zđà-ỹ])", "-", value or "")
+    raw = re.sub(r"[\u200b\u200c\u200d\u2060\ufeff\ufffe\uffff]", "", raw)
+    raw = fold_text(raw)
     raw = raw.replace("–", "-").replace("—", "-")
     raw = re.sub(r"\s+", "", raw)
     raw = re.sub(r"-{2,}", "-", raw)

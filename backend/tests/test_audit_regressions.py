@@ -472,3 +472,81 @@ def test_unconfigured_mutations_do_not_claim_success() -> None:
                   "revision": "test"},
         )
     assert response.status_code == 503
+
+
+async def test_audit_list_resolves_doc_number_for_draft_ocr_and_review_task() -> None:
+    """Bug 10: draft creation, OCR confirmation, and review task events carry doc numbers."""
+    from contextlib import asynccontextmanager
+    from datetime import UTC, datetime
+
+    doc_id = uuid4()
+    ver_id = uuid4()
+    page_id = uuid4()
+    task_id = uuid4()
+    now = datetime.now(UTC)
+
+    audit_rows = [
+        {
+            "id": uuid4(), "principal_id": uuid4(), "username": "curator1",
+            "action": "document.create_draft", "target_type": "document_version",
+            "target_id": str(ver_id),
+            "metadata": {"document_id": str(doc_id), "document_number": "79/2024/TT-BCA",
+                         "title": "Thông tư đăng ký xe", "version_number": 1},
+            "previous_hash": "", "event_hash": "h1", "occurred_at": now,
+        },
+        {
+            "id": uuid4(), "principal_id": uuid4(), "username": "reviewer1",
+            "action": "document.confirm_page_text", "target_type": "source_page",
+            "target_id": str(page_id),
+            # Simulate legacy row without document_number in metadata (only document_version_id).
+            "metadata": {"document_version_id": str(ver_id), "page_number": 3},
+            "previous_hash": "h1", "event_hash": "h2", "occurred_at": now,
+        },
+        {
+            "id": uuid4(), "principal_id": uuid4(), "username": "reviewer1",
+            "action": "document.resolve_review_task", "target_type": "curator_review_task",
+            "target_id": str(task_id),
+            "metadata": {"document_version_id": str(ver_id)},
+            "previous_hash": "h2", "event_hash": "h3", "occurred_at": now,
+        },
+    ]
+
+    class FakeConn:
+        async def execute(self, sql: str, *args: object) -> None:
+            return None
+
+        async def fetchval(self, sql: str, *args: object) -> object:
+            return len(audit_rows)
+
+        async def fetch(self, sql: str, *args: object) -> list[dict[str, object]]:
+            if "FROM audit_events" in sql and "ORDER BY event_order" in sql:
+                return []
+            if "FROM audit_events" in sql:
+                return audit_rows
+            if (
+                "FROM document_versions v" in sql
+                and "FROM source_pages" not in sql
+                and "FROM curator_review_tasks" not in sql
+            ):
+                return [{
+                    "id": str(ver_id), "version_number": 1,
+                    "document_number": "79/2024/TT-BCA", "title": "Thông tư đăng ký xe",
+                }]
+            return []
+
+        @asynccontextmanager
+        async def transaction(self, readonly: bool = False):
+            yield
+
+    class FakePool:
+        @asynccontextmanager
+        async def acquire(self):
+            yield FakeConn()
+
+    listed = await list_audit_events(FakePool(), limit=20)
+    by_action = {ev["action"]: ev for ev in listed["events"]}
+    assert "79/2024/TT-BCA" in (by_action["document.create_draft"]["target_label"] or "")
+    assert "79/2024/TT-BCA" in (by_action["document.confirm_page_text"]["target_label"] or "")
+    assert "Trang 3" in (by_action["document.confirm_page_text"]["target_label"] or "")
+    assert "79/2024/TT-BCA" in (by_action["document.resolve_review_task"]["target_label"] or "")
+

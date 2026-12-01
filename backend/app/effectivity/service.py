@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Sequence
 from datetime import UTC, date, datetime
 from typing import Any
@@ -123,6 +124,13 @@ def _proposal(row: Any) -> dict[str, Any]:
     }
 
 
+_MOTTO_QUOTE_RE = re.compile(
+    r"CỘNG\s+HÒA\s+XÃ\s+HỘI\s+CHỦ\s+NGHĨA\s+VIỆT\s+NAM"
+    r"|ĐỘC\s+LẬP\s*[-–—]\s*TỰ\s+DO\s*[-–—]\s*HẠNH\s+PHÚC",
+    re.IGNORECASE,
+)
+
+
 def _deduplicate_proposal_rows(rows: Sequence[Any]) -> list[Any]:
     """Prune truncated-number drafts (when full number exists) and duplicate pairs."""
     full_keys_by_source: dict[str, set[str]] = {}
@@ -133,8 +141,8 @@ def _deduplicate_proposal_rows(rows: Sequence[Any]) -> list[Any]:
             if val:
                 full_keys_by_source.setdefault(src, set()).add(number_key(val))
 
-    best: dict[tuple[str, str, str, str, str], Any] = {}
-    order: list[tuple[str, str, str, str, str]] = []
+    best: dict[tuple[str, str, str, str, str, str], Any] = {}
+    order: list[tuple[str, str, str, str, str, str]] = []
     for row in rows:
         src = str(row["source_document_id"])
         raw_num = str(row["target_number"] or "").strip().rstrip("-/")
@@ -152,27 +160,38 @@ def _deduplicate_proposal_rows(rows: Sequence[Any]) -> list[Any]:
             and any(k.startswith(nkey + "-") for k in full_keys_by_source.get(src, ()))
         ):
             continue
+        is_draft = row["review_status"] == "draft"
+        valid_sig = (
+            row["valid_from"].isoformat()
+            if hasattr(row.get("valid_from"), "isoformat")
+            else str(row.get("valid_from") or "")
+        )
+        # For drafts, collapse duplicate proposals from the same source document targeting
+        # the same action, target document, target path and effective date across clauses.
         dedup_key = (
             src,
-            str(row["source_node_id"]),
+            "" if is_draft else str(row["id"]),
             str(row["action"]),
             nkey,
             str(row["target_path"] or "").strip().lower(),
+            valid_sig if is_draft else "",
         )
         existing = best.get(dedup_key)
         if existing is None:
             best[dedup_key] = row
             order.append(dedup_key)
         else:
-            existing_score = (
-                1 if existing["resolution_state"] == "resolved" else 0,
-                float(existing["confidence"] or 0.0),
-            )
-            candidate_score = (
-                1 if row["resolution_state"] == "resolved" else 0,
-                float(row["confidence"] or 0.0),
-            )
-            if candidate_score > existing_score:
+            def _row_rank(item: Any) -> tuple[int, int, int, int, float]:
+                quote = str(item.get("source_quote") or "")
+                return (
+                    1 if item["resolution_state"] == "resolved" else 0,
+                    0 if _MOTTO_QUOTE_RE.search(quote) else 1,
+                    1 if item.get("condition_text") else 0,
+                    1 if item.get("target_node_id") else 0,
+                    float(item["confidence"] or 0.0),
+                )
+
+            if _row_rank(row) > _row_rank(existing):
                 best[dedup_key] = row
     return [best[key] for key in order]
 
@@ -255,6 +274,27 @@ async def review_proposals(
                 )
             else:
                 raise EffectivityError("INVALID_REQUEST", 422)
+            # Collapse any sibling duplicate drafts from the same source document so
+            # hidden duplicates do not resurface after the displayed row is reviewed.
+            await connection.execute(
+                """UPDATE node_amendments
+                   SET superseded_by = $2, reviewed_by = $3, reviewed_at = $4,
+                       review_batch_id = $5, review_note = $6
+                   WHERE id <> $1 AND id <> $2
+                     AND source_document_id = $7
+                     AND action = $8
+                     AND review_status = 'draft'
+                     AND superseded_by IS NULL
+                     AND lower(COALESCE(target_path, '')) = lower(COALESCE($9, ''))
+                     AND valid_from IS NOT DISTINCT FROM $10
+                     AND (
+                         ($11::uuid IS NOT NULL AND target_document_id = $11)
+                         OR ($12::text <> '' AND lower(COALESCE(target_number, '')) = lower($12))
+                     )""",
+                relation_id, final_id, reviewer_id, now, batch_id, note,
+                row["source_document_id"], row["action"], row["target_path"],
+                row["valid_from"], target_document, str(row["target_number"] or ""),
+            )
             await append_audit(
                 connection, principal_id=reviewer_id, action="effectivity.review_relation",
                 target_type="node_amendment", target_id=str(final_id),

@@ -353,7 +353,25 @@ async def persist_draft(
                 await append_audit(
                     connection, principal_id=submitted_by, action="document.add_version",
                     target_type="document_version", target_id=str(version_id),
-                    metadata={"document_id": str(document_id), "version_number": version_number},
+                    metadata={
+                        "document_id": str(document_id),
+                        "document_number": document_number,
+                        "title": title,
+                        "version_number": version_number,
+                    },
+                )
+            else:
+                await append_audit(
+                    connection, principal_id=submitted_by, action="document.create_draft",
+                    target_type="document_version", target_id=str(version_id),
+                    metadata={
+                        "document_id": str(document_id),
+                        "document_number": document_number,
+                        "title": title,
+                        "doc_type": doc_type,
+                        "source_format": source_format,
+                        "version_number": version_number,
+                    },
                 )
     return PdfDraftResponse(
         document_id=document_id,

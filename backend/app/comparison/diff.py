@@ -140,22 +140,36 @@ def _canonical_value(value: float) -> str:
     return str(int(value)) if float(value).is_integer() else f"{value:g}"
 
 
+_STRUCTURAL_UNIT_WORDS = (
+    r"điều|khoản|điểm|chương|mục|tiết|đoạn|ý|gạch\s+đầu\s+dòng|"
+    r"phần(?:\s+thứ)?|phụ\s+lục|mẫu(?:\s+số)?|biểu(?:\s+mẫu)?|"
+    r"bảng|cột|dòng|hàng|quyển|stt|số\s+thứ\s+tự|"
+    r"khóa|kỳ\s+họp\s+thứ|lần\s+thứ|tập|bước|vùng|hạng|bậc|nhóm|loại|cấp"
+)
 _STRUCTURAL_LIST_RE = re.compile(
-    r"(?i)\b(?:điều|khoản|điểm|chương|mục|phần(?:\s+thứ)?|phụ\s+lục|mẫu|biểu(?:\s+mẫu)?|"
-    r"bảng|khóa|kỳ\s+họp\s+thứ|lần\s+thứ|tập)\s+(?:số\s+|từ\s+)?"
-    r"([0-9a-zđ]+(?:\.[0-9]+)*(?:\s*(?:,|;|đến|-|–|(?:và|hoặc)(?!\s*\d+\s*"
+    rf"(?i)\b(?:{_STRUCTURAL_UNIT_WORDS})\s*:?\s*(?:số\s+|từ\s+|thứ\s+|các\s+)*"
+    r"([\(\[\"“]?[0-9a-zđ]+(?:\.[0-9]+)*[\)\]\"”]?"
+    r"(?:\s*(?:,|;|/|đến|[-–—\u2010\u2011\u2012\u2013\u2014~]|\.{2,3}|…|"
+    r"(?:và\s*/\s*hoặc|hoặc\s*/\s*và|và|hoặc)(?!\s*\d+\s*"
     r"(?:ngày|tháng|năm|giờ|phút|%|đồng|triệu|tỷ|nghìn|trăm|đối\s+tượng|lần|người|km|kg|lít|m\b|cm\b|mm\b)))"
-    r"\s*(?:điều|khoản|điểm|chương|mục|phần|phụ\s+lục|mẫu|biểu|bảng|số)?\s*[0-9a-zđ]+(?:\.[0-9]+)*)*)"
+    rf"\s*(?:(?:các|của|tại)\s+)?(?:{_STRUCTURAL_UNIT_WORDS}|số|thứ)?\s*:?\s*"
+    r"[\(\[\"“]?[0-9a-zđ]+(?:\.[0-9]+)*[\)\]\"”]?)*)"
+)
+_PRECEDING_STRUCTURAL_LIST_RE = re.compile(
+    r"(?i)(?:tại|theo|ở|các|từ)\s+"
+    r"(\d+(?:\s*(?:,|;|và\s*/\s*hoặc|và|hoặc|đến|[-–—])\s*\d+)+)"
+    r"\s+(?:của\s+)?(?:điều|khoản|điểm|chương|mục|phần|phụ\s+lục)\b"
 )
 _LEGISLATIVE_COUNT_RE = re.compile(
     r"(?i)\b(\d{1,4})\s+(?:bộ\s+luật|luật|pháp\s+lệnh|nghị\s+quyết|nghị\s+định|"
     r"thông\s+tư(?:\s+liên\s+tịch)?|quyết\s+định|chỉ\s+thị|"
     r"văn\s+bản(?:\s+quy\s+phạm\s+pháp\s+luật)?|"
-    r"điều|khoản|điểm|chương|mục|phụ\s+lục|biểu(?:\s+mẫu)?|mẫu|bảng|trang)\b"
+    r"điều|khoản|điểm|chương|mục|tiết|đoạn|phụ\s+lục|biểu(?:\s+mẫu)?|mẫu|bảng|cột|dòng|trang)\b"
 )
 _LEADING_ITEM_ORDINAL_RE = re.compile(
-    r"(?:^|\n|[.;:]\s+)\s*(\d+)(?=[a-zđ]?\s*[.)]\s+)", re.IGNORECASE,
+    r"(?:^|[\n.;:,(\-–—]\s*)\s*(\d{1,3})(?=[a-zđ]?\s*[.)](?:\s|$))", re.IGNORECASE,
 )
+_PAREN_ORDINAL_RE = re.compile(r"\(\s*(\d{1,3})[a-zđ]?\s*\)", re.IGNORECASE)
 _DOC_REF_TOKEN_RE = re.compile(
     r"\b(\d{1,5})[a-z]?\s*/\s*(?:(\d{4})\s*/\s*)?[A-ZĐÀ-Ỹ][0-9A-Za-zÀ-Ỹà-ỹĐđ&\-–—]*\b"
 )
@@ -181,13 +195,20 @@ def _structural_numbers(*texts: str) -> set[str]:
     for raw in texts:
         text = raw or ""
         for match in _STRUCTURAL_LIST_RE.finditer(text):
-            for num in re.findall(r"\b(\d+(?:\.\d+)*)[a-zđ]?\b", match.group(1), re.IGNORECASE):
+            seg = match.group(1)
+            for num in re.findall(r"\b(\d+(?:[.,]\d+)*)[a-zđ]?\b", seg, re.IGNORECASE):
                 numbers.add(_canonical_number(num))
-                for part in num.split("."):
-                    numbers.add(_canonical_number(part))
+                for part in re.split(r"[.,]", num):
+                    if part:
+                        numbers.add(_canonical_number(part))
+        for match in _PRECEDING_STRUCTURAL_LIST_RE.finditer(text):
+            for num in re.findall(r"\b(\d+)\b", match.group(1)):
+                numbers.add(_canonical_number(num))
         for match in _LEGISLATIVE_COUNT_RE.finditer(text):
             numbers.add(_canonical_number(match.group(1)))
         for match in _LEADING_ITEM_ORDINAL_RE.finditer(text):
+            numbers.add(_canonical_number(match.group(1)))
+        for match in _PAREN_ORDINAL_RE.finditer(text):
             numbers.add(_canonical_number(match.group(1)))
         for match in _DOC_REF_TOKEN_RE.finditer(text):
             numbers.add(_canonical_number(match.group(1)))

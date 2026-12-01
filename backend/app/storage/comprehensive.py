@@ -83,8 +83,12 @@ def _concept_hits_sql(mode: str) -> str:
             + f", ts_rank_cd(to_tsvector('simple'::regconfig, n.text_indexed), {tsquery}))"
         )
     return f"""
+WITH concept_ids AS MATERIALIZED (
+    SELECT node_id FROM app_search_concept_node_ids($1::uuid[], $2::text[], '{mode}')
+)
 SELECT n.id AS node_id, n.document_id
-FROM document_nodes n
+FROM concept_ids c
+JOIN document_nodes n ON n.id = c.node_id
 JOIN documents d ON d.id = n.document_id
   AND d.deleted_at IS NULL AND d.suspended_at IS NULL
 JOIN document_versions dv ON dv.id = n.document_version_id
@@ -379,6 +383,7 @@ class ComprehensiveSearch:
                             or exc.__class__.__name__ == "QueryCanceledError"
                         ):
                             hits = []
+                            info["timed_out"] = True
                             info["note"] = (
                                 "Kênh theo nghĩa vượt thời gian chờ; "
                                 "kết quả tạm dùng các kênh còn lại."
@@ -409,6 +414,7 @@ class ComprehensiveSearch:
                 channel_info["concept"] = {
                     "terms": [item for item in concepts if item["selected"]],
                     "count": len(ranked["concept"]),
+                    "timed_out": bool(skipped),
                     "note": (f"Chưa tìm {len(skipped)} khái niệm mở rộng do hết thời gian: "
                              + ", ".join(skipped)) if skipped else None,
                 }

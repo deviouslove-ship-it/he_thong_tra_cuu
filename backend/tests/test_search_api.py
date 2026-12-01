@@ -332,3 +332,48 @@ async def test_comprehensive_exact_passes_exact_parameter_set() -> None:
         assert hits == []
     assert len(executed) >= 3
 
+
+def test_rls_gin_search_migration_and_sql_placeholders() -> None:
+    """Bug 1: search & concept SQL invoke GIN pre-filter functions with no leftover tokens."""
+    from pathlib import Path
+
+    from app.storage.comprehensive import _concept_hits_sql
+    from app.storage.search import _BASE_SQL, _FAST_EXACT_BASE_SQL
+    from app.storage.search_paging import candidates_sql, document_page_sql
+
+    mig = (
+        Path(__file__).resolve().parents[1]
+        / "app" / "migrations" / "0024_rls_search_performance.sql"
+    )
+    down = mig.with_name("0024_rls_search_performance.down.sql")
+    assert mig.is_file() and down.is_file()
+    sql_text = mig.read_text(encoding="utf-8")
+    for required in (
+        "app_readable_document_ids",
+        "app_search_matched_node_ids",
+        "app_search_concept_node_ids",
+        "document_nodes_version_approved_idx",
+    ):
+        assert required in sql_text
+
+    for base in (_BASE_SQL, _FAST_EXACT_BASE_SQL):
+        for kind in ("phrase", "terms", "approximate"):
+            for rendered in (document_page_sql(base, kind, 100), candidates_sql(base, kind, 100)):
+                assert "app_search_matched_node_ids" in rendered
+                assert f"'{kind}'" in rendered
+                assert "/*tier_kind*/" not in rendered
+                assert "/*terms_folded*/" not in rendered
+                assert "/*node_filter*/" not in rendered
+
+    approx_sql = SearchService(None)._approx_count_sql()
+    assert "app_search_matched_node_ids" in approx_sql
+    assert "'approximate'" in approx_sql
+    assert "/*tier_kind*/" not in approx_sql
+    assert "/*terms_folded*/" not in approx_sql
+
+    for mode in ("phrase", "terms"):
+        concept_sql = _concept_hits_sql(mode)
+        assert "app_search_concept_node_ids" in concept_sql
+        assert f"'{mode}'" in concept_sql
+
+

@@ -181,6 +181,8 @@ async def detail(
                WHERE a.action LIKE 'document.%' AND (
                  (a.target_type = 'document' AND a.target_id = $1)
                  OR ($3 AND a.target_type = 'document_version' AND a.target_id = ANY($2::text[]))
+                 OR ($3 AND a.target_type IN ('source_page', 'curator_review_task')
+                     AND a.metadata->>'document_version_id' = ANY($2::text[]))
                ) ORDER BY a.occurred_at DESC, a.id DESC LIMIT 50""",
             str(document_id), [str(item["id"]) for item in versions], readable,
         )
