@@ -52,7 +52,7 @@ def test_extract_upload_metadata_from_docx_circular() -> None:
     assert meta["document_number"] == "79/2024/TT-BCA"
     assert meta["doc_type"] == "circular"
     assert meta["publication_date"] == "2024-11-15"
-    assert meta["issuing_body"] == "Bộ Công An"
+    assert meta["issuing_body"] == "Bộ Công an"
     assert meta["title"]
     assert "đăng ký xe" in meta["title"]
 
@@ -62,3 +62,36 @@ def test_extract_upload_metadata_filename_fallback_for_scanned_pdf() -> None:
     assert meta["document_number"] == "1583/QĐ-BCA-QLXNC"
     assert meta["doc_type"] == "decision"
     assert meta["issuing_body"] == "Bộ Công an"
+
+    # Underscore-separated filename with trailing Vietnamese title words.
+    meta2 = extract_upload_metadata(
+        "104_2021_TT_BTC_quy_dinh_tai_chinh.pdf", b"%PDF-1.4\n%broken-scan"
+    )
+    assert meta2["document_number"] == "104/2021/TT-BTC"
+    assert meta2["doc_type"] == "circular"
+    assert meta2["issuing_body"] == "Bộ Tài chính"
+
+
+def test_extract_upload_metadata_inline_law_title_nfd_and_tail_adoption_date() -> None:
+    """Inline 'LUẬT ...' title, NFD Unicode, and last-page adoption date all populate."""
+    import unicodedata
+
+    body_filler = "\n".join(f"Điều {i}. Nội dung quy định chi tiết." for i in range(1, 260))
+    raw = (
+        "QUỐC HỘI\n"
+        "CỘNG HÒA XÃ HỘI CHỦ NGHĨA VIỆT NAM\n"
+        "Luật số: 47/2024/QH15\n"
+        "LUẬT QUY HOẠCH ĐÔ THỊ VÀ NÔNG THÔN\n"
+        "Căn cứ Hiến pháp nước Cộng hòa xã hội chủ nghĩa Việt Nam;\n"
+        + body_filler
+        + "\nLuật này được Quốc hội nước Cộng hòa xã hội chủ nghĩa Việt Nam khóa XV, "
+        "kỳ họp thứ 8 thông qua ngày 26 tháng 11 năm 2024.\n"
+    )
+    nfd_bytes = unicodedata.normalize("NFD", raw).encode("utf-8")
+    meta = extract_upload_metadata("random_upload_name.txt", nfd_bytes)
+    assert meta["document_number"] == "47/2024/QH15"
+    assert meta["doc_type"] == "law"
+    assert meta["issuing_body"] == "Quốc hội"
+    assert meta["publication_date"] == "2024-11-26"
+    assert meta["title"] and "quy hoạch đô thị và nông thôn" in meta["title"].lower()
+

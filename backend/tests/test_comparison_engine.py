@@ -812,3 +812,46 @@ def test_structural_ordinals_and_cited_article_lists_not_flagged_as_figure_chang
     assert len(stitched) == 1
     assert stitched[0].ocr is True
 
+
+def test_legislative_counts_and_preamble_citations_not_flagged_as_numbers() -> None:
+    """'37 Luật có liên quan…', 'Mẫu số 01', 'Mục 2.3', preamble 'Căn cứ' are not figures."""
+    left_title = _node(
+        "doan",
+        "Luật sửa đổi, bổ sung một số điều của 37 Luật có liên quan đến quy hoạch.",
+        ordinal=0,
+        node_type="paragraph",
+    )
+    right_title = _node(
+        "doan",
+        "Luật sửa đổi, bổ sung một số điều của 38 Luật có liên quan đến quy hoạch.",
+        ordinal=0,
+        node_type="paragraph",
+    )
+    res_count = diff_pair(
+        AlignedPair(left=left_title, right=right_title, alignment_method="structural_key")
+    )
+    assert res_count.signals.numbers_changed == ()
+
+    left_ref = _node(
+        "dieu:5",
+        "Thực hiện theo Mục 2.3 và Mẫu số 01 ban hành kèm theo Luật số 37.",
+        ordinal=1,
+    )
+    right_ref = _node(
+        "dieu:5",
+        "Thực hiện theo Mục 2.4 và Mẫu số 02 ban hành kèm theo Luật số 45.",
+        ordinal=1,
+    )
+    res_ref = diff_pair(
+        AlignedPair(left=left_ref, right=right_ref, alignment_method="structural_key")
+    )
+    assert res_ref.signals.numbers_changed == ()
+
+    left_pre = _node("doan", "Căn cứ Luật số 37/2018/QH14 và 05 Nghị định hướng dẫn;", ordinal=2)
+    right_pre = _node("doan", "Căn cứ Luật số 47/2024/QH15 và 08 Nghị định hướng dẫn;", ordinal=2)
+    res_pre = diff_pair(
+        AlignedPair(left=left_pre, right=right_pre, alignment_method="structural_key")
+    )
+    assert res_pre.signals.numbers_changed == ()
+
+

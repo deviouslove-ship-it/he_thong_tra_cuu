@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import re
 from collections.abc import Sequence
 from datetime import UTC, date, datetime
 from typing import Any
@@ -15,7 +14,7 @@ from ..storage.security_context import (
     set_system_security_context,
     set_user_security_context,
 )
-from .extract import number_key
+from .extract import TRUNCATED_NUMBER_RE, number_key
 from .resolver import STATUSES
 from .store import (
     clause_view,
@@ -93,6 +92,13 @@ LIMIT $4 OFFSET $5
 
 
 def _proposal(row: Any) -> dict[str, Any]:
+    raw_target_num = str(row["target_number"] or "").strip()
+    resolved_doc_num = str(row["target_doc_number"] or "").strip()
+    display_target_num = (
+        resolved_doc_num
+        if (resolved_doc_num and raw_target_num and TRUNCATED_NUMBER_RE.match(raw_target_num))
+        else row["target_number"]
+    )
     return {
         "id": str(row["id"]), "action": row["action"], "scope": row["scope"],
         "valid_from": row["valid_from"].isoformat() if row["valid_from"] else None,
@@ -102,7 +108,7 @@ def _proposal(row: Any) -> dict[str, Any]:
         "condition_text": row["condition_text"], "source_quote": row["source_quote"],
         "source_page": row["source_page"], "source_label": row["source_label"],
         "source_node_id": str(row["source_node_id"]),
-        "target_number": row["target_number"], "target_path": row["target_path"],
+        "target_number": display_target_num, "target_path": row["target_path"],
         "target_expression": row["target_expression"],
         "resolution_state": row["resolution_state"],
         "target_document_id": str(row["target_document_id"]) if row["target_document_id"]
@@ -117,29 +123,32 @@ def _proposal(row: Any) -> dict[str, Any]:
     }
 
 
-_TRUNCATED_DRAFT_RE = re.compile(r"^\d{1,5}[a-z]?/\d{4}/[A-ZĐ]+$")
-
-
 def _deduplicate_proposal_rows(rows: Sequence[Any]) -> list[Any]:
     """Prune truncated-number drafts (when full number exists) and duplicate pairs."""
     full_keys_by_source: dict[str, set[str]] = {}
     for row in rows:
-        num = str(row["target_number"] or "").strip()
-        if not num:
-            continue
         src = str(row["source_document_id"])
-        full_keys_by_source.setdefault(src, set()).add(number_key(num))
+        for field_name in ("target_number", "target_doc_number"):
+            val = str(row.get(field_name) or "").strip().rstrip("-/")
+            if val:
+                full_keys_by_source.setdefault(src, set()).add(number_key(val))
 
     best: dict[tuple[str, str, str, str, str], Any] = {}
     order: list[tuple[str, str, str, str, str]] = []
     for row in rows:
         src = str(row["source_document_id"])
-        num = str(row["target_number"] or "").strip()
+        raw_num = str(row["target_number"] or "").strip().rstrip("-/")
+        resolved_num = str(row.get("target_doc_number") or "").strip().rstrip("-/")
+        num = (
+            resolved_num
+            if (resolved_num and raw_num and TRUNCATED_NUMBER_RE.match(raw_num))
+            else raw_num
+        )
         nkey = number_key(num) if num else ""
         if (
             row["review_status"] == "draft"
             and num
-            and _TRUNCATED_DRAFT_RE.match(num)
+            and TRUNCATED_NUMBER_RE.match(num)
             and any(k.startswith(nkey + "-") for k in full_keys_by_source.get(src, ()))
         ):
             continue

@@ -215,3 +215,63 @@ def test_fee_question_prefers_fee_table_over_repeal_clause() -> None:
     assert "15.000" in answer.summary
     assert "Điều 4" in answer.points[0]
 
+
+def test_chat_filters_spaced_form_headers_and_unrelated_unnumbered_paragraphs() -> None:
+    """Spaced-out form headers ('Đ Ơ N  Đ Ề  N G H Ị…') & noisy paragraphs never lead answers."""
+    doc_id = str(uuid4())
+    form_item = {
+        **_item(
+            doc_id,
+            "",
+            "CỘNG HÒA XÃ HỘI CHỦ NGHĨA VIỆT NAM\nĐ Ơ N  Đ Ề  N G H Ị  C Ấ P  P H É P\n"
+            "Mẫu số 01. Họ và tên: ............ Địa chỉ: ............",
+            rank=1,
+            number="12/2024/TT-BCA",
+            title="Thông tư quy định cấp phép",
+            tier="direct",
+        ),
+        "node_type": "paragraph",
+        "path": "000090:doan",
+    }
+    unnumbered_item = {
+        **_item(
+            doc_id,
+            "",
+            "Nơi nhận: - Như Điều 10; - Lưu: VT.",
+            rank=2,
+            number="12/2024/TT-BCA",
+            title="Thông tư quy định cấp phép",
+            tier="related",
+        ),
+        "node_type": "paragraph",
+        "path": "000091:doan",
+    }
+    clause_item = {
+        **_item(
+            doc_id,
+            "Khoản 1 Điều 5",
+            "1. Thời hạn giải quyết hồ sơ cấp phép là 05 ngày làm việc kể từ ngày nhận đủ hồ sơ.",
+            rank=3,
+            number="12/2024/TT-BCA",
+            title="Thông tư quy định cấp phép",
+            tier="direct",
+        ),
+        "node_type": "clause",
+        "path": "000005:dieu:5/khoan:1",
+    }
+    composed = compose(
+        question="Thời hạn cấp phép là bao lâu?",
+        phrases=["thời hạn cấp phép"],
+        items=[form_item, unnumbered_item, clause_item],
+        rules=[],
+        as_of=AS_OF,
+    )
+    answer = composed.answer
+    assert answer is not None
+    assert "05 ngày làm việc" in answer.summary
+    assert "Đ Ơ N" not in answer.summary
+    assert len(composed.documents) == 1
+    labels = [c.label for c in composed.documents[0].clauses]
+    assert labels == ["Khoản 1 Điều 5"]
+
+

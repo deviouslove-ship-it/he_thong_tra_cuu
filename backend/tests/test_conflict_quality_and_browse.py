@@ -826,3 +826,58 @@ def test_subordinate_agency_inline_recipient_and_doc_amendment_link_regressions(
     assert approved_finding is not None
     assert approved_finding.finding_type == "superseded_already"
 
+
+def test_authority_extraction_trims_clause_tail_deduplicates_and_matches_variants() -> None:
+    """No repeated 'Bộ Quốc phòng, Bộ Quốc phòng thì hồ sơ' and no false old/new mismatch."""
+    from app.analysis.signals import LogicalNode
+    from app.conflicts.detector import (
+        _authorities_equivalent,
+        _build_explanation,
+        _extract_authority_map,
+    )
+
+    node = LogicalNode(
+        primary_node_id=uuid4(),
+        member_node_ids=(uuid4(),),
+        node_type="clause",
+        structural_key="dieu:6/khoan:1",
+        raw_path="000001:dieu:6/khoan:1",
+        citation_label="Khoản 1 Điều 6",
+        label_original="1.",
+        text_original=(
+            "Đối với hồ sơ thuộc thẩm quyền giải quyết của Bộ Quốc phòng thì hồ sơ được nộp "
+            "trực tiếp tại Cục Quản lý xuất nhập cảnh hoặc Bộ trưởng Bộ Quốc phòng xem xét."
+        ),
+        text_folded="",
+        page_start=1,
+        page_end=1,
+        ordinal=1,
+    )
+    auth_map = _extract_authority_map(node)
+    labels = list(auth_map.values())
+    assert "Bộ Quốc phòng" in labels
+    assert "Cục Quản lý xuất nhập cảnh" in labels
+    assert not any("thì" in label or "hồ sơ" in label for label in labels)
+    assert sum(1 for label in labels if "Quốc phòng" in label) == 1
+
+    # Old vs new agency naming variants must be recognized as equivalent.
+    assert _authorities_equivalent("bo giao thong van tai", "bo xay dung")
+    assert _authorities_equivalent("bo ke hoach va dau tu", "bo tai chinh")
+    assert _authorities_equivalent("bo tai nguyen va moi truong", "bo nong nghiep va moi truong")
+    assert _authorities_equivalent("bo thong tin va truyen thong", "bo khoa hoc va cong nghe")
+    assert _authorities_equivalent("bo lao dong thuong binh va xa hoi", "bo noi vu")
+    assert _authorities_equivalent("tong cuc hai quan", "cuc hai quan")
+    assert _authorities_equivalent("uy ban nhan dan tinh", "uy ban nhan dan cap tinh")
+    assert _authorities_equivalent("chu tich uy ban nhan dan cap tinh", "uy ban nhan dan tinh")
+    assert _authorities_equivalent("cuc quan ly xuat nhap canh bo cong an", "bo cong an")
+
+    # Explanation deduplicates repeated variants of the same agency.
+    explanation = _build_explanation(
+        "contradiction",
+        ["authority_divergence"],
+        auth_a=["Bộ Quốc phòng", "Bộ trưởng Bộ Quốc phòng"],
+        auth_b=["Bộ Công an"],
+    )
+    assert explanation.count("Bộ Quốc phòng") == 1
+
+

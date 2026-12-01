@@ -381,7 +381,7 @@ _MATCHED_NUMBER_VERSIONS_SQL = (
     "JOIN documents d ON d.id = dv.document_id "
     "WHERE dv.id = ANY($1::uuid[]) AND d.document_number IS NOT NULL "
     "AND (" + number_key_sql("d.document_number") + " = $2 "
-    "OR regexp_replace(" + number_key_sql("d.document_number") + ", '\\\\([^)]*\\\\)$', '') = $2)"
+    "OR regexp_replace(" + number_key_sql("d.document_number") + ", '\\([^)]*\\)$', '') = $2)"
 )
 
 # $11 holds the version ids returned by ``_SELECTED_VERSIONS_SQL``; nodes are
@@ -486,6 +486,7 @@ WITH matched_nodes AS (
       AND ($5::text[] IS NULL OR d.doc_type = ANY($5::text[]))
       AND ($6::text IS NULL OR position(lower($6) in lower(COALESCE(d.issuing_body, ''))) > 0)
       AND ($12::text = '' OR """ + number_key_sql("d.document_number") + """ = $12)
+      AND ($7::date IS NULL OR TRUE)
       AND (NOT $8::boolean OR TRUE)
       AND ($1::text IS NULL OR TRUE)
       AND ($2::text IS NULL OR TRUE)
@@ -523,7 +524,7 @@ SELECT count(*) AS approximate
 FROM (
     SELECT 1 FROM base
 """ + _APPROX_WHERE_SQL + """
-LIMIT {limit}
+LIMIT /*limit*/
 ) capped
 """
 
@@ -998,9 +999,11 @@ class SearchService:
         ]
 
     def _approx_count_sql(self) -> str:
-        return _APPROX_COUNT_SQL_TEMPLATE.replace(
-            NODE_FILTER, _APPROX_NODE_FILTER
-        ).format(limit=self._approximate_count_limit)
+        return (
+            _APPROX_COUNT_SQL_TEMPLATE
+            .replace(NODE_FILTER, _APPROX_NODE_FILTER)
+            .replace("/*limit*/", str(self._approximate_count_limit))
+        )
 
     def _params(
         self,

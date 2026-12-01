@@ -803,3 +803,188 @@ def test_circular_79_2024_article_39_extracts_both_repeals_without_title_citatio
     assert len(deduped) == 1
     assert deduped[0]["target_number"] == "74/2025/QĐ-UBND"
 
+
+def test_repeal_list_with_bare_sau_colon_across_all_tree_shapes() -> None:
+    """Regression: 'Bãi bỏ các văn bản sau:' + a), b) must yield repeal proposals."""
+    eff = date(2026, 7, 1)
+
+    # 1. Standard tree_parser shape: clause '2. Bãi bỏ các văn bản sau:' + child point nodes.
+    art = _article("Điều 10. Hiệu lực thi hành", "a10")
+    cl2 = NodeText("c2", "clause", "000010:dieu:10/khoan:2", "2. Bãi bỏ các văn bản sau:", 1, "a10")
+    pt_a = NodeText(
+        "pa", "point", "000010:dieu:10/khoan:2/diem:a",
+        "a) Thông tư số 12/2020/TT-BTC ngày 01 tháng 3 năm 2020 của Bộ Tài chính;",
+        1, "c2",
+    )
+    pt_b = NodeText(
+        "pb", "point", "000010:dieu:10/khoan:2/diem:b",
+        "b) Quyết định số 34/2021/QĐ-TTg ngày 15 tháng 6 năm 2021 của Thủ tướng Chính phủ.",
+        1, "c2",
+    )
+    rels_tree = _relations(art, cl2, pt_a, pt_b, effective_from=eff)
+    assert [(r.action, r.target.number) for r in rels_tree] == [
+        ("repeal", "12/2020/TT-BTC"),
+        ("repeal", "34/2021/QĐ-TTg"),
+    ]
+
+    # 2. Sibling shape: a), b) attached directly under the article as siblings of clause 2.
+    sib_a = NodeText(
+        "sa", "paragraph", "000010:dieu:10/p1",
+        "a) Thông tư số 12/2020/TT-BTC ngày 01/03/2020;",
+        1, "a10",
+    )
+    sib_b = NodeText(
+        "sb", "paragraph", "000010:dieu:10/p2",
+        "b) Thông tư số 56/2021/TT-BCA ngày 02/04/2021.",
+        1, "a10",
+    )
+    rels_sib = _relations(art, cl2, sib_a, sib_b, effective_from=eff)
+    assert [(r.action, r.target.number) for r in rels_sib] == [
+        ("repeal", "12/2020/TT-BTC"),
+        ("repeal", "56/2021/TT-BCA"),
+    ]
+
+    # 3. Inline inside a single article node WITHOUT semicolons (newline-separated a), b)),
+    #    with another clause before and after.
+    single_art = _article(
+        "Điều 10. Hiệu lực thi hành\n"
+        "1. Thông tư này thay thế Thông tư số 01/2019/TT-BTC.\n"
+        "2. Bãi bỏ các văn bản sau:\n"
+        "a) Thông tư số 12/2020/TT-BTC ngày 01/03/2020 của Bộ Tài chính\n"
+        "b) Điều 3 Thông tư số 56/2021/TT-BCA ngày 02/04/2021 của Bộ Công an.\n"
+        "3. Thủ trưởng các đơn vị chịu trách nhiệm thi hành.",
+        "a10_inline",
+    )
+    rels_inline = _relations(single_art, effective_from=eff)
+    assert {(r.action, r.target.number, r.target_path) for r in rels_inline} == {
+        ("replace", "01/2019/TT-BTC", None),
+        ("repeal", "12/2020/TT-BTC", None),
+        ("repeal_partial", "56/2021/TT-BCA", "Điều 3"),
+    }
+
+    # 4. 'Các văn bản sau hết hiệu lực:' & 'Ngưng hiệu lực các văn bản sau:'.
+    cl_het = NodeText(
+        "ch", "clause", "000011:dieu:11/khoan:1",
+        "1. Các văn bản sau hết hiệu lực: a) Thông tư số 11/2021/TT-BTC; "
+        "b) Thông tư số 22/2021/TT-BTP.",
+        1, "a10",
+    )
+    rels_het = _relations(art, cl_het, effective_from=eff)
+    assert [(r.action, r.target.number) for r in rels_het] == [
+        ("repeal", "11/2021/TT-BTC"),
+        ("repeal", "22/2021/TT-BTP"),
+    ]
+
+
+def test_truncated_target_numbers_are_repaired_and_upgraded() -> None:
+    """Regression: '.../2021/TT' must not lose agency suffix in _clean, extract, or store."""
+    from app.effectivity.extract import node_amendment_items
+    from app.effectivity.service import _deduplicate_proposal_rows, _proposal
+
+    cases = [
+        ("Thông tư số 12/2021/TT - BTC ngày 01/02/2021", "12/2021/TT-BTC"),
+        ("Thông tư số 01/2021/TT \u2013 BKHĐT ngày 01/02/2021", "01/2021/TT-BKHĐT"),
+        ("Thông tư số 01/2021/TT - BKHÐT ngày 01/02/2021", "01/2021/TT-BKHÐT"),
+        ("Quyết định số 15/2021/QĐ - TTg ngày 01/02/2021", "15/2021/QĐ-TTg"),
+        ("Thông tư số 10/2021/TT - BNN & PTNT ngày 01/02/2021", "10/2021/TT-BNN&PTNT"),
+        ("Thông tư số 12/2021/TT BTC ngày 01/02/2021", "12/2021/TT-BTC"),
+        ("Thông tư số 12/2021/TT\nBTC ngày 01/02/2021", "12/2021/TT-BTC"),
+        ("Thông tư số 12/2021/TT/BTC ngày 01/02/2021", "12/2021/TT-BTC"),
+        ("Thông tư số 12/2021/TT_BTC ngày 01/02/2021", "12/2021/TT-BTC"),
+        ("Thông tư số 12/2021/TT.BTC ngày 01/02/2021", "12/2021/TT-BTC"),
+        ("Thông tư số 12/2021/TT\uf02dBTC ngày 01/02/2021", "12/2021/TT-BTC"),
+        ("Thông tư số 12 / 2021 / TT - BTC ngày 01/02/2021", "12/2021/TT-BTC"),
+        ("Nghị quyết số 09/2021/NQ - TƯ ngày 01/02/2021", "09/2021/NQ-TƯ"),
+    ]
+    for raw, expected in cases:
+        refs = find_doc_refs(_clean(raw))
+        assert [r.number for r in refs] == [expected], raw
+
+    # Guard: never glue prose words onto a document number.
+    prose = _clean("Thông tư số 12/2021/TT-BTC - quy định về quản lý tài chính.")
+    assert [r.number for r in find_doc_refs(prose)] == ["12/2021/TT-BTC"]
+    upper_prose = _clean("THÔNG TƯ SỐ 12/2021/TT NGÀY 01/02/2021")
+    assert [r.number for r in find_doc_refs(upper_prose)] == ["12/2021/TT"]
+
+    # Same-document upgrade: preamble has full number, repeal clause has truncated number.
+    preamble = NodeText("p0", "paragraph", "000000:p0", "Căn cứ Thông tư số 45/2021/TT-BTC.", 1)
+    repeal_art = _article(
+        "Điều 5. Bãi bỏ Thông tư số 45/2021/TT kể từ ngày Thông tư này có hiệu lực.", "a5"
+    )
+    rels = _relations(preamble, repeal_art)
+    assert [(r.action, r.target.number) for r in rels] == [("repeal", "45/2021/TT-BTC")]
+
+    # Long amending clause: doc number straddling char 500 must not be truncated by slicing.
+    filler = "Nội dung giải thích dài. " * 20  # ~500 chars
+    long_clause = NodeText(
+        "c_long", "clause", "000001:dieu:1/khoan:1",
+        f"1. Sửa đổi khoản 2 Điều 4: {filler}Thông tư số 55/2021/TT-BCA ngày 15/05/2021.",
+        1, "a_long",
+    )
+    items = node_amendment_items(
+        [_article("Điều 1. Sửa đổi quy định", "a_long"), long_clause],
+        own_number_key=number_key(_OWN),
+    )
+    assert items and items[0][1].number == "55/2021/TT-BCA"
+
+    # Proposal display prefers resolved target_doc_number when target_number was truncated.
+    row = {
+        "id": "r1", "action": "repeal", "scope": "document", "valid_from": None, "valid_to": None,
+        "review_status": "draft", "proposed_by": "rule", "confidence": 0.9, "condition_text": None,
+        "source_quote": "Bãi bỏ Thông tư 45/2021/TT", "source_page": 1, "source_label": "Điều 5",
+        "source_node_id": "n1", "source_document_id": "s1",
+        "target_number": "45/2021/TT", "target_path": None,
+        "target_expression": "Thông tư 45/2021/TT", "resolution_state": "resolved",
+        "target_document_id": "t1", "target_doc_number": "45/2021/TT-BTC",
+        "target_title": "Thông tư 45", "target_node_id": None, "target_label": None,
+        "model_version": "rule:effectivity-v1", "reviewer": None, "reviewed_at": None,
+        "review_note": None, "review_batch_id": None,
+    }
+    assert _proposal(row)["target_number"] == "45/2021/TT-BTC"
+    deduped = _deduplicate_proposal_rows([
+        row,
+        {**row, "id": "r2", "resolution_state": "unresolved", "target_doc_number": None},
+    ])
+    assert len(deduped) == 1 and deduped[0]["id"] == "r1"
+
+
+async def test_match_target_with_number_repairs_truncated_circular_from_corpus() -> None:
+    """Unique corpus prefix match resolves and returns the full document number."""
+    from uuid import uuid4
+
+    from app.effectivity.extract import DocRef
+    from app.effectivity.store import match_target_with_number
+
+    target_id = uuid4()
+
+    class PrefixFakeConn:
+        def __init__(self) -> None:
+            self.calls = 0
+
+        async def fetch(self, sql: str, *params: object) -> list[dict[str, object]]:
+            self.calls += 1
+            if self.calls == 1:
+                return []  # exact match empty
+            assert "LIKE $1 || '-%'" in sql
+            assert params[0] == "45/2021/tt"
+            return [{
+                "id": target_id,
+                "doc_type": "circular",
+                "title": "Thông tư 45",
+                "document_number": "45/2021/TT-BTC",
+                "issuing_body": "Bộ Tài chính",
+                "publication_date": date(2021, 6, 18),
+                "effective_from": date(2021, 8, 1),
+                "key": "45/2021/tt-btc",
+            }]
+
+    ref = DocRef(
+        type_word="Thông tư", doc_type="circular", number="45/2021/TT",
+        number_key="45/2021/tt", issue_date=date(2021, 6, 18), start=0, end=10,
+    )
+    state, doc_id, full_num = await match_target_with_number(PrefixFakeConn(), ref)
+    assert state == "resolved"
+    assert doc_id == target_id
+    assert full_num == "45/2021/TT-BTC"
+
+

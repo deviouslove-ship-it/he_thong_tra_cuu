@@ -33,8 +33,8 @@ def number_key_sql(column: str) -> str:
         f"lower(translate(regexp_replace(COALESCE({column}, ''), '\\s+', '', 'g'), "
         f"'{_NUM_FOLD_FROM}', '{_NUM_FOLD_TO}'))"
     )
-    without_prefix = f"regexp_replace({translated}, '^so:?(?=[0-9])', '')"
-    return f"btrim(regexp_replace({without_prefix}, '-{{2,}}', '-', 'g'), '.-/')"
+    without_prefix = f"regexp_replace({translated}, '^so:?([0-9])', '\\1')"
+    return f"btrim(regexp_replace({without_prefix}, '--+', '-', 'g'), '.-/')"
 
 
 def vi_lower_sql(expression: str, *, builtin_unicode: bool = False) -> str:

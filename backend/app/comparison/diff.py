@@ -141,15 +141,29 @@ def _canonical_value(value: float) -> str:
 
 
 _STRUCTURAL_LIST_RE = re.compile(
-    r"(?i)\b(?:điều|khoản|điểm|chương|mục|phần|phụ\s+lục)\s+(?:từ\s+)?"
-    r"([0-9a-zđ]+(?:\s*(?:,|;|đến|-|–|(?:và|hoặc)(?!\s*\d+\s*"
+    r"(?i)\b(?:điều|khoản|điểm|chương|mục|phần(?:\s+thứ)?|phụ\s+lục|mẫu|biểu(?:\s+mẫu)?|"
+    r"bảng|khóa|kỳ\s+họp\s+thứ|lần\s+thứ|tập)\s+(?:số\s+|từ\s+)?"
+    r"([0-9a-zđ]+(?:\.[0-9]+)*(?:\s*(?:,|;|đến|-|–|(?:và|hoặc)(?!\s*\d+\s*"
     r"(?:ngày|tháng|năm|giờ|phút|%|đồng|triệu|tỷ|nghìn|trăm|đối\s+tượng|lần|người|km|kg|lít|m\b|cm\b|mm\b)))"
-    r"\s*(?:điều|khoản|điểm|chương|mục|phần|phụ\s+lục)?\s*[0-9a-zđ]+)*)"
+    r"\s*(?:điều|khoản|điểm|chương|mục|phần|phụ\s+lục|mẫu|biểu|bảng|số)?\s*[0-9a-zđ]+(?:\.[0-9]+)*)*)"
+)
+_LEGISLATIVE_COUNT_RE = re.compile(
+    r"(?i)\b(\d{1,4})\s+(?:bộ\s+luật|luật|pháp\s+lệnh|nghị\s+quyết|nghị\s+định|"
+    r"thông\s+tư(?:\s+liên\s+tịch)?|quyết\s+định|chỉ\s+thị|"
+    r"văn\s+bản(?:\s+quy\s+phạm\s+pháp\s+luật)?|"
+    r"điều|khoản|điểm|chương|mục|phụ\s+lục|biểu(?:\s+mẫu)?|mẫu|bảng|trang)\b"
 )
 _LEADING_ITEM_ORDINAL_RE = re.compile(
     r"(?:^|\n|[.;:]\s+)\s*(\d+)(?=[a-zđ]?\s*[.)]\s+)", re.IGNORECASE,
 )
-_DOC_REF_TOKEN_RE = re.compile(r"\b(\d{1,5})[a-z]?/(?:(\d{4})/)?[A-ZĐ][0-9A-Za-zĐđ\-]*\b")
+_DOC_REF_TOKEN_RE = re.compile(
+    r"\b(\d{1,5})[a-z]?\s*/\s*(?:(\d{4})\s*/\s*)?[A-ZĐÀ-Ỹ][0-9A-Za-zÀ-Ỹà-ỹĐđ&\-–—]*\b"
+)
+_DOC_TYPE_NUMBER_RE = re.compile(
+    r"(?i)\b(?:bộ\s+luật|luật|pháp\s+lệnh|nghị\s+quyết|nghị\s+định|thông\s+tư(?:\s+liên\s+tịch)?|"
+    r"quyết\s+định|chỉ\s+thị|công\s+văn|tờ\s+trình|mẫu|biểu|bảng|phụ\s+lục)\s+số\s+(\d{1,5})\b"
+)
+_PREAMBLE_ONLY_RE = re.compile(r"^\s*(?:căn\s+cứ\b|theo\s+đề\s+nghị\s+của\b)", re.IGNORECASE)
 # L13: a wage/benefit table declares its unit once ("Mức lương tối thiểu (đồng/tháng)")
 # and lists bare cells below, so those cells reach ``numbers_changed`` instead of
 # ``amounts_changed``.  Thousands grouping, or a unit declared for the whole block,
@@ -167,14 +181,20 @@ def _structural_numbers(*texts: str) -> set[str]:
     for raw in texts:
         text = raw or ""
         for match in _STRUCTURAL_LIST_RE.finditer(text):
-            for num in re.findall(r"\b(\d+)[a-z]?\b", match.group(1), re.IGNORECASE):
+            for num in re.findall(r"\b(\d+(?:\.\d+)*)[a-zđ]?\b", match.group(1), re.IGNORECASE):
                 numbers.add(_canonical_number(num))
+                for part in num.split("."):
+                    numbers.add(_canonical_number(part))
+        for match in _LEGISLATIVE_COUNT_RE.finditer(text):
+            numbers.add(_canonical_number(match.group(1)))
         for match in _LEADING_ITEM_ORDINAL_RE.finditer(text):
             numbers.add(_canonical_number(match.group(1)))
         for match in _DOC_REF_TOKEN_RE.finditer(text):
             numbers.add(_canonical_number(match.group(1)))
             if match.group(2):
                 numbers.add(_canonical_number(match.group(2)))
+        for match in _DOC_TYPE_NUMBER_RE.finditer(text):
+            numbers.add(_canonical_number(match.group(1)))
     return numbers
 
 
@@ -184,6 +204,12 @@ def _numbers_changed(
 ) -> tuple[str, ...]:
     """L13: changed plain numbers, excluding values already reported elsewhere."""
 
+    if (
+        (not left_text.strip() or _PREAMBLE_ONLY_RE.match(left_text))
+        and (not right_text.strip() or _PREAMBLE_ONLY_RE.match(right_text))
+        and (left_text.strip() or right_text.strip())
+    ):
+        return ()
     covered: set[str] = _structural_numbers(left_text, right_text)
     for spans in (left.deadlines, left.amounts_and_percents,
                   right.deadlines, right.amounts_and_percents):

@@ -385,6 +385,10 @@ class ComprehensiveSearch:
                             )
                         else:
                             raise
+                    finally:
+                        await connection.execute(
+                            f"SET LOCAL statement_timeout = {self._timeout_ms}"
+                        )
                     top = hits[0][2] if hits else 0.0
                     # L12: relative threshold alone let an out-of-corpus question
                     # surface arbitrary top hits; require the shared absolute floor too.
@@ -992,6 +996,8 @@ class ComprehensiveSearch:
                     item["skipped"] = True
                 return []
             raise
+        finally:
+            await connection.execute(f"SET LOCAL statement_timeout = {self._timeout_ms}")
         return [(str(row["node_id"]), str(row["document_id"])) for row in rows]
 
     async def _relation_hits(

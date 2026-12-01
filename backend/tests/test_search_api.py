@@ -246,3 +246,89 @@ def test_phrase_tier_matches_doc_number_and_search_timeout_returns_504() -> None
         res = client.get("/api/v1/search", headers=HEADERS, params={"q": "1583/QĐ-BCA-QLXNC"})
     assert res.status_code == 504
     assert res.json()["code"] in {"SEARCH_TIMEOUT", "QUERY_TIMEOUT"}
+
+
+def test_all_search_sql_queries_bind_contiguous_parameters_and_valid_regex() -> None:
+    """Regression: _FAST_EXACT_BASE_SQL dropped $7, crashing every comprehensive search."""
+    import re
+
+    from app.storage.search import (
+        _BASE_SQL,
+        _FAST_EXACT_BASE_SQL,
+        _MATCHED_NUMBER_VERSIONS_SQL,
+        _SELECTED_VERSIONS_SQL,
+    )
+    from app.storage.search_paging import (
+        candidates_sql,
+        document_page_sql,
+        number_key_sql,
+    )
+
+    def _param_nums(sql: str) -> list[int]:
+        return sorted({int(m) for m in re.findall(r"\$(\d+)", sql)})
+
+    for kind in ("phrase", "terms", "approximate"):
+        assert _param_nums(document_page_sql(_BASE_SQL, kind, 100)) == list(range(1, 18))
+        assert _param_nums(candidates_sql(_BASE_SQL, kind, 100)) == list(range(1, 18))
+        assert _param_nums(candidates_sql(_FAST_EXACT_BASE_SQL, kind, 100)) == list(
+            range(1, 18)
+        )
+
+    assert _param_nums(_SELECTED_VERSIONS_SQL) == list(range(1, 9))
+    assert _param_nums(_MATCHED_NUMBER_VERSIONS_SQL) == [1, 2]
+    approx_sql = SearchService(None)._approx_count_sql()
+    assert _param_nums(approx_sql) == list(range(1, 13))
+    assert "/*limit*/" not in approx_sql
+
+    # Regexes must be standard PostgreSQL ARE without lookahead or double-escaped parens.
+    nk_sql = number_key_sql("d.document_number")
+    assert "(?=" not in nk_sql
+    assert "'^so:?([0-9])', '\\1'" in nk_sql
+    assert "'\\([^)]*\\)$'" in _MATCHED_NUMBER_VERSIONS_SQL
+    assert "'\\\\(" not in _MATCHED_NUMBER_VERSIONS_SQL
+
+
+async def test_comprehensive_exact_passes_exact_parameter_set() -> None:
+    """Strict fake DB connection ensures _exact never sends an unbound parameter."""
+    import re
+    from uuid import uuid4
+
+    from app.storage.comprehensive import ComprehensiveRequest, ComprehensiveSearch
+    from app.storage.search import parse_search_query
+
+    executed: list[tuple[str, int]] = []
+
+    class StrictConn:
+        async def fetch(self, sql: str, *params: object) -> list[dict[str, object]]:
+            nums = sorted({int(m) for m in re.findall(r"\$(\d+)", sql)})
+            assert nums == list(range(1, len(params) + 1)), (
+                f"Parameter mismatch: sql uses {nums}, got {len(params)} args"
+            )
+            executed.append((sql, len(params)))
+            return []
+
+    svc = SearchService(None)
+    comp = ComprehensiveSearch(
+        svc,
+        None,
+        semantic_top_n=20,
+        semantic_relative_threshold=0.7,
+        rerank_top_n=20,
+        rerank_batch_size=10,
+        result_set_ttl_seconds=300,
+        concept_min_terms=3,
+    )
+    conn = StrictConn()
+    queries = (
+        ("đấu thầu", "auto"),
+        ('"báo cáo định kỳ"', "phrase"),
+        ("79/2024/TT-BCA", "auto"),
+    )
+    for raw, mode in queries:
+        parsed = parse_search_query(raw, mode)
+        hits, _info = await comp._exact(
+            conn, parsed, ComprehensiveRequest(query=raw, mode=mode), [uuid4()], AS_OF
+        )
+        assert hits == []
+    assert len(executed) >= 3
+

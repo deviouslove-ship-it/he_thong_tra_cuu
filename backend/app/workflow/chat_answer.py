@@ -47,6 +47,23 @@ _ARTICLE_LABEL = re.compile(r"^\s*(Điều\s+\d+[a-zđ]?)\s*[.:]?\s*(.*)$", re.I
 _PART_SUFFIX = re.compile(r"\s*\((phần\s+\d+)\)\s*$", re.IGNORECASE)
 _ARTICLE_IN_LABEL = re.compile(r"\bĐiều\s+(\d+[a-zđ]?)\b", re.IGNORECASE)
 _FORM_RE = re.compile(r"\bMẫu\s+số\b.{0,80}?\(?\s*Ban\s+hành\s+kèm\s+theo", re.IGNORECASE | re.S)
+_SPACED_FORM_HEADER_RE = re.compile(
+    r"(?:^|\s)(?:[A-ZĐÀ-Ỹ]\s+){4,}[A-ZĐÀ-Ỹ](?:\s|$)"
+)
+_FORM_TITLE_RE = re.compile(
+    r"^\s*(?:Mẫu\s+(?:số\s+)?[0-9A-Za-zĐđ\-]+|Đơn\s+đề\s+nghị|Tờ\s+khai|Giấy\s+đề\s+nghị|"
+    r"Bản\s+kê\s+khai|Biên\s+bản|CỘNG\s+HÒA\s+XÃ\s+HỘI\s+CHỦ\s+NGHĨA\s+VIỆT\s+NAM)\b",
+    re.IGNORECASE,
+)
+_FORM_FILL_BLANKS_RE = re.compile(r"\.{4,}|_{4,}|…{2,}")
+_PREAMBLE_BOILERPLATE_RE = re.compile(
+    r"^\s*(?:Căn\s+cứ\b|Nơi\s+nhận\s*:|CỘNG\s+HÒA\s+XÃ\s+HỘI\s+CHỦ\s+NGHĨA\s+VIỆT\s+NAM\b)",
+    re.IGNORECASE,
+)
+_ASK_FORM_RE = re.compile(
+    r"\b(?:biểu\s+mẫu|mẫu\s+số|mẫu\s+đơn|đơn\s+đề\s+nghị|tờ\s+khai|phụ\s+lục)\b",
+    re.IGNORECASE,
+)
 _TITLE_RELATION = re.compile(
     r"\b(sửa đổi, bổ sung|sửa đổi|bổ sung|bãi bỏ|thay thế|hướng dẫn thi hành|hướng dẫn)\b"
     r"[^.;]{0,80}?\b((?:Thông tư liên tịch|Thông tư|Nghị định|Quyết định|Luật|Chỉ thị)"
@@ -272,12 +289,25 @@ def compose(
             continue
         by_document.setdefault(item["document_id"], []).append(item)
 
+    asks_form = bool(question and _ASK_FORM_RE.search(question))
+
     def role(members: list[dict[str, Any]]) -> str:
         if all(member.get("listing") for member in members):
             return "reference"
-        if any(member["tier"] == "direct" and not member.get("listing") for member in members):
+        non_form = [
+            m for m in members
+            if asks_form or not _is_form_or_boilerplate_item(m)
+        ]
+        if any(
+            member["tier"] == "direct" and not member.get("listing")
+            for member in (non_form or [])
+        ):
             return "direct"
-        return "related"
+        if non_form:
+            return "related"
+        if any(member["tier"] == "direct" and not member.get("listing") for member in members):
+            return "related"
+        return "reference"
 
     roles = {document: role(members) for document, members in by_document.items()}
     ordered = ([d for d in by_document if roles[d] == "direct"]
@@ -417,6 +447,31 @@ def _article_key(item: dict[str, Any]) -> str:
     return f"dieu:{match.group(1).lower()}" if match else f"node:{item['node_id']}"
 
 
+def _is_unnumbered_paragraph(item: dict[str, Any]) -> bool:
+    if item.get("node_type") != "paragraph":
+        return False
+    label = item.get("label") or ""
+    path = (item.get("path") or "").lower()
+    return not _ARTICLE_IN_LABEL.search(label) and "/dieu:" not in path
+
+
+def _is_form_or_boilerplate_item(item: dict[str, Any]) -> bool:
+    """True for form headers ('Đ Ơ N  Đ Ề  N G H Ị…'), blank templates, or preamble noise."""
+    text = (item.get("quote_exact") or "").strip()
+    if not text:
+        return False
+    if _FORM_RE.search(text) or _SPACED_FORM_HEADER_RE.search(text[:240]):
+        return True
+    if len(_FORM_FILL_BLANKS_RE.findall(text)) >= 2 and not _ARTICLE_IN_LABEL.search(
+        item.get("label") or ""
+    ):
+        return True
+    if _is_unnumbered_paragraph(item):
+        if _FORM_TITLE_RE.search(text) or _PREAMBLE_BOILERPLATE_RE.search(text):
+            return True
+    return False
+
+
 def _pick_clauses(
     members: list[dict[str, Any]], rules: Sequence[Rule], limit: int, *, keep_listing: bool,
     question: str = "",
@@ -431,13 +486,26 @@ def _pick_clauses(
     usable = [item for item in members if keep_listing or not item.get("listing")] or members
     asks_figure = bool(question and _ASK_FIGURE_RE.search(question))
     asks_effectivity = bool(question and _EFFECTIVITY_QUESTION_RE.search(question))
+    asks_form = bool(question and _ASK_FORM_RE.search(question))
+    if not asks_form:
+        non_form = [item for item in usable if not _is_form_or_boilerplate_item(item)]
+        if non_form:
+            usable = non_form
+        numbered = [item for item in usable if not _is_unnumbered_paragraph(item)]
+        if numbered:
+            # Drop unrelated/low-tier unnumbered paragraphs when numbered clauses exist.
+            usable = [
+                item for item in usable
+                if not _is_unnumbered_paragraph(item)
+                or (item.get("tier") == "direct" and float(item.get("relevance") or 0.0) >= 0.7)
+            ] or numbered
 
     def framework(item: dict[str, Any]) -> bool:
         heading_text = _topic_heading(item) or ""
         codes = {code for _, code in topics_of(rules, heading_text, "")}
         # Sample forms appended to a document ("Mẫu số …, ban hành kèm theo …") restate
         # the subject in their own title; the articles that regulate it come first.
-        form = bool(_FORM_RE.search(item.get("quote_exact") or ""))
+        form = _is_form_or_boilerplate_item(item)
         if not asks_effectivity and (
             _FRAMEWORK_HEADING_RE.search(heading_text)
             or _REPEAL_LEAD_RE.search(item.get("quote_exact") or "")
@@ -450,9 +518,15 @@ def _pick_clauses(
             return False
         return not bool(_FIGURE.search(item.get("quote_exact") or ""))
 
-    def order(item: dict[str, Any]) -> tuple[bool, bool, bool, float, int]:
-        return (item.get("tier") != "direct", framework(item), lacks_figure(item),
-                -float(item.get("relevance") or 0.0), int(item.get("rank") or 0))
+    def order(item: dict[str, Any]) -> tuple[bool, bool, bool, bool, float, int]:
+        return (
+            item.get("tier") != "direct",
+            _is_unnumbered_paragraph(item),
+            framework(item),
+            lacks_figure(item),
+            -float(item.get("relevance") or 0.0),
+            int(item.get("rank") or 0),
+        )
 
     def heading_only(item: dict[str, Any]) -> bool:
         # An article whose own text is little more than its title: its clauses say more.
@@ -525,9 +599,18 @@ def _best_excerpt(
             return full.strip()
         return excerpt or full.strip()
 
+    def is_noisy(clause: AnswerClause) -> bool:
+        text = clause_text(clause)
+        if _SPACED_FORM_HEADER_RE.search(text[:240]) or _FORM_RE.search(text):
+            return True
+        if clause.label.startswith(("Đoạn không đánh số", "Phần mở đầu")):
+            return True
+        return False
+
     clauses = sorted(
         document.clauses,
         key=lambda clause: (
+            1 if is_noisy(clause) else 0,
             0 if clause.tier == "direct" else 1,
             0 if _FIGURE.search(clause_text(clause)) else 1,
             0 if any(char.isdigit() for char in clause_text(clause)) else 1,

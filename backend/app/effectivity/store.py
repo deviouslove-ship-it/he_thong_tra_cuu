@@ -11,7 +11,9 @@ from typing import Any
 from uuid import UUID
 
 from ..schemas import AmendmentStatus, EffectivityView, VerificationState
+from ..storage.search_paging import number_key_sql as _shared_number_key_sql
 from .extract import (
+    TRUNCATED_NUMBER_RE,
     DocRef,
     NodeText,
     detect_dates,
@@ -65,17 +67,39 @@ EFFECTIVE_STATUS_LATERAL = """
 
 
 def _number_key_sql(column: str) -> str:
-    return NUMBER_KEY_SQL.format(col=column)
+    return _shared_number_key_sql(column)
 
 
 # --------------------------------------------------------------- matching
-async def match_target(
-    connection: Any, ref: DocRef, *, exclude_document: UUID | None = None,
-) -> tuple[str, UUID | None]:
-    """Identity = number + type + issue date + issuing body (design §5).
+def _select_target_candidate(ref: DocRef, rows: Sequence[Any]) -> tuple[str, Any | None]:
+    if not rows:
+        return "unresolved", None
+    exact = [row for row in rows if row["key"] == ref.number_key]
+    candidates = exact or list(rows)
+    candidates = [row for row in candidates if _type_compatible(ref.doc_type, row)] or []
+    if not candidates:
+        return "ambiguous", None
+    if len(candidates) > 1 and ref.issue_date is not None:
+        dated = [row for row in candidates if row["publication_date"] == ref.issue_date]
+        candidates = dated or candidates
+    if len(candidates) > 1:
+        # A main document and its annexes share a number; the main one states
+        # its own effective date.
+        main = [row for row in candidates if row["effective_from"] is not None]
+        candidates = main or candidates
+    if len(candidates) == 1:
+        return "resolved", candidates[0]
+    return "ambiguous", None
 
-    Returns ``resolved`` with one document, ``ambiguous`` (several candidates the
-    rules cannot separate; a person decides) or ``unresolved`` (not in the store).
+
+async def match_target_with_number(
+    connection: Any, ref: DocRef, *, exclude_document: UUID | None = None,
+) -> tuple[str, UUID | None, str | None]:
+    """Like :func:`match_target`, also returning the matched document's full number.
+
+    When ``ref.number`` is a bare-type truncated number (e.g. ``12/2021/TT``) and
+    no exact match exists, falls back to a safe prefix match ``12/2021/tt-%`` so
+    a uniquely matching corpus document repairs the truncated number.
     """
 
     rows = await connection.fetch(
@@ -96,24 +120,42 @@ async def match_target(
           AND ($3::uuid IS NULL OR d.id <> $3)""",
         ref.number_key, _BASE_NUMBER.sub("", ref.number_key), exclude_document,
     )
-    if not rows:
-        return "unresolved", None
-    exact = [row for row in rows if row["key"] == ref.number_key]
-    candidates = exact or rows
-    candidates = [row for row in candidates if _type_compatible(ref.doc_type, row)] or []
-    if not candidates:
-        return "ambiguous", None
-    if len(candidates) > 1 and ref.issue_date is not None:
-        dated = [row for row in candidates if row["publication_date"] == ref.issue_date]
-        candidates = dated or candidates
-    if len(candidates) > 1:
-        # A main document and its annexes share a number; the main one states
-        # its own effective date.
-        main = [row for row in candidates if row["effective_from"] is not None]
-        candidates = main or candidates
-    if len(candidates) == 1:
-        return "resolved", candidates[0]["id"]
-    return "ambiguous", None
+    if not rows and TRUNCATED_NUMBER_RE.match(ref.number):
+        rows = await connection.fetch(
+            f"""/* effectivity prefix match */
+            SELECT d.id, d.doc_type, d.title, d.document_number, d.issuing_body,
+                   dv.publication_date, dv.effective_from,
+                   {_number_key_sql('d.document_number')} AS key
+            FROM documents d
+            JOIN LATERAL (
+                SELECT publication_date, effective_from FROM document_versions v
+                WHERE v.document_id = d.id AND v.review_status = 'approved'
+                  AND v.retired_at IS NULL
+                ORDER BY v.version_number DESC LIMIT 1) dv ON TRUE
+            WHERE d.deleted_at IS NULL AND d.document_number IS NOT NULL
+              AND {_number_key_sql('d.document_number')} LIKE $1 || '-%'
+              AND ($2::uuid IS NULL OR d.id <> $2)""",
+            ref.number_key, exclude_document,
+        )
+    state, chosen = _select_target_candidate(ref, rows)
+    if state == "resolved" and chosen is not None:
+        return "resolved", chosen["id"], str(chosen["document_number"] or "").strip() or None
+    return state, None, None
+
+
+async def match_target(
+    connection: Any, ref: DocRef, *, exclude_document: UUID | None = None,
+) -> tuple[str, UUID | None]:
+    """Identity = number + type + issue date + issuing body (design §5).
+
+    Returns ``resolved`` with one document, ``ambiguous`` (several candidates the
+    rules cannot separate; a person decides) or ``unresolved`` (not in the store).
+    """
+
+    state, target, _ = await match_target_with_number(
+        connection, ref, exclude_document=exclude_document
+    )
+    return state, target
 
 
 def _type_compatible(ref_type: str, row: Any) -> bool:
@@ -232,8 +274,18 @@ async def extract_version_relations(connection: Any, version_id: UUID) -> dict[s
     counts["ai_candidates"] = len(extraction.ai_candidates)
     for proposal in extraction.relations:
         assert proposal.target is not None
-        state, target = await match_target(
+        state, target, matched_number = await match_target_with_number(
             connection, proposal.target, exclude_document=meta["id"]
+        )
+        effective_number = (
+            matched_number
+            if (matched_number and TRUNCATED_NUMBER_RE.match(proposal.target.number))
+            else proposal.target.number
+        )
+        effective_key = (
+            proposal.key.replace(proposal.target.number_key, number_key(effective_number), 1)
+            if effective_number != proposal.target.number
+            else proposal.key
         )
         target_node = (
             await _resolve_node_path(connection, target, proposal.target_path)
@@ -251,11 +303,11 @@ async def extract_version_relations(connection: Any, version_id: UUID) -> dict[s
                ON CONFLICT (source_node_id, extraction_key) WHERE extraction_key IS NOT NULL
                DO NOTHING RETURNING id""",
             UUID(proposal.source_node_id), meta["id"], target, proposal.action,
-            proposal.valid_from, EXTRACTOR_REVISION, proposal.target.number,
+            proposal.valid_from, EXTRACTOR_REVISION, effective_number,
             proposal.target.doc_type, proposal.target.issue_date, proposal.target_path,
-            f"{proposal.target.type_word} {proposal.target.number}", state,
+            f"{proposal.target.type_word} {effective_number}", state,
             proposal.condition, proposal.confidence, proposal.quote, proposal.page,
-            proposal.key, proposal.scope, target_node,
+            effective_key, proposal.scope, target_node,
         )
         counts["relations"] += int(inserted is not None)
     for reference in extraction.references:
@@ -299,7 +351,7 @@ async def _store_node_amendments(
     """G3: "Sửa đổi khoản X Điều Y như sau" -> node-level proposal matched on the tree."""
 
     added = 0
-    targets: dict[str, tuple[str, UUID | None]] = {}
+    targets: dict[str, tuple[str, UUID | None, str | None]] = {}
     seen_item_keys: set[tuple[str, str, str, str]] = set(skip_keys)
     for node, ref, action, path in node_amendment_items(nodes, own_number_key=own_key):
         dedup_key = (node.node_id, action, ref.number_key, path.strip().lower())
@@ -307,10 +359,21 @@ async def _store_node_amendments(
             continue
         seen_item_keys.add(dedup_key)
         if ref.number_key not in targets:
-            targets[ref.number_key] = await match_target(
+            targets[ref.number_key] = await match_target_with_number(
                 connection, ref, exclude_document=meta["id"]
             )
-        state, document = targets[ref.number_key]
+        state, document, matched_number = targets[ref.number_key]
+        effective_number = (
+            matched_number
+            if (matched_number and TRUNCATED_NUMBER_RE.match(ref.number))
+            else ref.number
+        )
+        effective_nkey = number_key(effective_number)
+        if effective_nkey != ref.number_key:
+            upgraded_key = (node.node_id, action, effective_nkey, path.strip().lower())
+            if upgraded_key in seen_item_keys:
+                continue
+            seen_item_keys.add(upgraded_key)
         target_node = await _resolve_node_path(connection, document, path) if document else None
         inserted = await connection.fetchval(
             """INSERT INTO node_amendments
@@ -325,12 +388,12 @@ async def _store_node_amendments(
                DO NOTHING RETURNING id""",
             UUID(node.node_id), meta["id"], document, target_node, action,
             item_valid_from(node.text, meta["effective_from"]), EXTRACTOR_REVISION,
-            ref.number, ref.doc_type, path,
-            f"{path} {ref.type_word} {ref.number}",
+            effective_number, ref.doc_type, path,
+            f"{path} {ref.type_word} {effective_number}",
             "resolved" if target_node else ("ambiguous" if state == "ambiguous" else
                                             "unresolved"),
             re.sub(r"\s+", " ", node.text)[:1200], node.page,
-            f"node|{action}|{ref.number_key}|{path.lower()}",
+            f"node|{action}|{effective_nkey}|{path.lower()}",
         )
         added += int(inserted is not None)
     return added
@@ -396,24 +459,34 @@ async def rematch_unresolved(connection: Any, document_id: UUID) -> int:
             f"""SELECT id, target_number{extra} FROM {table}
                 WHERE target_document_id IS NULL AND target_number IS NOT NULL
                   AND source_document_id IS DISTINCT FROM $1
-                  AND regexp_replace({_number_key_sql('target_number')}, '\\([^)]*\\)$', '')
-                      = $2""",
+                  AND (
+                      regexp_replace({_number_key_sql('target_number')}, '\\([^)]*\\)$', '') = $2
+                      OR $2 LIKE ({_number_key_sql('target_number')} || '-%')
+                  )""",
             document_id, base,
         )
         for row in rows:
+            raw_num = str(row["target_number"]).strip()
             ref = DocRef(
                 type_word="", doc_type=(row.get("target_doc_type") if extra else None)
-                or ("consolidated" if "VBHN" in row["target_number"].upper() else "other"),
-                number=row["target_number"], number_key=number_key(row["target_number"]),
+                or ("consolidated" if "VBHN" in raw_num.upper() else "other"),
+                number=raw_num, number_key=number_key(raw_num),
                 issue_date=row.get("target_issue_date") if extra else None, start=0, end=0,
             )
-            state, target = await match_target(connection, ref)
+            state, target, matched_num = await match_target_with_number(connection, ref)
             if state == "resolved" and target is not None:
-                await connection.execute(
-                    f"UPDATE {table} SET target_document_id = $2, resolution_state = 'resolved'"
-                    " WHERE id = $1",
-                    row["id"], target,
-                )
+                if matched_num and TRUNCATED_NUMBER_RE.match(raw_num):
+                    await connection.execute(
+                        f"UPDATE {table} SET target_document_id = $2,"
+                        " resolution_state = 'resolved', target_number = $3 WHERE id = $1",
+                        row["id"], target, matched_num,
+                    )
+                else:
+                    await connection.execute(
+                        f"UPDATE {table} SET target_document_id = $2, resolution_state = 'resolved'"
+                        " WHERE id = $1",
+                        row["id"], target,
+                    )
                 changed += 1
             elif state == "ambiguous":
                 await connection.execute(

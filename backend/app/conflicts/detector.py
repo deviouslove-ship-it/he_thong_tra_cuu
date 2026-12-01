@@ -259,17 +259,34 @@ _LOCAL_LEVEL_VI: tuple[tuple[str, str], ...] = (
 )
 
 _AGENCY_TITLE_RE = re.compile(
-    r"(?:(?:Bộ\s+trưởng\s+)?Bộ|(?:Giám\s+đốc\s+)?Sở|(?:Tổng\s+)?Cục|Chi\s+cục)\s+"
+    r"(?:(?:Bộ\s+trưởng\s+|Thứ\s+trưởng\s+)?Bộ|(?:Giám\s+đốc\s+)?Sở"
+    r"|(?:Tổng\s+cục\s+trưởng\s+)?Tổng\s+[Cc]ục|(?:Cục\s+trưởng\s+)?Cục"
+    r"|(?:Chi\s+cục\s+trưởng\s+)?Chi\s+cục)[ \t]+"
     r"[A-ZĐÀÁẢÃẠĂẰẮẲẴẶÂẦẤẨẪẬÈÉẺẼẸÊỀẾỂỄỆÌÍỈĨỊÒÓỎÕỌÔỒỐỔỖỘƠỜỚỞỠỢÙÚỦŨỤƯỪỨỬỮỰỲÝỶỸỴ]"
-    r"[A-Za-zÀ-ỹĐđ0-9\s\-–&]{1,80}"
+    r"[A-Za-zÀ-ỹĐđ0-9 \t\-–&]{1,75}"
 )
 _AGENCY_STOP_SPLIT_RE = re.compile(
     r"(?<!\w)(?:"
-    r"quyết định|cấp|phê duyệt|thẩm định|thu hồi|kiểm tra|ban hành|thanh tra|"
-    r"thực hiện|quy định|hướng dẫn|có trách nhiệm|chủ trì|phối hợp|báo cáo|"
+    r"quyết định|cấp phép|cấp|phê duyệt|thẩm định|thu hồi|kiểm tra|ban hành|thanh tra|"
+    r"thực hiện|quy định|hướng dẫn|có trách nhiệm|chịu trách nhiệm|chủ trì|phối hợp|báo cáo|"
     r"tổ chức|xem xét|giải quyết|tiếp nhận|quản lý|nộp|gửi|thuộc|trực\s+thuộc|"
-    r"tại|theo|của|cho|đối với|là|phải|được|không|trên|trong|về|và các|hoặc"
+    r"tại|theo|của|cho|đối với|là|phải|được|không|trên|trong|về|và các|hoặc|"
+    r"thì|nếu|khi|sẽ|đã|đang|có|cần|chỉ|còn|nhưng|mà|bằng|bởi|từ|đến|với|như|"
+    r"sau|trước|để|do|vì|nên|hay|cũng|đều|này|đó|"
+    r"hồ sơ|trường hợp|thời hạn|kết quả|văn bản|đề nghị|thông báo|xác nhận|trả lời|"
+    r"yêu cầu|chuyển|ký|công bố|cung cấp|đăng ký|phân cấp|ủy quyền|áp dụng|sử dụng|"
+    r"bảo đảm|căn cứ|tiến hành|thành lập|rà soát|tổng hợp|thống kê|công khai|niêm yết|"
+    r"duyệt|xét|giao|nhận|trả|thu|chi|đổi|mở|đóng|ngưng|tạm|dừng|hủy|chấm dứt|"
+    r"gia hạn|điều chỉnh|sửa đổi|bổ sung|thay thế|bãi bỏ|giám sát|đánh giá|xử lý|"
+    r"giải trình|thống nhất|kiến nghị|trình|phân công|chỉ đạo|điều hành|theo dõi|"
+    r"đôn đốc|khai thác|vận hành|quản trị|bảo vệ|kiểm soát|xác minh|đối chiếu|"
+    r"lưu giữ|lưu trữ|cập nhật|tích hợp|kết nối|chia sẻ|chứng thực|công chứng|"
+    r"giám định|kiểm định|thử nghiệm|chứng nhận|tước|phạt|cưỡng chế|"
+    r"cơ quan|đơn vị|cá nhân|người|các"
     r")(?!\w)"
+)
+_AGENCY_TRAILING_NOISE_RE = re.compile(
+    r"(?i)(?:\s+(?:và|hoặc|của|về|tại|trong|cho|với|là|có|thì|để|do|từ|đến|khi|nếu|theo|này|đó))+$"
 )
 
 
@@ -1114,13 +1131,28 @@ def _extract_authority_map(node: LogicalNode) -> dict[str, str]:
                 )
 
     normalized_orig = normalize_text(authority_text)
-    for match in _AGENCY_TITLE_RE.finditer(normalized_orig):
-        cut = _AGENCY_STOP_SPLIT_RE.split(match.group(0), maxsplit=1)[0]
+    pos = 0
+    while True:
+        agency_match = _AGENCY_TITLE_RE.search(normalized_orig, pos)
+        if agency_match is None:
+            break
+        cut = _AGENCY_STOP_SPLIT_RE.split(agency_match.group(0), maxsplit=1)[0]
+        pos = agency_match.start() + max(1, len(cut))
         display = re.sub(r"\s+", " ", cut).strip(" ,;:-–.")
+        display = _AGENCY_TRAILING_NOISE_RE.sub("", display).strip(" ,;:-–.")
         norm = normalize_issuing_authority(display)
-        if norm and len(norm.split()) >= 2 and norm not in found:
+        if not norm or len(norm.split()) < 2 or len(norm.split()) > 9 or len(display) > 70:
+            continue
+        if norm not in found:
             found[norm] = display
-    return found
+    # Deduplicate redundant variants inside the same clause (e.g. "Bộ Quốc phòng" and
+    # "Bộ trưởng Bộ Quốc phòng" or an equivalent subordinate/alias form).
+    deduped: dict[str, str] = {}
+    for key in sorted(found, key=lambda item: (len(item.split()), len(item), item)):
+        if any(_authorities_equivalent(key, existing) for existing in deduped):
+            continue
+        deduped[key] = found[key]
+    return deduped
 
 
 _AUTHORITY_GENERIC_WORDS = frozenset({
@@ -1139,15 +1171,66 @@ _PARENT_AGENCY_QUALIFIER_PREFIXES = (
     "hdnd ",
 )
 
+_AUTHORITY_EQUIVALENCE_GROUPS: tuple[frozenset[str], ...] = (
+    frozenset({"bo ke hoach va dau tu", "bo tai chinh"}),
+    frozenset({"bo giao thong van tai", "bo xay dung"}),
+    frozenset({"bo tai nguyen va moi truong", "bo nong nghiep va moi truong"}),
+    frozenset({"bo nong nghiep va phat trien nong thon", "bo nong nghiep va moi truong"}),
+    frozenset({"bo thong tin va truyen thong", "bo khoa hoc va cong nghe"}),
+    frozenset({"bo lao dong thuong binh va xa hoi", "bo noi vu"}),
+    frozenset({"uy ban dan toc", "bo dan toc va ton giao"}),
+    frozenset({"co quan quan ly xuat nhap canh", "cuc quan ly xuat nhap canh"}),
+)
+
+
+def _canonical_authority_key(auth: str) -> str:
+    """Fold head-of-agency titles, local level wording, and legacy prefixes."""
+    value = re.sub(r"\s+", " ", auth).strip()
+    if not value:
+        return ""
+    value = re.sub(
+        r"^(?:bo truong|thu truong)\s+(?=bo\b)", "", value
+    )
+    value = re.sub(r"^giam doc\s+(?=so\b)", "", value)
+    value = re.sub(r"^tong cuc truong\s+(?=tong cuc\b)", "", value)
+    value = re.sub(r"^cuc truong\s+(?=cuc\b)", "", value)
+    value = re.sub(r"^chi cuc truong\s+(?=chi cuc\b)", "", value)
+    value = re.sub(r"^chu tich\s+(?=uy ban nhan dan\b)", "", value)
+    value = re.sub(r"^tong cuc\s+", "cuc ", value)
+    value = re.sub(r"\s+viet nam$", "", value)
+    # Normalize local government level wording ("UBND tỉnh" / "UBND thành phố" <-> "UBND cấp tỉnh").
+    value = re.sub(
+        r"^(uy ban nhan dan|hoi dong nhan dan)\s+"
+        r"(?:tinh\s+thanh pho(?:\s+truc thuoc trung uong)?"
+        r"|tinh|thanh pho(?:\s+truc thuoc trung uong)?)$",
+        r"\1 cap tinh",
+        value,
+    )
+    value = re.sub(
+        r"^(uy ban nhan dan|hoi dong nhan dan)\s+(?:huyen|quan|thi xa)$",
+        r"\1 cap huyen",
+        value,
+    )
+    value = re.sub(
+        r"^(uy ban nhan dan|hoi dong nhan dan)\s+(?:xa|phuong|thi tran)$",
+        r"\1 cap xa",
+        value,
+    )
+    return value.strip()
+
 
 def _authorities_equivalent(auth_a: str, auth_b: str) -> bool:
-    """Return True when two agency keys denote the same or subordinate/parent unit."""
+    """Return True when two agency keys denote the same, merged, or parent/child unit."""
 
     if not auth_a or not auth_b:
         return False
-    if auth_a == auth_b:
+    canon_a = _canonical_authority_key(auth_a)
+    canon_b = _canonical_authority_key(auth_b)
+    if canon_a == canon_b:
         return True
-    short, long = (auth_a, auth_b) if len(auth_a) <= len(auth_b) else (auth_b, auth_a)
+    if any(canon_a in group and canon_b in group for group in _AUTHORITY_EQUIVALENCE_GROUPS):
+        return True
+    short, long = (canon_a, canon_b) if len(canon_a) <= len(canon_b) else (canon_b, canon_a)
     if long.startswith(short + " "):
         suffix = long[len(short) + 1:].strip()
         if any(
@@ -1155,6 +1238,11 @@ def _authorities_equivalent(auth_a: str, auth_b: str) -> bool:
             for prefix in _PARENT_AGENCY_QUALIFIER_PREFIXES
         ):
             return True
+    if long.endswith(" " + short) and any(
+        short == prefix.strip() or short.startswith(prefix)
+        for prefix in _PARENT_AGENCY_QUALIFIER_PREFIXES
+    ):
+        return True
     return False
 
 
@@ -1426,8 +1514,20 @@ def _build_explanation(
     if "deontic_polarity_conflict" in signals:
         parts.append("trái ngược tính chất bắt buộc/cấm/cho phép")
     if "authority_divergence" in signals:
+        def _unique_labels(items: Sequence[str]) -> list[str]:
+            seen_keys: set[str] = set()
+            out: list[str] = []
+            for label in items:
+                key = _canonical_authority_key(normalize_issuing_authority(label))
+                if not key or key in seen_keys:
+                    continue
+                seen_keys.add(key)
+                out.append(label)
+            return out
+
         parts.append(
-            f"khác cơ quan có thẩm quyền ({', '.join(auth_a)} và {', '.join(auth_b)})"
+            "khác cơ quan có thẩm quyền "
+            f"({', '.join(_unique_labels(auth_a))} và {', '.join(_unique_labels(auth_b))})"
         )
     detail = "; ".join(parts) if parts else "có tín hiệu xung đột quy phạm"
     return f"Phát hiện dấu hiệu mâu thuẫn quy phạm trên cùng chủ thể: {detail}."
