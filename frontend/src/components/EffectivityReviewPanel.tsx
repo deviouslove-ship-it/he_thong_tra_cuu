@@ -208,7 +208,13 @@ export function EffectivityReviewPanel({ accessToken }: { accessToken: string })
                     {item.target_label ? ` · ${item.target_label}` : ""}
                     {item.target_path && !item.target_label ? ` · ${item.target_path}` : ""}
                     <br />
-                    <small>{MATCH_LABELS[item.resolution_state]}</small>
+                    <small>
+                      {item.resolution_state === "unresolved" &&
+                      item.target_document_id &&
+                      item.scope === "node"
+                        ? "Đã khớp văn bản — chưa khớp điều khoản"
+                        : MATCH_LABELS[item.resolution_state]}
+                    </small>
                   </td>
                   <td>
                     <input

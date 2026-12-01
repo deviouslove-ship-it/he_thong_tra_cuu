@@ -144,16 +144,23 @@ def document_page_sql(base_sql: str, kind: str, candidate_limit: int | None = No
     if candidate_limit is not None:
         limit_sql = f"\n    LIMIT {max(1, int(candidate_limit))}"
     condition, node_condition, tier, score = _tier_parts(kind)
+    folded_title_sql = (
+        f"regexp_replace(lower(translate(COALESCE(title, ''), '{_NUM_FOLD_FROM}', "
+        f"'{_NUM_FOLD_TO}')), '[^0-9a-z]+', ' ', 'g')"
+    )
+    folded_query_sql = "btrim(regexp_replace(COALESCE($17::text, ''), '[^0-9a-z]+', ' ', 'g'))"
     return _render_node_filter(base_sql, node_condition, kind=kind) + f"""
 , candidates AS MATERIALIZED (
     SELECT base.*, {tier} AS tier, {score} AS score
     FROM base WHERE ({condition}) AND ($17::text IS NULL OR TRUE){limit_sql}
 ), best_documents AS (
-    SELECT DISTINCT ON (document_id) document_id, document_number, tier, score, node_id
+    SELECT DISTINCT ON (document_id) document_id, document_number, title, tier, score, node_id
     FROM candidates ORDER BY document_id, tier, score DESC, node_id
 ), document_order AS (
     SELECT document_id, row_number() OVER (
         ORDER BY COALESCE($12::text <> '' AND {_NUMBER_KEY} = $12, FALSE) DESC,
+                 COALESCE(length({folded_query_sql}) >= 8
+                          AND position({folded_query_sql} in {folded_title_sql}) > 0, FALSE) DESC,
                  tier, score DESC, node_id
     ) AS document_position FROM best_documents
 ), page_documents AS MATERIALIZED (

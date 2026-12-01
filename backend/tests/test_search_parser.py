@@ -185,3 +185,26 @@ def test_clause_window_pagination_is_applied_per_document() -> None:
     )
     assert last[0].has_more_clauses is False
     assert len(last[0].clauses) == 2
+
+
+def test_title_match_helper_and_multipage_focus_page() -> None:
+    """Exact title search ranks report first; multi-page node resolves page 2 past first span."""
+    from app.storage.comprehensive import _is_title_match, resolve_focus_page
+    from app.storage.search_paging import document_page_sql
+
+    query_folded = "bao cao ket qua cai cach hanh chinh nam 2025"
+    query_tokens = {tok for tok in query_folded.split() if len(tok) >= 2}
+    assert _is_title_match(
+        query_folded, query_tokens, "Báo cáo kết quả cải cách hành chính năm 2025"
+    )
+    assert not _is_title_match(
+        query_folded, query_tokens, "Nghị định quy định về mức lương tối thiểu"
+    )
+
+    assert resolve_focus_page(3, 4, 500, 220, 100) == 3
+    assert resolve_focus_page(3, 4, 500, 220, 310) == 4
+    assert resolve_focus_page(3, 3, 500, 500, 310) == 3
+
+    sql = document_page_sql("WITH base AS (SELECT 1)", "terms")
+    assert "COALESCE(length(" in sql and "position(" in sql
+

@@ -218,4 +218,75 @@ def test_extract_upload_metadata_scanned_pdf_uses_page1_ocr_when_available(monke
     assert meta["title"] and "xác định yếu tố cấu thành doanh thu" in meta["title"].lower()
 
 
+def test_extract_upload_metadata_report_uses_own_header_not_cited_doc() -> None:
+    """Report metadata must use its own header, never cited doc number/date or 'Báo Cáo' body."""
+    content = (
+        "ỦY BAN NHÂN DÂN TỈNH QUẢNG NINH\n"
+        "CỘNG HÒA XÃ HỘI CHỦ NGHĨA VIỆT NAM\n"
+        "Độc lập - Tự do - Hạnh phúc\n"
+        "Số: 125/BC-UBND\n"
+        "Quảng Ninh, ngày 20 tháng 10 năm 2025\n"
+        "BÁO CÁO\n"
+        "Kết quả thực hiện Nghị định số 73/2024/NĐ-CP ngày 30/6/2024 của Chính phủ\n"
+        "Kính gửi: Bộ Nội vụ\n"
+        "Thực hiện Nghị định số 73/2024/NĐ-CP ngày 30 tháng 6 năm 2024 của Chính phủ...\n"
+    ).encode()
+    meta = extract_upload_metadata("bao_cao_tong_ket.txt", content)
+    assert meta["document_number"] == "125/BC-UBND"
+    assert meta["publication_date"] == "2025-10-20"
+    assert meta["issuing_body"] == "Ủy ban nhân dân tỉnh Quảng Ninh"
+    assert "Báo Cáo" not in (meta["issuing_body"] or "")
+    assert meta["title"] and meta["title"].startswith("Báo cáo kết quả thực hiện")
+
+    # Report without its own number/date in header must NOT steal cited decree's number or date.
+    content_no_num = (
+        "BỘ NỘI VỤ\n"
+        "CỘNG HÒA XÃ HỘI CHỦ NGHĨA VIỆT NAM\n"
+        "Số:    /BC-BNV\n"
+        "Hà Nội, ngày   tháng   năm 2025\n"
+        "BÁO CÁO\n"
+        "Tổng kết thi hành Nghị định số 73/2024/NĐ-CP ngày 30/6/2024\n"
+        "Kính gửi: Thủ tướng Chính phủ\n"
+        "Thực hiện Nghị định số 73/2024/NĐ-CP ngày 30 tháng 6 năm 2024 của Chính phủ...\n"
+    ).encode()
+    meta2 = extract_upload_metadata("du_thao_bao_cao.txt", content_no_num)
+    assert meta2["document_number"] is None
+    assert meta2["publication_date"] is None
+    assert meta2["issuing_body"] == "Bộ Nội vụ"
+    assert meta2["title"] and meta2["title"].startswith("Báo cáo tổng kết thi hành")
+
+
+def test_extract_upload_metadata_scanned_decision_not_misclassified_as_official_letter(
+    monkeypatch,
+) -> None:
+    """Scanned Quyết định with OCR diacritic noise stays 'decision' and ignores cited dates."""
+    import pypdfium2 as pdfium
+
+    from app.documents import metadata_extract as mod
+
+    pdf = pdfium.PdfDocument.new()
+    pdf.new_page(595, 842)
+    out = io.BytesIO()
+    pdf.save(out)
+    pdf.close()
+
+    ocr_text = (
+        "ỦY BAN NHÂN DÂN TỈNH HÀ NAM\n"
+        "CỘNG HÒA XÃ HỘI CHỦ NGHĨA VIỆT NAM\n"
+        "Số: 1234/QĐ-UBND\n"
+        "| QUYÉT ĐỊNH\n"
+        "Về việc ban hành quy chế quản lý dữ liệu\n"
+        "Căn cứ Luật Tổ chức chính quyền địa phương ngày 19 tháng 6 năm 2015;\n"
+        "Căn cứ Nghị định số 73/2024/NĐ-CP ngày 30/6/2024 của Chính phủ;\n"
+    )
+    monkeypatch.setattr(mod, "_ocr_first_page_preview", lambda _pdf: ocr_text)
+
+    meta = extract_upload_metadata("scan_quyet_dinh.pdf", out.getvalue())
+    assert meta["doc_type"] == "decision"
+    assert meta["document_number"] == "1234/QĐ-UBND"
+    assert meta["publication_date"] is None
+    assert meta["title"] and meta["title"].startswith("Quyết định về việc")
+
+
+
 

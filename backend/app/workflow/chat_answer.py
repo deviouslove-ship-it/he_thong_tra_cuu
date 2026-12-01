@@ -84,7 +84,10 @@ _ASK_FIGURE_RE = re.compile(
     r"\b(?:bao\s+nhiêu|mức\s+thu|mức\s+lương|tiền\s+lương|lương\s+(?:tối\s+thiểu|cơ\s+sở|vùng)|"
     r"mức\s+phạt|mức\s+phí|lệ\s+phí|phí|mức\s+đóng|mức\s+hưởng|mức\s+hỗ\s+trợ|mức\s+phụ\s+cấp|"
     r"mức\s+trợ\s+cấp|mức\s+tối\s+thiểu|mức\s+tối\s+đa|hạn\s+mức|định\s+mức|ngưỡng|"
-    r"tỷ\s+lệ|thời\s+hạn|bao\s+lâu|giá\s+trị|tuổi\s+nghỉ\s+hưu)\b",
+    r"tỷ\s+lệ|thời\s+hạn|bao\s+lâu|giá\s+trị|tuổi\s+nghỉ\s+hưu|"
+    r"tổng\s+số|số\s+lượng|số\s+(?:vụ|hồ\s+sơ|người|đơn\s+vị|lượt|trường\s+hợp|dự\s+án|"
+    r"văn\s+bản|tỉnh|huyện|xã|cơ\s+sở|doanh\s+nghiệp|cán\s+bộ|công\s+chức|viên\s+chức)|"
+    r"kinh\s+phí|ngân\s+sách|doanh\s+thu|chỉ\s+tiêu|tổng\s+cộng|mấy)\b",
     re.IGNORECASE,
 )
 _FRAMEWORK_HEADING_RE = re.compile(
@@ -264,11 +267,21 @@ _STRUCT_NOISE_RE = re.compile(
 )
 
 # A figure worth quoting: strong figures (thousands-separated amounts like "2.340.000 đồng/tháng",
-# decimals like "12,5%", monetary/percent units) take priority over plain durations ("10 ngày").
+# decimals like "12,5%", monetary/percent units) take priority over report counts ("35 hồ sơ")
+# and plain durations ("10 ngày").
 _STRONG_FIGURE = re.compile(
     r"\d{1,3}(?:[.,]\d{3})+(?:\s*(?:đồng(?:\s*/\s*(?:tháng|giờ|ngày|năm|lần))?|triệu|tỷ|nghìn|ngàn|vnđ|vnd|đ\b))?"
     r"|\d+,\d+(?:\s*(?:%|đồng(?:\s*/\s*(?:tháng|giờ|ngày|năm|lần))?|triệu|tỷ|lần|tháng|năm|ngày|giờ|km|m2|ha|kg))?"
     r"|\d+\s*(?:%|đồng(?:\s*/\s*(?:tháng|giờ|ngày|năm|lần))?|triệu(?:\s+đồng)?|tỷ(?:\s+đồng)?|nghìn(?:\s+đồng)?|ngàn(?:\s+đồng)?|vnđ|vnd)\b",
+    re.IGNORECASE,
+)
+_REPORT_COUNT_FIGURE = re.compile(
+    r"\d+(?:[.,]\d+)*\s*(?:hồ\s+sơ|vụ(?:\s+việc)?|người|cán\s+bộ|công\s+chức|viên\s+chức|"
+    r"lao\s+động|học\s+sinh|sinh\s+viên|bệnh\s+nhân|đơn\s+vị|cơ\s+quan|tổ\s+chức|"
+    r"doanh\s+nghiệp|hộ(?:\s+gia\s+đình)?|dự\s+án|công\s+trình|văn\s+bản|lượt|cuộc|đợt|"
+    r"tỉnh|thành\s+phố|huyện|quận|xã|phường|cơ\s+sở|trường\s+hợp|kiến\s+nghị|"
+    r"khiếu\s+nại|tố\s+cáo|mẫu|bộ|bản|tờ|tài\s+khoản|giao\s+dịch|phương\s+tiện|"
+    r"đối\s+tượng|nhóm|đoàn|trường|lớp|phòng|giường)\b",
     re.IGNORECASE,
 )
 _DURATION_FIGURE = re.compile(
@@ -276,6 +289,25 @@ _DURATION_FIGURE = re.compile(
     re.IGNORECASE,
 )
 _FIGURE = _STRONG_FIGURE
+_QUESTION_STOP_TOKENS = frozenset({
+    "bao", "nhieu", "may", "la", "gi", "nao", "co", "cua", "trong", "theo", "ve", "va",
+    "cac", "nhung", "mot", "tai", "tu", "den", "cho", "voi", "khi", "duoc", "phai", "khong",
+    "hien", "nay", "dang", "ap", "dung", "quy", "dinh", "van", "ban", "cao", "muc",
+    "tong", "so", "luong", "ty", "le", "gia", "tri", "thoi", "han",
+})
+
+
+def _query_focus_tokens(question: str = "", phrases: Sequence[str] = ()) -> tuple[str, ...]:
+    raw = " ".join([question, *phrases]).strip()
+    if not raw:
+        return ()
+    tokens: list[str] = []
+    for tok in re.findall(r"[0-9a-z]+", fold_text(raw)):
+        if len(tok) < 2 or tok in _QUESTION_STOP_TOKENS or tok.isdigit():
+            continue
+        if tok not in tokens:
+            tokens.append(tok)
+    return tuple(tokens)
 
 
 def _mask_non_figures(text: str) -> str:
@@ -286,13 +318,60 @@ def _mask_non_figures(text: str) -> str:
     return masked
 
 
-def _find_figure(text: str) -> re.Match[str] | None:
-    """Return the best substantive figure match (strong amount/percent before duration)."""
+def _find_figure_scored(
+    text: str, *, query_tokens: Sequence[str] = ()
+) -> tuple[re.Match[str] | None, int, int]:
+    """Return ``(match, type_rank, query_proximity)`` for the best substantive figure."""
     masked = _mask_non_figures(text)
-    strong = _STRONG_FIGURE.search(masked)
-    if strong is not None:
-        return strong
-    return _DURATION_FIGURE.search(masked)
+    candidates: list[tuple[re.Match[str], int]] = []
+    for pattern, rank in (
+        (_STRONG_FIGURE, 2),
+        (_REPORT_COUNT_FIGURE, 1),
+        (_DURATION_FIGURE, 0),
+    ):
+        for match in pattern.finditer(masked):
+            overlapped = False
+            for idx, (existing, ex_rank) in enumerate(candidates):
+                if match.start() < existing.end() and match.end() > existing.start():
+                    if rank > ex_rank or (
+                        rank == ex_rank
+                        and (match.end() - match.start()) > (existing.end() - existing.start())
+                    ):
+                        candidates[idx] = (match, rank)
+                    overlapped = True
+                    break
+            if not overlapped:
+                candidates.append((match, rank))
+    if not candidates:
+        return None, -1, 0
+    if not query_tokens:
+        best_match, best_rank = max(candidates, key=lambda pair: (pair[1], -pair[0].start()))
+        return best_match, best_rank, 0
+    best_tuple: tuple[int, int, int] | None = None
+    best_result: tuple[re.Match[str], int, int] | None = None
+    for match, rank in candidates:
+        near_slice = fold_text(text[max(0, match.start() - 60): min(len(text), match.end() + 45)])
+        wide_slice = fold_text(text[max(0, match.start() - 140): min(len(text), match.end() + 90)])
+        near_tokens = set(re.findall(r"[0-9a-z]+", near_slice))
+        wide_tokens = set(re.findall(r"[0-9a-z]+", wide_slice))
+        proximity = sum(
+            2 if tok in near_tokens else (1 if tok in wide_tokens else 0)
+            for tok in query_tokens
+        )
+        score = (proximity, rank, -match.start())
+        if best_tuple is None or score > best_tuple:
+            best_tuple = score
+            best_result = (match, rank, proximity)
+    assert best_result is not None
+    return best_result
+
+
+def _find_figure(
+    text: str, *, query_tokens: Sequence[str] = ()
+) -> re.Match[str] | None:
+    """Return the best substantive figure match (query-relevant, then strong > count > duration)."""
+    match, _, _ = _find_figure_scored(text, query_tokens=query_tokens)
+    return match
 
 
 def _has_strong_figure(text: str) -> bool:
@@ -303,19 +382,22 @@ def _has_figure(text: str) -> bool:
     return _find_figure(text) is not None
 
 
-def _quote_with_figure(text: str, limit: int) -> str:
-    """The slice of ``text`` that carries a figure, not just its first ``limit`` chars.
+def _quote_with_figure(
+    text: str, limit: int, *, question: str = "", phrases: Sequence[str] = ()
+) -> str:
+    """The slice of ``text`` that carries the asked figure, not just its first ``limit`` chars.
 
     N21: "Căn cứ nêu: …" stopped at the first 240 characters, which in a wage clause ends
     at "… như sau:" and drops "Vùng I: 5.700.000 đồng".  The window moves to the figure
-    instead (ignoring calendar dates like "01 tháng 7 năm 2024"); a clause without a
-    figure is quoted from its beginning as before.
+    closest to the question's focus tokens (ignoring calendar dates like "01 tháng 7 năm 2024");
+    a clause without a figure is quoted from its beginning as before.
     """
 
     clean = " ".join((text or "").split())
     if len(clean) <= limit:
         return clean
-    found = _find_figure(clean)
+    q_tokens = _query_focus_tokens(question, phrases)
+    found = _find_figure(clean, query_tokens=q_tokens)
     if found is None:
         return _short(clean, limit)
     # Keep ~1/3 context before the figure so labels like "Mức lương cơ sở là" stay attached,
@@ -326,7 +408,7 @@ def _quote_with_figure(text: str, limit: int) -> str:
     if begin:
         space = clean.rfind(" ", 0, begin)  # never cut inside a word
         begin = space + 1 if space >= 0 else begin
-    raw_end = max(begin + limit, found.end() + 24)
+    raw_end = max(begin + limit, found.end() + 40)
     if raw_end < len(clean):
         cut = clean.rfind(" ", found.end(), raw_end)
         if cut < found.end():
@@ -490,6 +572,8 @@ def compose(
         ):
             document_role = "related"
         clauses: list[AnswerClause] = []
+        compose_asks_figure = bool(question and _ASK_FIGURE_RE.search(question))
+        compose_q_tokens = _query_focus_tokens(question, phrases)
         for item in picked:
             evidence_id = f"ev_{item['node_id']}"
             short_label, heading = split_label(item["label"], item.get("heading"),
@@ -502,6 +586,39 @@ def compose(
                 else:
                     seen_text.setdefault(key, (evidence_id, document_id))
             excerpt = item["excerpt"]
+            clause_page = item.get("page")
+            base_page_start = item.get("page_start") or clause_page
+            page_end = item.get("page_end")
+            first_span_len = item.get("first_span_len")
+            full_text = item["quote_exact"]
+            if (
+                base_page_start is not None
+                and page_end is not None
+                and page_end > base_page_start
+                and first_span_len
+                and 0 < first_span_len < len(full_text)
+            ):
+                focus_off: int | None = None
+                if compose_asks_figure:
+                    fig_match = _find_figure(full_text, query_tokens=compose_q_tokens)
+                    if fig_match is not None:
+                        focus_off = fig_match.start()
+                if focus_off is None:
+                    hls = excerpt.get("highlights") or []
+                    if hls:
+                        focus_off = int(excerpt["start"]) + int(hls[0]["start"])
+                    elif int(excerpt["start"]) > 0:
+                        focus_off = int(excerpt["start"])
+                if focus_off is not None and focus_off > first_span_len:
+                    if page_end == base_page_start + 1:
+                        clause_page = page_end
+                    else:
+                        rem = max(1, len(full_text) - first_span_len)
+                        frac = min(0.999, max(0.0, (focus_off - first_span_len) / rem))
+                        clause_page = min(
+                            page_end,
+                            base_page_start + 1 + int(frac * (page_end - base_page_start)),
+                        )
             tier: Literal["direct", "related", "reference"] = (
                 "reference" if document_role == "reference" or item.get("listing")
                 else "related" if document_role == "related"
@@ -510,7 +627,7 @@ def compose(
                 rules, _topic_heading(item), item["quote_exact"])]
             clause = AnswerClause(
                 evidence_id=evidence_id, node_id=UUID(item["node_id"]), label=short_label,
-                heading=heading, page=item.get("page"), page_end=item.get("page_end"),
+                heading=heading, page=clause_page, page_end=page_end,
                 tier=tier, match=item.get("match") or "partial",
                 matched_terms=list(item.get("matched_terms") or []),
                 excerpt=Excerpt(
@@ -535,7 +652,7 @@ def compose(
                 document_version_id=UUID(item["document_version_id"]),
                 node_id=UUID(item["node_id"]), document_number=item["document_number"],
                 title=item["title"], label=item["label"], quote_exact=item["quote_exact"],
-                page=item.get("page"), source_hash=item["source_hash"], as_of_date=as_of,
+                page=clause_page, source_hash=item["source_hash"], as_of_date=as_of,
                 amendment_state=view.status if view else AmendmentStatus.UNKNOWN,
                 viewer_url=item["viewer_url"], effectivity=view,
                 original_url=item.get("original_url"),
@@ -640,18 +757,28 @@ def _pick_clauses(
     asks_figure = bool(question and _ASK_FIGURE_RE.search(question))
     asks_effectivity = bool(question and _EFFECTIVITY_QUESTION_RE.search(question))
     asks_form = bool(question and _ASK_FORM_RE.search(question))
+    q_tokens = _query_focus_tokens(question)
+    # Only penalize/drop unnumbered paragraphs when the document actually has Điều
+    # (article) structure; reports and letters store their main body as paragraphs.
+    has_articles = any(
+        item.get("node_type") == "article"
+        or _ARTICLE_IN_LABEL.search(item.get("label") or "")
+        or "/dieu:" in (item.get("path") or "").lower()
+        for item in members
+    )
     if not asks_form:
         non_form = [item for item in usable if not _is_form_or_boilerplate_item(item)]
         if non_form:
             usable = non_form
-        numbered = [item for item in usable if not _is_unnumbered_paragraph(item)]
-        if numbered:
-            # Drop unrelated/low-tier unnumbered paragraphs when numbered clauses exist.
-            usable = [
-                item for item in usable
-                if not _is_unnumbered_paragraph(item)
-                or (item.get("tier") == "direct" and float(item.get("relevance") or 0.0) >= 0.7)
-            ] or numbered
+        if has_articles:
+            numbered = [item for item in usable if not _is_unnumbered_paragraph(item)]
+            if numbered:
+                # Drop unrelated/low-tier unnumbered paragraphs when numbered clauses exist.
+                usable = [
+                    item for item in usable
+                    if not _is_unnumbered_paragraph(item)
+                    or (item.get("tier") == "direct" and float(item.get("relevance") or 0.0) >= 0.7)
+                ] or numbered
 
     def framework(item: dict[str, Any]) -> bool:
         heading_text = _topic_heading(item) or ""
@@ -666,31 +793,55 @@ def _pick_clauses(
             return True
         return bool(codes & FRAMEWORK_GROUPS) or form
 
-    def lacks_figure(item: dict[str, Any]) -> int:
+    def figure_signal(item: dict[str, Any]) -> tuple[int, int]:
         if not asks_figure:
-            return 0
+            return 0, 0
         text = item.get("quote_exact") or ""
-        if _has_strong_figure(text):
-            return 0
-        if _has_figure(text):
-            return 1
-        return 2
+        match, rank, prox = _find_figure_scored(text, query_tokens=q_tokens)
+        if match is None:
+            return 2, 0
+        if rank >= 2 or (rank >= 1 and prox > 0):
+            return 0, prox
+        return 1, prox
 
-    def order(item: dict[str, Any]) -> tuple[bool, bool, int, bool, float, int]:
+    def short_section_header(item: dict[str, Any]) -> bool:
+        text = item.get("quote_exact") or ""
+        return (
+            not has_articles
+            and item.get("node_type") in {"heading", "section", "chapter", "part"}
+            and len(text) < 180
+            and not _has_figure(text)
+        )
+
+    def order(item: dict[str, Any]) -> tuple[Any, ...]:
+        unnumbered_pen = _is_unnumbered_paragraph(item) if has_articles else False
         if asks_figure:
+            fig_tier, prox = figure_signal(item)
+            if not has_articles:
+                return (
+                    framework(item),
+                    short_section_header(item),
+                    item.get("tier") != "direct",
+                    fig_tier == 2,
+                    -prox,
+                    fig_tier,
+                    -float(item.get("relevance") or 0.0),
+                    int(item.get("rank") or 0),
+                )
             return (
-                _is_unnumbered_paragraph(item),
+                unnumbered_pen,
                 framework(item),
-                lacks_figure(item),
+                fig_tier,
                 item.get("tier") != "direct",
+                -prox,
                 -float(item.get("relevance") or 0.0),
                 int(item.get("rank") or 0),
             )
         return (
             item.get("tier") != "direct",
-            _is_unnumbered_paragraph(item),
+            unnumbered_pen,
+            short_section_header(item),
             1 if framework(item) else 0,
-            False,
             -float(item.get("relevance") or 0.0),
             int(item.get("rank") or 0),
         )
@@ -759,34 +910,54 @@ def _best_excerpt(
     quotes: Mapping[str, str] | None = None,
     *,
     asks_figure: bool = False,
+    question: str = "",
+    phrases: Sequence[str] = (),
 ) -> str:
     """The clause excerpt that best answers the question (direct tier first, real figures)."""
+
+    q_tokens = _query_focus_tokens(question, phrases)
+    has_articles = any(_ARTICLE_IN_LABEL.search(c.label or "") for c in document.clauses)
 
     def clause_text(clause: AnswerClause) -> str:
         full = (quotes or {}).get(clause.evidence_id) or ""
         excerpt = (clause.excerpt.text or "").strip()
         if full:
-            if not _has_strong_figure(excerpt) and _has_strong_figure(full):
-                return full.strip()
-            if not _has_figure(excerpt) and _has_figure(full):
-                return full.strip()
+            ex_m, ex_rank, ex_prox = _find_figure_scored(excerpt, query_tokens=q_tokens)
+            fu_m, fu_rank, fu_prox = _find_figure_scored(full, query_tokens=q_tokens)
+            if fu_m is not None:
+                if ex_m is None:
+                    return full.strip()
+                if (fu_prox, fu_rank) > (ex_prox, ex_rank):
+                    return full.strip()
         return excerpt or full.strip()
 
     def is_noisy(clause: AnswerClause) -> bool:
         text = clause_text(clause)
         if _SPACED_FORM_HEADER_RE.search(text[:240]) or _FORM_RE.search(text):
             return True
-        if clause.label.startswith(("Đoạn không đánh số", "Phần mở đầu")):
+        if has_articles and clause.label.startswith(("Đoạn không đánh số", "Phần mở đầu")):
             return True
         return False
 
-    def clause_rank(clause: AnswerClause) -> tuple[int, int, int, int, int, int]:
+    def clause_rank(clause: AnswerClause) -> tuple[int, int, int, int, int, int, int]:
         text = clause_text(clause)
+        fig_m, fig_rank, fig_prox = _find_figure_scored(text, query_tokens=q_tokens)
         if asks_figure:
+            if not has_articles:
+                return (
+                    1 if is_noisy(clause) else 0,
+                    0 if clause.tier == "direct" else 1,
+                    0 if fig_m is not None else 1,
+                    -fig_prox,
+                    -fig_rank,
+                    0 if any(char.isdigit() for char in text) else 1,
+                    0 if clause.match in {"phrase", "number"} else 1,
+                )
             return (
                 1 if is_noisy(clause) else 0,
-                0 if _has_strong_figure(text) else 1,
-                0 if _has_figure(text) else 1,
+                0 if fig_rank >= 2 or (fig_rank >= 1 and fig_prox > 0) else 1,
+                0 if fig_m is not None else 1,
+                -fig_prox,
                 0 if clause.tier == "direct" else 1,
                 0 if any(char.isdigit() for char in text) else 1,
                 0 if clause.match in {"phrase", "number"} else 1,
@@ -794,8 +965,9 @@ def _best_excerpt(
         return (
             1 if is_noisy(clause) else 0,
             0 if clause.tier == "direct" else 1,
-            0 if _has_strong_figure(text) else 1,
-            0 if _has_figure(text) else 1,
+            -fig_prox,
+            0 if fig_rank >= 2 else 1,
+            0 if fig_m is not None else 1,
             0 if any(char.isdigit() for char in text) else 1,
             0 if clause.match in {"phrase", "number"} else 1,
         )
@@ -850,18 +1022,34 @@ def _answer(
         asks_figure = bool(question and _ASK_FIGURE_RE.search(question))
         lead_candidates = in_force + [item for item in direct if item not in in_force]
         lead_doc = lead_candidates[0]
-        first_excerpt = _best_excerpt(lead_doc, quotes=quotes, asks_figure=asks_figure)
-        if asks_figure and not _has_strong_figure(first_excerpt):
+        first_excerpt = _best_excerpt(
+            lead_doc, quotes=quotes, asks_figure=asks_figure,
+            question=question, phrases=phrases,
+        )
+        if asks_figure and not _has_figure(first_excerpt):
             for candidate_doc in lead_candidates[1:]:
                 cand_excerpt = _best_excerpt(
-                    candidate_doc, quotes=quotes, asks_figure=asks_figure
+                    candidate_doc, quotes=quotes, asks_figure=asks_figure,
+                    question=question, phrases=phrases,
+                )
+                if _has_figure(cand_excerpt):
+                    lead_doc = candidate_doc
+                    first_excerpt = cand_excerpt
+                    break
+        elif asks_figure and not _has_strong_figure(first_excerpt):
+            for candidate_doc in lead_candidates[1:]:
+                cand_excerpt = _best_excerpt(
+                    candidate_doc, quotes=quotes, asks_figure=asks_figure,
+                    question=question, phrases=phrases,
                 )
                 if _has_strong_figure(cand_excerpt):
                     lead_doc = candidate_doc
                     first_excerpt = cand_excerpt
                     break
         if first_excerpt:
-            quoted_summary = _quote_with_figure(first_excerpt, 260)
+            quoted_summary = _quote_with_figure(
+                first_excerpt, 260, question=question, phrases=phrases
+            )
             lead_prefix = (
                 f"Văn bản đang có hiệu lực tại ngày {as_of:%d/%m/%Y}: {_document_name(lead_doc)}"
                 if lead_doc in in_force
@@ -891,9 +1079,13 @@ def _answer(
         summary = (f"Chưa có kết luận trả lời trực tiếp nội dung {subject}; có "
                    f"{len(related)} văn bản/đoạn liên quan được trích dẫn nguyên văn bên dưới "
                    "để đối chiếu. Nếu trích đoạn trả lời đúng câu hỏi, hãy đọc kỹ điều/khoản đó.")
-        rel_excerpt = _best_excerpt(related[0], quotes=quotes, asks_figure=asks_figure)
-        if rel_excerpt and _has_strong_figure(rel_excerpt):
-            summary += f" Căn cứ liên quan nêu: “{_quote_with_figure(rel_excerpt, 240)}”."
+        rel_excerpt = _best_excerpt(
+            related[0], quotes=quotes, asks_figure=asks_figure,
+            question=question, phrases=phrases,
+        )
+        if rel_excerpt and _has_figure(rel_excerpt):
+            quoted_rel = _quote_with_figure(rel_excerpt, 240, question=question, phrases=phrases)
+            summary += f" Căn cứ liên quan nêu: “{quoted_rel}”."
     else:
         outcome = "not_found"
         scope = f" ({documents_in_scope} văn bản)" if documents_in_scope else ""
@@ -912,6 +1104,7 @@ def _answer(
         excerpt = _best_excerpt(
             document, quotes=quotes,
             asks_figure=bool(question and _ASK_FIGURE_RE.search(question)),
+            question=question, phrases=phrases,
         )
         if excerpt:
             status_note = (
@@ -925,7 +1118,8 @@ def _answer(
                 label = "Trích đoạn đang áp dụng"
             else:
                 label = "Trích đoạn liên quan"
-            point += f" {label}: “{_quote_with_figure(excerpt, 260)}”."
+            quoted_pt = _quote_with_figure(excerpt, 260, question=question, phrases=phrases)
+            point += f" {label}: “{quoted_pt}”."
         points.append(point)
     if extra_documents:
         notes.append(f"Còn {extra_documents} văn bản liên quan khác; xem đầy đủ ở trang Tìm kiếm "

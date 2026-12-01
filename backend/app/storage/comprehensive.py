@@ -20,6 +20,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import re
 import time
 from collections import defaultdict
 from collections.abc import AsyncIterator, Sequence
@@ -158,6 +159,7 @@ class Candidate:
     listing: bool = False
     excerpt: tuple[int, int] = (0, 0)
     highlights: tuple[tuple[int, int], ...] = ()
+    title_match: bool = False
 
 
 @dataclass
@@ -440,7 +442,8 @@ class ComprehensiveSearch:
             groups = await self._groups(connection, {item.document_id for item in fused},
                                         set(map(str, allowed)))
             assessed = await self._assess(connection, terms, fused, versions, concepts,
-                                          number_key=parsed.document_number)
+                                          number_key=parsed.document_number,
+                                          query_text=parsed.original)
         await self._check_revision(self.search._pool, revision)
         rerank_started = time.perf_counter()
         ranking = await self._rerank(parsed.original, fused, principal_id, request.rerank)
@@ -462,9 +465,14 @@ class ComprehensiveSearch:
             else:
                 item.section = "unverified"
         order = ["all"] if single else ["verified_active", "unverified", "terminated"]
-        # Stable sort: RRF (or rerank) order is kept inside each effectivity section and
-        # relevance tier; weak matches stay in the list, after the relevant ones.
-        fused.sort(key=lambda item: (order.index(item.section), TIER_ORDER.get(item.tier, 3)))
+        # Stable sort: exact/strong title matches on non-terminated documents rank first
+        # (e.g. searching by a report's own title beats verified statutes that mention it),
+        # then effectivity section and relevance tier, preserving RRF/rerank order within.
+        fused.sort(key=lambda item: (
+            0 if (item.title_match and item.section != "terminated") else 1,
+            order.index(item.section),
+            TIER_ORDER.get(item.tier, 3),
+        ))
         only = {name: sum(1 for item in fused if set(item.ranks) == {name}) for name in CHANNELS}
         summary = {
             "scope": {**scope, "data_date": data_date.isoformat() if data_date else None,
@@ -511,6 +519,7 @@ class ComprehensiveSearch:
     async def _assess(
         self, connection: Any, terms: QueryTerms, fused: list[Candidate],
         versions: list[UUID], concepts: list[dict[str, Any]], number_key: str | None = None,
+        query_text: str = "",
     ) -> int:
         """Relevance tier of the first ``RELEVANCE_LIMIT`` candidates (relevance.py).
 
@@ -533,6 +542,8 @@ class ComprehensiveSearch:
             plan = word_plan(terms, weights)
             if plan.total <= 0:
                 plan = None
+        query_folded = " ".join(re.findall(r"[0-9a-z]+", fold_text(query_text)))
+        query_tokens = {tok for tok in query_folded.split() if len(tok) >= 2}
 
         def work() -> int:
             count = 0
@@ -556,6 +567,15 @@ class ComprehensiveSearch:
                     item.listing = found.listing
                     item.excerpt = (found.excerpt_start, found.excerpt_end)
                     item.highlights = tuple(found.highlights)
+                if query_folded and _is_title_match(
+                    query_folded, query_tokens, row["title"] or ""
+                ):
+                    item.title_match = True
+                    if item.tier != "direct":
+                        item.tier = "direct"
+                        if item.match == "none":
+                            item.match = "phrase"
+                    item.relevance = max(item.relevance, 0.95)
                 if number_key and row["document_number"] and canonical_document_number(
                         row["document_number"]) == number_key:
                     # The user named this document: its clauses are what was asked for.
@@ -660,6 +680,12 @@ class ComprehensiveSearch:
         start, end = item.excerpt
         if not (0 <= start < end <= len(text)):
             start, end = 0, min(len(text), 520)
+        first_span_len = row.get("first_span_len") if hasattr(row, "get") else None
+        in_excerpt_hl = [s for s, e in item.highlights if start <= s and e <= end]
+        focus_offset = in_excerpt_hl[0] if in_excerpt_hl else (start if start > 0 else None)
+        focus_page = resolve_focus_page(
+            row["page_number"], row["page_end"], len(text), first_span_len, focus_offset
+        )
         as_of = result_set.as_of.isoformat()
         return {
             "rank": position, "node_id": item.node_id, "document_id": item.document_id,
@@ -674,8 +700,9 @@ class ComprehensiveSearch:
             # local_ocr: the quote is OCR text of a scan page a reviewer confirmed.
             "extraction_method": row.get("extraction_method"),
             "label": row["label"], "heading": heading_of(row),
-            "node_type": row["node_type"], "path": row["path"], "page": row["page_number"],
-            "page_end": row["page_end"],
+            "node_type": row["node_type"], "path": row["path"], "page": focus_page,
+            "page_start": row["page_number"], "page_end": row["page_end"],
+            "first_span_len": first_span_len,
             "quote_exact": text,
             "snippet": " ".join(text[start:end].split())[:320],
             "excerpt": {
@@ -1335,7 +1362,8 @@ SELECT n.id::text AS node_id, n.document_version_id, d.document_number, d.title,
        d.classification_level, d.classification_rank,
        COALESCE(n.citation_label, n.label_original, n.node_type::text) AS label,
        n.text_original, COALESCE(sp.page_number, n.page_start) AS page_number,
-       n.page_end, n.node_type::text AS node_type, n.label_original, n.path,
+       n.page_end, length(ss.text_original) AS first_span_len,
+       n.node_type::text AS node_type, n.label_original, n.path,
        dv.original_file_sha256 AS source_hash, d.issuing_body, dv.publication_date,
        dv.source_format, dv.original_filename, sp.extraction_method,
        p1.node_type::text AS parent1_type, p1.label_original AS parent1,
@@ -1372,6 +1400,52 @@ LEFT JOIN document_nodes p3 ON p3.id = p2.parent_id
 WHERE n.id = ANY($1::uuid[])
 """
 RELEVANCE_LIMIT = 2000
+
+
+def _is_title_match(query_folded: str, query_tokens: set[str], title: str) -> bool:
+    """True when the query strongly matches the document's own title (e.g. searching by title)."""
+    if not query_folded or not title:
+        return False
+    title_folded = " ".join(re.findall(r"[0-9a-z]+", fold_text(title)))
+    if not title_folded:
+        return False
+    if len(query_folded) >= 8 and query_folded in title_folded:
+        return True
+    if len(title_folded) >= 8 and title_folded in query_folded:
+        return True
+    if len(query_tokens) >= 4:
+        title_tokens = {tok for tok in title_folded.split() if len(tok) >= 2}
+        if title_tokens and len(query_tokens & title_tokens) / len(query_tokens) >= 0.85:
+            return True
+    return False
+
+
+def resolve_focus_page(
+    page_start: int | None,
+    page_end: int | None,
+    text_len: int,
+    first_span_len: int | None,
+    focus_offset: int | None,
+) -> int | None:
+    """Resolve the PDF page containing ``focus_offset`` for a multi-page node."""
+    if page_start is None:
+        return None
+    if (
+        page_end is None
+        or page_end <= page_start
+        or focus_offset is None
+        or first_span_len is None
+        or first_span_len <= 0
+        or first_span_len >= text_len
+        or focus_offset <= first_span_len
+    ):
+        return page_start
+    if page_end == page_start + 1:
+        return page_end
+    remaining = max(1, text_len - first_span_len)
+    frac = min(0.999, max(0.0, (focus_offset - first_span_len) / remaining))
+    extra_pages = page_end - page_start
+    return min(page_end, page_start + 1 + int(frac * extra_pages))
 
 
 def heading_of(row: Any) -> str | None:

@@ -1144,6 +1144,191 @@ def test_parse_amend_item_stops_before_embedded_body_and_dedups_across_nodes() -
         "target_path": "khoản 1 Điều 4",
     }
     assert len(_deduplicate_proposal_rows([row_a, row_b])) == 1
+    # Whole-document draft without valid_from collapses into the dated draft.
+    doc_a = {**row_a, "id": "d1", "scope": "document", "target_path": None, "valid_from": None}
+    doc_b = {
+        **row_a, "id": "d2", "scope": "document", "target_path": None,
+        "valid_from": date(2026, 7, 1),
+    }
+    deduped_doc = _deduplicate_proposal_rows([doc_a, doc_b])
+    assert len(deduped_doc) == 1
+    assert deduped_doc[0]["valid_from"] == date(2026, 7, 1)
+
+
+@pytest.mark.asyncio
+async def test_store_node_amendments_keeps_distinct_dates_and_dedups_same_date() -> None:
+    """Regression: skip_keys keeps Điều 5 khoản 1 (2027-01-01) alongside Điều 4 (2026-07-01)."""
+    from typing import Any
+
+    from app.effectivity.store import extract_version_relations
+
+    src_doc = uuid4()
+    tgt_doc = uuid4()
+    ver_id = uuid4()
+    n_d4 = uuid4()
+    n_d5 = uuid4()
+    n_d5_k1 = uuid4()
+    n_d5_k2 = uuid4()
+    inserted_amendments: list[tuple[Any, ...]] = []
+
+    class FakeConn:
+        async def fetchrow(self, sql: str, *args: Any) -> Any:
+            if "FROM document_versions" in sql:
+                return {
+                    "id": src_doc,
+                    "doc_type": "circular",
+                    "title": "Thông tư sửa đổi",
+                    "document_number": "99/2026/TT-BCA",
+                    "effective_from": date(2026, 7, 1),
+                }
+            return None
+
+        async def fetch(self, sql: str, *args: Any) -> list[Any]:
+            if "FROM document_nodes WHERE document_version_id" in sql:
+                tt = "Thông tư số 12/2020/TT-BCA ngày 01 tháng 01 năm 2020"
+                return [
+                    (str(n_d4), "article", "000004:dieu:4",
+                     f"Điều 4. Sửa đổi khoản 2 Điều 4 của {tt}.", 1, None),
+                    (str(n_d5), "article", "000005:dieu:5",
+                     f"Điều 5. Sửa đổi, bổ sung một số điều của {tt}", 1, None),
+                    (str(n_d5_k1), "clause", "000005:dieu:5/khoan:1",
+                     "1. Sửa đổi khoản 2 Điều 4 kể từ ngày 01 tháng 01 năm 2027 như sau: mới.",
+                     1, str(n_d5)),
+                    (str(n_d5_k2), "clause", "000005:dieu:5/khoan:2",
+                     "2. Sửa đổi khoản 2 Điều 4 như sau: trùng ngày hiệu lực 01/7/2026.",
+                     1, str(n_d5)),
+                ]
+            if "FROM documents d" in sql:
+                return [
+                    {
+                        "id": tgt_doc,
+                        "document_number": "12/2020/TT-BCA",
+                        "key": "12/2020/tt-bca",
+                        "doc_type": "circular",
+                        "issuing_body": "Bộ Công an",
+                        "publication_date": date(2020, 1, 1),
+                    }
+                ]
+            return []
+
+        async def fetchval(self, sql: str, *args: Any) -> Any:
+            if "INSERT INTO node_amendments" in sql:
+                inserted_amendments.append(args)
+                return uuid4()
+            return None
+
+    await extract_version_relations(FakeConn(), ver_id)
+    k2_rows = [
+        args for args in inserted_amendments
+        if any(a == "khoản 2 Điều 4" for a in args)
+    ]
+    assert len(k2_rows) == 2
+    keys = {
+        next(a for a in args if isinstance(a, str) and "12/2020/tt-bca" in a)
+        for args in k2_rows
+    }
+    assert any(k.startswith("node|") for k in keys)
+    dates = {next(a for a in args if isinstance(a, date)) for args in k2_rows}
+    assert dates == {date(2026, 7, 1), date(2027, 1, 1)}
+
+
+def test_parse_target_path_supports_phu_luc_chuong_muc() -> None:
+    """Phụ lục I/01/bare, Chương II, and Mục 1 resolve against G0 tree paths."""
+    import re
+
+    from app.effectivity.node_paths import parse_target_path
+
+    p_annex_1 = parse_target_path("Phụ lục I")
+    assert len(p_annex_1) == 1
+    assert re.search(p_annex_1[0], "000010:phuluc:I", re.IGNORECASE)
+    assert re.search(p_annex_1[0], "000010:phuluc:1", re.IGNORECASE)
+    assert not re.search(p_annex_1[0], "000010:phuluc:II", re.IGNORECASE)
+    assert not re.search(p_annex_1[0], "000010:phuluc:I/tiep:2", re.IGNORECASE)
+
+    p_annex_02 = parse_target_path("Phụ lục số 02")
+    assert re.search(p_annex_02[0], "000011:phuluc:02", re.IGNORECASE)
+    assert re.search(p_annex_02[0], "000011:phuluc:II", re.IGNORECASE)
+
+    p_bare = parse_target_path("Phụ lục")
+    assert re.search(p_bare[0], "000010:phuluc:", re.IGNORECASE)
+
+    p_chapter = parse_target_path("Chương II")
+    assert re.search(p_chapter[0], "000002:chuong:II", re.IGNORECASE)
+    p_sec = parse_target_path("Mục 1")
+    assert re.search(p_sec[0], "000002:chuong:II/muc:1", re.IGNORECASE)
+
+
+@pytest.mark.asyncio
+async def test_rematch_unresolved_resolves_phu_luc_and_pending_target_nodes() -> None:
+    """When target doc is approved later, rematch_unresolved links target_node_id too."""
+    import re
+    from typing import Any
+
+    from app.effectivity.store import rematch_unresolved
+
+    target_doc = uuid4()
+    annex_node = uuid4()
+    clause_node = uuid4()
+    amend_unlinked = uuid4()
+    amend_doc_only = uuid4()
+    updates: list[tuple[str, tuple[Any, ...]]] = []
+
+    stored_nodes = [
+        {"id": annex_node, "path": "000010:phuluc:I"},
+        {"id": clause_node, "path": "000004:dieu:4/khoan:2"},
+    ]
+
+    class FakeConn:
+        async def fetchval(self, sql: str, *args: Any) -> Any:
+            if "SELECT document_number FROM documents" in sql:
+                return "12/2020/TT-BCA"
+            return None
+
+        async def fetch(self, sql: str, *args: Any) -> list[Any]:
+            if "FROM node_amendments" in sql and "target_document_id IS NULL" in sql:
+                return [
+                    {
+                        "id": amend_unlinked,
+                        "target_number": "12/2020/TT-BCA",
+                        "target_doc_type": "circular",
+                        "target_issue_date": None,
+                        "target_path": "Phụ lục I",
+                        "scope": "node",
+                    }
+                ]
+            if "FROM node_amendments" in sql and "target_node_id IS NULL" in sql:
+                return [{"id": amend_doc_only, "target_path": "khoản 2 Điều 4"}]
+            if "FROM documents d" in sql:
+                return [
+                    {
+                        "id": target_doc,
+                        "document_number": "12/2020/TT-BCA",
+                        "key": "12/2020/tt-bca",
+                        "doc_type": "circular",
+                        "issuing_body": "Bộ Công an",
+                        "publication_date": date(2020, 1, 1),
+                    }
+                ]
+            if "FROM document_nodes n" in sql and "n.path ~*" in sql:
+                pattern = args[1]
+                return [
+                    {"id": n["id"]}
+                    for n in stored_nodes
+                    if re.search(pattern, n["path"], re.IGNORECASE)
+                ]
+            return []
+
+        async def execute(self, sql: str, *args: Any) -> str:
+            updates.append((sql, args))
+            return "UPDATE 1"
+
+    changed = await rematch_unresolved(FakeConn(), target_doc)
+    assert changed == 2
+    by_id = {args[0]: args for _, args in updates}
+    assert by_id[amend_unlinked] == (amend_unlinked, target_doc, annex_node, "resolved")
+    assert by_id[amend_doc_only] == (amend_doc_only, clause_node)
+
+
 
 
 

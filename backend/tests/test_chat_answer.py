@@ -472,5 +472,99 @@ def test_repealed_via_verified_relations_or_second_clause_is_demoted_from_direct
     assert composed.answer.counts["direct"] == 1
 
 
+def test_report_paragraphs_and_query_figure_window_do_not_drop_or_cut_number() -> None:
+    """Report Q&A must not penalize unnumbered paragraphs and must center on the asked figure."""
+    doc_id = str(uuid4())
+    heading_item = {
+        **_item(
+            doc_id, "Phần I", "I. TÌNH HÌNH THỰC HIỆN CÔNG TÁC GIẢI QUYẾT THỦ TỤC HÀNH CHÍNH",
+            rank=1, number="125/BC-UBND", title="Báo cáo kết quả cải cách hành chính",
+            tier="related",
+        ),
+        "doc_type": "other",
+        "node_type": "heading",
+        "path": "000001:heading:1",
+        "relevance": 0.4,
+    }
+    wrong_para = {
+        **_item(
+            doc_id, "Đoạn không đánh số",
+            "Trong năm, tổng kinh phí đầu tư hạ tầng công nghệ thông tin đạt 15 tỷ đồng.",
+            rank=2, number="125/BC-UBND", title="Báo cáo kết quả cải cách hành chính",
+            tier="related",
+        ),
+        "doc_type": "other",
+        "node_type": "paragraph",
+        "path": "000002:paragraph:1",
+        "relevance": 0.25,
+    }
+    long_report_text = (
+        "Trong năm 2025, toàn tỉnh đã tiếp nhận 12.500 hồ sơ thủ tục hành chính thuộc nhiều lĩnh "
+        "vực khác nhau bao gồm đất đai, xây dựng, đăng ký kinh doanh và tư pháp hộ tịch tại bộ "
+        "phận một cửa các cấp với quy trình số hóa đồng bộ theo yêu cầu của Ủy ban nhân dân tỉnh. "
+        "Sau khi rà soát tiến độ giải quyết, số hồ sơ quá hạn là 35 hồ sơ, chiếm tỷ lệ 0,28% tổng "
+        "số hồ sơ tiếp nhận trong kỳ báo cáo."
+    )
+    right_para = {
+        **_item(
+            doc_id, "Đoạn không đánh số", long_report_text,
+            rank=3, number="125/BC-UBND", title="Báo cáo kết quả cải cách hành chính",
+            tier="direct",
+        ),
+        "doc_type": "other",
+        "node_type": "paragraph",
+        "path": "000003:paragraph:2",
+        "relevance": 0.9,
+        "excerpt": {
+            "start": 0, "end": 120, "text": long_report_text[:120],
+            "truncated_before": False, "truncated_after": True, "highlights": [],
+        },
+    }
+
+    composed = compose(
+        question="Số hồ sơ quá hạn trong báo cáo là bao nhiêu?",
+        phrases=["hồ sơ quá hạn"],
+        items=[heading_item, wrong_para, right_para],
+        rules=[],
+        as_of=AS_OF,
+    )
+    assert composed.answer is not None
+    assert str(composed.documents[0].clauses[0].node_id) == right_para["node_id"]
+    assert "35 hồ sơ" in composed.answer.summary, composed.answer.summary
+
+
+def test_multipage_node_opens_second_page_when_asked_figure_is_on_second_page() -> None:
+    """When a cited node spans pages 3-4 and the asked figure sits on page 4, clause.page == 4."""
+    doc_id = str(uuid4())
+    page1_text = "Phần đầu đoạn báo cáo giới thiệu bối cảnh triển khai kế hoạch trong năm. " * 4
+    page2_text = "Kết quả cuối kỳ ghi nhận tổng số hồ sơ tồn đọng là 42 hồ sơ cần xử lý."
+    full_text = f"{page1_text}\n{page2_text}"
+    item = {
+        **_item(
+            doc_id, "Đoạn không đánh số", full_text,
+            rank=1, number="125/BC-UBND", title="Báo cáo kết quả",
+            tier="direct",
+        ),
+        "doc_type": "other",
+        "node_type": "paragraph",
+        "path": "000004:paragraph:3",
+        "page": 3,
+        "page_start": 3,
+        "page_end": 4,
+        "first_span_len": len(page1_text),
+    }
+
+    composed = compose(
+        question="Tổng số hồ sơ tồn đọng là bao nhiêu?",
+        phrases=["hồ sơ tồn đọng"],
+        items=[item],
+        rules=[],
+        as_of=AS_OF,
+    )
+    assert composed.documents[0].clauses[0].page == 4
+    assert composed.evidence[0].page == 4
+
+
+
 
 

@@ -19,6 +19,7 @@ from .extract import TRUNCATED_NUMBER_RE, number_key
 from .resolver import STATUSES
 from .store import (
     clause_view,
+    deduplicate_rule_drafts,
     detect_and_store_dates,
     extract_version_relations,
     load_effectivity,
@@ -160,6 +161,7 @@ def _deduplicate_proposal_rows(rows: Sequence[Any]) -> list[Any]:
             and any(k.startswith(nkey + "-") for k in full_keys_by_source.get(src, ()))
         ):
             continue
+        norm_nkey = re.sub(r"^0+(?=\d)", "", nkey)
         is_draft = row["review_status"] in ("draft", "pending_review")
         valid_sig = (
             row["valid_from"].isoformat()
@@ -169,28 +171,30 @@ def _deduplicate_proposal_rows(rows: Sequence[Any]) -> list[Any]:
         target_sig = (
             str(row["target_document_id"])
             if row.get("target_document_id")
-            else nkey
+            else norm_nkey
         )
         norm_path = re.sub(r"[\s,.;:]+", " ", str(row["target_path"] or "")).strip().lower()
         # For drafts, collapse duplicate proposals from the same source document targeting
         # the same action, target document, target path and effective date across clauses.
+        # For whole-document drafts (empty norm_path), also collapse dateless vs dated rows.
         dedup_key = (
             src,
             "" if is_draft else str(row["id"]),
             str(row["action"]),
             target_sig,
             norm_path,
-            valid_sig if is_draft else "",
+            ("" if (is_draft and norm_path == "") else valid_sig) if is_draft else "",
         )
         existing = best.get(dedup_key)
         if existing is None:
             best[dedup_key] = row
             order.append(dedup_key)
         else:
-            def _row_rank(item: Any) -> tuple[int, int, int, int, float]:
+            def _row_rank(item: Any) -> tuple[int, int, int, int, int, float]:
                 quote = str(item.get("source_quote") or "")
                 return (
                     1 if item["resolution_state"] == "resolved" else 0,
+                    1 if item.get("valid_from") else 0,
                     0 if _MOTTO_QUOTE_RE.search(quote) else 1,
                     1 if item.get("condition_text") else 0,
                     1 if item.get("target_node_id") else 0,
@@ -687,6 +691,7 @@ async def extract_all(pool: Any, *, actor_id: UUID | None) -> dict[str, Any]:
         await set_system_security_context(connection)
         for version in versions:
             totals["rematched"] += await rematch_unresolved(connection, version["document_id"])
+        totals["deduplicated"] = await deduplicate_rule_drafts(connection)
         snapshot = await publish_snapshot(connection, actor_id=actor_id)
         await append_audit(
             connection, principal_id=actor_id, action="effectivity.extract_all",

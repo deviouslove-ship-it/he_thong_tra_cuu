@@ -84,7 +84,8 @@ _SENTENCE_SPLIT = re.compile(r"(?<=[.:])\s+(?=[\"“A-ZĐÀ-Ỹ0-9])")
 # Cited parts right before "[của|tại] <document>": "Khoản 1 Điều 2; Điều 4; Mẫu TK7 của".
 _UNIT_ID = (
     r"(?:(?:Điều|[Kk]hoản)\s+\d+[a-z]?\b|[Đđ]iểm\s+[a-zđ]\b"
-    r"|(?:Mẫu|Phụ lục|Chương|Mục)\s+(?:số\s+)?[0-9A-ZĐ][0-9A-Za-zđ\-]*\b)"
+    r"|(?:Mẫu|Phụ\s+lục|Chương|Mục)\s+(?:số\s+)?[0-9A-ZĐ][0-9A-Za-zđ\-]*\b"
+    r"|Phụ\s+lục\b)"
 )
 _PATH_BEFORE = re.compile(
     rf"((?:{_UNIT_ID}(?:\s*(?:,|;|và)\s*(?:\d+[a-z]?\b|[a-zđ]\b)?\s*|\s+))+)"
@@ -1141,6 +1142,8 @@ def extract_relations(
                 ]
         sentences_list = _sentences(text_for_sentences)
         for sent_idx, (sentence_start, sentence) in enumerate(sentences_list):
+            if _MOTTO_HEADER_RE.search(sentence):
+                continue
             next_sentence = (
                 sentences_list[sent_idx + 1][1]
                 if sent_idx + 1 < len(sentences_list)
@@ -1214,7 +1217,7 @@ def extract_relations(
     # "12/2021/TT") when a unique full number ("74/2025/QĐ-UBND", "12/2021/TT-BTC")
     # appears in the same document, and deduplicate against already-full proposals.
     cleaned_relations: list[RelationProposal] = []
-    seen_final: dict[tuple[str, str, str, str, str], int] = {}
+    seen_final: dict[tuple[str, str, str, str], int] = {}
     full_keys = set(all_doc_refs)
     for rel in result.relations:
         target = rel.target
@@ -1241,24 +1244,50 @@ def extract_relations(
             elif any(k.startswith(target.number_key + "-") for k in full_keys):
                 continue
         norm_target_path = _norm_target_path(rel.target_path)
-        explicit_date_sig = (
-            rel.valid_from.isoformat()
-            if (rel.valid_from is not None and not rel.from_own_effective)
-            else ""
-        )
-        src_sig = (
-            (rel.source_path or "").strip().lower()
-            if (norm_target_path and explicit_date_sig)
-            else ""
-        )
+        date_sig = rel.valid_from.isoformat() if rel.valid_from is not None else ""
+        target_key = re.sub(r"^0+(?=\d)", "", target.number_key) if target else ""
         dedup_sig = (
             rel.action,
-            target.number_key if target else "",
+            target_key,
             norm_target_path,
-            explicit_date_sig,
-            src_sig,
+            date_sig,
         )
+        # For whole-document proposals (empty target_path), collapse a dateless duplicate
+        # into an already-dated proposal (or upgrade a dateless prior with a dated one).
         existing_idx = seen_final.get(dedup_sig)
+        if existing_idx is None and norm_target_path == "":
+            if not date_sig:
+                existing_idx = next(
+                    (
+                        idx
+                        for (act, tkey, npath, dsig), idx in seen_final.items()
+                        if act == rel.action and tkey == target_key and npath == "" and dsig
+                    ),
+                    None,
+                )
+            else:
+                dateless_sig = (rel.action, target_key, "", "")
+                if dateless_sig in seen_final:
+                    idx = seen_final.pop(dateless_sig)
+                    prior = cleaned_relations[idx]
+                    cleaned_relations[idx] = RelationProposal(
+                        source_node_id=rel.source_node_id,
+                        action=rel.action,
+                        scope=rel.scope,
+                        target=rel.target,
+                        target_path=rel.target_path,
+                        valid_from=rel.valid_from,
+                        from_own_effective=rel.from_own_effective,
+                        condition=rel.condition or prior.condition,
+                        quote=rel.quote,
+                        page=rel.page,
+                        confidence=max(prior.confidence, rel.confidence),
+                        key=rel.key,
+                        source_path=rel.source_path,
+                        quote_node_id=rel.quote_node_id,
+                    )
+                    seen_final[dedup_sig] = idx
+                    continue
         if existing_idx is not None:
             prior = cleaned_relations[existing_idx]
             if prior.condition is None and rel.condition is not None:
@@ -1336,10 +1365,13 @@ def _ancestor_ids(node: NodeText, by_id: dict[str, NodeText]) -> list[str]:
 
 
 def _split_target_paths(path: str | None) -> list[str | None]:
-    """"Điều 3 và Điều 4" -> ["Điều 3", "Điều 4"]; a single unit or an annex is kept as is."""
+    """"Điều 3 và Điều 4" -> ["Điều 3", "Điều 4"]; multiple annexes split cleanly too."""
 
-    if not path or _ANNEX_UNIT.search(path):
+    if not path:
         return [path]
+    if _ANNEX_UNIT.search(path):
+        annexes = [re.sub(r"\s+", " ", m.group(0)).strip() for m in _ANNEX_UNIT.finditer(path)]
+        return list(dict.fromkeys(annexes)) if len(annexes) > 1 else [path]
     expanded = _paths(path)
     return list(expanded) if len(expanded) > 1 else [path]
 
@@ -1442,7 +1474,9 @@ _ITEM_ACTIONS = {
     "đình chỉ": "suspend", "ngưng hiệu lực": "suspend",
 }
 _ANNEX_UNIT = re.compile(
-    r"\b(?:Phụ\s+lục|Mẫu|Chương|Mục)\s+(?:số\s+)?[0-9IVXLC][0-9A-Za-zđ\-]*", re.IGNORECASE
+    r"\b(?:(?:Phụ\s+lục|Mẫu|Chương|Mục)\s+(?:số\s+)?[0-9IVXLC][0-9A-Za-zđ\-]*"
+    r"|Phụ\s+lục(?=\s*(?:ban\s+hành|của|tại|kèm\s+theo|[.,;:]|$)))",
+    re.IGNORECASE,
 )
 _PART_TOKEN = re.compile(r"\b(điểm|khoản|điều)\s+(\d+[a-z]?|[a-zđ])\b", re.IGNORECASE)
 _QUOTE_BLOCK = re.compile(r"“[^”]*”|\"[^\"]*\"")
@@ -1526,6 +1560,14 @@ def parse_amend_item(text: str) -> list[tuple[str, str]]:
             by_cut = re.search(r"\b(?:bởi|bằng)\b", segment, re.IGNORECASE)
             if by_cut is not None and _paths(segment[:by_cut.start()]):
                 segment = segment[:by_cut.start()]
+        ref_cut = re.search(
+            r"\b(?:quy\s+định\s+(?:tại|về)|theo\s+quy\s+định|dẫn\s+chiếu|"
+            r"tại\s+(?:luật|nghị\s+định|thông\s+tư|quyết\s+định))\b",
+            segment,
+            re.IGNORECASE,
+        )
+        if ref_cut is not None and _paths(segment[:ref_cut.start()]):
+            segment = segment[:ref_cut.start()]
         if not re.search(r"\bđiều\s+\d", segment, re.IGNORECASE):
             # "Sửa đổi khoản 3 và bổ sung khoản 4 vào Điều 9": the article named
             # later in the item also owns the clauses of this segment.
@@ -1548,12 +1590,13 @@ def parse_amend_item(text: str) -> list[tuple[str, str]]:
                     segment = segment[after.end():]
         paths = _paths(segment)
         if not paths and action != "add":
-            # "Thay thế Phụ lục I", "Thay thế Mẫu số 01": not part of the Điều/Khoản/Điểm tree,
-            # so the target cannot be matched automatically, but the proposal must still
-            # reach a reviewer instead of disappearing.
-            annex = _ANNEX_UNIT.search(segment)
-            if annex is not None:
-                paths = [re.sub(r"\s+", " ", annex.group(0)).strip()]
+            # "Thay thế Phụ lục I", "Thay thế Mẫu số 01": resolved via phuluc:/label lookup.
+            annex_matches = [
+                re.sub(r"\s+", " ", m.group(0)).strip()
+                for m in _ANNEX_UNIT.finditer(segment)
+            ]
+            if annex_matches:
+                paths = list(dict.fromkeys(annex_matches))
         found += [(action, path) for path in paths]
     return list(dict.fromkeys(found))
 
@@ -1609,7 +1652,7 @@ def node_amendment_items(
             if ref.number_key != own_number_key:
                 all_doc_refs.setdefault(ref.number_key, ref)
     found: list[tuple[NodeText, DocRef, str, str]] = []
-    seen_items: set[tuple[str, str, str]] = set()
+    seen_items: set[tuple[str, str, str, str]] = set()
     for node in nodes:
         if node.node_type not in {"clause", "point"}:
             continue
@@ -1637,8 +1680,10 @@ def node_amendment_items(
         if not target_refs:
             continue
         target_ref = _upgrade_truncated_ref(target_refs[0], all_doc_refs) or target_refs[0]
+        own_date = item_valid_from(node.text, None)
+        own_date_iso = own_date.isoformat() if own_date is not None else ""
         for action, path in parse_amend_item(node.text):
-            key = (target_ref.number_key, action, _norm_target_path(path))
+            key = (target_ref.number_key, action, _norm_target_path(path), own_date_iso)
             if key in seen_items:
                 continue
             seen_items.add(key)

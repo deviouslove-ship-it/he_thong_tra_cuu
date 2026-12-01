@@ -674,6 +674,23 @@ def excerpt(
         end = _boundary_after(text, max(last, start + 200), start + EXCERPT_MAX)
         if end <= start:
             end = min(length, start + EXCERPT_MAX)
+        # If a figure right after the boundary finishes the clause/sentence (e.g.
+        # "số hồ sơ quá hạn là" | "35 hồ sơ"), extend the excerpt to include it.
+        if end < length:
+            lookahead = text[end: min(length, end + 90)]
+            if "\n\n" not in lookahead:
+                fig = re.search(
+                    r"\d+(?:[.,]\d+)*(?:\s*(?:%|đồng(?:\s*/\s*(?:tháng|năm|ngày|giờ))?|"
+                    r"triệu|tỷ|nghìn|ngàn|hồ\s+sơ|vụ(?:\s+việc)?|người|đơn\s+vị|"
+                    r"cơ\s+quan|trường\s+hợp|dự\s+án|văn\s+bản|lượt|ngày|tháng|năm))?",
+                    lookahead,
+                    re.IGNORECASE,
+                )
+                if fig is not None:
+                    fig_end = end + fig.end()
+                    end = _boundary_after(
+                        text, fig_end, min(length, max(fig_end + 40, start + EXCERPT_MAX + 140))
+                    )
     marked = [(s, e) for s, e, _, key in occurrences
               if highlight_keys is None or key in highlight_keys]
     highlights = _merge([(s, e) for s, e in marked if s >= start and e <= end])

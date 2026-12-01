@@ -273,7 +273,8 @@ async def extract_version_relations(connection: Any, version_id: UUID) -> dict[s
     )
     counts["ai_candidates"] = len(extraction.ai_candidates)
     seen_db_relations: set[tuple[str, str, str, str]] = set()
-    skip_keys: set[tuple[str, str, str]] = set()
+    seen_doc_level_dates: dict[tuple[str, str], str] = {}
+    skip_keys: set[tuple[str, str, str, str]] = set()
     for proposal in extraction.relations:
         assert proposal.target is not None
         state, target, matched_number = await match_target_with_number(
@@ -291,18 +292,24 @@ async def extract_version_relations(connection: Any, version_id: UUID) -> dict[s
             else proposal.key
         )
         norm_path = re.sub(r"[\s,.;:]+", " ", (proposal.target_path or "")).strip().lower()
-        target_sig = str(target) if target is not None else effective_nkey
-        date_sig = (
-            proposal.valid_from.isoformat()
-            if (proposal.valid_from is not None and not proposal.from_own_effective)
-            else ""
-        )
-        db_sig = (proposal.action, target_sig, norm_path, date_sig)
+        target_sig = str(target) if target is not None else re.sub(r"^0+(?=\d)", "", effective_nkey)
+        valid_from_iso = proposal.valid_from.isoformat() if proposal.valid_from is not None else ""
+        if norm_path == "":
+            prior_doc_date = seen_doc_level_dates.get((proposal.action, target_sig))
+            if prior_doc_date is not None and (
+                not valid_from_iso or valid_from_iso == prior_doc_date
+            ):
+                continue
+        db_sig = (proposal.action, target_sig, norm_path, valid_from_iso)
         if db_sig in seen_db_relations:
             continue
         seen_db_relations.add(db_sig)
-        skip_keys.add((proposal.action, target_sig, norm_path))
-        skip_keys.add((proposal.action, effective_nkey, norm_path))
+        if norm_path == "" and (
+            valid_from_iso or (proposal.action, target_sig) not in seen_doc_level_dates
+        ):
+            seen_doc_level_dates[(proposal.action, target_sig)] = valid_from_iso
+        skip_keys.add((proposal.action, target_sig, norm_path, valid_from_iso))
+        skip_keys.add((proposal.action, effective_nkey, norm_path, valid_from_iso))
         target_node = (
             await _resolve_node_path(connection, target, proposal.target_path)
             if target and proposal.target_path else None
@@ -317,17 +324,38 @@ async def extract_version_relations(connection: Any, version_id: UUID) -> dict[s
                VALUES ($1, $2, $3, $19, $18, $4, $5, $6, 'draft', $7, $8, $9, $10, $11,
                        $12, $13, 'rule', $14, $15, $16, $17, $6)
                ON CONFLICT (source_node_id, extraction_key) WHERE extraction_key IS NOT NULL
-               DO UPDATE SET condition_text = COALESCE(
+               DO UPDATE SET
+                 condition_text = COALESCE(
                    node_amendments.condition_text, EXCLUDED.condition_text
-               )
+                 ),
+                 target_node_id = COALESCE(
+                   node_amendments.target_node_id, EXCLUDED.target_node_id
+                 ),
+                 resolution_state = CASE
+                   WHEN node_amendments.target_node_id IS NULL
+                    AND EXCLUDED.target_node_id IS NOT NULL
+                   THEN 'resolved'
+                   ELSE node_amendments.resolution_state
+                 END
                WHERE node_amendments.review_status = 'draft'
-                 AND node_amendments.condition_text IS NULL
-                 AND EXCLUDED.condition_text IS NOT NULL
+                 AND (
+                   (node_amendments.condition_text IS NULL AND EXCLUDED.condition_text IS NOT NULL)
+                   OR (
+                     node_amendments.target_node_id IS NULL
+                     AND EXCLUDED.target_node_id IS NOT NULL
+                   )
+                 )
                RETURNING id""",
             UUID(proposal.source_node_id), meta["id"], target, proposal.action,
             proposal.valid_from, EXTRACTOR_REVISION, effective_number,
             proposal.target.doc_type, proposal.target.issue_date, proposal.target_path,
-            f"{proposal.target.type_word} {effective_number}", state,
+            f"{proposal.target.type_word} {effective_number}",
+            (
+                "resolved"
+                if (proposal.scope != "node" or not proposal.target_path or target_node is not None)
+                and state == "resolved"
+                else ("ambiguous" if state == "ambiguous" else "unresolved")
+            ),
             proposal.condition, proposal.confidence, proposal.quote, proposal.page,
             effective_key, proposal.scope, target_node,
         )
@@ -362,17 +390,19 @@ async def _store_node_amendments(
     nodes: Sequence[NodeText],
     own_key: str | None,
     *,
-    skip_keys: set[tuple[str, str, str]] | frozenset[tuple[str, str, str]] = frozenset(),
+    skip_keys: set[tuple[str, str, str, str]] | frozenset[tuple[str, str, str, str]] = frozenset(),
 ) -> int:
     """G3: "Sửa đổi khoản X Điều Y như sau" -> node-level proposal matched on the tree."""
 
     added = 0
     targets: dict[str, tuple[str, UUID | None, str | None]] = {}
     by_id = {n.node_id: n for n in nodes}
-    seen_item_keys: set[tuple[str, str, str]] = set(skip_keys)
+    seen_item_keys: set[tuple[str, str, str, str]] = set(skip_keys)
     for node, ref, action, path in node_amendment_items(nodes, own_number_key=own_key):
         norm_path = re.sub(r"[\s,.;:]+", " ", path).strip().lower()
-        if (action, ref.number_key, norm_path) in seen_item_keys:
+        item_vfrom = item_valid_from(node.text, meta["effective_from"])
+        item_vfrom_iso = item_vfrom.isoformat() if item_vfrom is not None else ""
+        if (action, ref.number_key, norm_path, item_vfrom_iso) in seen_item_keys:
             continue
         if ref.number_key not in targets:
             targets[ref.number_key] = await match_target_with_number(
@@ -385,15 +415,19 @@ async def _store_node_amendments(
             else ref.number
         )
         effective_nkey = number_key(effective_number)
-        target_sig = str(document) if document is not None else effective_nkey
+        target_sig = (
+            str(document)
+            if document is not None
+            else re.sub(r"^0+(?=\d)", "", effective_nkey)
+        )
         if (
-            (action, effective_nkey, norm_path) in seen_item_keys
-            or (action, target_sig, norm_path) in seen_item_keys
+            (action, effective_nkey, norm_path, item_vfrom_iso) in seen_item_keys
+            or (action, target_sig, norm_path, item_vfrom_iso) in seen_item_keys
         ):
             continue
-        seen_item_keys.add((action, ref.number_key, norm_path))
-        seen_item_keys.add((action, effective_nkey, norm_path))
-        seen_item_keys.add((action, target_sig, norm_path))
+        seen_item_keys.add((action, ref.number_key, norm_path, item_vfrom_iso))
+        seen_item_keys.add((action, effective_nkey, norm_path, item_vfrom_iso))
+        seen_item_keys.add((action, target_sig, norm_path, item_vfrom_iso))
         target_node = await _resolve_node_path(connection, document, path) if document else None
         from .extract import _clean, extract_condition
 
@@ -410,15 +444,30 @@ async def _store_node_amendments(
                VALUES ($1, $2, $3, $4, 'node', $5, $6, $7, 'draft', $8, $9, $10, $11, $12,
                        $16, 'rule', 0.85, $13, $14, $15, $7)
                ON CONFLICT (source_node_id, extraction_key) WHERE extraction_key IS NOT NULL
-               DO UPDATE SET condition_text = COALESCE(
+               DO UPDATE SET
+                 condition_text = COALESCE(
                    node_amendments.condition_text, EXCLUDED.condition_text
-               )
+                 ),
+                 target_node_id = COALESCE(
+                   node_amendments.target_node_id, EXCLUDED.target_node_id
+                 ),
+                 resolution_state = CASE
+                   WHEN node_amendments.target_node_id IS NULL
+                    AND EXCLUDED.target_node_id IS NOT NULL
+                   THEN 'resolved'
+                   ELSE node_amendments.resolution_state
+                 END
                WHERE node_amendments.review_status = 'draft'
-                 AND node_amendments.condition_text IS NULL
-                 AND EXCLUDED.condition_text IS NOT NULL
+                 AND (
+                   (node_amendments.condition_text IS NULL AND EXCLUDED.condition_text IS NOT NULL)
+                   OR (
+                     node_amendments.target_node_id IS NULL
+                     AND EXCLUDED.target_node_id IS NOT NULL
+                   )
+                 )
                RETURNING id""",
             UUID(node.node_id), meta["id"], document, target_node, action,
-            item_valid_from(node.text, meta["effective_from"]), EXTRACTOR_REVISION,
+            item_vfrom, EXTRACTOR_REVISION,
             effective_number, ref.doc_type, path,
             f"{path} {ref.type_word} {effective_number}",
             "resolved" if target_node else ("ambiguous" if state == "ambiguous" else
@@ -435,7 +484,13 @@ async def _store_node_dates(connection: Any, meta: Any, nodes: Sequence[NodeText
     """"Điều 2 của Thông tư này có hiệu lực từ D": a node-level proposal (G3)."""
 
     added = 0
+    seen_dates: set[tuple[str, str]] = set()
     for source_node, path, when, quote, page in node_effective_dates(nodes):
+        norm_path = re.sub(r"[\s,.;:]+", " ", path).strip().lower()
+        date_key = (norm_path, when.isoformat())
+        if date_key in seen_dates:
+            continue
+        seen_dates.add(date_key)
         target = await _resolve_node_path(connection, meta["id"], path)
         inserted = await connection.fetchval(
             """INSERT INTO node_amendments
@@ -455,76 +510,239 @@ async def _store_node_dates(connection: Any, meta: Any, nodes: Sequence[NodeText
     return added
 
 
+def _heading_label_regex(path: str) -> str | None:
+    """Fallback anchored label regex for annexes/forms/chapters not indexed under a path key."""
+
+    match = re.match(
+        r"^\s*(Phụ\s+lục|Mẫu|Chương|Mục)(?:\s+(?:số\s+)?([0-9A-Za-zĐđ\-]+))?\s*$",
+        path,
+        re.IGNORECASE,
+    )
+    if match is None:
+        return None
+    kind_words = re.sub(r"\s+", r"\\s+", match.group(1).strip())
+    raw_num = (match.group(2) or "").strip()
+    if not raw_num:
+        return rf"^\s*{kind_words}(?:\s*(?:[.:–—-]|$))"
+    if raw_num.isdigit():
+        stripped = raw_num.lstrip("0") or "0"
+        num_expr = rf"(?:số\s+)?0*{re.escape(stripped)}"
+    else:
+        num_expr = rf"(?:số\s+)?{re.escape(raw_num)}"
+    return rf"^\s*{kind_words}\s+{num_expr}(?![0-9A-Za-zÀ-ỹĐđ])(?:\s*(?:[.:–—-]|$|\s))"
+
+
 async def _resolve_node_path(connection: Any, document_id: UUID, path: str) -> UUID | None:
-    """Find the node "Điều 5" / "khoản 2 Điều 5" / "điểm a khoản 2 Điều 5" in a document."""
+    """Find "Điều 5", "khoản 2 Điều 5", "Phụ lục I", "Chương II", or "Mẫu số 01" in a doc."""
 
     from .node_paths import parse_target_path
 
     parsed = parse_target_path(path)
-    if not parsed:
-        return None
-    rows = await connection.fetch(
-        """SELECT n.id FROM document_nodes n
-           JOIN document_versions dv ON dv.id = n.document_version_id
-           WHERE n.document_id = $1 AND dv.review_status = 'approved' AND dv.retired_at IS NULL
-             AND n.path ~ $2
-           ORDER BY dv.version_number DESC, length(n.path) LIMIT 2""",
-        document_id, parsed[0],
-    )
-    return rows[0]["id"] if len(rows) == 1 else None
+    for pattern in parsed:
+        rows = await connection.fetch(
+            """SELECT n.id FROM document_nodes n
+               JOIN document_versions dv ON dv.id = n.document_version_id
+               WHERE n.document_id = $1 AND dv.review_status = 'approved'
+                 AND dv.retired_at IS NULL
+                 AND n.path ~* $2
+               ORDER BY dv.version_number DESC, length(n.path) LIMIT 2""",
+            document_id, pattern,
+        )
+        if len(rows) == 1:
+            return UUID(str(rows[0]["id"]))
+        if len(rows) > 1:
+            return None
+
+    label_regex = _heading_label_regex(path)
+    if label_regex is not None:
+        rows = await connection.fetch(
+            """SELECT n.id FROM document_nodes n
+               JOIN document_versions dv ON dv.id = n.document_version_id
+               WHERE n.document_id = $1 AND dv.review_status = 'approved'
+                 AND dv.retired_at IS NULL
+                 AND (COALESCE(n.label_original, '') ~* $2
+                      OR COALESCE(n.citation_label, '') ~* $2)
+                 AND n.path !~ '/tiep:[0-9]+$'
+               ORDER BY dv.version_number DESC, length(n.path) LIMIT 2""",
+            document_id, label_regex,
+        )
+        if len(rows) == 1:
+            return UUID(str(rows[0]["id"]))
+    return None
 
 
 async def rematch_unresolved(connection: Any, document_id: UUID) -> int:
-    """A newly approved document may be the "not in the store yet" target of earlier relations."""
+    """Link earlier relations and node targets once the target document is approved."""
 
     number = await connection.fetchval(
         "SELECT document_number FROM documents WHERE id = $1", document_id
     )
-    if not number:
-        return 0
-    key = number_key(number)
-    base = _BASE_NUMBER.sub("", key)
     changed = 0
-    for table in ("node_amendments", "node_references"):
-        extra = ", target_doc_type, target_issue_date" if table == "node_amendments" else ""
-        rows = await connection.fetch(
-            f"""SELECT id, target_number{extra} FROM {table}
-                WHERE target_document_id IS NULL AND target_number IS NOT NULL
-                  AND source_document_id IS DISTINCT FROM $1
-                  AND (
-                      regexp_replace({_number_key_sql('target_number')}, '\\([^)]*\\)$', '') = $2
-                      OR $2 LIKE ({_number_key_sql('target_number')} || '-%')
-                  )""",
-            document_id, base,
-        )
-        for row in rows:
-            raw_num = str(row["target_number"]).strip()
-            ref = DocRef(
-                type_word="", doc_type=(row.get("target_doc_type") if extra else None)
-                or ("consolidated" if "VBHN" in raw_num.upper() else "other"),
-                number=raw_num, number_key=number_key(raw_num),
-                issue_date=row.get("target_issue_date") if extra else None, start=0, end=0,
+    if number:
+        key = number_key(number)
+        base = _BASE_NUMBER.sub("", key)
+        for table in ("node_amendments", "node_references"):
+            extra = (
+                ", target_doc_type, target_issue_date, target_path, scope"
+                if table == "node_amendments"
+                else ""
             )
-            state, target, matched_num = await match_target_with_number(connection, ref)
-            if state == "resolved" and target is not None:
-                if matched_num and TRUNCATED_NUMBER_RE.match(raw_num):
-                    await connection.execute(
-                        f"UPDATE {table} SET target_document_id = $2,"
-                        " resolution_state = 'resolved', target_number = $3 WHERE id = $1",
-                        row["id"], target, matched_num,
-                    )
-                else:
-                    await connection.execute(
-                        f"UPDATE {table} SET target_document_id = $2, resolution_state = 'resolved'"
-                        " WHERE id = $1",
-                        row["id"], target,
-                    )
-                changed += 1
-            elif state == "ambiguous":
-                await connection.execute(
-                    f"UPDATE {table} SET resolution_state = 'ambiguous' WHERE id = $1", row["id"]
+            rows = await connection.fetch(
+                f"""SELECT id, target_number{extra} FROM {table}
+                    WHERE target_document_id IS NULL AND target_number IS NOT NULL
+                      AND source_document_id IS DISTINCT FROM $1
+                      AND (
+                          regexp_replace(
+                              {_number_key_sql('target_number')}, '\\([^)]*\\)$', ''
+                          ) = $2
+                          OR $2 LIKE ({_number_key_sql('target_number')} || '-%')
+                      )""",
+                document_id, base,
+            )
+            for row in rows:
+                raw_num = str(row["target_number"]).strip()
+                ref = DocRef(
+                    type_word="", doc_type=(row.get("target_doc_type") if extra else None)
+                    or ("consolidated" if "VBHN" in raw_num.upper() else "other"),
+                    number=raw_num, number_key=number_key(raw_num),
+                    issue_date=row.get("target_issue_date") if extra else None, start=0, end=0,
                 )
+                state, target, matched_num = await match_target_with_number(connection, ref)
+                if state == "resolved" and target is not None:
+                    repaired_num = (
+                        matched_num
+                        if (matched_num and TRUNCATED_NUMBER_RE.match(raw_num))
+                        else None
+                    )
+                    if table == "node_amendments":
+                        target_path = (row.get("target_path") or "").strip()
+                        target_node = (
+                            await _resolve_node_path(connection, target, target_path)
+                            if target_path
+                            else None
+                        )
+                        new_state = (
+                            "unresolved"
+                            if (row.get("scope") == "node" and target_path and target_node is None)
+                            else "resolved"
+                        )
+                        if repaired_num:
+                            await connection.execute(
+                                """UPDATE node_amendments
+                                   SET target_document_id = $2,
+                                       target_node_id = COALESCE(target_node_id, $3),
+                                       resolution_state = $4,
+                                       target_number = $5
+                                   WHERE id = $1""",
+                                row["id"], target, target_node, new_state, repaired_num,
+                            )
+                        else:
+                            await connection.execute(
+                                """UPDATE node_amendments
+                                   SET target_document_id = $2,
+                                       target_node_id = COALESCE(target_node_id, $3),
+                                       resolution_state = $4
+                                   WHERE id = $1""",
+                                row["id"], target, target_node, new_state,
+                            )
+                    elif repaired_num:
+                        await connection.execute(
+                            f"UPDATE {table} SET target_document_id = $2,"
+                            " resolution_state = 'resolved', target_number = $3 WHERE id = $1",
+                            row["id"], target, repaired_num,
+                        )
+                    else:
+                        await connection.execute(
+                            f"UPDATE {table} SET target_document_id = $2,"
+                            " resolution_state = 'resolved' WHERE id = $1",
+                            row["id"], target,
+                        )
+                    changed += 1
+                elif state == "ambiguous":
+                    await connection.execute(
+                        f"UPDATE {table} SET resolution_state = 'ambiguous' WHERE id = $1",
+                        row["id"],
+                    )
+
+    # Pass 2: resolve missing target_node_id for proposals already linked to this target
+    # document (e.g. uploaded earlier, or newly added annex/clause nodes after re-approval).
+    pending_node_rows = await connection.fetch(
+        """SELECT id, target_path
+           FROM node_amendments
+           WHERE target_document_id = $1
+             AND target_node_id IS NULL
+             AND target_path IS NOT NULL
+             AND btrim(target_path) <> ''
+             AND review_status = 'draft'
+             AND superseded_by IS NULL""",
+        document_id,
+    )
+    for row in pending_node_rows:
+        target_node = await _resolve_node_path(connection, document_id, str(row["target_path"]))
+        if target_node is not None:
+            await connection.execute(
+                """UPDATE node_amendments
+                   SET target_node_id = $2, resolution_state = 'resolved'
+                   WHERE id = $1""",
+                row["id"], target_node,
+            )
+            changed += 1
     return changed
+
+
+async def deduplicate_rule_drafts(
+    connection: Any, *, source_document_id: UUID | None = None
+) -> int:
+    """Delete duplicate draft rule proposals sharing source, action, target, path, and date."""
+
+    result = await connection.execute(
+        """WITH ranked AS (
+             SELECT a.id,
+                    ROW_NUMBER() OVER (
+                      PARTITION BY a.source_document_id,
+                                   a.action,
+                                   COALESCE(
+                                     a.target_document_id::text,
+                                     lower(regexp_replace(
+                                       btrim(COALESCE(a.target_number, '')), '^0+(?=[0-9])', ''
+                                     ))
+                                   ),
+                                   lower(btrim(regexp_replace(
+                                     COALESCE(a.target_path, ''), '[\\s,.;:]+', ' ', 'g'
+                                   ))),
+                                   CASE
+                                     WHEN btrim(COALESCE(a.target_path, '')) = '' THEN ''
+                                     ELSE COALESCE(a.valid_from::text, '')
+                                   END
+                      ORDER BY (a.resolution_state = 'resolved') DESC,
+                               (a.valid_from IS NOT NULL) DESC,
+                               (COALESCE(a.source_quote, '')
+                                 !~* 'CỘNG\\s+HÒA\\s+XÃ\\s+HỘI\\s+CHỦ\\s+NGHĨA') DESC,
+                               (a.condition_text IS NOT NULL) DESC,
+                               (a.target_node_id IS NOT NULL) DESC,
+                               COALESCE(a.confidence, 0) DESC,
+                               a.recorded_at ASC,
+                               a.id ASC
+                    ) AS rn
+             FROM node_amendments a
+             WHERE a.review_status = 'draft'
+               AND a.proposed_by = 'rule'
+               AND a.superseded_by IS NULL
+               AND ($1::uuid IS NULL OR a.source_document_id = $1)
+               AND NOT EXISTS (
+                   SELECT 1 FROM node_amendments other WHERE other.superseded_by = a.id
+               )
+           )
+           DELETE FROM node_amendments
+           WHERE id IN (SELECT id FROM ranked WHERE rn > 1)""",
+        source_document_id,
+    )
+    if isinstance(result, str) and result.startswith("DELETE "):
+        try:
+            return int(result.split()[1])
+        except ValueError:
+            return 0
+    return 0
 
 
 async def process_approved_version(
@@ -537,6 +755,7 @@ async def process_approved_version(
     )
     counts: dict[str, Any] = dict(await extract_version_relations(connection, version_id))
     counts["rematched"] = await rematch_unresolved(connection, document_id)
+    counts["deduplicated"] = await deduplicate_rule_drafts(connection)
     snapshot = await publish_snapshot(connection, actor_id=actor_id)
     counts["snapshot_revision"] = snapshot["revision"]
     return counts

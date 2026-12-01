@@ -13,6 +13,19 @@ _PART = re.compile(
     r"(?:(?:điểm|Điểm)\s+(?P<point>[a-zđ])\s+)?(?:(?:khoản|Khoản)\s+(?P<clause>\d+)\s+)?"
     r"(?:Điều|điều)\s+(?P<article>\d+[a-z]?)\b"
 )
+_HEADING_PART = re.compile(
+    r"\b(?P<kind>Phụ\s+lục|Chương|Mục)"
+    r"(?:\s+(?:số\s+)?(?P<num>\d+|[IVXLCDM]+)(?![0-9A-Za-zÀ-ỹĐđ]))?\b",
+    re.IGNORECASE,
+)
+_ROMAN_PAIRS: tuple[tuple[str, str], ...] = (
+    ("I", "1"), ("II", "2"), ("III", "3"), ("IV", "4"), ("V", "5"),
+    ("VI", "6"), ("VII", "7"), ("VIII", "8"), ("IX", "9"), ("X", "10"),
+    ("XI", "11"), ("XII", "12"), ("XIII", "13"), ("XIV", "14"), ("XV", "15"),
+    ("XVI", "16"), ("XVII", "17"), ("XVIII", "18"), ("XIX", "19"), ("XX", "20"),
+)
+_ROMAN_TO_ARABIC = dict(_ROMAN_PAIRS)
+_ARABIC_TO_ROMAN = {arabic: roman for roman, arabic in _ROMAN_PAIRS}
 NODE_ACTIONS = {
     "modify": "modified", "add": "modified", "replace": "replaced",
     "repeal": "repealed", "repeal_partial": "repealed", "suspend": "suspended",
@@ -34,6 +47,38 @@ def parse_target_path(text: str) -> list[str]:
             pattern = rf"(^|[:/]){re.escape(segment)}$"
             if pattern not in patterns:
                 patterns.append(pattern)
+    if patterns:
+        return patterns
+    for match in _HEADING_PART.finditer(text):
+        raw_kind = re.sub(r"\s+", "", match.group("kind").casefold())
+        kind = {"phụlục": "phuluc", "chương": "chuong", "mục": "muc"}.get(raw_kind)
+        if kind is None:
+            continue
+        raw_num = (match.group("num") or "").strip()
+        if not raw_num:
+            for pattern in (rf"(^|[:/]){kind}:$", rf"(^|[:/]){kind}:[^/]*$"):
+                if pattern not in patterns:
+                    patterns.append(pattern)
+            continue
+        if raw_num.isdigit():
+            stripped = raw_num.lstrip("0") or "0"
+            roman = _ARABIC_TO_ROMAN.get(stripped)
+            num_expr = (
+                rf"(?:0*{re.escape(stripped)}|{re.escape(roman)})"
+                if roman
+                else rf"0*{re.escape(stripped)}"
+            )
+        else:
+            upper = raw_num.upper()
+            arabic = _ROMAN_TO_ARABIC.get(upper)
+            num_expr = (
+                rf"(?:{re.escape(upper)}|0*{re.escape(arabic)})"
+                if arabic
+                else re.escape(upper)
+            )
+        pattern = rf"(^|[:/]){kind}:{num_expr}$"
+        if pattern not in patterns:
+            patterns.append(pattern)
     return patterns
 
 
