@@ -2,6 +2,8 @@
 .SYNOPSIS
   Builds a clean, relocatable Evidence RAG package: copy the folder to any 64-bit Windows machine
   and run start.cmd. Nothing in the package refers to this machine's paths or IP addresses.
+  Python packages come from EvidenceRAG\backend-venv, installed from backend\uv.lock or
+  backend\requirements-dev.lock (both pin required pypdf). Packaging stops if `import pypdf` fails.
 
 .PARAMETER ProgramsRoot
   Folder that contains EvidenceRAG\ (the development toolchain). Defaults to $env:EVIDENCE_PROGRAMS_ROOT.
@@ -145,7 +147,8 @@ try {
     $env:PYTHONPATH = (Join-Path $package 'runtime\site-packages') + ';' + (Join-Path $package 'app\backend')
     $env:PYTHONNOUSERSITE = '1'
     $env:PYTHONPYCACHEPREFIX = Join-Path ([IO.Path]::GetTempPath()) ('evidence-pkg-check-' + [guid]::NewGuid().ToString('N'))
-    $check = & $python -s -c "import app.main, asyncpg, fastapi, uvicorn, pypdfium2, httpx, yaml, pydantic; print('imports ok')" 2>&1
+    # pypdf is required (PDF form-widget text) and is pinned in backend/uv.lock and backend/requirements-dev.lock.
+    $check = & $python -s -c "import app.main, asyncpg, fastapi, uvicorn, pypdfium2, pypdf, httpx, yaml, pydantic; print('imports ok')" 2>&1
     if ("$check" -notmatch 'imports ok') { throw "Packaged Python cannot load the app: $check" }
 } finally {
     if ($env:PYTHONPYCACHEPREFIX -and $env:PYTHONPYCACHEPREFIX -like '*evidence-pkg-check-*') { Remove-Item -LiteralPath $env:PYTHONPYCACHEPREFIX -Recurse -Force -ErrorAction SilentlyContinue }

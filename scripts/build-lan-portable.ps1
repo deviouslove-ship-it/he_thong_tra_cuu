@@ -6,8 +6,12 @@
 
 .DESCRIPTION
   Nothing is modified in the development environment: the database is read through a
-  consistent snapshot (pg_dump), documents and runtimes are copied. The package restores the
-  database into its own PostgreSQL cluster on first start (see deploy\lan-portable\tools).
+  consistent snapshot (pg_dump), documents and runtimes are copied. Python packages are
+  copied from EvidenceRAG\backend-venv, which must already be installed from
+  backend\uv.lock or backend\requirements-dev.lock (both pin required pypdf, used to read
+  PDF form-widget text). The staged package is rejected unless `import pypdf` succeeds.
+  The package restores the database into its own PostgreSQL cluster on first start
+  (see deploy\lan-portable\tools).
 
 .PARAMETER ProgramsRoot
   Folder that contains EvidenceRAG\ (development toolchain, models and data).
@@ -232,7 +236,9 @@ Say 'Checking the staged package...'
 $python = Join-Path $package 'runtime\python\python.exe'
 $cleanEnv = @{ PYTHONPATH = ((Join-Path $package 'runtime\site-packages') + ';' + (Join-Path $package 'app\backend')); PYTHONNOUSERSITE = '1'
     PYTHONPYCACHEPREFIX = (Join-Path $work 'pycache-check'); DATABASE_URL = '' }
-$rc = Invoke-Tool -Exe $python -Arguments @('-s', '-c', 'import app.main, app.tls, asyncpg, fastapi, uvicorn, pypdfium2, httpx, yaml, pydantic, PIL, fpdf, olefile, defusedxml, multipart, httptools, websockets, sys; print("imports ok", sys.version.split()[0])') `
+# pypdf is a required backend dependency (PDF form-widget text). The venv copied above
+# must be installed from backend/uv.lock or backend/requirements-dev.lock, which pin it.
+$rc = Invoke-Tool -Exe $python -Arguments @('-s', '-c', 'import app.main, app.tls, asyncpg, fastapi, uvicorn, pypdfium2, pypdf, httpx, yaml, pydantic, PIL, fpdf, olefile, defusedxml, multipart, httptools, websockets, sys; print("imports ok", sys.version.split()[0])') `
     -OutFile (Join-Path $work 'py-check.out.txt') -ErrFile (Join-Path $work 'py-check.err.txt') -Environment $cleanEnv -TimeoutSeconds 120
 if ($rc -ne 0 -or (Read-TextOrEmpty (Join-Path $work 'py-check.out.txt')) -notmatch 'imports ok') { throw "Packaged Python cannot load the app: $(Read-TextOrEmpty (Join-Path $work 'py-check.err.txt'))" }
 $pythonVersion = ((Read-TextOrEmpty (Join-Path $work 'py-check.out.txt')).Trim() -split '\s+')[-1]
