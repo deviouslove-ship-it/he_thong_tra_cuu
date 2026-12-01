@@ -65,15 +65,7 @@ If you only need to try the public demo, use the **Live demo for judges** sectio
 
 Complete guides inside the package: `USER_GUIDE.en.md` (English) and `HUONG_DAN_SU_DUNG.vi.md` (Vietnamese).
 
-**Test accounts:** Demo credentials are in the account file `Acount_Demo.md` at the root of the zip package. `chuyenvien` can search right away. To test the full workflow, the admin grants `curator` the lookup categories, and grants `reviewer` both the lookup and the validity-confirmation categories (**Tài khoản & Phân quyền**, boxes **Danh mục được phép tra cứu (ABAC)** and **Danh mục được xác nhận hiệu lực (người duyệt)**). This r4 package already ships with all 9 categories granted to `curator` and `reviewer`; the admin can change them there. A user cannot approve their own submission.
-## Built with Kiro (Kiroween 2026)
-
-As of 2026-11-11, Kiro (Claude Sonnet 5.5 and Claude Opus 5.5) is still being used on the project; its use began on 2026-10-30. Kiroween 2026 is still in progress, with a submission deadline of 2026-12-04, as confirmed by the project owner.
-
-- Evidence and limits: [`KIRO_WORK_SUMMARY.en.md`](KIRO_WORK_SUMMARY.en.md), [`PROJECT_TIMELINE.md`](PROJECT_TIMELINE.md), per-file statistics appendix [`KIRO_STATS_APPENDIX.en.md`](KIRO_STATS_APPENDIX.en.md)
-- Architecture overview: [`docs/en/ARCHITECTURE_OVERVIEW.md`](docs/en/ARCHITECTURE_OVERVIEW.md)
-- Kiro specs (10 groups), steering and hooks: [`.kiro/`](.kiro/). They were initially reconstructed from implemented code on 2026-11-09; the effectivity and citation-pinning specs were synchronized on 2026-11-11, and the OCR and Model Registry specs were updated against the upgraded source on 2026-11-17. Those source syncs are not historical Kiro work. Vietnamese translations: [`docs/vi/kiro/`](docs/vi/kiro/README.vi.md)
-- Kiro MCP: **Stitch** – UI design, results in [`.stitch/`](.stitch/) (server configured at user level; use confirmed by the project owner, no tool-call log: evidence type B, see [`KIRO_WORK_SUMMARY.en.md`](KIRO_WORK_SUMMARY.en.md) section 7)
+**Test accounts:** Demo credentials are in the account file `Acount_Demo.md` at the root of the zip package. `chuyenvien` can search right away. To test the full workflow, the admin grants `curator` the lookup categories and grants `reviewer` both the lookup and the validity-confirmation categories (**Tài khoản & Phân quyền**). This r4 package already ships with all 9 categories granted to `curator` and `reviewer`; the admin can change them there. A user cannot approve their own submission.
 
 ## Run locally
 
@@ -85,6 +77,15 @@ $env:EVIDENCE_BOOTSTRAP_PASSWORD = "<bootstrap password, needed on the first run
 ```
 
 The script starts PostgreSQL on `127.0.0.1:55432`, the backend on `127.0.0.1:8000` (`/health`), and the web app on `127.0.0.1:1420`.
+
+If the application role is **not a superuser**, run once with a database admin account to create the two extensions before installing:
+
+```powershell
+$env:DATABASE_URL = "postgresql://postgres:<password>@127.0.0.1:55432/evidence"
+python scripts/bootstrap_extensions.py
+```
+
+Migration reports `DB_EXTENSIONS_REQUIRED` with this instruction when `pgcrypto`/`vector` are missing; after the extensions exist, the application role normally runs migrations without superuser rights.
 
 On the first run against an empty database, `scripts/seed_local_runtime.py` creates a trial category and four accounts that use the password `EVIDENCE_BOOTSTRAP_PASSWORD`; a password change is forced at first login:
 
@@ -103,7 +104,7 @@ The development machine builds a clean package that runs on any 64-bit Windows m
 .\scripts\package-portable.ps1 -ProgramsRoot E:\Programs -PackageDirectory <target folder> -Zip
 ```
 
-Copy the folder (or zip) to the target machine and run `start.cmd`. On first run the package creates an empty database, a random database password and random initial passwords for the four accounts (printed on screen, saved in `secrets\first-login.txt`, change forced at first login). Access addresses (IP, host name) are detected at run time; ports and bind addresses are in `config\evidence.env`. Operator guide: `README.txt` inside the package (source: `deploy/portable/`). The package contains no data or passwords from the development machine.
+Copy the folder (or zip) to the target machine and run `start.cmd`. On first run the package creates an empty database, a random database password and random initial passwords for the four accounts (printed on screen, saved in `secrets\first-login.txt`, change forced at first login). Access addresses (IP, host name) are detected at run time; ports and bind addresses are in `config\evidence.env`. This package enforces mandatory HTTPS (`https://<machine IP>:8000/`, TLS 1.2+) and provisions its own local CA in `secrets\tls\`. Operator guide: `README.txt` inside the package (source: `deploy/portable/`). The package contains no data or passwords from the development machine.
 
 For the offline package with local models see [`deploy/lan-portable/README.en.txt`](deploy/lan-portable/README.en.txt) and [`deploy/windows/README.en.md`](deploy/windows/README.en.md).
 
@@ -129,11 +130,12 @@ The seed does not approve any document and creates no model profile. Re-running 
 - **Document search** (one page, built on comprehensive search G2): by meaning, all words, exact phrase; filters for category, document type, effectivity and time; grouped by document with paging; partial matches in their own group. Includes a **So sánh** (Compare) shortcut on result cards.
 - **Document & version comparison**: 3 modes — two approved versions of the same document (including retired historical versions), bidirectional base vs. amending/supplementing document via `node_amendments` (`GET /api/v1/nodes/{node_id}/diff`), and two same-topic documents; provides deterministic diff and normative signals (quantities, deadlines, penalties, obligations/prohibitions), side-by-side or inline views, per-page original file access (`GET /api/v1/compare/nodes/{node_id}/original`), Markdown report export, and optional evidence-checked AI summary (`POST /api/v1/compare/summarize`).
 - **Conflict, overlap & authority hierarchy review**: scans 2–20 selected documents or one authorized category; detects potential contradictions, overlaps, exceptions/elaborations and recorded amendment relations; computes advisory authority hierarchy from `legal_authority_rules` (23 seeded VBQPPL rules plus internal agency rules) with *lex superior / posterior / specialis* explanations; optional background AI screening (`ConflictScanWorker`) runs strictly through configured local/LAN AI models. Findings are advisory only and require human review. (Comparison, conflict review, and the v1.6.0 local-only overhaul are on source; the downloadable `r4` package has not been rebuilt and does not include them.)
-- **Admin Portal**: [Document management](docs/en/USER_ADMIN_AND_AI_GUIDE.md#document-management) supports search/filter, detail, version history, OCR edits, suspension and soft delete by permission. The portal also has source intake and review, categories, RBAC/ABAC accounts, **Conflict review** (CURATOR/REVIEWER confirm/dismiss findings and optionally create `draft` amendment proposals requiring separate **Hiệu lực** approval), **Authority rules** (SYS_ADMIN manages `legal_authority_rules`), **AI models & Audit** (local/LAN profiles, per-stage assignment, connection checks, embeddings, hash-chained audit log).
+- **Admin Portal**: [Document management](docs/en/USER_ADMIN_AND_AI_GUIDE.md#document-management) supports search/filter, detail, version history, OCR edits, suspension and soft delete by permission. The portal also has source intake and review, categories, RBAC/ABAC accounts, **Conflict triage** (CURATOR/REVIEWER confirm/dismiss findings and optionally create `draft` amendment proposals requiring separate **Hiệu lực** approval), **Authority rules** (SYS_ADMIN manages `legal_authority_rules`), **AI models & Audit** (local/LAN profiles, per-stage assignment, connection checks, embeddings, hash-chained audit log).
 - **Document intake & PDF safety**: PDF, Word (`.docx`, `.doc`) and TXT. Word/TXT are rendered into a text-layer PDF (same content, same result each time) so one citation path serves all formats; the original file is kept with its own hash (`document_versions.source_format`, `source_file_sha256`). Uploaded PDFs undergo a read-only structural scan that blocks active/executable constructs (`/JavaScript`, `/JS`, `/Launch`, `/RichMedia`, `/SubmitForm`, `/ImportData`, `/XFA`, dangerous `/OpenAction`/`/AA` targets) without rewriting original bytes (preserving `SHA-256`, digital signatures, and embedded `Tr=3` OCR layers); all PDF responses carry a script-blocking `Content-Security-Policy`. Scanned PDFs need OCR (Tesseract). Bulk import by folder tree: `scripts/import_official_corpus.py` (see [`test-data/README.md`](test-data/README.md)).
 - **AI (Local / LAN only)**: runs exclusively in `LOCAL` mode (Ollama, vLLM, llama.cpp, or OpenAI-compatible `/v1` services on loopback or LAN hosts allowlisted in `EVIDENCE_AI_ALLOWED_LAN_ENDPOINTS`, with optional `EVIDENCE_LOCAL_AI_TOKEN` Bearer auth in server env), routed per stage (`answer`, `summarize`, `expand`, `relation`, `label`, `embedding`, `rerank`, `ocr`). Cloud AI APIs and API key stores have been removed. Stage `ocr` uses a local Ollama vision profile only (loopback) and its worker is disabled by default. The source was tested with `qwen3.5:4b` for text and vision and `qwen3-embedding:0.6b` (1,024 dimensions) for embeddings; active models remain configured in the Registry. In Q&A, the model picks at most 3 evidence items from verified evidence; in optional "Diễn giải AI" (`summarize`), each statement is verified in code against attached evidence; the model never writes verbatim quotes or citations. If the model fails or is slow, a chat turn still returns original evidence. Recommended models and hardware sizing: [`docs/ai-model-recommendations.en.md`](docs/ai-model-recommendations.en.md).
 - **Article/Clause/Point effectivity relations**: supports proposed replacements, amendments, additions and repeals. An authorized reviewer confirms each relation and its item-level effective date. A replacement may carry an earlier effective date; as-of lookup applies that date. Yellow warning notes appear when node-level effectivity is unverified or the query date is later than the store's data date.
 - **Mandatory LAN HTTPS & 100% Web (`ADR-012`)**: all LAN deployments enforce HTTPS (TLS 1.2+) with HSTS and reject plaintext HTTP (`426 HTTPS_REQUIRED`), using either the auto-managed local LAN CA (`tools\Trust-LAN-CA.bat`) or an institutional PEM certificate pair; the Windows Tauri desktop shell (`src-tauri/`) has been completely removed.
+- **Classification levels & access control**: 4 document classification ranks (`0 = Thường`, `1 = Mật`, `2 = Tối mật`, `3 = Tuyệt mật`) with clearance expiry, *No Read Up* filtering on every search/Q&A/comparison/conflict/effectivity channel, PostgreSQL `ROW LEVEL SECURITY`, `AES-256-GCM` encryption of stored source files, and a `EVIDENCE_MAX_AI_CLASSIFICATION_RANK` ceiling. Details: [`docs/phuong-an-bao-mat-va-phan-cap-do-mat.md`](docs/phuong-an-bao-mat-va-phan-cap-do-mat.md) (Vietnamese).
 
 ## Testing
 
@@ -151,20 +153,20 @@ Original files are Vietnamese unless stated; English counterparts are listed.
 
 | Document | Content | English |
 |---|---|---|
-| `00_README.md` | Handoff index and specification priority | [`00_README.en.md`](00_README.en.md) |
-| `docs/HOSO_BAN_GIAO.md`, `docs/SRS_v1.3.md` | Main handoff file and current technical specification | [`HOSO_BAN_GIAO.en.md`](docs/HOSO_BAN_GIAO.en.md), [`SRS_v1.3.en.md`](docs/SRS_v1.3.en.md). Historical SRS: [`docs/history/SRS_v1.2.1.en.md`](docs/history/SRS_v1.2.1.en.md). Extracts: `parts/*.en.md` |
-| `docs/architecture-decisions/ADR-000…012` | Architecture decisions | Sibling `ADR-*.en.md` in the same directory |
+| `docs/implementation-status.md` | State, verification, remaining limits | [`implementation-status.en.md`](docs/implementation-status.en.md) |
 | `docs/TAI_LIEU_MO_TA_HE_THONG.md` | System description and document lifecycle | [`docs/en/SYSTEM_DESCRIPTION.md`](docs/en/SYSTEM_DESCRIPTION.md) |
 | `docs/HUONG_DAN_SU_DUNG_VA_CAU_HINH_AI.md` | User and administrator guide, including Document management | [`docs/en/USER_ADMIN_AND_AI_GUIDE.md`](docs/en/USER_ADMIN_AND_AI_GUIDE.md) |
+| `docs/vi/ARCHITECTURE_OVERVIEW.md` | Architecture overview (Vietnamese) | [`docs/en/ARCHITECTURE_OVERVIEW.md`](docs/en/ARCHITECTURE_OVERVIEW.md) |
+| `docs/architecture-decisions/ADR-000…012` | Architecture decisions | Sibling `ADR-*.en.md` in the same directory |
+| `docs/phuong-an-bao-mat-va-phan-cap-do-mat.md` | Security, classification and lookup authorization plan (Vietnamese) | – |
+| `docs/search-v1-runbook.md` | Search and chat retrieval operations | [`search-v1-runbook.en.md`](docs/search-v1-runbook.en.md) |
+| `docs/threat-model.md` | Threat model | [`threat-model.en.md`](docs/threat-model.en.md) |
+| `docs/pdf-anchor-coordinate-contract.md`, `docs/citation-contract.md`, `docs/schema-node-effectivity.md`, `docs/amendments-and-effective-snapshots.md`, `docs/grouped-evidence-and-claims.md`, `docs/thiet-ke-tra-cuu-hieu-luc.md` | Technical contracts for citations, effectivity and synthesis | Sibling `*.en.md` where present |
+| `docs/ai-model-recommendations.md`, `docs/footprint-report.md` | Recommended AI models, resource footprint | [`ai-model-recommendations.en.md`](docs/ai-model-recommendations.en.md), [`footprint-report.en.md`](docs/footprint-report.en.md) |
+| `docs/evidence/` | Reports and evidence per round | Sibling `REPORT.en.md` (and other `*.en.md`) beside each Vietnamese report |
 | `deploy/lan-portable/README.txt` | Windows LAN Portable operator guide | [`README.en.txt`](deploy/lan-portable/README.en.txt) |
 | `deploy/portable/README.txt` | Portable package operator guide | [`README.en.txt`](deploy/portable/README.en.txt) |
 | `deploy/windows/README.md` | Windows deployment notes | [`README.en.md`](deploy/windows/README.en.md) |
-| `docs/vi/ARCHITECTURE_OVERVIEW.md` | Architecture overview (Vietnamese) | [`docs/en/ARCHITECTURE_OVERVIEW.md`](docs/en/ARCHITECTURE_OVERVIEW.md) |
-| `KIRO_WORK_SUMMARY.vi.md`, `PROJECT_TIMELINE.vi.md` | Kiro work record and timeline | [`KIRO_WORK_SUMMARY.en.md`](KIRO_WORK_SUMMARY.en.md), [`PROJECT_TIMELINE.md`](PROJECT_TIMELINE.md), per-file statistics appendix [`KIRO_STATS_APPENDIX.en.md`](KIRO_STATS_APPENDIX.en.md) |
-| `docs/implementation-status.md` | State, verification, remaining limits | [`implementation-status.en.md`](docs/implementation-status.en.md) |
-| `docs/search-v1-runbook.md` | Search and chat retrieval operations | [`search-v1-runbook.en.md`](docs/search-v1-runbook.en.md) |
-| `docs/threat-model.md` | Threat model | [`threat-model.en.md`](docs/threat-model.en.md) |
-| `docs/evidence/` | Reports and evidence per round | Sibling `REPORT.en.md` (and other `*.en.md`) beside each Vietnamese report. Benchmark tables that were already English are unchanged |
 | `configs/` | AI, deployment, policy templates | – |
 
 ## Layout
@@ -177,9 +179,7 @@ configs/          Configuration templates
 deploy/           Windows notes, portable and LAN portable package sources
 tools/            Egress check, hash, footprint
 scripts/          verify, seed, stack start, benchmark, smoke
-docs/             Specifications, ADRs, OpenAPI, runbooks, evidence; docs/en and docs/vi for translations
-parts/            Extracts of the main handoff file (regenerated from docs/HOSO_BAN_GIAO.md)
-.kiro/            Kiro permissions, specs, steering, hooks
+docs/             ADRs, technical contracts, OpenAPI, runbooks, evidence; docs/en and docs/vi for translations
 ```
 
 ## Safety principles
@@ -193,4 +193,4 @@ parts/            Extracts of the main handoff file (regenerated from docs/HOSO_
 7. No Gold question set is used to score the AI (ADR-010): the AI only assists, the domain staff decide.
 
 ## License
-© 2026 Tuấn Anh. Licensed under the Apache License, Version 2.0. See `LICENSE` and `NOTICE`. Project history is described in [PROJECT_TIMELINE.md](PROJECT_TIMELINE.md).
+© 2026 Tuấn Anh. Licensed under the Apache License, Version 2.0. See `LICENSE` and `NOTICE`.

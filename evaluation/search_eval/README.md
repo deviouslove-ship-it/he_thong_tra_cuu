@@ -4,7 +4,7 @@
 
 ## Mục đích
 
-Chuẩn bị hạ tầng đo các chỉ số ở **mục 9-B** của [`docs/KE_HOACH_TRIEN_KHAI_TIM_KIEM_V1_Evidence_RAG.md`](../../docs/KE_HOACH_TRIEN_KHAI_TIM_KIEM_V1_Evidence_RAG.md) cho endpoint `GET /api/v1/search`:
+Chuẩn bị hạ tầng đo các chỉ số của tìm kiếm cho endpoint `GET /api/v1/search`:
 
 - recall@k (mức văn bản), precision@k (mức khoản), `exact_phrase_precision`, `wrong_doc_rate`, `wrong_node_rate`, đúng-khi-không-có-kết-quả, p50/p95 độ trễ.
 - Kiểm tra công thức/metric trên response giả lập để CI không phụ thuộc backend.
@@ -106,7 +106,7 @@ Exit code:
 
 1. Người nắm nghiệp vụ duyệt từng case và **chỉ khi đó** điền `approved_by` (tên/ID người duyệt) — AI không được tự điền.
 2. Case Gold thật phải dùng corpus/văn bản đã approved, **không** trộn với file `queries_hucau.json`. Tạo file queries riêng (ví dụ `queries_gold_v1.json`) có `label`/`corpus` tương ứng; nếu cần chạy corpus khác, cập nhật hằng số `CORPUS_LABEL`/`LABEL` trong harness theo ADR/quyết định của owner (hiện chỉ hỗ trợ nhãn `HU_CAU`).
-3. Khoá `split_revision` trước khi tune, không tune trên held-out rồi báo lại là đánh giá độc lập ([`docs/history/eval-gold-protocol.md`](../../docs/history/eval-gold-protocol.md)).
+3. Khoá `split_revision` trước khi tune, không tune trên held-out rồi báo lại là đánh giá độc lập.
 4. Chạy harness trên file Gold; báo `official_metrics` kèm môi trường, phiên bản, quy mô dữ liệu và số case duyệt. Không tuyên bố "đúng/đủ" khi chưa có Gold duyệt.
 
 ## Giới hạn / chưa làm

@@ -1,7 +1,8 @@
 # Báo cáo triển khai Search v1 — 31/10/2026
 
-Kế hoạch nguồn: `KE_HOACH_TRIEN_KHAI_TIM_KIEM_V1_Evidence_RAG.md`
-(bản owner chốt; các điểm chỉnh so với phương án trước ở mục 2 của kế hoạch).
+Kế hoạch nguồn: kế hoạch Search v1 do owner chốt (bản kế hoạch đã được gỡ khỏi repo khi dọn tài liệu lỗi thời;
+nội dung còn hiệu lực nằm trong [ADR-005](../../architecture-decisions/ADR-005-search-v1.md) và
+[ADR-006](../../architecture-decisions/ADR-006-retrieval-accuracy-bounds-and-ai-resilience.md)).
 
 ## 1. Tóm tắt trung thực
 
@@ -195,7 +196,7 @@ Tài liệu:
 - `docs/architecture-decisions/ADR-005-search-v1.md` (mới)
 - `docs/search-v1-runbook.md` (mới)
 - `docs/evidence/2026-10-31-search-v1/REPORT.md` (file này)
-- `docs/SRS_v1.3.md` (§26), `docs/implementation-status.md`, `docs/openapi.json`
+- `docs/implementation-status.md`, `docs/openapi.json`
 
 ## 7. Việc còn lại / bị chặn
 

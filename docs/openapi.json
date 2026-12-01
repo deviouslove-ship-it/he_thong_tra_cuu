@@ -888,6 +888,20 @@
         "title": "Body_create_document_draft_api_v1_admin_documents_drafts_post",
         "type": "object"
       },
+      "Body_inspect_draft_metadata_api_v1_admin_documents_drafts_inspect_metadata_post": {
+        "properties": {
+          "file": {
+            "format": "binary",
+            "title": "File",
+            "type": "string"
+          }
+        },
+        "required": [
+          "file"
+        ],
+        "title": "Body_inspect_draft_metadata_api_v1_admin_documents_drafts_inspect_metadata_post",
+        "type": "object"
+      },
       "Body_preview_document_api_v1_admin_documents_preview_post": {
         "properties": {
           "file": {
@@ -3309,6 +3323,11 @@
           "effectivity": {
             "$ref": "#/components/schemas/EffectivityView"
           },
+          "has_ocr": {
+            "default": false,
+            "title": "Has Ocr",
+            "type": "boolean"
+          },
           "id": {
             "format": "uuid",
             "title": "Id",
@@ -3376,6 +3395,83 @@
           "related_amendment_documents"
         ],
         "title": "DocumentVersionsResponse",
+        "type": "object"
+      },
+      "DraftMetadataPreviewResponse": {
+        "properties": {
+          "detected_from": {
+            "default": "none",
+            "title": "Detected From",
+            "type": "string"
+          },
+          "doc_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Doc Type"
+          },
+          "document_number": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Document Number"
+          },
+          "issuing_body": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Issuing Body"
+          },
+          "publication_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Publication Date"
+          },
+          "source_format": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Format"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          }
+        },
+        "title": "DraftMetadataPreviewResponse",
         "type": "object"
       },
       "EffectivityView": {
@@ -6594,6 +6690,11 @@
             "format": "uuid",
             "title": "Node Id",
             "type": "string"
+          },
+          "ocr": {
+            "default": false,
+            "title": "Ocr",
+            "type": "boolean"
           },
           "page_end": {
             "anyOf": [
@@ -10092,6 +10193,107 @@
           }
         },
         "summary": "Create Document Draft",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/api/v1/admin/documents/drafts/inspect-metadata": {
+      "post": {
+        "operationId": "inspect_draft_metadata_api_v1_admin_documents_drafts_inspect_metadata_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-principal-id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Principal-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-roles",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Roles"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_inspect_draft_metadata_api_v1_admin_documents_drafts_inspect_metadata_post"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DraftMetadataPreviewResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "Lỗi có mã và trace_id; không trả dữ liệu nội bộ."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "Lỗi có mã và trace_id; không trả dữ liệu nội bộ."
+          }
+        },
+        "summary": "Inspect Draft Metadata",
         "tags": [
           "admin"
         ]

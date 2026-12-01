@@ -11,7 +11,7 @@ Framework kết hợp parser MinerU, LightRAG, mô hình ngôn ngữ/embedding v
 ## Quyết định
 
 1. Áp dụng nguyên tắc giữ định danh và cấu trúc nguồn khi xếp hạng, nhóm chứng cứ. Trong POC, pipeline ưu tiên Điều và số hiệu văn bản khớp chính xác trong **tập ứng viên đã qua ACL**, đồng thời tách nhóm theo phiên bản tài liệu. Regression test phân biệt Điều 5/Điều 50, hai version và câu có nhiều tham chiếu. Đây chỉ là xếp lại ứng viên và tổ chức chứng cứ, không chứng minh hiệu lực hay độ đúng ngữ nghĩa.
-2. Giữ lộ trình retrieval của SRS v1.3: L1_WORD, L2_SYLLABLE, DENSE có điều kiện; Grouped RRF; bounded reference traversal chỉ trên cạnh đã duyệt; resolver hiệu lực toàn chuỗi độc lập. Không dùng graph entity tự suy ra để xác nhận hiệu lực pháp lý.
+2. Giữ lộ trình retrieval đã chốt: L1_WORD, L2_SYLLABLE, DENSE có điều kiện; Grouped RRF; bounded reference traversal chỉ trên cạnh đã duyệt; resolver hiệu lực toàn chuỗi độc lập. Không dùng graph entity tự suy ra để xác nhận hiệu lực pháp lý.
 3. Không thêm RAG-Anything, LightRAG hoặc MinerU vào lockfile/runtime hiện tại. Chỉ mở POC parser/đa phương thức riêng khi đã có PDF công khai thật, kiểm nguồn/bbox/rotation, chính sách model và footprint Windows. Mọi model phải qua Registry và policy; Local Mode không tải model hay gửi dữ liệu ra Internet.
 4. Trước rollout bất kỳ thay đổi retrieval nào, đo ablation B0–B7 trên corpus thật + Gold [Không triển khai – xem ADR-010] được duyệt, theo dõi Recall/nDCG@10, wrong_doc/node, missed_exception, false abstention, ACL leakage, P50/P95 và RAM/disk. So sánh cùng corpus hash, model/tokenizer/index/snapshot revision. Test tổng hợp hiện tại không thay phép đo đó.
 

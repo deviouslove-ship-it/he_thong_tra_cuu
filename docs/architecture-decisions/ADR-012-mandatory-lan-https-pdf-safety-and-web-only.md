@@ -2,7 +2,7 @@
 
 - Ngày: 29/11/2026
 - Trạng thái: Đã triển khai
-- Thay thế một phần: các quy định về vỏ desktop Windows Tauri 2 / cửa sổ Orb nổi trong ADR-000, ADR-004, ADR-011 và hồ sơ bàn giao (mục C.12 / D.5 S14); thay thế hoàn toàn chế độ HTTP không mã hóa của gói LAN Portable.
+- Thay thế một phần: các quy định về vỏ desktop Windows Tauri 2 / cửa sổ Orb nổi trong ADR-000, ADR-004, ADR-011 (và trong hồ sơ bàn giao đã gỡ khỏi repo — mục C.12 / D.5 S14); thay thế hoàn toàn chế độ HTTP không mã hóa của gói LAN Portable.
 
 ## 1. Bối cảnh
 

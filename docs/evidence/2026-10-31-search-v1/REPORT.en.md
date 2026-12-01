@@ -4,8 +4,10 @@ English counterpart of `docs/evidence/2026-10-31-search-v1/REPORT.md`. The Vietn
 
 # Search v1 implementation report — 2026-10-31
 
-Source plan: `KE_HOACH_TRIEN_KHAI_TIM_KIEM_V1_Evidence_RAG.md`
-(the version the owner finalized; the adjustments relative to the previous option are in section 2 of the plan).
+Source plan: the Search v1 plan finalized by the owner (that plan file was removed from the repository during the
+obsolete-documentation cleanup; what is still in force lives in
+[ADR-005](../../architecture-decisions/ADR-005-search-v1.en.md) and
+[ADR-006](../../architecture-decisions/ADR-006-retrieval-accuracy-bounds-and-ai-resilience.en.md)).
 
 ## 1. Honest summary
 
@@ -174,7 +176,7 @@ Documents:
 - `docs/architecture-decisions/ADR-005-search-v1.md` (new)
 - `docs/search-v1-runbook.md` (new)
 - `docs/evidence/2026-10-31-search-v1/REPORT.md` (this file)
-- `docs/SRS_v1.3.md` (§26), `docs/implementation-status.md`, `docs/openapi.json`
+- `docs/implementation-status.md`, `docs/openapi.json`
 
 ## 7. Remaining work / blocked
 

@@ -7,8 +7,7 @@ English counterpart of `docs/architecture-decisions/ADR-010-khong-trien-khai-bo-
 - Date: 2026-11-09
 - Status: Accepted
 - Decided by: the project owner
-- Partially supersedes: the material on Gold, the trap set, held-out, and the condition “without Gold, do not yet report correct/complete” (“đúng/đủ”) in [ADR-000](ADR-000.md) (ADR-000.07), [ADR-003](ADR-003-rag-anything-selective-adoption.md), [ADR-005](ADR-005-search-v1.md), SRS v1.3, the handoff record, and the Search v1 plan.
-- Related document: [Former Gold protocol](../history/eval-gold-protocol.md) (kept as history; not in force)
+- Partially supersedes: the material on Gold, the trap set, held-out, and the condition “without Gold, do not yet report correct/complete” (“đúng/đủ”) in [ADR-000](ADR-000.md) (ADR-000.07), [ADR-003](ADR-003-rag-anything-selective-adoption.md) and [ADR-005](ADR-005-search-v1.md).
 
 ## 1. Context
 
@@ -35,5 +34,4 @@ The technical checks of search stay, because they measure the behavior of the se
 
 - The principle “Gold/trap is recognized only after the person who holds the business knowledge has approved it” is dropped. The new principle: **do not use a Gold question set to score the AI; the AI only assists, and the specialist officer decides.**
 - There is no longer an acceptance condition based on Gold. The system still must not state an accuracy, a coverage, or a deployment-readiness level unless a report exists in the supporting corpus.
-- Older documents that mention Gold as work still to be done are labeled “[Not implemented — see ADR-010]”. Historical reports in `docs/evidence/`, and the code and data in `evaluation/`, stay as they are.
-- The former protocol was moved to [`docs/history/eval-gold-protocol.md`](../history/eval-gold-protocol.md).
+- Historical reports in `docs/evidence/`, and the code and data in `evaluation/`, stay as they are.

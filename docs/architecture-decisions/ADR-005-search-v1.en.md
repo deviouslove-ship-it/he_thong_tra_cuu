@@ -7,14 +7,16 @@ English counterpart of `docs/architecture-decisions/ADR-005-search-v1.md`. The V
 - Date: 2026-10-31
 - Status: Partially implemented (P0 backend + frontend + tests; see the section "Consequences")
 - Scope: `GET /api/v1/search` + `/api/v1/search/approximate`, `SearchService`, migration `0006`, the Search page (`Tìm kiếm`, "Search") in the User Portal
-- Source documents: `docs/KE_HOACH_TRIEN_KHAI_TIM_KIEM_V1_Evidence_RAG.md` (the version the owner finalized), `SRS_v1.3.md`
+- Source documents: the Search v1 plan finalized by the owner on 2026-10-30 (that plan file was removed from the
+  repository during the obsolete-documentation cleanup; what is still in force lives in this ADR and in
+  [ADR-006](ADR-006-retrieval-accuracy-bounds-and-ai-resilience.md))
 - Update: pagination and totals are computed in PostgreSQL from 2026-11-01 (the cap of 5,000 is dropped); from 2026-11-05, [ADR-006](ADR-006-retrieval-accuracy-bounds-and-ai-resilience.md) applies — the count limit `EVIDENCE_SEARCH_COUNT_CAP` (the owner finalized it at 8,000), version selection in a separate statement, chat without double quotes has a bounded candidate channel and `statement_timeout`. The items in section 4.3 about the cap of 5,000 and about legacy chat having no timeout are no longer correct.
 
 ## 1. Context
 
 Before Search v1, the backend had only one crude lexical channel in `authorized_search.py`: `to_tsvector('simple', ...)` was recomputed on each row, AND of every word and then a fallback OR of each word, no phrase/adjacency, a ceiling of 12 nodes, no pagination, and no grouping by administrative document (văn bản). The tables `lexical_search_index` and `embedding_indices` exist in migration 0001, but no piece of code uses them. There was no search API, and no Gold [Not implemented — see ADR-010]/metric.
 
-The owner's requirement: add Search v1 on PostgreSQL, do not use an external search engine, integrate it into the existing app, keep chat behavior unchanged, and do not use an AI model in search (`KE_HOACH...` sections 1–3).
+The owner's requirement: add Search v1 on PostgreSQL, do not use an external search engine, integrate it into the existing app, keep chat behavior unchanged, and do not use an AI model in search (sections 1–3 of the Search v1 plan).
 
 ## 2. SR-0 results — current state compared with the plan
 

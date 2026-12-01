@@ -134,7 +134,7 @@ Report: [evidence/2026-11-08-user-lookup/REPORT.md](evidence/2026-11-08-user-loo
 |---|---|---|
 | Authentication, RBAC/ACL, security clearance & account lifecycle | `backend/app/auth_acl/`, `admin_services.py`, `api/v1/auth.py`, `admin.py`, `0020`–`0022` | scrypt, lock after 5 wrong attempts, forced password change, 4-level clearance (`0..3`), default `all_categories = true`, session revocation on clearance downgrade |
 | Categories and exception ACLs | `admin_services.py`, Admin Portal, `0022` | Category CRUD and soft delete with ACL revocation; `review_category_ids` for Reviewer effectivity confirmation; `explicit_acl_only` / `document_acl` exceptions (redundant lookup ABAC box removed) |
-| PDF intake, deduplication, source review & PDF safety | `documents/`, `documents/provenance.py`, Admin Portal | Sequential batch intake; read-only active-content scan blocking `/JavaScript`, `/JS`, `/Launch`, `/XFA`, `/RichMedia`, etc. while preserving immutable `SHA-256` & `Tr=3` OCR layers; byte-identical duplicate blocked (409), content duplicate warned within `<= clearance_rank`; `Biên tập dữ liệu` (`CURATOR`) / `Kiểm duyệt viên` (`REVIEWER`) separation; 7 document types; classification assignment capped at `<= clearance_rank` |
+| PDF intake, deduplication, source review & PDF safety | `documents/`, `documents/provenance.py`, Admin Portal | Sequential batch intake; read-only active-content scan blocking `/JavaScript`, `/JS`, `/Launch`, `/XFA`, `/RichMedia`, etc. while preserving immutable `SHA-256` & `Tr=3` OCR layers; byte-identical duplicate blocked (409), content duplicate warned within `<= clearance_rank`; `Biên tập dữ liệu` (`CURATOR`) / `Kiểm duyệt viên` (`REVIEWER`) separation; 12 document types; classification assignment capped at `<= clearance_rank` |
 | Word and TXT intake | `documents/convert.py`, migration `0008` | `.docx`, `.doc` (Word 97–2003, reads tables and paragraphs), `.txt` (UTF-8/UTF-16/cp1258) are rendered as a PDF with a text layer, and the same input yields the same PDF (deduplication still holds). The original file is stored under `sources/` with `source_format` and `source_file_sha256`. There is no OCR for a Word file that contains only images; RTF/HTML whose extension was changed to `.doc` is not supported |
 | Bulk intake by directory tree | `scripts/import_official_corpus.py`, `test-data/` | Each directory is one category; dry-run first; a rerun does not ingest duplicates. See `test-data/README.md` |
 | Administrative-document search (Search v1) | `storage/search.py`, `search_paging.py`, `0021` | Phrases, keywords, unaccented text, document numbers; `clearance_rank` + PostgreSQL RLS + rank-bound `ResultSetStore`; count limit of 8,000 clauses (ADR-006) |
@@ -154,7 +154,7 @@ and chat operation: `docs/search-v1-runbook.en.md`.
 
 ## Latest verification (2026-11-06)
 
-- After Word/TXT and the Gemini configuration were added: `verify.ps1` passes 12/12 (backend **193 passed** with
+- After Word/TXT support was added: `verify.ps1` passes 12/12 (backend **193 passed** with
   real PostgreSQL, frontend **73 passed**, `ruff`/`mypy` clean, 8 migration pairs, OpenAPI updated).
 - The converter ran on 242 real `.doc`/`.docx` files without error (2 `.doc` files that were actually HTML were rejected
   clearly); text extracted from `.doc` matches Word's own export at 99.9% (3 comparison files); no
@@ -179,10 +179,10 @@ and chat operation: `docs/search-v1-runbook.en.md`.
   origin and listens on `0.0.0.0`. Checked through the dev machine's own LAN IP: the page renders in full (Chrome
   headless), hashed-name assets are cached, login/categories/search/logout pass,
   a path that escapes the directory returns 404, and PostgreSQL is not reachable through the LAN IP. **Not yet checked
-  from another machine** (the firewall was not opened, because administrator rights are required).
-- Native Rust: 17 tests pass; the release build was made again on 2026-11-05 (embedding the new web build) at
-  `E:\Programs\EvidenceRAG\cache\cargo-target\release\vietnamese-evidence-desktop.exe`,
-  and the “Evidence RAG” window opens. An NSIS installer has not been created or signed.
+  from another machine** (the firewall was not opened, because administrator rights are required). Since 2026-11-29 this mode enforces mandatory HTTPS (ADR-012).
+- Tauri desktop shell at that time: 17 tests pass; the release build was made again on 2026-11-05 and the
+  “Evidence RAG” window opened; no NSIS installer was created or signed. **The Tauri desktop shell was removed
+  completely on 2026-11-29** (ADR-012); this item is historical only.
 
 Technical measurements (“HƯ CẤU” (FICTIONAL), 100,000 nodes, dev machine): chat retrieval 0.15–0.35 s; a narrow keyword
 search about 0.1 s; no results in 15–40 ms; a word present in 99% of clauses takes 1.1–1.3 s (the count
@@ -224,16 +224,12 @@ Not done in G0 (by design, belonging to G1 onward): effectivity (hiệu lực), 
 Decision: [ADR-007](architecture-decisions/ADR-007-stage-policy-hybrid-auto.en.md) (replaces "at most 2 LLM calls").
 
 - Migration `0010_ai_policy`: `stage_policies` (send count 1–10, output tokens, timeout, concurrency by
-  mode and stage), `stage_routes.escalation_profile_id`, price and a daily/monthly cost ceiling on the profile,
-  `ai_usage_events` (content is not stored). If a policy is missing, `LLM_ATTEMPT_BUDGET` is still used (default 2).
-- `LOCAL` = Local Only: a LOCAL route does not accept an escalation profile; the runtime does not read it; a `public` profile is rejected.
-- `API` = Hybrid Auto: the primary route may be a local model; an escalation profile (`public`) is only for `answer`/`summarize`,
-  called once when the local run has finished and no result passes the application's checks, or called before the user
-  turns on "Phân tích sâu" (Deep analysis). If there is no evidence (căn cứ), the model is not called. All egress conditions of ADR-004 are kept.
-- When the cost ceiling is reached: that profile is not called, the result falls back to the verbatim text, and the response includes `ai_limited`.
-  The response includes `external_ai_used`; the interface shows "Đã dùng API ngoài cho lượt này." (An external API was used for this turn.)
-- Admin Portal: an escalation-profile field (API mode only), model-call limits by stage, the profile's price and cost ceiling,
-  and daily/monthly usage. New API `POST /api/v1/admin/model-registry/policies`.
+  mode and stage) and `ai_usage_events` (content is not stored). If a policy is missing, `LLM_ATTEMPT_BUDGET` is still used (default 2).
+- `LOCAL` = Local Only: a LOCAL route does not accept an escalation profile and a `public` profile is rejected. This is the
+  only mode left since `1.6.0`.
+- Removed parts: `API` (Hybrid Auto) mode, escalation profiles, price and cost ceilings, `ai_limited` and
+  `external_ai_used`, plus the matching Admin Portal fields. `POST /api/v1/admin/model-registry/policies` still exists but
+  only configures per-stage limits (send count, output tokens, timeout, concurrency) for `LOCAL` mode.
 
 Verification: `verify.ps1` passes 12/12 (backend **206 passed** with real PostgreSQL, including
 `test_ai_policy.py` and checks of the escalation route, the policy and the cost ceiling on the DB; frontend **74 passed**,
@@ -265,7 +261,8 @@ Script: `scripts/extract_effectivity.py` (a rerun does not add duplicates). The 
 stage (`POST /api/v1/admin/effectivity/ai-proposals`) proposes only for sentences the rules cannot read; the document number
 must appear verbatim in the sentence.
 
-**G2 — comprehensive search** (`storage/comprehensive.py`, `storage/embeddings.py`, the "Tìm toàn diện" (Comprehensive search) page).
+**G2 — comprehensive search** (`storage/comprehensive.py`, `storage/embeddings.py`; the interface is the
+"Tìm kiếm văn bản" page).
 `POST /api/v1/search/comprehensive` + `GET …/{result_set_id}`: four channels (exact, by meaning, concept,
 relation) merged by RRF, a fixed result set in RAM, pagination that reads permissions again, batch rerank by a
 local LLM, an honest search scope, three D9 groups, status and verification filters over the whole set, and administrative-document groups.
@@ -273,8 +270,8 @@ The concept dictionary `concept_terms` (a proposal → approved by someone else)
 follows the model dimension; `scripts/build_embeddings.py` (it can resume, and `--rebuild` when the model changes). Settings:
 `EVIDENCE_SEMANTIC_TOP_N` (200), `EVIDENCE_SEMANTIC_RELATIVE_THRESHOLD` (0.8), `EVIDENCE_RERANK_TOP_N`
 (40), `EVIDENCE_RERANK_BATCH_SIZE` (10), `EVIDENCE_RESULT_SET_TTL_SECONDS` (1800),
-`EVIDENCE_CONCEPT_MIN_TERMS` (1). Rerank is never sent to a `public` profile; an embedding is sent only when a
-separate policy is on (see "Embedding management" below).
+`EVIDENCE_CONCEPT_MIN_TERMS` (1). Rerank is off by default (`EVIDENCE_RERANK_DEFAULT=false`) and only runs through an
+assigned local/LAN AI profile (see "Embedding management" below).
 
 **Embedding management in the Admin Portal (2026-11-07)** (`storage/embedding_jobs.py`, `storage/embeddings.py`,
 `components/EmbeddingManager.tsx`, migration `0014_embedding_jobs` with `.down.sql`; report
@@ -286,9 +283,8 @@ progress, speed, time remaining and errors; pause/resume/retry/cancel; retry wit
 that loses its process is continued after about 60 seconds. Search by meaning always uses the profile of the index that is in use; a new index
 builds HNSW `CONCURRENTLY`, is checked (enough nodes, the correct dimension, a valid HNSW, one sample vector rebuilt) and then switched inside
 one transaction; on failure the old index is kept. Index states: in use, creating, paused, error, completed,
-replaced; vectors and indexes are not deleted automatically; switching back to an old model reuses the vectors already stored. Embedding through an external API happens only when
-the mode is API, `EVIDENCE_REMOTE_PROCESSING_ALLOWED` and `EVIDENCE_REMOTE_EMBEDDING_ALLOWED` are both on, every administrative document
-is allowed to be processed remotely, and (when searching) the user is allowed external AI. `scripts/build_embeddings.py` shares these steps.
+replaced; vectors and indexes are not deleted automatically; switching back to an old model reuses the vectors already stored. Embedding runs only
+through a local/LAN AI profile (ADR-011); the external-API embedding branch has been removed. `scripts/build_embeddings.py` shares these steps.
 
 **G3 — Article (Điều)/Clause (Khoản)/Point (Điểm) level.** Reads `"Sửa đổi/Bổ sung/Bãi bỏ/Thay thế cụm từ … khoản X Điều Y như sau"` ("Amend/Supplement/Repeal/Replace the phrase … Clause X Article Y as follows"),
 matches the target against the G0 tree (parent_id); a separate Article-level effectivity date (`"Điều 2 của Thông tư này có hiệu lực từ …"` — "Article 2 of this Circular (Thông tư) takes effect from …"); a node-level exception is recorded for the whole subtree; the clause-level review level is computed automatically; the general
@@ -317,7 +313,7 @@ brings 42/42 evidence items into the candidate pool, but they rank outside the t
 The interface does not send `rerank`; previously the API defaulted to `true`.
 
 **G5 addendum 2 — pure RRF by default, 50 questions, and the 100-file data kept long-term** (`docs/evidence/2026-11-07-g5-rerank/REPORT-50-cau.md`,
-`DATA-INVENTORY.md`). `rerank` of "Tìm toàn diện" (Comprehensive search) accepts `true`/`false`/absent; when it is absent, `EVIDENCE_RERANK_DEFAULT` is used (default `false`):
+`DATA-INVENTORY.md`). `rerank` of comprehensive search accepts `true`/`false`/absent; when it is absent, `EVIDENCE_RERANK_DEFAULT` is used (default `false`):
 the practical default is pure RRF, while LLM rerank (`EVIDENCE_RERANK_BACKEND=llm`) and Qwen3-Reranker (`cross_encoder`) remain options, and both were checked
 to still run when `rerank:true`. The by-meaning threshold stays at 0.8 (`EVIDENCE_SEMANTIC_RELATIVE_THRESHOLD`; 0.6 is only for a trial). The test set has 17 topics, 50 questions
 and 74 pairs (26 new questions drafted from the administrative documents, not yet confirmed for business use). Pure RRF on the 50 questions: Recall@10/20/50/toàn bộ (full set) 0.865/0.892/0.932/0.960,
@@ -349,9 +345,9 @@ Not yet checked across two imports: the by-meaning channel (approximate HNSW) an
   recall 1.0 — `docs/evidence/2026-11-07-g5/g3-relations.json`); HTTP 11/11 pass: Article 12 (55/2021) is "Hết hiệu lực" (No longer in effect) at node level from 2024; Article 2 (28/2024) is "Chưa có hiệu lực" (Not yet in effect) on 2024-07-15, and inherits the administrative document after
   2024-08-01; the clause-level review level of 55/2021 computes itself as already sufficient, and the partial-amendment note disappears.
 - G4 (`docs/evidence/2026-11-07-g4/`): Local Only passes 10/10 (including with "Phân tích sâu" (Deep analysis) on: 0 API calls);
-  Hybrid Auto with DeepSeek-V4.1-Flash through `api.river.ai` passes 11/11 (3 calls, 4,103 input tokens, 2,838
-  output tokens, an estimate of 0.0046 at the price that was entered; 12/12 points pass the check written in code); when there is no evidence (căn cứ) → 0 model
-  calls; "N trong M" (N of M) is correct; "Tổng hợp tiếp" (Continue synthesizing) processes the next batch.
+  when there is no evidence (căn cứ) → 0 model calls; "N trong M" (N of M) is correct; "Tổng hợp tiếp" (Continue synthesizing)
+  processes the next batch. The same report also measured a Hybrid Auto branch (external model calls) — that branch was
+  **removed in v1.6.0, [ADR-011](architecture-decisions/ADR-011-local-only-ai-runtime.en.md)**; its figures are historical only.
 - G5 (`docs/evidence/2026-11-07-g5/coverage.json`): with every channel, 40/42 required evidence items are found (0.952); the exact
   channel alone 0.548; by meaning alone 0.786; concept alone 0.810; the relation channel cannot run on its own (it needs
   an administrative document matched by another channel as the root), so a separate measurement = 0. 7/8 topics are complete for every way of asking; missing: 58/2026 Article 11
@@ -359,7 +355,7 @@ Not yet checked across two imports: the by-meaning channel (approximate HNSW) an
 - Local models: Ollama runs on its own (`E:\Programs\EvidenceRAG\tools\ollama`, with models at
   `E:\Programs\EvidenceRAG\models\ollama`), `qwen3-embedding:0.6b` (1,024 dimensions, about 2.7 clauses/second on CPU,
   20,749 clauses ≈ 2 hours), `qwen3:1.7b` for rerank/expand/label/relation/summarize; every value lives only
-  in the Registry. The API key is placed only in the process environment variable when a trial is run.
+  in the Registry.
 - `verify.ps1 -ProgramsRoot E:\Programs` passes 12/12 (`docs/evidence/2026-11-07-g5/verify/`): backend
   **218 passed** with real PostgreSQL (including `test_effectivity_rules.py` for 5 hard rules,
   `test_synthesis_checks.py`, and rolling all 13 migrations down and then up again), frontend **74 passed**,
@@ -371,7 +367,7 @@ Not yet checked across two imports: the by-meaning channel (approximate HNSW) an
   and **have not yet been confirmed by a business officer**; the trial data was approved in bulk.
 - Highlighting character-box coordinates (PDF bbox highlight) on the PDF viewer and at gates WP 0.3/1.5: **[Not implemented]** (the viewer opens the correct PDF page together with the verbatim excerpt `quote_exact`; see [pdf-anchor-coordinate-contract.md](pdf-anchor-coordinate-contract.md)).
 - `qwen3:1.7b` on CPU answers slowly (some summary turns exceed 30 s, are counted as "unreachable" and are temporarily skipped for 60 s);
-  local interpretation quality is lower than the API. It has not been measured on the target Windows machine, and there is no GPU yet.
+  local interpretation quality is still low. It has not been measured on the target Windows machine, and there is no GPU yet.
 - The fixed result set and the synthesis state live only in the RAM of one process; several workers need a shared store.
 - The new interface (Comprehensive search, Synthesis, the Effectivity tab, labels) was checked only with the existing lint, types and tests and with the
   build; there are no screenshots yet, and there are no dedicated interface tests for these parts.
@@ -381,25 +377,22 @@ Not yet checked across two imports: the by-meaning channel (approximate HNSW) an
 
 ## Current dev data
 
-- 12 document versions: 9 drafts, 3 awaiting review, **0 approved**, 0 provenance verified,
-  797 nodes, all of which could be anchored to a source (the tree was rebuilt on 2026-11-07). Search and chat on the dev DB
-  therefore return `NO_AUTHORIZED_DOCUMENTS` — as designed. 9 old drafts have no nodes (the PDF consists only of pages
-  that need OCR).
-- The dev Model Registry is **empty** (0 providers, 0 profiles, 0 routes). Per the owner's direction
-  on 2026-11-05, 20 providers, 10 profiles and 12 old routes were deleted (adapters or stages that are no longer
-  supported, and model names that do not really exist); there is an audit event
-  `maintenance.delete_legacy_model_registry`, with a backup at
-  `.agents/backup-2026-11-05-original/dev-db-model-registry.json`. New model configuration is done through
-  Admin Portal → "Mô hình AI & Kiểm toán" (AI models and audit).
+- On 2026-11-07: 12 document versions (9 drafts, 3 awaiting review, 0 approved), 797 nodes, all of which could be
+  anchored to a source. Search and chat on the dev DB therefore returned `NO_AUTHORIZED_DOCUMENTS` — as designed. Later
+  rounds (2026-11-28 to 2026-12-01) ran against a separate trial database; see the verification sections above.
+- Dev Model Registry: on 2026-11-05, per the owner's direction, 20 providers, 10 profiles and 12 old routes were deleted
+  (adapters or stages that are no longer supported, model names that do not exist) and an audit event
+  `maintenance.delete_legacy_model_registry` was recorded. Current model configuration is done in the Admin Portal →
+  AI models & Audit.
 
 ## External-dependency gate
 
 1. **Gold [Not implemented — see ADR-010], 150–200 cases, and approved administrative documents (văn bản)**, to be approved by the person who holds the business knowledge — not available yet;
    there are no recall/precision figures yet.
-2. **Real models**: tried on a temporary DB with local Ollama (`qwen3-embedding:0.6b`, `qwen3:1.7b`) and
-   DeepSeek-V4.1-Flash through `api.river.ai` (the owner's trial key); the dev DB still has no model configured.
-   Q&A still quotes the verbatim text (`answer_generated: false`).
-3. **Target Windows machine**: measure performance and the count limit again; digitally sign the MSI/NSIS installer.
+2. **Real models**: tried on a temporary DB with local Ollama (`qwen3-embedding:0.6b`, `qwen3:1.7b`) and `qwen3.5:4b`;
+   the dev DB still has no model configured. Q&A still quotes the verbatim text (`answer_generated: false`).
+3. **Target Windows machine**: measure performance and the count limit again. The desktop shell is gone (ADR-012), so
+   there is no MSI/NSIS installer to sign.
 4. The rate limit, the concurrency limit and the temporary skip-the-model state currently follow **one process**;
    running several workers needs a shared store.
 
@@ -410,11 +403,11 @@ Not yet checked across two imports: the by-meaning channel (approximate HNSW) an
 The historical 2026-11-08 entry described: **1. Mô hình AI** (then split into AI Local and AI API forms),
 **2. Phân công AI** (2. AI assignment) (assign a model to each function), **Embedding**, and **3. Nhật ký** (3. Log).
 Parameters that have a default value, or that the system infers, sit under "Nâng cao" (Advanced).
-- Before save or apply there is a check: configuration → key → connection → the model exists → a trial call
-  (JSON or an embedding). New endpoints: `POST /api/v1/admin/model-registry/test` (a draft, not saved)
+- Before save or apply there is a check: configuration → connection → the model exists → a trial call
+  (JSON or an embedding). Endpoints: `POST /api/v1/admin/model-registry/test` (a draft, not saved)
   and `POST /api/v1/admin/model-registry/{profile_id}/test` (a saved profile, which records the status `ready`).
-- An API key entered on the form is encrypted with DPAPI (`secret:<tên>` — `secret:<name>`, `EVIDENCE_SECRET_STORE_DIR`)
-  and is not shown again. `env:NAME` can still be used. The old `/probe` is unchanged, but the interface does not use it.
+- There is no API-key field any more: a local/LAN profile needs none. If a server inside the network requires a Bearer
+  token, set `EVIDENCE_LOCAL_AI_TOKEN` in the backend environment.
 - One profile can serve several text-generation functions; `embedding` always stands on its own.
   Old profiles (one function) and saved routes are unchanged.
 
@@ -475,13 +468,13 @@ The source now includes both **Document & Version Comparison** (Phase 1) and **C
 
 ## Release v1.6.0 — Rebranding & Complete External AI API Removal (2026-11-28)
 
-- **Identity & UI Cleanup (`frontend/`, `src-tauri/tauri.conf.json`)**:
-  - Renamed header, browser tab, and Tauri main window to **Hệ thống tra cứu, tổng hợp và phân tích** with subtitle *Nền tảng tổng hợp dữ liệu, đối chiếu quy định, rà soát mâu thuẫn và kiểm chứng tính thống nhất của văn bản*; updated login screen heading to **Đăng nhập Hệ thống tra cứu, tổng hợp và phân tích**.
-  - Updated chat assistant label (`ChatAgentDock`) to **Trợ lý phân tích văn bản** and Tauri Orb window title to **Hệ thống tra cứu, tổng hợp và phân tích — Trợ lý**.
+- **Identity & UI Cleanup (`frontend/`)**:
+  - Renamed header, browser tab, and navigation to **Hệ thống tra cứu, tổng hợp và phân tích** with subtitle *Nền tảng tổng hợp dữ liệu, đối chiếu quy định, rà soát mâu thuẫn và kiểm chứng tính thống nhất của văn bản*; updated login screen heading to **Đăng nhập Hệ thống tra cứu, tổng hợp và phân tích**.
   - Added 2-line footer (`© 2026 Tuấn Anh. Phát hành theo giấy phép Apache-2.0.` and `Phiên bản 1.6.0 (28/11/2026)`); removed `.mode-badge` and all external-API / `deep_analysis` / `remote_processing_allowed` / `remote_ai_allowed` / `remote_embedding_allowed` / `secret_ref` / `api_key` / escalation / cost-cap fields and notes.
+  - The **Trợ lý phân tích văn bản** assistant label and the desktop Orb window mentioned in this round were **removed completely on 2026-11-29** together with the whole Tauri desktop shell ([ADR-012](architecture-decisions/ADR-012-mandatory-lan-https-pdf-safety-and-web-only.en.md)).
 - **Backend & Database (`0019_local_only_cleanup.sql`, [ADR-011](architecture-decisions/ADR-011-local-only-ai-runtime.en.md))**:
   - Locked `OperatingMode.LOCAL`, narrowed `PrivacyZone` to `internal`/`restricted`, kept local/LAN `openai_compatible` on `/v1` (loopback or allowlisted in `EVIDENCE_AI_ALLOWED_LAN_ENDPOINTS`).
-  - Added migration `0019_local_only_cleanup.sql` (+ `.down.sql`, bringing total to **19** migration pairs), purging API/public rows and dropping obsolete API/secret/escalation/cost columns.
+  - Added migration `0019_local_only_cleanup.sql` (+ `.down.sql`), purging API/public rows and dropping obsolete API/secret/escalation/cost columns. The migration chain now reaches `0024` (**24** migration pairs).
   - Deleted `backend/app/model_registry/secret_store.py`; added optional `EVIDENCE_LOCAL_AI_TOKEN` backend env var for authenticated local/LAN model servers.
 - **Verification (2026-11-28)**:
   - Frontend: `eslint src --max-warnings=0`, Vitest **24 files / 126 passed**, `tsc --noEmit`, and `vite build` all passed.

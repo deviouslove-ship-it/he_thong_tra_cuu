@@ -4,9 +4,8 @@
 - Trạng thái: Accepted
 - Người quyết định: chủ dự án
 - Thay thế một phần: các nội dung về Gold, trap set, held-out và điều kiện "chưa có Gold thì chưa báo đúng/đủ" trong
-  [ADR-000](ADR-000.md) (ADR-000.07), [ADR-003](ADR-003-rag-anything-selective-adoption.md),
-  [ADR-005](ADR-005-search-v1.md), SRS v1.3, hồ sơ bàn giao và kế hoạch Search v1.
-- Tài liệu liên quan: [Giao thức Gold cũ](../history/eval-gold-protocol.md) (lưu lịch sử, không áp dụng)
+  [ADR-000](ADR-000.md) (ADR-000.07), [ADR-003](ADR-003-rag-anything-selective-adoption.md) và
+  [ADR-005](ADR-005-search-v1.md).
 
 ## 1. Bối cảnh
 
@@ -42,6 +41,4 @@ Các kiểm tra kỹ thuật của tìm kiếm vẫn giữ, vì chúng đo hành
   để chấm AI; AI chỉ hỗ trợ, cán bộ chuyên môn quyết định.**
 - Không còn điều kiện nghiệm thu dựa trên Gold. Hệ thống vẫn không được tuyên bố độ chính xác, độ phủ hay mức sẵn sàng triển
   khai nếu không có báo cáo trong kho hỗ trợ.
-- Các tài liệu cũ nhắc Gold như việc sẽ làm được gắn nhãn "[Không triển khai – xem ADR-010]". Báo cáo lịch sử trong
-  `docs/evidence/` và mã, dữ liệu trong `evaluation/` giữ nguyên.
-- Giao thức cũ được chuyển sang [`docs/history/eval-gold-protocol.md`](../history/eval-gold-protocol.md).
+- Báo cáo lịch sử trong `docs/evidence/` và mã, dữ liệu trong `evaluation/` giữ nguyên.

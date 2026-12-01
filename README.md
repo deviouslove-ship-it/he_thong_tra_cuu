@@ -3,7 +3,7 @@
 **Ngôn ngữ / Language:** Tiếng Việt · [English](README.en.md)  
 **Phiên bản:** `1.6.0 (28/11/2026)` · `© 2026 Tuấn Anh. Phát hành theo giấy phép Apache-2.0.`
 
-Nền tảng tổng hợp dữ liệu, đối chiếu quy định, rà soát mâu thuẫn và kiểm chứng tính thống nhất của văn bản bằng tiếng Việt, có căn cứ nguồn. Một backend FastAPI, một PostgreSQL và một kho tài liệu bất biến theo SHA-256 phục vụ hoàn toàn qua trình duyệt web gồm **User Portal** (hỏi đáp, tìm kiếm văn bản, so sánh văn bản, rà soát mâu thuẫn, chồng chéo) và **Admin Portal** (đã gỡ bỏ hoàn toàn bản desktop Windows Tauri theo [ADR-012](docs/architecture-decisions/ADR-012-mandatory-lan-https-pdf-safety-and-web-only.md)). Mọi xử lý AI đều chạy **cục bộ / mạng nội bộ LAN (`LOCAL`)**; triển khai mạng LAN **bắt buộc HTTPS (TLS 1.2+)**. Trạng thái hiện hành: [`docs/implementation-status.md`](docs/implementation-status.md).
+Nền tảng tổng hợp dữ liệu, đối chiếu quy định, rà soát mâu thuẫn và kiểm chứng tính thống nhất của văn bản bằng tiếng Việt, có căn cứ nguồn. Một backend FastAPI, một PostgreSQL và một kho tài liệu bất biến theo SHA-256 phục vụ hoàn toàn qua trình duyệt web gồm **User Portal** (hỏi đáp, tìm kiếm văn bản, so sánh văn bản, rà soát mâu thuẫn) và **Admin Portal** (đã gỡ bỏ hoàn toàn bản desktop Windows Tauri theo [ADR-012](docs/architecture-decisions/ADR-012-mandatory-lan-https-pdf-safety-and-web-only.md)). Mọi xử lý AI đều chạy **cục bộ / mạng nội bộ LAN (`LOCAL`)**; triển khai mạng LAN **bắt buộc HTTPS (TLS 1.2+)**. Trạng thái hiện hành: [`docs/implementation-status.md`](docs/implementation-status.md).
 
 ## Demo trực tuyến cho giám khảo
 
@@ -53,14 +53,6 @@ Nếu chỉ cần thử bản demo công khai, dùng phần **Demo trực tuyế
 - **Khuyến nghị (đã thử):** Intel Core i3, RAM DDR4 32 GB, SSD 512 GB.
 - **Khởi động (gói r4 lịch sử):** giải nén TOÀN BỘ gói bằng WinRAR hoặc 7-Zip vào thư mục có đường dẫn ngắn (không chạy trong tệp nén), bấm đúp `Start-Server.bat`, chờ cửa sổ in địa chỉ rồi mở bằng trình duyệt. Lần đầu mất thêm 1-3 phút. Dừng bằng `Stop-Server.bat`. *(Lưu ý: gói `r4` ngày 11/11 dùng HTTP cũ; mọi gói đóng mới từ source hiện tại bắt buộc HTTPS `https://<IP LAN>:8800/` theo ADR-012.)* Chi tiết: [`deploy/lan-portable/README.txt`](deploy/lan-portable/README.txt) (tiếng Anh: [`README.en.txt`](deploy/lan-portable/README.en.txt)).
 - **Tài khoản thử:** thông tin đăng nhập demo nằm trong file tài khoản `Acount_Demo.md` ở thư mục gốc của gói zip. `chuyenvien` tra cứu được ngay. Để thử quy trình đầy đủ, admin cấp cho `curator` các danh mục tra cứu, cấp cho `reviewer` cả danh mục tra cứu và danh mục xác nhận hiệu lực (**Tài khoản & Phân quyền**). Gói r4 đã cấp sẵn cả 9 danh mục cho hai tài khoản này; admin có thể sửa tại đó. Người dùng không thể tự duyệt bản do chính mình gửi duyệt.
-## Phát triển bằng Kiro (Kiroween 2026)
-
-Tính đến 11/11/2026, Kiro (Claude Sonnet 5.5 và Claude Opus 5.5) vẫn đang được dùng trong dự án, bắt đầu từ 30/10/2026. Kiroween 2026 vẫn đang diễn ra, hạn nộp là 04/12/2026, theo xác nhận của chủ dự án.
-
-- Bằng chứng và giới hạn: [`KIRO_WORK_SUMMARY.vi.md`](KIRO_WORK_SUMMARY.vi.md), [`PROJECT_TIMELINE.vi.md`](PROJECT_TIMELINE.vi.md), phụ lục thống kê từng tệp [`KIRO_STATS_APPENDIX.vi.md`](KIRO_STATS_APPENDIX.vi.md)
-- Tổng quan kiến trúc: [`docs/vi/ARCHITECTURE_OVERVIEW.md`](docs/vi/ARCHITECTURE_OVERVIEW.md)
-- Specs (10 nhóm), steering và hooks của Kiro: [`.kiro/`](.kiro/). Nội dung được dựng lại ban đầu từ mã nguồn ngày 09/11/2026; spec hiệu lực và ghim trích dẫn được đồng bộ ngày 11/11/2026; spec OCR và Model Registry được cập nhật theo source ngày 17/11/2026 sau nâng cấp, không phải hoạt động Kiro lịch sử. Bản dịch tiếng Việt: [`docs/vi/kiro/`](docs/vi/kiro/README.vi.md)
-- MCP của Kiro: **Stitch** – thiết kế UI, kết quả trong [`.stitch/`](.stitch/) (máy chủ cấu hình ở mức người dùng; chủ dự án xác nhận đã dùng, không có nhật ký lệnh gọi: bằng chứng loại B, xem [`KIRO_WORK_SUMMARY.vi.md`](KIRO_WORK_SUMMARY.vi.md) mục 7)
 
 ## Chạy cục bộ
 
@@ -109,7 +101,8 @@ Chép thư mục (hoặc tệp zip) sang máy đích rồi bấm `start.cmd`. L�
 liệu trống, mật khẩu cơ sở dữ liệu ngẫu nhiên và mật khẩu ban đầu ngẫu nhiên cho bốn tài
 khoản (in ra màn hình, lưu ở `secrets\first-login.txt`, buộc đổi ở lần đăng nhập đầu).
 Địa chỉ truy cập (IP, tên máy) được dò lúc chạy; cổng, địa chỉ nghe và cấu hình cục bộ nằm ở
-`config\evidence.env`. Hướng dẫn cho người vận hành: `README.txt` trong gói
+`config\evidence.env`. Gói này bắt buộc HTTPS (`https://<IP máy>:8000/`, TLS 1.2+) và tự tạo
+CA nội bộ trong `secrets\tls\`. Hướng dẫn cho người vận hành: `README.txt` trong gói
 (nguồn: `deploy/portable/`). Gói không chứa dữ liệu hay mật khẩu của máy phát triển.
 
 ### Chạy cho người khác test qua mạng LAN từ máy phát triển (web HTTPS bắt buộc)
@@ -163,7 +156,7 @@ quyền hay trạng thái duyệt.
 - **Admin Portal**: [Quản lý văn bản](docs/HUONG_DAN_SU_DUNG_VA_CAU_HINH_AI.md#quản-lý-văn-bản)
   hỗ trợ tìm/lọc, chi tiết, lịch sử phiên bản, sửa OCR, tạm ngừng và xóa mềm theo quyền.
   Cổng quản trị còn có tài liệu & duyệt nguồn, danh mục,
-  tài khoản RBAC/ABAC, **Rà soát mâu thuẫn** (CURATOR/REVIEWER xác nhận/bỏ qua và tạo đề xuất
+  tài khoản RBAC/ABAC, **Thẩm định mâu thuẫn** (CURATOR/REVIEWER xác nhận/bỏ qua và tạo đề xuất
   sửa đổi luôn ở trạng thái `draft` trước khi qua quy trình **Hiệu lực**), **Thứ bậc văn bản**
   (SYS_ADMIN quản lý `legal_authority_rules`), **Mô hình AI & Kiểm toán** (hồ sơ Local/LAN, định tuyến theo giai đoạn,
   kiểm tra kết nối, Embedding, nhật ký kiểm toán chuỗi băm).
@@ -182,6 +175,7 @@ quyền hay trạng thái duyệt.
   báo màu vàng xuất hiện khi hiệu lực cấp nút chưa được xác minh hoặc ngày tra cứu vượt ngày dữ
   liệu của kho.
 - **Bảo mật truyền tải & 100% Web LAN (`ADR-012`)**: mọi bản triển khai mạng LAN bắt buộc HTTPS (TLS 1.2+) kèm HSTS và chặn truy cập HTTP (`426 HTTPS_REQUIRED`), hỗ trợ CA nội bộ tự tạo (`tools\Trust-LAN-CA.bat`) hoặc chứng chỉ PEM cơ quan; đã gỡ bỏ hoàn toàn vỏ desktop Windows Tauri (`src-tauri/`).
+- **Phân cấp độ mật & phân quyền tra cứu**: 4 bậc độ mật (`0 = Thường`, `1 = Mật`, `2 = Tối mật`, `3 = Tuyệt mật`) với hạn hiệu lực clearance, lọc *No Read Up* trên mọi kênh tìm kiếm/hỏi đáp/so sánh/rà soát mâu thuẫn/hiệu lực, PostgreSQL `ROW LEVEL SECURITY`, mã hóa tệp nguồn `AES-256-GCM` và ngưỡng `EVIDENCE_MAX_AI_CLASSIFICATION_RANK`. Chi tiết: [`docs/phuong-an-bao-mat-va-phan-cap-do-mat.md`](docs/phuong-an-bao-mat-va-phan-cap-do-mat.md).
 
 ## Kiểm thử
 
@@ -202,18 +196,18 @@ skip chúng. Đo hiệu năng: `scripts/benchmark_search.py`; smoke HTTP:
 
 | Tài liệu | Nội dung |
 |---|---|
-| `00_README.md` | Chỉ mục hồ sơ bàn giao và thứ tự ưu tiên đặc tả |
-| `docs/HOSO_BAN_GIAO.md`, `docs/SRS_v1.3.md` | Hồ sơ chính và đặc tả kỹ thuật hiện hành |
-| `docs/architecture-decisions/ADR-000…012` | Quyết định kiến trúc |
-| `docs/TAI_LIEU_MO_TA_HE_THONG.md` | Mô tả hệ thống và vòng đời văn bản (bản tiếng Anh: `docs/en/SYSTEM_DESCRIPTION.md`) |
-| `docs/HUONG_DAN_SU_DUNG_VA_CAU_HINH_AI.md` | Hướng dẫn sử dụng và quản trị, gồm Quản lý văn bản (bản tiếng Anh: `docs/en/USER_ADMIN_AND_AI_GUIDE.md`) |
-| `docs/vi/ARCHITECTURE_OVERVIEW.md` | Tổng quan kiến trúc (bản tiếng Anh: `docs/en/ARCHITECTURE_OVERVIEW.md`) |
-| `deploy/lan-portable/README.txt`, `deploy/windows/README.md` | Triển khai Windows LAN Portable và ghi chú Windows (bản tiếng Anh: `README.en.txt`, `README.en.md` cùng thư mục) |
-| `KIRO_WORK_SUMMARY.vi.md`, `PROJECT_TIMELINE.vi.md` | Hồ sơ công việc Kiro và dòng thời gian (bản tiếng Anh: `KIRO_WORK_SUMMARY.en.md`, `PROJECT_TIMELINE.md`) |
 | `docs/implementation-status.md` | Trạng thái, kiểm chứng, giới hạn còn lại |
-| `docs/search-v1-runbook.md` | Vận hành tìm kiếm và truy xuất chat |
-| `docs/threat-model.md` | Mô hình đe dọa |
+| `docs/TAI_LIEU_MO_TA_HE_THONG.md` | Mô tả hệ thống và vòng đời văn bản (bản tiếng Anh: [`docs/en/SYSTEM_DESCRIPTION.md`](docs/en/SYSTEM_DESCRIPTION.md)) |
+| `docs/HUONG_DAN_SU_DUNG_VA_CAU_HINH_AI.md` | Hướng dẫn sử dụng và quản trị, gồm Quản lý văn bản (bản tiếng Anh: [`docs/en/USER_ADMIN_AND_AI_GUIDE.md`](docs/en/USER_ADMIN_AND_AI_GUIDE.md)) |
+| `docs/vi/ARCHITECTURE_OVERVIEW.md` | Tổng quan kiến trúc (bản tiếng Anh: [`docs/en/ARCHITECTURE_OVERVIEW.md`](docs/en/ARCHITECTURE_OVERVIEW.md)) |
+| `docs/architecture-decisions/ADR-000…012` | Quyết định kiến trúc (bản tiếng Anh cùng thư mục: `ADR-*.en.md`) |
+| `docs/phuong-an-bao-mat-va-phan-cap-do-mat.md` | Phương án bảo mật, phân cấp độ mật và phân quyền tra cứu |
+| `docs/search-v1-runbook.md` | Vận hành tìm kiếm và truy xuất chat (bản tiếng Anh: [`search-v1-runbook.en.md`](docs/search-v1-runbook.en.md)) |
+| `docs/threat-model.md` | Mô hình đe dọa (bản tiếng Anh: [`threat-model.en.md`](docs/threat-model.en.md)) |
+| `docs/pdf-anchor-coordinate-contract.md`, `docs/citation-contract.md`, `docs/schema-node-effectivity.md`, `docs/amendments-and-effective-snapshots.md`, `docs/grouped-evidence-and-claims.md`, `docs/thiet-ke-tra-cuu-hieu-luc.md` | Hợp đồng kỹ thuật của trích dẫn, hiệu lực và tổng hợp |
+| `docs/ai-model-recommendations.md`, `docs/footprint-report.md` | Khuyến nghị model AI, dấu chân tài nguyên |
 | `docs/evidence/` | Báo cáo và bằng chứng từng đợt |
+| `deploy/lan-portable/README.txt`, `deploy/portable/README.txt`, `deploy/windows/README.md` | Triển khai Windows LAN Portable, gói portable và ghi chú Windows |
 | `configs/` | Mẫu cấu hình AI, triển khai, policy |
 
 ## Cấu trúc thư mục
@@ -226,9 +220,7 @@ configs/          Mẫu cấu hình
 deploy/           Hướng dẫn Windows, nguồn gói portable và LAN portable
 tools/            Kiểm egress, hash, footprint
 scripts/          verify, seed, khởi động stack, benchmark, smoke
-docs/             Đặc tả, ADR, OpenAPI, runbook, bằng chứng; docs/en và docs/vi chứa bản dịch
-parts/            Bản trích hồ sơ chính (sinh lại từ docs/HOSO_BAN_GIAO.md)
-.kiro/            Quyền, specs, steering, hooks của Kiro
+docs/             ADR, hợp đồng kỹ thuật, OpenAPI, runbook, bằng chứng; docs/en và docs/vi chứa bản dịch
 ```
 
 ## Nguyên tắc an toàn
@@ -244,4 +236,4 @@ parts/            Bản trích hồ sơ chính (sinh lại từ docs/HOSO_BAN_GI
 7. Không dùng bộ câu hỏi Gold để chấm AI (ADR-010): AI chỉ hỗ trợ, cán bộ chuyên môn quyết định.
 
 ## Giấy phép & Tác giả
-© 2026 Tuấn Anh. Phát hành theo giấy phép Apache License 2.0 (xem `LICENSE` và `NOTICE`). Lịch sử dự án xem tại `PROJECT_TIMELINE.md` ([Tiếng Việt](PROJECT_TIMELINE.vi.md)).
+© 2026 Tuấn Anh. Phát hành theo giấy phép Apache License 2.0 (xem `LICENSE` và `NOTICE`).

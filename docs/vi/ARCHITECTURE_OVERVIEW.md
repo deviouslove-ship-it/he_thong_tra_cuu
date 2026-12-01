@@ -2,7 +2,7 @@
 
 **Ngôn ngữ / Language:** Tiếng Việt · [English](../en/ARCHITECTURE_OVERVIEW.md)
 
-Tóm tắt kiến trúc cập nhật ngày 29/11/2026 (phiên bản `1.6.0` — chuẩn hóa chỉ dùng AI cục bộ/LAN theo [ADR-011](../architecture-decisions/ADR-011-local-only-ai-runtime.md); bắt buộc HTTPS mạng LAN, kiểm soát PDF chủ động và loại bỏ vỏ desktop Tauri theo [ADR-012](../architecture-decisions/ADR-012-mandatory-lan-https-pdf-safety-and-web-only.md)) từ mã nguồn và tài liệu trong repository; bao gồm phân hệ So sánh 2 văn bản và Rà soát mâu thuẫn & thứ bậc hiệu lực. Chi tiết: [Mô tả hệ thống](../TAI_LIEU_MO_TA_HE_THONG.md), các ADR trong `docs/architecture-decisions/` và các spec trong `.kiro/specs/` (tiếng Anh; bản dịch ở [`docs/vi/kiro/`](kiro/README.vi.md)).
+Tóm tắt kiến trúc cập nhật ngày 29/11/2026 (phiên bản `1.6.0` — chuẩn hóa chỉ dùng AI cục bộ/LAN theo [ADR-011](../architecture-decisions/ADR-011-local-only-ai-runtime.md); bắt buộc HTTPS mạng LAN, kiểm soát PDF chủ động và loại bỏ vỏ desktop Tauri theo [ADR-012](../architecture-decisions/ADR-012-mandatory-lan-https-pdf-safety-and-web-only.md)) từ mã nguồn và tài liệu trong repository; bao gồm phân hệ So sánh 2 văn bản và Rà soát mâu thuẫn & thứ bậc hiệu lực. Chi tiết: [Mô tả hệ thống](../TAI_LIEU_MO_TA_HE_THONG.md) và các ADR trong `docs/architecture-decisions/`.
 
 ## Thành phần
 
@@ -91,7 +91,3 @@ flowchart TB
 - Gói LAN offline kèm model local (HTTPS bắt buộc): `deploy/lan-portable/`.
 
 Source hiện có luồng OCR AI từng trang (đã kiểm thử với model `qwen3.5:4b`), phân hệ So sánh 2 văn bản, Rà soát mâu thuẫn & thứ bậc hiệu lực, bản chuẩn hóa v1.6.0 chỉ AI cục bộ/LAN (28/11/2026) và bản siết bảo mật HTTPS LAN bắt buộc / chặn PDF chủ động / 100% Web (29/11/2026); cấu hình model thực tế vẫn do Model Registry quyết định. Gói Portable r4 chưa được đóng gói lại từ source này. Xem [báo cáo rà soát 17/11](../evidence/qwen35-upgrade/REVIEW_FIXES_2026-11-17.md), [ADR-011](../architecture-decisions/ADR-011-local-only-ai-runtime.md), [ADR-012](../architecture-decisions/ADR-012-mandatory-lan-https-pdf-safety-and-web-only.md) và [trạng thái triển khai](../implementation-status.md).
-
-## Vị trí của Kiro
-
-Theo chủ dự án, Kiro (Claude Sonnet 5.5 và Claude Opus 5.5) tiếp tục được dùng đến mốc cập nhật 11/11/2026; Kiroween còn diễn ra đến hạn nộp 04/12/2026. Nhật ký còn lưu gồm 7 phiên từ 05/11 đến phiên rà soát 09/11 trên một máy. Xem [`KIRO_WORK_SUMMARY.vi.md`](../../KIRO_WORK_SUMMARY.vi.md) để biết phần nào có bằng chứng và phần nào dựa trên xác nhận. Các spec trong `.kiro/specs` được dựng lại ban đầu ngày 09/11; spec hiệu lực và ghim trích dẫn có cập nhật ngày 11/11. Spec OCR và Model Registry được cập nhật theo source ngày 17/11 sau nâng cấp, không phải phiên làm việc Kiro.

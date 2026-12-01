@@ -2,7 +2,7 @@
 
 **Language / Ngôn ngữ:** [Tiếng Việt](../vi/ARCHITECTURE_OVERVIEW.md) · English
 
-A short architecture overview updated on 2026-11-29 (version `1.6.0` — local/LAN-only AI standardization per [ADR-011](../architecture-decisions/ADR-011-local-only-ai-runtime.en.md); mandatory LAN HTTPS, PDF active-content blocking, and removal of the Tauri desktop shell per [ADR-012](../architecture-decisions/ADR-012-mandatory-lan-https-pdf-safety-and-web-only.en.md)) from the repository code and documents; includes one-page OCR AI, Document Comparison, and Conflict & Authority Review. Details: [System description](SYSTEM_DESCRIPTION.md), the ADRs in `docs/architecture-decisions/` (English siblings `ADR-*.en.md`) and the specs in `.kiro/specs/`.
+A short architecture overview updated on 2026-11-29 (version `1.6.0` — local/LAN-only AI standardization per [ADR-011](../architecture-decisions/ADR-011-local-only-ai-runtime.en.md); mandatory LAN HTTPS, PDF active-content blocking, and removal of the Tauri desktop shell per [ADR-012](../architecture-decisions/ADR-012-mandatory-lan-https-pdf-safety-and-web-only.en.md)) from the repository code and documents; includes one-page OCR AI, Document Comparison, and Conflict & Authority Review. Details: [System description](SYSTEM_DESCRIPTION.md) and the ADRs in `docs/architecture-decisions/` (English siblings `ADR-*.en.md`).
 
 ## Components
 
@@ -91,7 +91,3 @@ flowchart TB
 - Offline LAN package with local models (mandatory HTTPS): `deploy/lan-portable/`.
 
 The source includes a one-page OCR AI flow (tested with `qwen3.5:4b`), Document & Version Comparison, Conflict & Authority Review, the v1.6.0 local/LAN-only overhaul (2026-11-28), and mandatory LAN HTTPS / PDF active-content blocking / 100% Web hardening (2026-11-29); the active model remains a Model Registry setting. Portable r4 has not been rebuilt from this source. See the [2026-11-17 review report](../evidence/qwen35-upgrade/REVIEW_FIXES_2026-11-17.md), [ADR-011](../architecture-decisions/ADR-011-local-only-ai-runtime.en.md), [ADR-012](../architecture-decisions/ADR-012-mandatory-lan-https-pdf-safety-and-web-only.en.md) and [implementation status](../implementation-status.en.md).
-
-## How Kiro fits
-
-Per the project owner, Kiro (Claude Sonnet 5.5 and Claude Opus 5.5) continued to be used through the 2026-11-11 snapshot; Kiroween remains open until its 2026-12-04 deadline. The stored logs cover 7 sessions from 2026-11-05 through the 2026-11-09 review on one machine. See [`KIRO_WORK_SUMMARY.en.md`](../../KIRO_WORK_SUMMARY.en.md) for evidence and owner-confirmed work. The `.kiro/specs` were initially reconstructed on 2026-11-09; effectivity and citation-pinning specs were updated on 2026-11-11. OCR and Model Registry specs were synchronized to the upgraded source on 2026-11-17, outside the recorded Kiro sessions.

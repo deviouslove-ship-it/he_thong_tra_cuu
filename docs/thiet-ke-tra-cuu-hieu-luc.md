@@ -179,7 +179,12 @@ luôn độc lập với ngân sách tóm tắt.
 **Điều kiện chạy:** có ít nhất một căn cứ đã kiểm nguồn (D12). Không có căn cứ → "không tìm thấy
 trong kho", không gọi model.
 
-## 8. Chính sách model, Hybrid Auto (D5, D8)
+## 8. Chính sách model, Hybrid Auto (D5, D8) — **thiết kế lịch sử, đã bị ADR-011 thay thế**
+
+> Toàn bộ nội dung mục 8 về hai giá trị `LOCAL`/`API`, hồ sơ nâng cấp và trần chi phí mô tả thiết kế **trước**
+> v1.6.0. Hệ thống hiện chỉ chạy `LOCAL` (loopback/LAN) theo
+> [ADR-011](architecture-decisions/ADR-011-local-only-ai-runtime.md); hành vi hiện hành xem
+> [trạng thái triển khai](implementation-status.md).
 
 | Việc | Xử lý |
 |---|---|
@@ -187,19 +192,21 @@ trong kho", không gọi model.
 | Embedding, rerank | Model local (Registry) |
 | Mở rộng truy vấn | Từ điển, quy tắc; AI khi cần |
 | Đề xuất quan hệ, gán nhãn | Tác vụ nền, local trước |
-| Tóm tắt, giải thích, phân tích, gợi ý | Local trước; nâng cấp API theo D8 |
+| Tóm tắt, giải thích, phân tích, gợi ý | Local (thiết kế cũ có thêm nhánh nâng cấp API — đã bỏ) |
 
-**Chế độ.** Giữ hai giá trị cấu hình `LOCAL` và `API` (không phá cấu hình đã triển khai):
+**Chế độ (thiết kế lịch sử).** Thiết kế cũ giữ hai giá trị cấu hình `LOCAL` và `API`:
 - `LOCAL` = **Local Only**: chỉ endpoint loopback/LAN đã duyệt; không có đường ra API.
 - `API` = **Hybrid Auto**: tuyến chính của mỗi giai đoạn được là hồ sơ local; thêm **hồ sơ nâng cấp**
   (public) cho giai đoạn tóm tắt/giải thích. Nâng cấp khi: (a) kết quả local không qua bộ kiểm tra
   ở mục 7, hoặc (b) người dùng bấm "Phân tích sâu". Không nâng cấp vì thiếu căn cứ, không tìm thấy,
-  hay chưa xác minh hiệu lực. Áp đủ điều kiện egress hiện có (tên miền cho phép, người dùng có
-  quyền AI ngoài, mọi danh mục nguồn cho phép xử lý ngoài) và trần chi phí. Giao diện ghi "đã dùng
+  hay chưa xác minh hiệu lực. Áp đủ điều kiện egress hiện có và trần chi phí. Giao diện ghi "đã dùng
   API ngoài"; nhật ký ghi lại.
+  
+  **Giá trị `API` cùng toàn bộ cơ chế nâng cấp/egress/trần chi phí ở trên đã bị loại bỏ ở v1.6.0
+  ([ADR-011](architecture-decisions/ADR-011-local-only-ai-runtime.md)); chỉ còn `LOCAL`.**
 
 **Giới hạn cấu hình theo giai đoạn** (thay số 2 lượt cố định): số lượt mỗi yêu cầu, token vào/ra,
-thời gian chờ, số yêu cầu đồng thời, trần chi phí ngày/tháng theo hồ sơ. Vượt trần → hạ xuống
+thời gian chờ, số yêu cầu đồng thời. Vượt giới hạn → hạ xuống
 đường không dùng model (nguyên văn, nhóm theo quy tắc) và báo rõ. Mỗi lần gọi ghi
 `ai_usage_events`.
 

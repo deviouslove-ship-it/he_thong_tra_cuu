@@ -2,7 +2,6 @@
 
 > **Trạng thái:** Đã triển khai và kiểm thử hoàn chỉnh (28/11/2026).  
 > **Ngày lập:** 2026-11-28  
-> **Kế hoạch triển khai đi kèm:** [2026-11-28-bao-mat-phan-cap-do-mat-va-phan-quyen-tra-cuu.md](superpowers/plans/2026-11-28-bao-mat-phan-cap-do-mat-va-phan-quyen-tra-cuu.md)  
 > **Tài liệu liên quan:** [threat-model.md](threat-model.md)
 
 ---

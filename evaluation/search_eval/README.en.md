@@ -8,7 +8,7 @@ English counterpart of `evaluation/search_eval/README.md`. The Vietnamese file i
 
 ## Purpose
 
-Prepare the infrastructure that measures the metrics in **section 9-B** of [`docs/KE_HOACH_TRIEN_KHAI_TIM_KIEM_V1_Evidence_RAG.md`](../../docs/KE_HOACH_TRIEN_KHAI_TIM_KIEM_V1_Evidence_RAG.md) for the endpoint `GET /api/v1/search`:
+The infrastructure that measures the search metrics for the endpoint `GET /api/v1/search`:
 
 - recall@k (administrative-document (văn bản) level), precision@k (Clause (Khoản) level), `exact_phrase_precision`, `wrong_doc_rate`, `wrong_node_rate`, correct-when-there-is-no-result, and p50/p95 latency.
 - Check the formulas and metrics on a simulated response, so CI does not depend on the backend.
@@ -110,7 +110,7 @@ Exit codes:
 
 1. The person who holds the business domain approves each case, and **only then** is `approved_by` filled in (the approver's name or ID). The AI must not fill it in itself.
 2. A real Gold case must use an approved corpus and approved administrative documents (văn bản), and must **not** be mixed into the file `queries_hucau.json`. Create a separate queries file (for example `queries_gold_v1.json`) with the corresponding `label` and `corpus`. If a different corpus needs to be run, update the constants `CORPUS_LABEL` and `LABEL` in the harness according to the owner's ADR or decision (currently only the label `HU_CAU` is supported).
-3. Lock `split_revision` before tuning. Do not tune on held-out and then report the result again as an independent evaluation ([`docs/history/eval-gold-protocol.md`](../../docs/history/eval-gold-protocol.md)).
+3. Lock `split_revision` before tuning. Do not tune on held-out and then report the result again as an independent evaluation.
 4. Run the harness on the Gold file. Report `official_metrics` together with the environment, the version, the data scale, and the number of approved cases. Do not claim "correct/sufficient" when there is no approved Gold.
 
 ## Limits / not yet done

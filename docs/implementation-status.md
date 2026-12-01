@@ -134,7 +134,7 @@ Báo cáo: [evidence/2026-11-08-user-lookup/REPORT.md](evidence/2026-11-08-user-
 |---|---|---|
 | Xác thực, RBAC/ACL, phân cấp độ mật & vòng đời tài khoản | `backend/app/auth_acl/`, `admin_services.py`, `api/v1/auth.py`, `admin.py`, `0020`–`0022` | scrypt, khóa sau 5 lần sai, buộc đổi mật khẩu, clearance 4 bậc (`0..3`), `all_categories` mặc định, thu hồi phiên khi hạ bậc mật |
 | Danh mục và ngoại lệ ACL | `admin_services.py`, Admin Portal, `0022` | CRUD danh mục, xóa mềm thu hồi ACL; chỉ định danh mục xác nhận hiệu lực cho Kiểm duyệt viên (`review_category_ids`); `explicit_acl_only` / `document_acl` khi cần giới hạn riêng |
-| Nạp PDF, chống trùng, duyệt nguồn & bảo vệ PDF | `documents/`, `documents/provenance.py`, Admin Portal | Nạp theo lô tuần tự; quét chỉ đọc chặn nội dung chủ động (`/JavaScript`, `/JS`, `/Launch`, `/XFA`, `/RichMedia`...) giữ nguyên `SHA-256` & lớp OCR `Tr=3`; trùng byte bị chặn (409), trùng nội dung cảnh báo trong phạm vi `<= clearance_rank`; tách `Biên tập dữ liệu`/`Kiểm duyệt viên`; 7 loại văn bản; gắn độ mật `<= clearance_rank` |
+| Nạp PDF, chống trùng, duyệt nguồn & bảo vệ PDF | `documents/`, `documents/provenance.py`, Admin Portal | Nạp theo lô tuần tự; quét chỉ đọc chặn nội dung chủ động (`/JavaScript`, `/JS`, `/Launch`, `/XFA`, `/RichMedia`...) giữ nguyên `SHA-256` & lớp OCR `Tr=3`; trùng byte bị chặn (409), trùng nội dung cảnh báo trong phạm vi `<= clearance_rank`; tách `Biên tập dữ liệu`/`Kiểm duyệt viên`; 12 loại văn bản; gắn độ mật `<= clearance_rank` |
 | Nạp Word và TXT | `documents/convert.py`, migration `0008` | `.docx`, `.doc` (Word 97–2003, đọc bảng đoạn văn), `.txt` (UTF-8/UTF-16/cp1258) được vẽ thành PDF có lớp chữ, cùng đầu vào cho cùng PDF (chống trùng vẫn đúng). Tệp gốc lưu ở `sources/` kèm `source_format`, `source_file_sha256`. Không có OCR cho Word chỉ chứa ảnh; không hỗ trợ RTF/HTML đổi đuôi `.doc` |
 | Nạp hàng loạt theo cây thư mục | `scripts/import_official_corpus.py`, `test-data/` | Mỗi thư mục là một danh mục; dry-run trước; chạy lại không nạp trùng. Xem `test-data/README.md` |
 | Tìm kiếm văn bản (Search v1) | `storage/search.py`, `search_paging.py`, `0021` | Cụm từ, từ khóa, không dấu, số hiệu; lọc theo `clearance_rank` + PostgreSQL RLS + `ResultSetStore` gắn bậc mật; giới hạn đếm 8.000 khoản (ADR-006) |
@@ -154,7 +154,7 @@ kiếm và chat: `docs/search-v1-runbook.md`.
 
 ## Kiểm chứng gần nhất (06/11/2026)
 
-- Sau khi thêm Word/TXT và cấu hình Gemini: `verify.ps1` đạt 12/12 (backend **193 passed** với
+- Sau khi thêm Word/TXT: `verify.ps1` đạt 12/12 (backend **193 passed** với
   PostgreSQL thật, frontend **73 passed**, `ruff`/`mypy` sạch, 8 cặp migration, OpenAPI cập nhật).
 - Bộ chuyển đổi chạy trên 242 tệp `.doc`/`.docx` thật không lỗi (2 tệp `.doc` thực chất là HTML bị từ chối
   rõ ràng); văn bản trích từ `.doc` khớp bản Word tự xuất ở mức 99,9% (3 tệp đối chiếu); không phát hiện
@@ -179,10 +179,9 @@ kiếm và chat: `docs/search-v1-runbook.md`.
   origin, nghe `0.0.0.0`. Đã kiểm qua IP LAN của chính máy dev: trang hiển thị đủ (Chrome
   headless), tài nguyên băm tên được cache, đăng nhập/danh mục/tìm kiếm/đăng xuất đạt,
   đường dẫn thoát thư mục trả 404, PostgreSQL không truy cập được qua IP LAN. **Chưa kiểm
-  từ máy khác** (tường lửa chưa mở vì cần quyền quản trị).
-- Native Rust: 17 test đạt; build release lại 05/11 (nhúng bản web mới) tại
-  `E:\Programs\EvidenceRAG\cache\cargo-target\release\vietnamese-evidence-desktop.exe`,
-  mở được cửa sổ “Evidence RAG”. Chưa tạo/ký bộ cài NSIS.
+  từ máy khác** (tường lửa chưa mở vì cần quyền quản trị). Từ 29/11/2026 chế độ này bắt buộc HTTPS (ADR-012).
+- Vỏ desktop Tauri thời điểm đó: 17 test đạt; build release lại 05/11, mở được cửa sổ
+  “Evidence RAG”; chưa tạo/ký bộ cài NSIS. **Vỏ desktop Tauri đã bị gỡ bỏ hoàn toàn ngày 29/11/2026** (ADR-012); mục này chỉ còn giá trị lịch sử.
 
 Số đo kỹ thuật (HƯ CẤU, 100.000 node, máy dev): truy xuất chat 0,15–0,35 s; tìm kiếm từ
 khóa hẹp khoảng 0,1 s; không kết quả 15–40 ms; từ có trong 99% khoản 1,1–1,3 s (đã chạm
@@ -224,16 +223,14 @@ Chưa làm trong G0 (theo thiết kế, thuộc G1 trở đi): hiệu lực, nh�
 Quyết định gốc: [ADR-007](architecture-decisions/ADR-007-stage-policy-hybrid-auto.md) (thay "tối đa 2 lượt LLM").
 
 - Migration `0010_ai_policy`: `stage_policies` (số lần gửi 1–10, token ra, thời gian chờ, đồng thời theo
-  chế độ và giai đoạn), `stage_routes.escalation_profile_id`, giá và trần chi phí ngày/tháng trên hồ sơ,
-  `ai_usage_events` (không lưu nội dung). Thiếu chính sách thì vẫn dùng `LLM_ATTEMPT_BUDGET` (mặc định 2).
-- `LOCAL` = Local Only: tuyến LOCAL không nhận hồ sơ nâng cấp; runtime không đọc nó; hồ sơ `public` bị từ chối.
-- `API` = Hybrid Auto: tuyến chính được là model local; hồ sơ nâng cấp (`public`) chỉ cho `answer`/`summarize`,
-  gọi một lần khi local đã chạy mà không kết quả nào qua kiểm tra của ứng dụng, hoặc gọi trước khi người
-  dùng bật "Phân tích sâu". Không có căn cứ thì không gọi model. Giữ đủ điều kiện egress của ADR-004.
-- Đạt trần chi phí: không gọi hồ sơ đó, kết quả hạ về nguyên văn, phản hồi có `ai_limited`.
-  Phản hồi có `external_ai_used`; giao diện hiện "Đã dùng API ngoài cho lượt này."
-- Admin Portal: ô hồ sơ nâng cấp (chỉ chế độ API), giới hạn gọi model theo giai đoạn, giá và trần chi phí
-  của hồ sơ, mức dùng ngày/tháng. API mới `POST /api/v1/admin/model-registry/policies`.
+  chế độ và giai đoạn) và `ai_usage_events` (không lưu nội dung). Thiếu chính sách thì vẫn dùng
+  `LLM_ATTEMPT_BUDGET` (mặc định 2).
+- `LOCAL` = Local Only: tuyến LOCAL không nhận hồ sơ nâng cấp; hồ sơ `public` bị từ chối. Đây là chế độ
+  duy nhất còn lại từ `1.6.0`.
+- Phần đã bị bỏ: chế độ `API` (Hybrid Auto), hồ sơ nâng cấp, giá/trần chi phí, `ai_limited` và
+  `external_ai_used`, cùng các ô tương ứng trong Admin Portal. `POST /api/v1/admin/model-registry/policies`
+  vẫn tồn tại nhưng chỉ còn cấu hình chính sách theo giai đoạn (số lần gửi, token ra, thời gian chờ, đồng thời)
+  cho chế độ `LOCAL`.
 
 Kiểm chứng: `verify.ps1` đạt 12/12 (backend **206 passed** với PostgreSQL thật, gồm
 `test_ai_policy.py` và kiểm tuyến nâng cấp/chính sách/trần chi phí trên DB; frontend **74 passed**,
@@ -265,7 +262,8 @@ Script: `scripts/extract_effectivity.py` (chạy lại không thêm trùng). Gia
 (`POST /api/v1/admin/effectivity/ai-proposals`) chỉ đề xuất cho câu quy tắc không đọc được; số hiệu
 phải có nguyên văn trong câu.
 
-**G2 — tìm toàn diện** (`storage/comprehensive.py`, `storage/embeddings.py`, trang "Tìm toàn diện").
+**G2 — tìm toàn diện** (`storage/comprehensive.py`, `storage/embeddings.py`; giao diện là trang
+"Tìm kiếm văn bản").
 `POST /api/v1/search/comprehensive` + `GET …/{result_set_id}`: bốn kênh (chính xác, theo nghĩa, khái
 niệm, quan hệ) hợp RRF, bộ kết quả cố định trong RAM, phân trang đọc lại quyền, rerank theo lô bằng
 LLM local, phạm vi tìm trung thực, ba nhóm D9, lọc trạng thái/xác minh trên toàn tập, nhóm văn bản.
@@ -273,8 +271,8 @@ Từ điển khái niệm `concept_terms` (đề xuất → người khác duy�
 HNSW theo chiều model; `scripts/build_embeddings.py` (tiếp tục được, `--rebuild` khi đổi model). Cấu hình:
 `EVIDENCE_SEMANTIC_TOP_N` (200), `EVIDENCE_SEMANTIC_RELATIVE_THRESHOLD` (0,8), `EVIDENCE_RERANK_TOP_N`
 (40), `EVIDENCE_RERANK_BATCH_SIZE` (10), `EVIDENCE_RESULT_SET_TTL_SECONDS` (1800),
-`EVIDENCE_CONCEPT_MIN_TERMS` (1). Rerank không bao giờ gửi tới hồ sơ `public`; embedding chỉ gửi khi bật
-chính sách riêng (xem "Quản lý embedding" bên dưới).
+`EVIDENCE_CONCEPT_MIN_TERMS` (1). Rerank mặc định tắt (`EVIDENCE_RERANK_DEFAULT=false`) và chỉ chạy qua
+hồ sơ AI cục bộ/LAN đã phân công (xem "Quản lý embedding" bên dưới).
 
 **Quản lý embedding trong Admin Portal (07/11/2026)** (`storage/embedding_jobs.py`, `storage/embeddings.py`,
 `components/EmbeddingManager.tsx`, migration `0014_embedding_jobs` có `.down.sql`; báo cáo
@@ -286,9 +284,8 @@ tiến độ, tốc độ, thời gian còn lại, lỗi; tạm dừng/tiếp t�
 mất tiến trình được chạy tiếp sau ~60 giây. Tìm theo nghĩa luôn dùng hồ sơ của chỉ mục đang hoạt động; chỉ mục
 mới dựng HNSW `CONCURRENTLY`, kiểm tra (đủ nút, đúng chiều, HNSW hợp lệ, tạo lại một vector mẫu) rồi chuyển trong
 một transaction; lỗi thì giữ chỉ mục cũ. Trạng thái chỉ mục: đang sử dụng, đang tạo, tạm dừng, lỗi, hoàn thành,
-đã thay thế; không tự xóa vector/chỉ mục; đổi về model cũ dùng lại vector đã có. Embedding qua API ngoài chỉ khi
-chế độ API, `EVIDENCE_REMOTE_PROCESSING_ALLOWED` và `EVIDENCE_REMOTE_EMBEDDING_ALLOWED` cùng bật, mọi văn bản
-được phép xử lý ngoài và (khi tìm) người dùng được phép AI ngoài. `scripts/build_embeddings.py` dùng chung các bước.
+đã thay thế; không tự xóa vector/chỉ mục; đổi về model cũ dùng lại vector đã có. Embedding chỉ chạy qua hồ sơ
+AI cục bộ/LAN (ADR-011); đã bỏ nhánh embedding qua API ngoài. `scripts/build_embeddings.py` dùng chung các bước.
 
 **G3 — cấp Điều/Khoản/Điểm.** Đọc "Sửa đổi/Bổ sung/Bãi bỏ/Thay thế cụm từ … khoản X Điều Y như sau",
 ghép đích theo cây G0 (parent_id); ngày hiệu lực riêng cấp Điều ("Điều 2 của Thông tư này có hiệu lực
@@ -319,7 +316,7 @@ lệch MRR/NDCG so với RRF có khoảng tin cậy 95% chứa 0. Chưa đổi m
 Giao diện không gửi `rerank`; trước đây API mặc định `true`.
 
 **G5 bổ sung 2 — RRF thuần mặc định, 50 câu, dữ liệu 100 tệp lưu lâu dài** (`docs/evidence/2026-11-07-g5-rerank/REPORT-50-cau.md`,
-`DATA-INVENTORY.md`). `rerank` của "Tìm toàn diện" nhận `true`/`false`/vắng; vắng dùng `EVIDENCE_RERANK_DEFAULT` (mặc định `false`):
+`DATA-INVENTORY.md`). `rerank` của tìm kiếm toàn diện nhận `true`/`false`/vắng; vắng dùng `EVIDENCE_RERANK_DEFAULT` (mặc định `false`):
 mặc định thực tế là RRF thuần, rerank LLM (`EVIDENCE_RERANK_BACKEND=llm`) và Qwen3-Reranker (`cross_encoder`) giữ làm tùy chọn, đã kiểm cả hai
 còn chạy khi `rerank:true`. Ngưỡng theo nghĩa giữ 0,8 (`EVIDENCE_SEMANTIC_RELATIVE_THRESHOLD`, 0,6 chỉ để thử). Bộ kiểm thử 17 chủ đề, 50 câu,
 74 cặp (26 câu mới soạn từ văn bản, chưa xác nhận nghiệp vụ). RRF thuần trên 50 câu: Recall@10/20/50/toàn bộ 0,865/0,892/0,932/0,960,
@@ -353,9 +350,9 @@ Chưa kiểm qua hai lần nhập: kênh theo nghĩa (HNSW xấp xỉ) và kênh
   hiệu lực" cấp nút từ 2024; Điều 2 (28/2024) "Chưa có hiệu lực" ngày 15/07/2024, kế thừa văn bản sau
   01/08/2024; mức rà soát cấp điều khoản của 55/2021 tự tính = đã đủ, ghi chú sửa đổi một phần biến mất.
 - G4 (`docs/evidence/2026-11-07-g4/`): Local Only 10/10 đạt (kể cả bật "Phân tích sâu": 0 lượt gọi API);
-  Hybrid Auto với DeepSeek-V4.1-Flash qua `api.river.ai` 11/11 đạt (3 lượt gọi, 4.103 token vào, 2.838
-  token ra, ước tính 0,0046 theo giá đã nhập; 12/12 ý qua kiểm tra bằng mã); không có căn cứ → 0 lượt gọi
-  model; "N trong M" đúng; "Tổng hợp tiếp" xử lý đợt sau.
+  không có căn cứ → 0 lượt gọi model; "N trong M" đúng; "Tổng hợp tiếp" xử lý đợt sau. Báo cáo cùng thời
+  điểm còn đo nhánh Hybrid Auto (gọi model ngoài) — nhánh đó **đã bị loại bỏ ở v1.6.0, [ADR-011](architecture-decisions/ADR-011-local-only-ai-runtime.md)**;
+  số liệu Hybrid Auto chỉ còn giá trị lịch sử.
 - G5 (`docs/evidence/2026-11-07-g5/coverage.json`): đủ kênh tìm thấy 40/42 căn cứ bắt buộc (0,952); chỉ
   kênh chính xác 0,548; chỉ theo nghĩa 0,786; chỉ khái niệm 0,810; kênh quan hệ không chạy riêng được (cần
   văn bản khớp từ kênh khác làm gốc) nên đo riêng = 0. 7/8 chủ đề đủ ở mọi cách hỏi; thiếu: 58/2026 Điều 11
@@ -363,7 +360,7 @@ Chưa kiểm qua hai lần nhập: kênh theo nghĩa (HNSW xấp xỉ) và kênh
 - Model local: Ollama chạy độc lập (`E:\Programs\EvidenceRAG\tools\ollama`, model ở
   `E:\Programs\EvidenceRAG\models\ollama`), `qwen3-embedding:0.6b` (1.024 chiều, ~2,7 khoản/giây trên CPU,
   20.749 khoản ≈ 2 giờ), `qwen3:1.7b` cho rerank/expand/label/relation/summarize; mọi giá trị chỉ nằm
-  trong Registry. Khóa API chỉ đặt vào biến môi trường của tiến trình khi chạy thử.
+  trong Registry.
 - `verify.ps1 -ProgramsRoot E:\Programs` đạt 12/12 (`docs/evidence/2026-11-07-g5/verify/`): backend
   **218 passed** với PostgreSQL thật (gồm `test_effectivity_rules.py` cho 5 quy tắc cứng,
   `test_synthesis_checks.py`, chạy xuống rồi lên lại cả 13 migration), frontend **74 passed**,
@@ -375,7 +372,7 @@ Chưa kiểm qua hai lần nhập: kênh theo nghĩa (HNSW xấp xỉ) và kênh
   **chưa được cán bộ nghiệp vụ xác nhận**; dữ liệu thử được duyệt hàng loạt.
 - Tô sáng tọa độ hộp ký tự (PDF bbox highlight) trên trình xem PDF và cổng WP 0.3/1.5: **[Không triển khai]** (trình xem mở đúng trang PDF kèm trích đoạn nguyên văn `quote_exact`, xem [pdf-anchor-coordinate-contract.md](pdf-anchor-coordinate-contract.md)).
 - `qwen3:1.7b` trên CPU trả lời chậm (tóm tắt có lượt quá 30 s, bị tính "unreachable" và tạm bỏ qua 60 s);
-  chất lượng diễn giải local thấp hơn API. Chưa đo trên máy Windows đích, chưa có GPU.
+  chất lượng diễn giải local còn thấp. Chưa đo trên máy Windows đích, chưa có GPU.
 - Bộ kết quả cố định và trạng thái tổng hợp chỉ ở RAM một tiến trình; nhiều worker cần store chung.
 - Giao diện mới (Tìm toàn diện, Tổng hợp, tab Hiệu lực, nhãn) chỉ kiểm bằng lint/kiểu/test hiện có và
   build; chưa chụp màn hình, chưa có test giao diện riêng cho các phần này.
@@ -385,25 +382,21 @@ Chưa kiểm qua hai lần nhập: kênh theo nghĩa (HNSW xấp xỉ) và kênh
 
 ## Dữ liệu dev hiện có
 
-- 12 phiên bản tài liệu: 9 nháp, 3 chờ duyệt, **0 đã duyệt**, 0 provenance verified,
-  797 node, tất cả đã neo được nguồn (dựng lại cây 07/11). Vì vậy tìm kiếm và chat trên DB dev
-  trả `NO_AUTHORIZED_DOCUMENTS` — đúng thiết kế. 9 bản nháp cũ không có node (PDF chỉ gồm trang
-  cần OCR).
-- Model Registry dev **trống** (0 provider, 0 hồ sơ, 0 định tuyến). Theo chỉ đạo owner
-  05/11 đã xóa 20 provider, 10 hồ sơ và 12 định tuyến cũ (adapter/giai đoạn không còn hỗ
-  trợ, tên model không có thật); có sự kiện audit
-  `maintenance.delete_legacy_model_registry`, bản sao lưu ở
-  `.agents/backup-2026-11-05-original/dev-db-model-registry.json`. Cấu hình model mới qua
-  Admin Portal → Mô hình AI & Kiểm toán.
+- Đợt 07/11/2026: 12 phiên bản tài liệu (9 nháp, 3 chờ duyệt, 0 đã duyệt), 797 node, tất cả đã neo được
+  nguồn. Vì vậy tìm kiếm và chat trên DB dev trả `NO_AUTHORIZED_DOCUMENTS` — đúng thiết kế. Các đợt sau
+  (28/11–01/12) chạy trên DB thử riêng; xem các mục kiểm chứng phía trên.
+- Model Registry dev: trong đợt 05/11/2026, theo chỉ đạo owner, đã xóa 20 provider, 10 hồ sơ và 12 định
+  tuyến cũ (adapter/giai đoạn không còn hỗ trợ, tên model không có thật); có sự kiện audit
+  `maintenance.delete_legacy_model_registry`. Cấu hình model hiện tại qua Admin Portal → Mô hình AI & Kiểm toán.
 
 ## Cổng phụ thuộc bên ngoài
 
 1. **Gold [Không triển khai – xem ADR-010] 150–200 ca và văn bản được duyệt** do người nắm nghiệp vụ duyệt — chưa có;
    chưa có số recall/precision.
-2. **Model thật**: đã thử trên DB tạm với Ollama local (`qwen3-embedding:0.6b`, `qwen3:1.7b`) và
-   DeepSeek-V4.1-Flash qua `api.river.ai` (khóa thử của chủ sở hữu); DB dev vẫn chưa cấu hình model.
-   Hỏi đáp vẫn trích dẫn nguyên văn (`answer_generated: false`).
-3. **Máy Windows đích**: đo lại hiệu năng và giới hạn đếm; ký số bộ cài MSI/NSIS.
+2. **Model thật**: đã thử trên DB tạm với Ollama cục bộ (`qwen3-embedding:0.6b`, `qwen3:1.7b`) và
+   `qwen3.5:4b`; DB dev vẫn chưa cấu hình model. Hỏi đáp vẫn trích dẫn nguyên văn (`answer_generated: false`).
+3. **Máy Windows đích**: đo lại hiệu năng và giới hạn đếm. Hệ thống đã bỏ vỏ desktop (ADR-012) nên không còn
+   bước ký số bộ cài MSI/NSIS.
 4. Rate limit, giới hạn đồng thời và trạng thái tạm bỏ qua model đang theo **một process**;
    chạy nhiều worker cần store chung.
 
@@ -414,11 +407,11 @@ Chưa kiểm qua hai lần nhập: kênh theo nghĩa (HNSW xấp xỉ) và kênh
 Mục lịch sử ngày 08/11/2026 mô tả: **1. Mô hình AI** (trước đây có form AI Local và AI API),
 **2. Phân công AI** (gán model cho từng chức năng), **Embedding**, **3. Nhật ký**.
 Tham số có giá trị mặc định hoặc suy ra từ hệ thống nằm trong "Nâng cao".
-- Trước khi lưu/áp dụng có kiểm tra: cấu hình → khóa → kết nối → model có tồn tại → gọi thử
-  (JSON hoặc embedding). Endpoint mới: `POST /api/v1/admin/model-registry/test` (nháp, không lưu)
+- Trước khi lưu/áp dụng có kiểm tra: cấu hình → kết nối → model có tồn tại → gọi thử
+  (JSON hoặc embedding). Endpoint: `POST /api/v1/admin/model-registry/test` (nháp, không lưu)
   và `POST /api/v1/admin/model-registry/{profile_id}/test` (hồ sơ đã lưu, ghi tình trạng `ready`).
-- Khóa API nhập trên form được mã hóa bằng DPAPI (`secret:<tên>`, `EVIDENCE_SECRET_STORE_DIR`),
-  không hiển thị lại. `env:NAME` vẫn dùng được. `/probe` cũ giữ nguyên nhưng giao diện không dùng.
+- Không còn ô nhập khóa API: hồ sơ cục bộ/LAN không cần khóa; nếu máy chủ AI trong mạng nội bộ
+  yêu cầu Bearer token thì đặt `EVIDENCE_LOCAL_AI_TOKEN` trong biến môi trường của backend.
 - Một hồ sơ có thể phục vụ nhiều chức năng sinh văn bản; `embedding` luôn đứng riêng.
   Hồ sơ cũ (một chức năng) và route đã lưu không đổi.
 
@@ -479,13 +472,13 @@ Source đã bổ sung đầy đủ hai phân hệ **So sánh 2 văn bản & phi�
 
 ## Cập nhật v1.6.0 — Định danh hệ thống & Loại bỏ hoàn toàn AI API (28/11/2026)
 
-- **Định danh & Giao diện (`frontend/`, `src-tauri/tauri.conf.json`)**:
-  - Đổi tên hệ thống trên Header, tab trình duyệt và cửa sổ chính Tauri thành **Hệ thống tra cứu, tổng hợp và phân tích**, kèm phụ đề *Nền tảng tổng hợp dữ liệu, đối chiếu quy định, rà soát mâu thuẫn và kiểm chứng tính thống nhất của văn bản*; màn hình đăng nhập dùng **Đăng nhập Hệ thống tra cứu, tổng hợp và phân tích** cùng phụ đề này.
-  - Đổi nhãn trợ lý (`ChatAgentDock`) thành **Trợ lý phân tích văn bản** và tiêu đề cửa sổ Orb (`tauri.conf.json`) thành **Hệ thống tra cứu, tổng hợp và phân tích — Trợ lý**.
+- **Định danh & Giao diện (`frontend/`)**:
+  - Đổi tên hệ thống trên Header, tab trình duyệt và thanh điều hướng thành **Hệ thống tra cứu, tổng hợp và phân tích**, kèm phụ đề *Nền tảng tổng hợp dữ liệu, đối chiếu quy định, rà soát mâu thuẫn và kiểm chứng tính thống nhất của văn bản*; màn hình đăng nhập dùng **Đăng nhập Hệ thống tra cứu, tổng hợp và phân tích** cùng phụ đề này.
   - Thêm chân trang 2 dòng (`© 2026 Tuấn Anh. Phát hành theo giấy phép Apache-2.0.` và `Phiên bản 1.6.0 (28/11/2026)`); ẩn hoàn toàn `.mode-badge` ở thanh đầu trang và loại bỏ toàn bộ trường, thẻ, nút, chú thích liên quan AI API ngoài, `Phân tích sâu` (`deep_analysis`), `Đã dùng API ngoài cho lượt này.`, cờ `remote_processing_allowed` / `remote_ai_allowed` / `remote_embedding_allowed`, `secret_ref`, `api_key`, hồ sơ nâng cấp và trần chi phí.
+  - Nhãn trợ lý **Trợ lý phân tích văn bản** và cửa sổ Orb desktop nêu ở giai đoạn này **đã bị gỡ bỏ hoàn toàn ngày 29/11/2026** cùng toàn bộ vỏ desktop Tauri ([ADR-012](architecture-decisions/ADR-012-mandatory-lan-https-pdf-safety-and-web-only.md)).
 - **Backend & Database (`0019_local_only_cleanup.sql`, [ADR-011](architecture-decisions/ADR-011-local-only-ai-runtime.md))**:
   - Khóa `OperatingMode.LOCAL`, thu hẹp `PrivacyZone` về `internal`/`restricted`, giữ `openai_compatible` cục bộ/LAN (`/v1` trên loopback hoặc `EVIDENCE_AI_ALLOWED_LAN_ENDPOINTS`).
-  - Migration `0019_local_only_cleanup.sql` (+ `.down.sql`, thành **19** cặp migration): xóa dữ liệu `API`/`public`, xóa các cột API/secret/escalation/cost và cập nhật constraint.
+  - Migration `0019_local_only_cleanup.sql` (+ `.down.sql`): xóa dữ liệu `API`/`public`, xóa các cột API/secret/escalation/cost và cập nhật constraint. Chuỗi migration hiện tại đã tới `0024` (**24** cặp migration).
   - Xóa `backend/app/model_registry/secret_store.py`; giữ một biến môi trường tùy chọn `EVIDENCE_LOCAL_AI_TOKEN` ở backend để gửi Bearer token tới máy chủ AI nội bộ/LAN có xác thực.
 - **Kiểm chứng (28/11/2026)**:
   - Frontend: `eslint src --max-warnings=0`, Vitest **24 tệp / 126 passed**, `tsc --noEmit` và `vite build` đều đạt.

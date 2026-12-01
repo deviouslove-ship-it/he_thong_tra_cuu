@@ -5,7 +5,8 @@
 
 > **Cập nhật v1.6.0 (ADR-011):** Chế độ `API`, cơ chế nâng cấp Hybrid Auto (`escalation_profile_id`), `deep_analysis`, trần chi phí theo ngày/tháng, `external_ai_used` và `ai_limited` đã được **loại bỏ hoàn toàn**. Hệ thống chỉ chạy chế độ `LOCAL` (cục bộ hoặc LAN đã khai báo); chỉ phần chính sách theo giai đoạn (`stage_policies`) và ghi nhận `ai_usage_events` không chứa nội dung còn hiệu lực.
 
-- Thay thế: bất biến "tối đa 2 lần gọi LLM mỗi lượt" trong hồ sơ bàn giao (B.3/C.9, WP 3.3),
+- Thay thế: bất biến "tối đa 2 lần gọi LLM mỗi lượt" trong bất biến B.3/C.9 và WP 3.3 của hồ sơ bàn giao
+  (hồ sơ đã được gỡ khỏi repo; xem ghi chú trong [ADR-000](ADR-000.md)),
   SRS §25 (`llm_attempt_budget=2`), ADR-004 mục 4 (số lần thử).
 - Căn cứ: thiết kế chốt `docs/thiet-ke-tra-cuu-hieu-luc.md`, quyết định D5, D8; điểm nhất quán 2, 3, 4.
 

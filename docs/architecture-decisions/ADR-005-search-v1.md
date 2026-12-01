@@ -3,7 +3,8 @@
 - Ngày: 31/10/2026
 - Trạng thái: Đã triển khai một phần (P0 backend + frontend + test; xem mục "Hệ quả")
 - Phạm vi: `GET /api/v1/search` + `/api/v1/search/approximate`, `SearchService`, migration `0006`, trang Tìm kiếm trong User Portal
-- Tài liệu nguồn: `docs/KE_HOACH_TRIEN_KHAI_TIM_KIEM_V1_Evidence_RAG.md` (bản owner chốt), `SRS_v1.3.md`
+- Tài liệu nguồn: kế hoạch Search v1 do owner chốt ngày 30/10/2026 (bản kế hoạch đã được gỡ khỏi repo
+  khi dọn tài liệu lỗi thời; nội dung còn hiệu lực nằm trong ADR này và [ADR-006](ADR-006-retrieval-accuracy-bounds-and-ai-resilience.md))
 - Cập nhật: phân trang/tổng số tính trong PostgreSQL từ 01/11 (bỏ cap 5.000); từ 05/11 áp
   dụng [ADR-006](ADR-006-retrieval-accuracy-bounds-and-ai-resilience.md) — giới hạn đếm
   `EVIDENCE_SEARCH_COUNT_CAP` (owner chốt 8.000), chọn phiên bản ở câu lệnh riêng, chat
@@ -20,11 +21,11 @@ không đoạn code nào dùng. Chưa có API search, chưa có Gold [Không tri
 
 Yêu cầu owner: bổ sung Search v1 trên PostgreSQL, không dùng search engine ngoài,
 tích hợp vào app hiện có, giữ nguyên hành vi chat, không dùng mô hình AI trong search
-(`KE_HOACH...` mục 1–3).
+(mục 1–3 của kế hoạch Search v1).
 
 ## 2. Kết quả SR-0 — đối chiếu hiện trạng với kế hoạch
 
-| Kế hoạch mô tả | Mã nguồn thực tế | Kết luận |
+| Hạng mục | Mã nguồn thực tế | Kết luận |
 |---|---|---|
 | FTS `simple`, túi từ, không phrase | `authorized_search.py` dòng 193–231 | Khớp |
 | `tsvector` tính lại từng dòng, không index | Không có expression index trước 0006 | Khớp |
