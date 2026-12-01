@@ -4,7 +4,7 @@ Ngày kiểm chứng: 16/11/2026
 
 ## 1. Môi trường kiểm chứng và baseline
 
-- **Ollama runtime**: `0.40.15` (cùng bản đóng trong gói r4; hỗ trợ kiến trúc `qwen35` và vision projector, không cần thay runtime).
+- **Ollama runtime**: `0.40.15` (cùng bản đóng trong bản Portable cũ; hỗ trợ kiến trúc `qwen35` và vision projector, không cần thay runtime).
 - **Kho model kiểm thử**: thư mục `models/ollama` trong dự án (tách biệt với `<ProgramsRoot>` mặc định).
 - **Baseline DB (`evidence_rerank_eval`)**:
   - `documents`: `105`

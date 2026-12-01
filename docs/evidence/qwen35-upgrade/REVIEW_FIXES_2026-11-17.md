@@ -7,7 +7,7 @@ Rà soát đợt nâng cấp đang sửa trong checkout `Evidence_RAG_Handoff`, 
 - Đã lưu bản sao các file thay đổi trước rà soát tại `<TEMP>/evidence-qwen35-before-review-20261116-194748`.
 - PostgreSQL thử nghiệm dùng cluster riêng trong `<TEMP>/evidence-qwen35-review-pg-20261116-194838`; các test tạo/xóa schema ở database tạm. Luồng model thật dùng database tạm khác để không tranh khóa với bộ test.
 - Ollama thử nghiệm dùng executable được cấu hình trong `EVIDENCE_PROGRAMS_ROOT`, cổng loopback riêng, `OLLAMA_NO_CLOUD=true`, kho model đã có. Không tải hoặc sửa weights/model manifest.
-- Không kết nối để sửa database vận hành; không nhập lại tài liệu, không tạo lại vector/index của kho cũ. Không sửa/thay ZIP hoặc thư mục Portable r4.
+- Không kết nối để sửa database vận hành; không nhập lại tài liệu, không tạo lại vector/index của kho cũ. Không sửa/thay ZIP hoặc thư mục Portable cũ.
 
 ## Các lỗi đã sửa
 
@@ -74,8 +74,8 @@ Hai digest manifest trên là hai định danh khác nhau: file manifest có cá
 
 ## Giới hạn và điều kiện trước phát hành
 
-- **Chưa build/giải nén/di chuyển/chạy một ZIP Portable mới**. Rà script, parser và asset chỉ là kiểm chứng source. R4 đang bàn giao giữ nguyên `qwen3:1.7b`; không gán các tính năng source mới cho ZIP r4.
-- Kế hoạch cần giữ model cũ để quay lui. Hiện `models/ollama` của repo và kho dưới `EVIDENCE_PROGRAMS_ROOT` chỉ liệt kê `qwen3.5` và `qwen3-embedding`; model `qwen3` vẫn có trong r4. Cần chuẩn bị đủ manifest/blob cho các profile/fallback cần đóng gói, xác nhận các route/index trên **DB bản sao**, rồi mới build gói mới. Đợt rà soát này không tự copy/đổi model store hoặc Registry vận hành.
+- **Chưa build/giải nén/di chuyển/chạy một ZIP Portable mới**. Rà script, parser và asset chỉ là kiểm chứng source. Bản Portable đang bàn giao giữ nguyên `qwen3:1.7b`; không gán các tính năng source mới cho ZIP đó.
+- Kế hoạch cần giữ model cũ để quay lui. Hiện `models/ollama` của repo và kho dưới `EVIDENCE_PROGRAMS_ROOT` chỉ liệt kê `qwen3.5` và `qwen3-embedding`; model `qwen3` vẫn có trong bản Portable cũ. Cần chuẩn bị đủ manifest/blob cho các profile/fallback cần đóng gói, xác nhận các route/index trên **DB bản sao**, rồi mới build gói mới. Đợt rà soát này không tự copy/đổi model store hoặc Registry vận hành.
 - OCR AI mặc định tắt. Người vận hành cần kiểm tra model, phân công `ocr`, bật cờ và restart bản triển khai được chọn. Không tự bật cờ trên hệ thống đang vận hành.
 - Chưa kiểm thử thêm máy Windows/GPU/RAM khác, máy trạm LAN, ZIP offline cô lập, mất điện, OOM/soak hoặc khối lượng người dùng đồng thời. Kết quả tổng hợp không thay cho đối chiếu nghiệp vụ trên PDF scan thật, bảng khó, dấu/chữ ký hoặc chữ viết tay.
 - Dấu phân cách trên ảnh probe từng bị model đọc nhầm `OCR-PROBE-17` thành `OCR:PROBE-17`. Probe xác nhận khả năng nhận ảnh/chữ, không bảo đảm độ chính xác của OCR; luôn giữ cảnh báo và quy trình reviewer.

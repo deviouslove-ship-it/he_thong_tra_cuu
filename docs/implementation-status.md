@@ -53,12 +53,12 @@ nghiệp vụ được duyệt, chưa có Gold [Không triển khai – xem ADR-
 - **Tinh gọn phân quyền danh mục, chuẩn hóa tiếng Việt & nâng cấp icon:** bỏ ô **Danh mục được phép tra cứu (ABAC)** dư thừa (migration `0022` bật `all_categories = true` theo bậc mật, giữ `review_category_ids` cho Kiểm duyệt viên và ngoại lệ `explicit_acl_only`), Việt hóa 100% tên vai trò/nhật ký/quy tắc thứ bậc, sửa luồng RBAC thẩm định mâu thuẫn (`REVIEWER`) và chọn tài liệu ở màn hình hiệu lực, đóng gói offline bộ icon `lucide-react` (`^1.83.0`).
 - **Kiểm chứng gần nhất (28/11/2026):** Backend trên PostgreSQL 18.6 + `pgvector` đạt `451 passed, 1 warning` (`pytest tests -q`), `ruff check` và `mypy` (`121` file) sạch lỗi; Frontend đạt `npm run lint` (0 lỗi), `vite build` và Vitest `25` file / `132 passed`; bộ kiểm định repo (`validate_migrations.py` = `22` cặp migration, `validate_no_literal_runtime_paths.py`, `export_openapi.py --check`) đạt toàn bộ.
 
-## Hỏi đáp hai khung và gói Portable r4 (11/11/2026)
+## Hỏi đáp hai khung và gói Portable (11/11/2026)
 
 - Màn hình Hỏi đáp chia hai khung: lịch sử câu hỏi/trả lời của phiên hiện tại ở bên trái, câu trả lời và căn cứ ở bên phải. Danh sách căn cứ tự tính số thẻ vừa chiều cao khung và tính lại khi đổi kích thước; bấm `[n]` trong câu trả lời để cuộn đến căn cứ tương ứng và đánh dấu thẻ đó.
 - Quan hệ hiệu lực cấp Điều/Khoản/Điểm hỗ trợ thay thế, sửa đổi, bổ sung và bãi bỏ; cán bộ được phân quyền duyệt đề xuất, xác nhận ngày áp dụng riêng. Tra cứu có thể chọn ngày để xem trạng thái tại thời điểm đó. Ngày hiệu lực của quan hệ thay thế có thể lùi về trước; ghi chú cảnh báo màu vàng cho biết tình trạng cấp nút chưa được xác minh hoặc ngày truy vấn vượt ngày dữ liệu.
-- Gói Windows LAN Portable hiện tại: `Evidence-RAG-Portable-20261111-r4.zip`, gồm 105 văn bản và 7.447 vector. [Tải gói](https://drive.google.com/file/d/1C9bSKqt_7Rwuqe5NqtTZNzhABVqd7dj6/view?usp=sharing); SHA-256 `989848708e2c1cd3be0d4a0e8978737bc03201f6c75415a37f2a434806636ed8`.
-- Mã nguồn được mô tả tại commit `861fa34`. Số liệu G5 ở phần lịch sử bên dưới dùng DB thử nghiệm cũ; chúng không phải số liệu của DB Portable r4.
+- Bản đóng gói Windows LAN Portable đợt đó gồm 105 văn bản và 7.447 vector. Bản đóng gói này đã ngừng phát hành và không còn được đóng gói lại từ source hiện tại.
+- Mã nguồn được mô tả tại commit `861fa34`. Số liệu G5 ở phần lịch sử bên dưới dùng DB thử nghiệm cũ.
 
 ## Tinh chỉnh đề xuất và phạm vi node cho hiệu lực cấp Điều/Khoản/Điểm (11/11/2026)
 
@@ -320,7 +320,7 @@ Giao diện không gửi `rerank`; trước đây API mặc định `true`.
 mặc định thực tế là RRF thuần, rerank LLM (`EVIDENCE_RERANK_BACKEND=llm`) và Qwen3-Reranker (`cross_encoder`) giữ làm tùy chọn, đã kiểm cả hai
 còn chạy khi `rerank:true`. Ngưỡng theo nghĩa giữ 0,8 (`EVIDENCE_SEMANTIC_RELATIVE_THRESHOLD`, 0,6 chỉ để thử). Bộ kiểm thử 17 chủ đề, 50 câu,
 74 cặp (26 câu mới soạn từ văn bản, chưa xác nhận nghiệp vụ). RRF thuần trên 50 câu: Recall@10/20/50/toàn bộ 0,865/0,892/0,932/0,960,
-MRR@10 0,790, NDCG@10 0,594, trung vị 2,2 giây. DB thử nghiệm G5 cũ `evidence_rerank_eval` (100 văn bản, 7.230 vector; không phải DB của Portable r4) dựng lại một lần (embedding 42 phút),
+MRR@10 0,790, NDCG@10 0,594, trung vị 2,2 giây. DB thử nghiệm G5 cũ `evidence_rerank_eval` (100 văn bản, 7.230 vector) dựng lại một lần (embedding 42 phút),
 sao lưu ngay bằng `pg_dump -Fc` (37 MB) và khôi phục thử thành công (`scripts/verify_db_restore.py`: số dòng, tổng kiểm văn bản và vector, 98 chỉ mục,
 HNSW đều khớp). Không xóa DB, kho tài liệu, model hay bản sao lưu. Hồi quy `verify.ps1` 12/12 (backend 218, frontend 74).
 
@@ -446,7 +446,7 @@ Luồng ADMIN dùng proposal riêng: CURATOR so sánh ảnh, chữ hiện có v�
 
 - Rà soát source ngày 17/11: backend với PostgreSQL thử nghiệm **341 passed, 0 skipped**; frontend **110 passed**; Ruff, mypy, ESLint, TypeScript và Vite build đạt. Model Ollama `qwen3.5:4b` đọc đúng trang 17/20 của một PDF ảnh hư cấu trong lần thử; thời gian và độ chính xác đó không phải benchmark/nghiệm thu nghiệp vụ.
 - Chi tiết lỗi đã sửa, phạm vi ACL, hết hạn, cancellation và kết quả kiểm chứng: [báo cáo rà soát OCR AI 17/11](evidence/qwen35-upgrade/REVIEW_FIXES_2026-11-17.md). Các phép thử PostgreSQL dùng cluster tạm, không dùng DB vận hành.
-- Portable r4 vẫn là bản cũ dùng `qwen3:1.7b`; chưa build/giải nén/di chuyển ZIP mới. Không khẳng định OCR AI của source đã có trong gói r4.
+- Bản đóng gói Portable đợt 11/11 dùng `qwen3:1.7b` và đã ngừng phát hành; không suy ra các tính năng của source hiện tại có trong bản đóng gói cũ đó.
 - Chưa xác nhận trên máy Windows vật lý khác, GPU/RAM khác, máy trạm LAN, môi trường ZIP offline cô lập, tải đồng thời/soak hoặc độ chính xác trên PDF scan nghiệp vụ. Launcher `ung-dung-test.ps1` mới qua kiểm tra cú pháp; hành vi dừng động chưa được xác nhận.
 
 ## Cập nhật So sánh 2 văn bản & Rà soát mâu thuẫn, chồng chéo (27/11/2026)
@@ -467,7 +467,6 @@ Source đã bổ sung đầy đủ hai phân hệ **So sánh 2 văn bản & phi�
 - **Bảo toàn dữ liệu**: cơ sở dữ liệu đánh giá hiện có (`evidence_rerank_eval`) được xác minh còn nguyên vẹn **105 văn bản / 7.447 nút / 7.447 vector** (không sửa đổi hay xóa vector/tệp gốc).
 - **Giới hạn & ranh giới vận hành**:
   - Mọi phát hiện mâu thuẫn, phân loại và thứ bậc hiệu lực chỉ là **gợi ý tham khảo**, không tạo kết luận pháp lý; thao tác xác nhận của CURATOR/REVIEWER chỉ tạo đề xuất sửa đổi ở trạng thái `draft`.
-  - Gói Portable `r4` (`Evidence-RAG-Portable-20261111-r4.zip`) chưa được đóng gói lại từ source mới nên **không** chứa OCR AI, So sánh văn bản hay Rà soát mâu thuẫn.
   - `scripts/smoke_compare_and_conflicts.py` là kịch bản smoke cho live server và cần phiên dịch vụ đang chạy riêng để thực thi end-to-end HTTP.
 
 ## Cập nhật v1.6.0 — Định danh hệ thống & Loại bỏ hoàn toàn AI API (28/11/2026)

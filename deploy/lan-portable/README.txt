@@ -5,7 +5,7 @@ Ngôn ngữ / Language: Tiếng Việt (bản gốc) · English: README.en.txt c
 Hướng dẫn sử dụng đầy đủ: HUONG_DAN_SU_DUNG.vi.md (tiếng Việt) và USER_GUIDE.en.md (English), cùng thư mục.
 
 Đây là mẫu hướng dẫn cho lần đóng gói từ source nâng cấp (rà soát 17/11/2026).
-Chưa xác nhận một gói Portable mới; r4 hiện có được giữ nguyên. Đối chiếu MANIFEST.json của gói thực nhận.
+Chưa xác nhận một gói Portable mới; đối chiếu MANIFEST.json của gói thực nhận.
 
 Mọi thứ nằm trong thư mục này: giao diện web, máy chủ FastAPI, PostgreSQL + pgvector (cơ sở dữ
 liệu, chỉ mục, vector), kho tài liệu gốc, Tesseract OCR tiếng Việt, Ollama và các model AI cục bộ.

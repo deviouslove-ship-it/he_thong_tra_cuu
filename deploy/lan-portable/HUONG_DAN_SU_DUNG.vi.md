@@ -4,7 +4,7 @@
 
 Tài liệu này đi kèm bản **Windows Web LAN Portable** (phiên bản nguồn `1.6.0`, đối chiếu ngày 28/11/2026) và mô tả đúng hệ thống: khởi động, đăng nhập, sử dụng USER và ADMIN, quản lý tài liệu, OCR, cấu hình mô hình AI nội bộ / LAN, sao lưu/phục hồi và xử lý lỗi. Tên nút theo giao diện tiếng Việt hiện tại. Chỉ thực hiện thao tác quản trị, thay model, phục hồi hoặc đổi cấu hình khi có quyền và sau khi hiểu ảnh hưởng tới hệ thống. Hệ thống chỉ hỗ trợ tra cứu: kết quả AI luôn cần chuyên viên kiểm tra, không thay thế văn bản gốc đã duyệt.
 
-> Đây là mẫu hướng dẫn đối chiếu với source `1.6.0` (chỉ dùng AI cục bộ/LAN, bỏ hoàn toàn AI API ngoài). Đợt này chưa build/kiểm thử ZIP Portable mới; r4 hiện có vẫn giữ nguyên và chưa bao gồm OCR AI, So sánh văn bản, Rà soát mâu thuẫn hay thay đổi v1.6.0. Thành phần và số liệu gói thực nhận phải đối chiếu `MANIFEST.json`.
+> Đây là mẫu hướng dẫn đối chiếu với source `1.6.0` (chỉ dùng AI cục bộ/LAN, bỏ hoàn toàn AI API ngoài). Đợt này chưa build/kiểm thử ZIP Portable mới. Thành phần và số liệu gói thực nhận phải đối chiếu `MANIFEST.json`.
 
 ## Mục lục
 
@@ -31,7 +31,7 @@ Tài liệu này đi kèm bản **Windows Web LAN Portable** (phiên bản ngu�
 
 **Các thư mục.** `app\` (web và backend), `runtime\` (Python, PostgreSQL, Ollama, Tesseract), `models\ollama\` (model AI), `data\documents\` (tài liệu gốc), `data\postgres\` (cơ sở dữ liệu, tạo ở lần chạy đầu), `seed\` (bản dữ liệu gốc để dựng lần đầu), `config\evidence.env` (cấu hình, mục 7.6), `secrets\` (mật khẩu DB sinh ngẫu nhiên; không chia sẻ), `logs\`, `backups\`, `tools\`.
 
-**Tài khoản trong gói và quyền theo danh mục (ABAC).** Gói có 5 tài khoản. Mỗi tài khoản có một **mật khẩu demo riêng**, dùng được ngay sau khi giải nén (không buộc đổi ở lần đăng nhập đầu). Với gói thử nghiệm r4 đã bàn giao, thông tin đăng nhập nằm trong `Acount_Demo.md` ở thư mục gốc của gói ZIP. Gói mới phải kiểm lại hồ sơ bàn giao; không sao chép mật khẩu vào README, nhật ký hoặc source. Database lưu dạng băm scrypt. Đây là mật khẩu demo, không phải mật khẩu vận hành: hãy **đổi ngay sau khi nhận** (Đổi mật khẩu) hoặc đặt lại trong Admin Portal → Tài khoản & Phân quyền trước khi đưa vào sử dụng thật.
+**Tài khoản trong gói và quyền theo danh mục (ABAC).** Gói có 5 tài khoản. Mỗi tài khoản có một **mật khẩu demo riêng**, dùng được ngay sau khi giải nén (không buộc đổi ở lần đăng nhập đầu). Với gói thử nghiệm đã bàn giao, thông tin đăng nhập nằm trong `Acount_Demo.md` ở thư mục gốc của gói ZIP. Gói mới phải kiểm lại hồ sơ bàn giao; không sao chép mật khẩu vào README, nhật ký hoặc source. Database lưu dạng băm scrypt. Đây là mật khẩu demo, không phải mật khẩu vận hành: hãy **đổi ngay sau khi nhận** (Đổi mật khẩu) hoặc đặt lại trong Admin Portal → Tài khoản & Phân quyền trước khi đưa vào sử dụng thật.
 
 | Tài khoản | Vai trò | Quyền trên danh mục |
 |---|---|---|

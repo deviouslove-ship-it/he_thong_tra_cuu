@@ -5,7 +5,7 @@ Language / Ngon ngu: this is the English counterpart of README.txt (the Vietname
 Complete user guides: USER_GUIDE.en.md (English) and HUONG_DAN_SU_DUNG.vi.md (Vietnamese), same folder.
 
 This is a template for packaging the upgraded source (reviewed 2026-11-17).
-A new Portable package has not been verified; the existing r4 is unchanged. Check the delivered MANIFEST.json.
+A new Portable package has not been verified. Check the delivered MANIFEST.json.
 
 Everything is in this folder: the web interface, the FastAPI server, PostgreSQL + pgvector (database,
 indexes, vectors), the original document store, Tesseract OCR for Vietnamese, Ollama and the local AI

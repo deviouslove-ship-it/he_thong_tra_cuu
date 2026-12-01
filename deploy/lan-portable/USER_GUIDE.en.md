@@ -4,7 +4,7 @@
 
 This guide accompanies the **Windows Web LAN Portable** package (source version `1.6.0`, checked 2026-11-28) and describes startup, login, USER and ADMIN usage, document management, OCR, Local/LAN AI model configuration, backup/restore, and troubleshooting. Button names follow the Vietnamese interface of the current build, with English glosses where helpful. Perform administration, model changes, restore, or configuration changes only with permission and after understanding their impact. The system supports lookup only: AI output always requires expert verification and never replaces approved source documents.
 
-> This is a packaging template checked against source v1.6.0 (local/LAN-only AI, external AI APIs removed). This pass has not built/tested a new Portable ZIP; the existing `r4` remains unchanged and does not include OCR AI, Document Comparison, Conflict Review, or v1.6.0 changes. Check `MANIFEST.json` for actual delivered components and counts.
+> This is a packaging template checked against source v1.6.0 (local/LAN-only AI, external AI APIs removed). This pass has not built/tested a new Portable ZIP. Check `MANIFEST.json` for actual delivered components and counts.
 
 ## Contents
 
@@ -31,7 +31,7 @@ This guide accompanies the **Windows Web LAN Portable** package (source version 
 
 **Folders.** `app\` (web and backend), `runtime\` (Python, PostgreSQL, Ollama, Tesseract), `models\ollama\` (AI models), `data\documents\` (original documents), `data\postgres\` (database, created on the first run), `seed\` (original data for the first build), `config\evidence.env` (settings, 7.6), `secrets\` (randomly generated database password; do not share), `logs\`, `backups\`, `tools\`.
 
-**Accounts in the package and per-category permissions (ABAC).** The package has 5 accounts. Each account has its own **demo password**, usable right after extraction (no forced change at the first login). In the delivered r4 test package, demo credentials are in `Acount_Demo.md` at the root of the ZIP package. Check the handoff records for a new package; do not copy passwords into README files, logs or source code. The database stores scrypt hashes. They are demo passwords, not operational ones: **change them right after receiving them** (Change password) or reset them in Admin Portal → Accounts & Permissions before any real use.
+**Accounts in the package and per-category permissions (ABAC).** The package has 5 accounts. Each account has its own **demo password**, usable right after extraction (no forced change at the first login). In the delivered test package, demo credentials are in `Acount_Demo.md` at the root of the ZIP package. Check the handoff records for a new package; do not copy passwords into README files, logs or source code. The database stores scrypt hashes. They are demo passwords, not operational ones: **change them right after receiving them** (Change password) or reset them in Admin Portal → Accounts & Permissions before any real use.
 
 | Account | Role | Category permissions |
 |---|---|---|

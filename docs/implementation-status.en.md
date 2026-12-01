@@ -54,12 +54,12 @@ This round started from the retest report on `05c972a`, then re-measured on `fbb
 - **Simplified category scoping, full Vietnamese localization & offline icons:** removes the redundant **Danh mục được phép tra cứu (ABAC)** UI block (migration `0022` sets `all_categories = true` within clearance rank, preserving `review_category_ids` for reviewers and `explicit_acl_only` / `document_acl` exceptions), localizes role names, audit logs, and authority-rule issuing bodies into clean Vietnamese without internal notes, restricts conflict admin triage to `REVIEWER`, adds document selection in `EffectivityReviewPanel`, and bundles `lucide-react` (`^1.83.0`) offline.
 - **Latest verification (2026-11-28):** Backend against live PostgreSQL 18.6 + `pgvector` passed `451 passed, 1 warning` (`pytest tests -q`), `ruff check` and `mypy` (`121` files) clean; Frontend passed `npm run lint` (0 errors), `vite build`, and Vitest `25` files / `132 passed`; repository validators (`validate_migrations.py` = `22` migration pairs, `validate_no_literal_runtime_paths.py`, `export_openapi.py --check`) all passed.
 
-## Two-pane Q&A and the Portable r4 package (2026-11-11)
+## Two-pane Q&A and the Portable package (2026-11-11)
 
 - The Q&A screen is split into two panes: the current session's question-and-answer history on the left, and the answer and evidence (căn cứ) on the right. The evidence list computes how many cards fit the pane height and recomputes when the size changes; click `[n]` in the answer to scroll to the matching evidence and mark that card.
 - Article (Điều)/Clause (Khoản)/Point (Điểm)-level effectivity (hiệu lực) relations support replace (thay thế), amend (sửa đổi), supplement (bổ sung) and repeal (bãi bỏ); an authorized officer approves proposals and confirms a separate application date. Lookup can choose a date in order to see the status at that time. The effectivity date of a replace relation may be moved earlier; a yellow warning note states that the node-level status has not been verified, or that the query date is past the data date.
-- The current Windows LAN Portable package: `Evidence-RAG-Portable-20261111-r4.zip`, containing 105 administrative documents and 7,447 vectors. [Download the package](https://drive.google.com/file/d/1C9bSKqt_7Rwuqe5NqtTZNzhABVqd7dj6/view?usp=sharing); SHA-256 `989848708e2c1cd3be0d4a0e8978737bc03201f6c75415a37f2a434806636ed8`.
-- The source is described at commit `861fa34`. The G5 figures in the history section below use the old experimental database; they are not the figures of the Portable r4 database.
+- The Windows LAN Portable build from that round contained 105 administrative documents and 7,447 vectors. That build is no longer released and has not been rebuilt from the current source.
+- The source is described at commit `861fa34`. The G5 figures in the history section below use the old experimental database.
 
 ## Refining proposals and node scope for Article (Điều)/Clause (Khoản)/Point (Điểm)-level effectivity (hiệu lực) (2026-11-11)
 
@@ -317,7 +317,7 @@ The interface does not send `rerank`; previously the API defaulted to `true`.
 the practical default is pure RRF, while LLM rerank (`EVIDENCE_RERANK_BACKEND=llm`) and Qwen3-Reranker (`cross_encoder`) remain options, and both were checked
 to still run when `rerank:true`. The by-meaning threshold stays at 0.8 (`EVIDENCE_SEMANTIC_RELATIVE_THRESHOLD`; 0.6 is only for a trial). The test set has 17 topics, 50 questions
 and 74 pairs (26 new questions drafted from the administrative documents, not yet confirmed for business use). Pure RRF on the 50 questions: Recall@10/20/50/toàn bộ (full set) 0.865/0.892/0.932/0.960,
-MRR@10 0.790, NDCG@10 0.594, median 2.2 seconds. The old G5 experimental DB `evidence_rerank_eval` (100 administrative documents, 7,230 vectors; this is not the Portable r4 DB) was rebuilt once (embedding took 42 minutes),
+MRR@10 0.790, NDCG@10 0.594, median 2.2 seconds. The old G5 experimental DB `evidence_rerank_eval` (100 administrative documents, 7,230 vectors) was rebuilt once (embedding took 42 minutes),
 backed up immediately with `pg_dump -Fc` (37 MB), and a trial restore succeeded (`scripts/verify_db_restore.py`: row counts, administrative-document and vector checksums, 98 indexes,
 and HNSW all match). The DB, the document store, the models and the backup copies were not deleted. Regression `verify.ps1` 12/12 (backend 218, frontend 74).
 
@@ -442,7 +442,7 @@ The ADMIN flow uses a separate proposal: a CURATOR compares the page image, curr
 
 - Source review on 2026-11-17: backend tests with a temporary PostgreSQL cluster passed **341 cases, 0 skipped**; frontend passed **110 cases**; Ruff, mypy, ESLint, TypeScript, and Vite build all succeeded. Ollama `qwen3.5:4b` accurately read page 17/20 of a fictional image-only PDF in a functional test; that timing and result are not a production benchmark or domain acceptance.
 - Details of fixed issues, ACL scoping, expiry, cancellation, and verification results: [2026-11-17 OCR AI review report](evidence/qwen35-upgrade/REVIEW_FIXES_2026-11-17.md). PostgreSQL tests used a temporary cluster, not the operational DB.
-- Portable `r4` remains the older package using `qwen3:1.7b`; no new Portable ZIP was built/extracted/deployed in this round. Do not assume source OCR AI features are present in `r4`.
+- The Portable build from 2026-11-11 uses `qwen3:1.7b` and is no longer released; do not assume current source features are present in that older build.
 - Behavior has not yet been confirmed on another physical Windows host, different GPU/RAM hardware, LAN workstations, an isolated offline ZIP environment, concurrent load/soak testing, or operational scanned PDFs.
 
 ## Update: Document Comparison & Conflict/Overlap Review (2026-11-27)
@@ -463,7 +463,6 @@ The source now includes both **Document & Version Comparison** (Phase 1) and **C
 - **Data preservation**: the existing evaluation database (`evidence_rerank_eval`) was verified untouched with **105 documents / 7,447 nodes / 7,447 vectors**.
 - **Operational limits & boundaries**:
   - All conflict findings, classifications, and authority hierarchy assessments are **advisory suggestions only** and do not establish legal authority; CURATOR/REVIEWER confirmation only creates `node_amendments` in `draft` status.
-  - Portable `r4` (`Evidence-RAG-Portable-20261111-r4.zip`) has not been rebuilt from this source and **does not** contain OCR AI, Document Comparison, or Conflict Review.
   - `scripts/smoke_compare_and_conflicts.py` targets a separately running live server for end-to-end HTTP smoke verification.
 
 ## Release v1.6.0 — Rebranding & Complete External AI API Removal (2026-11-28)

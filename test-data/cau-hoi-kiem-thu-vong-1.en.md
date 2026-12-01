@@ -2,7 +2,7 @@
 
 **Language / Ngôn ngữ:** [Tiếng Việt](cau-hoi-kiem-thu-vong-1.md) · English
 
-> **Note for judges / reviewers:** This English translation exists only so that you can understand the test questions and expected answers. The application does NOT support English queries — the interface and the 105-document corpus are Vietnamese. Always type the original Vietnamese question (the italic Vietnamese text kept below each translation) into the app.
+> **Note:** This English translation exists only so that you can understand the test questions and expected answers. The application does NOT support English queries — the interface and the 105-document corpus are Vietnamese. Always type the original Vietnamese question (the italic Vietnamese text kept below each translation) into the app.
 
 Built from the content of the 30 round-1 files (20 text files, 10 scanned files). The reference answers were drafted by AI from the automatically extracted text of those very files, without outside knowledge. **A subject-matter officer must confirm them before they are used as the standard.**
 

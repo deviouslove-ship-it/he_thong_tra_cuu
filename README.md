@@ -5,55 +5,6 @@
 
 Nền tảng tổng hợp dữ liệu, đối chiếu quy định, rà soát mâu thuẫn và kiểm chứng tính thống nhất của văn bản bằng tiếng Việt, có căn cứ nguồn. Một backend FastAPI, một PostgreSQL và một kho tài liệu bất biến theo SHA-256 phục vụ hoàn toàn qua trình duyệt web gồm **User Portal** (hỏi đáp, tìm kiếm văn bản, so sánh văn bản, rà soát mâu thuẫn) và **Admin Portal** (đã gỡ bỏ hoàn toàn bản desktop Windows Tauri theo [ADR-012](docs/architecture-decisions/ADR-012-mandatory-lan-https-pdf-safety-and-web-only.md)). Mọi xử lý AI đều chạy **cục bộ / mạng nội bộ LAN (`LOCAL`)**; triển khai mạng LAN **bắt buộc HTTPS (TLS 1.2+)**. Trạng thái hiện hành: [`docs/implementation-status.md`](docs/implementation-status.md).
 
-## Demo trực tuyến cho giám khảo
-
-Bản demo công khai tại **https://108-61-161-195.sslip.io/**
-
-1. Mở đường dẫn và bấm **"Đăng nhập"** (Log in) góc trên bên phải.
-2. Đăng nhập bằng tài khoản thử trong form nộp bài trên Devpost.
-
-Thông tin đăng nhập tài khoản thử được cung cấp trong form nộp bài trên Devpost.
-
-**Vui lòng kiểm thử bằng tiếng Việt.** Giao diện và kho tài liệu (105 văn bản pháp luật của Bộ Công an) đều bằng tiếng Việt. Dùng các câu hỏi mẫu tiếng Việt dưới đây; bản dịch tiếng Anh chỉ để hiểu nội dung câu hỏi. Hệ thống không hỗ trợ truy vấn tiếng Anh.
-
-### Cách thử Hỏi đáp
-
-Vào **"Hỏi đáp"** (Q&A), dán một câu hỏi tiếng Việt và bấm **"Tra cứu"** (Search). Trong khoảng 10 giây sẽ có các điều khoản khớp, kèm số hiệu văn bản, điều, trích dẫn nguyên văn và nút mở tệp gốc.
-
-### Câu hỏi mẫu
-
-1. *Thủ tục cấp lại thẻ Căn cước công dân gồm những bước nào?*  
-   (What are the steps to reissue a citizen ID card?) — 60/2021/TT-BCA
-2. *Ảnh chân dung khi làm thẻ Căn cước công dân phải đáp ứng yêu cầu gì?*  
-   (Requirements for the ID-card portrait photo?) — 60/2021/TT-BCA Art. 5
-3. *Cảnh sát giao thông được dừng phương tiện để kiểm soát trong những trường hợp nào?*  
-   (When may traffic police stop a vehicle for inspection?) — 32/2023/TT-BCA
-4. *Những đồ vật nào bị cấm đưa vào khu vực giam giữ?*  
-   (Which items are prohibited in detention facilities?) — 58/2026/TT-BCA
-5. *Người nước ngoài được nhận thị thực tại cửa khẩu sân bay quốc tế trong trường hợp nào?*  
-   (When can foreigners get a visa on arrival at international airports?) — 07/VBHN-BCA
-
-### Tìm kiếm văn bản và Diễn giải AI
-
-**"Tìm kiếm văn bản"** (Document search) có **"Diễn giải AI"** (AI explanation), viết câu trả lời từ các điều khoản đã trích. Chạy bằng AI cục bộ chỉ dùng CPU, cần khoảng 1 phút.
-
-### Quy trình duyệt và quản trị
-
-- Quy trình duyệt: nạp bằng `curator`, phê duyệt bằng `reviewer`.
-- Chức năng quản trị: đăng nhập bằng `admin`.
-
-## Tải ứng dụng (cho giám khảo)
-
-Nếu chỉ cần thử bản demo công khai, dùng phần **Demo trực tuyến cho giám khảo** ở trên. Gói Windows dưới đây là tùy chọn nếu muốn chạy ứng dụng trên máy cục bộ.
-
-- **Gói:** `Evidence-RAG-Portable-20261111-r4.zip` (~3,52 GiB, 3.777.436.554 byte; gồm tài liệu và model AI cục bộ). Giải nén bằng 7-Zip hoặc trình giải nén của Windows.
-- **Tải về:** https://drive.google.com/file/d/1C9bSKqt_7Rwuqe5NqtTZNzhABVqd7dj6/view?usp=sharing
-- **SHA-256:** `989848708e2c1cd3be0d4a0e8978737bc03201f6c75415a37f2a434806636ed8` (kiểm: `Get-FileHash .\Evidence-RAG-Portable-20261111-r4.zip -Algorithm SHA256`)
-- **Cấu hình tối thiểu:** Windows 10 / Server 2016 trở lên (x64), RAM khoảng 8 GB, trống 6 GB đĩa (theo `deploy/lan-portable/README.txt`; model AI chạy bằng CPU).
-- **Khuyến nghị (đã thử):** Intel Core i3, RAM DDR4 32 GB, SSD 512 GB.
-- **Khởi động (gói r4 lịch sử):** giải nén TOÀN BỘ gói bằng WinRAR hoặc 7-Zip vào thư mục có đường dẫn ngắn (không chạy trong tệp nén), bấm đúp `Start-Server.bat`, chờ cửa sổ in địa chỉ rồi mở bằng trình duyệt. Lần đầu mất thêm 1-3 phút. Dừng bằng `Stop-Server.bat`. *(Lưu ý: gói `r4` ngày 11/11 dùng HTTP cũ; mọi gói đóng mới từ source hiện tại bắt buộc HTTPS `https://<IP LAN>:8800/` theo ADR-012.)* Chi tiết: [`deploy/lan-portable/README.txt`](deploy/lan-portable/README.txt) (tiếng Anh: [`README.en.txt`](deploy/lan-portable/README.en.txt)).
-- **Tài khoản thử:** thông tin đăng nhập demo nằm trong file tài khoản `Acount_Demo.md` ở thư mục gốc của gói zip. `chuyenvien` tra cứu được ngay. Để thử quy trình đầy đủ, admin cấp cho `curator` các danh mục tra cứu, cấp cho `reviewer` cả danh mục tra cứu và danh mục xác nhận hiệu lực (**Tài khoản & Phân quyền**). Gói r4 đã cấp sẵn cả 9 danh mục cho hai tài khoản này; admin có thể sửa tại đó. Người dùng không thể tự duyệt bản do chính mình gửi duyệt.
-
 ## Chạy cục bộ
 
 Công cụ, runtime và dữ liệu dev nằm dưới `E:\Programs\EvidenceRAG` (truyền qua
@@ -135,8 +86,7 @@ quyền hay trạng thái duyệt.
   yêu cầu đọc lại từ ảnh, chỉ trang đó được gửi tới hồ sơ Ollama vision cục bộ đã phân công.
   Kết quả AI được đánh dấu chưa đối chiếu thủ công, có thể sao chép hoặc mở trang gốc; không
   tự sửa nguồn, tạo vector hay trở thành trích dẫn đã xác minh. OCR AI mặc định tắt và cần
-  người vận hành bật rõ ràng. Đây là nâng cấp của source; gói tải r4 chưa được đóng gói lại
-  nên không bao gồm tính năng này.
+  người vận hành bật rõ ràng.
 - **Tìm kiếm văn bản** (một trang, trên tìm toàn diện G2): theo nghĩa, đủ các từ, chính xác
   cụm từ; lọc danh mục, loại văn bản, hiệu lực, thời gian; gộp theo văn bản, phân trang; kết
   quả chỉ khớp một phần ở nhóm riêng. Hỗ trợ mở nhanh đối chiếu từ thẻ kết quả (**So sánh**).
@@ -151,8 +101,7 @@ quyền hay trạng thái duyệt.
   đổi đã ghi nhận; đánh giá thứ bậc hiệu lực tham khảo từ bảng quy tắc `legal_authority_rules`
   (23 quy tắc VBQPPL mặc định và quy tắc cơ quan nội bộ) kèm giải thích *lex superior / posterior /
   specialis*; tùy chọn phân tích AI chạy nền theo hàng đợi (`ConflictScanWorker`) qua mô hình AI cục bộ / LAN đã phân công. Mọi phát hiện đều mang tính gợi ý tham khảo và
-  cần chuyên viên thẩm định. (So sánh, rà soát mâu thuẫn và bản chỉ Local AI v1.6.0 là cập nhật mới trên source; gói tải
-  `r4` chưa được đóng gói lại nên chưa bao gồm.)
+  cần chuyên viên thẩm định.
 - **Admin Portal**: [Quản lý văn bản](docs/HUONG_DAN_SU_DUNG_VA_CAU_HINH_AI.md#quản-lý-văn-bản)
   hỗ trợ tìm/lọc, chi tiết, lịch sử phiên bản, sửa OCR, tạm ngừng và xóa mềm theo quyền.
   Cổng quản trị còn có tài liệu & duyệt nguồn, danh mục,
