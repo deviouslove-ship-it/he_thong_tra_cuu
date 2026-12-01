@@ -2,9 +2,24 @@
 
 > **[Không triển khai – xem ADR-010]** Mọi nội dung về bộ câu hỏi Gold, trap set, calibration và held-out trong tài liệu này không được triển khai theo [ADR-010](architecture-decisions/ADR-010-khong-trien-khai-bo-cau-hoi-gold.md). Phần còn lại giữ nguyên.
 
-Cập nhật 29/11/2026. Tài liệu này chỉ ghi trạng thái **hiện hành**; diễn biến từng đợt nằm
+Cập nhật 01/12/2026. Tài liệu này chỉ ghi trạng thái **hiện hành**; diễn biến từng đợt nằm
 trong các báo cáo ở mục “Lịch sử”. Không coi ứng dụng là đã nghiệm thu: chưa có văn bản
 nghiệp vụ được duyệt, chưa có Gold [Không triển khai – xem ADR-010]; model thật mới chỉ được thử trên DB tạm (G1–G5).
+
+## Sửa 14 lỗi retest, 3 lỗi phát hiện khi thực nghiệm & dọn mã chết (01/12/2026)
+
+Đợt này xuất phát từ báo cáo retest trên `05c972a`, rồi đo lại trên `fbb9647` bằng dữ liệu thật
+(105 văn bản BCA, `qwen3:1.7b`, `qwen3-embedding:0.6b`) trước khi sửa.
+
+- **Tải lên và duyệt:** sau lỗi trùng PDF, tệp bị từ chối không còn được giữ ngầm (`AdminPortal.tsx`), nên lần chọn sau không còn bị hỏi "đưa vào lô"; `OCR_AI_DISABLED`/`OCR_AI_NOT_CONFIGURED` được báo trước khi kiểm phạm vi tài liệu thay vì trả `DOCUMENT_NOT_FOUND` (`api/v1/ocr_ai.py`, `documents/ocr_ai_store.py`); hộp thoại sửa văn bản đã từ chối chỉ hứa tạo Bản mới khi thực sự có field cấp phiên bản (`AdminDocumentDetail.tsx`); ô ghi chú thẩm định và tick danh mục được gắn theo từng bản nháp thay vì dùng chung cả hàng đợi (`AdminPortal.tsx`).
+- **Tìm kiếm và Hỏi đáp:** số hiệu gõ thừa dấu cách (`47/2024/QH 15`) được chuẩn hoá về đúng số hiệu trước khi tra metadata (`storage/authorized_search.py`, `storage/relevance.py`); câu tóm tắt của Hỏi đáp cắt theo vị trí con số thay vì cắt cứng 240 ký tự (`workflow/chat_answer.py`).
+- **OCR:** dòng chữ rác bị loại khỏi chữ trang và khỏi text đưa vào AI, kèm cảnh báo trang có bảng (`documents/ocr.py`, `documents/native_pdf.py`, `documents/ocr_ai.py`, `synthesis/checks.py`).
+- **So sánh, mâu thuẫn và hiệu lực:** thay đổi số liệu tiền lương được tính là tác động cốt lõi (`comparison/diff.py`); "Tìm văn bản liên quan" ưu tiên tier `direct` trước khi nới `related` (`ConflictReviewPage.tsx`); lượt quét 0 cặp nêu rõ lý do thay vì câu "không có mâu thuẫn" (`conflicts/worker.py`); khối "Nơi nhận:" không còn bị đọc thành chủ thể thẩm quyền (`conflicts/detector.py`); dẫn chiếu hiệu lực nhận đủ biến thể gạch nối Unicode, không lấy luật căn cứ làm đích và không sinh dòng trùng (`effectivity/extract.py`).
+- **Quản trị tài khoản:** khoá tự động do sai mật khẩu hiển thị đúng trạng thái và mở khoá được bằng một thao tác (`admin_services.py` trả thêm `locked_until` và `auto_locked`; `AdminPortal.tsx` hiển thị 3 trạng thái riêng).
+- **Ba lỗi chỉ lộ ra khi chạy app thật:** (1) `_SPLIT_RE` coi `.` và `,` là dấu ngắt câu nên `5.700.000` bị chẻ thành `5`/`700`/`000`, hỏi về một con số trong văn bản không khớp gì — đã giữ số nguyên vẹn ở `storage/relevance.py` và `storage/search.py`; (2) exact channel dùng danh sách từ chưa lọc stopword nên câu hỏi tự nhiên rơi về 0 dòng — đã dùng danh sách từ đã lọc ở `storage/comprehensive.py`; (3) thiếu `auto_locked` trong response danh sách tài khoản (như mục Quản trị ở trên).
+- **Dọn mã chết:** xoá `generate_password`, `Principal.can_access_category/document/classification`, `source_file_name`, `_extract_authority_phrases`, `OVERLAP_LEXICAL_THRESHOLD`, lớp `Provenance` không dùng và tệp rỗng `store.py` ở thư mục gốc.
+- **Kiểm chứng:** Backend `pytest` (**558 passed, 1 skipped** với PostgreSQL), `ruff` sạch, `mypy` sạch (`123` file); Frontend `vitest` (**172 passed / 29 tệp**), `tsc --noEmit`, `eslint --max-warnings=0`, `vite build` đều đạt. Đo trước/sau trên dữ liệu thật: exact channel của câu hỏi tự nhiên từ `0` lên `110`/`134` dòng; `5.700.000` từ `['5','700','000']` thành một token; `auto_locked` từ thiếu thành `true`.
+- **Giới hạn đã biết:** corpus thật không có văn bản bảng lương và không có cặp "Nơi nhận" vừa mâu thuẫn, nên 3 fix (tác động số liệu, lọc "Nơi nhận", biến thể gạch nối) được chứng minh bằng test đơn vị chứ chưa đo được trên dữ liệu thật.
 
 ## Bắt buộc HTTPS mạng LAN, chặn nội dung chủ động PDF & gỡ bỏ hoàn toàn Tauri (29/11/2026 — ADR-012)
 

@@ -22,6 +22,7 @@ from ..documents.ocr_ai import (
     DEFAULT_RENDER_MAX_EDGE,
     OCR_AI_PROMPT,
     OCR_PAGE_CANDIDATE_SCHEMA,
+    candidate_warnings,
     parse_ocr_candidate,
 )
 from ..documents.ocr_ai_store import expire_user_tasks, page_text_sha256
@@ -577,6 +578,8 @@ class OcrAiWorker:
                 model_digest=outcome.model_digest or None,
             )
             return True
+        candidate_json = candidate.model_dump()
+        candidate_json["warnings"] = candidate_warnings(candidate)
 
         # Final atomic check before saving ready output; late outputs on cancelled/stale jobs
         # are discarded cleanly.
@@ -600,7 +603,7 @@ class OcrAiWorker:
                            WHERE id = $1 AND status = 'running' AND lease_token = $2""",
                     job["id"],
                     job["lease_token"],
-                    json.dumps(candidate.model_dump(), ensure_ascii=False),
+                    json.dumps(candidate_json, ensure_ascii=False),
                     candidate_text,
                     render_meta["image_sha256"],
                     outcome.profile_id or None,

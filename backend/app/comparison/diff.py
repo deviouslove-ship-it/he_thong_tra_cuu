@@ -76,8 +76,8 @@ class ChangeSignals:
     absent on the other side (left-only spans first, then right-only spans); non-empty
     means the deadline/amount set changed.  ``dates_changed`` is the sorted symmetric
     difference of the date sets.  ``impact_level`` is high when a deadline, amount,
-    deontic modality or exception changed; medium for added/removed/moved nodes and for
-    date/number-only modifications; low otherwise.
+    deontic modality, exception or a money/quantity figure changed; medium for
+    added/removed/moved nodes and for date/counter-only modifications; low otherwise.
     """
 
     deadlines_changed: tuple[DeadlineSpan, ...] = ()
@@ -143,6 +143,16 @@ def _canonical_value(value: float) -> str:
 _STRUCTURAL_NUMBER_RE = re.compile(
     r"(?i)\b(?:điều|khoản|điểm|chương|mục|phần|phụ\s+lục)\s+(\d+[a-z]?)\b"
 )
+# L13: a wage/benefit table declares its unit once ("Mức lương tối thiểu (đồng/tháng)")
+# and lists bare cells below, so those cells reach ``numbers_changed`` instead of
+# ``amounts_changed``.  Thousands grouping, or a unit declared for the whole block,
+# still identifies them as figures.
+_THOUSANDS_GROUPED = re.compile(r"\d{1,3}(?:[.,]\d{3})+")
+_DECLARED_MONEY_UNIT = re.compile(
+    r"[(:\[]\s*(?:đơn\s+vị\s*:\s*)?(?:triệu\s+đồng|tỷ\s+đồng|nghìn\s+đồng|vnđ|vnd|đồng)"
+    r"(?![A-Za-zÀ-ỹĐđ0-9])",
+    re.IGNORECASE,
+)
 
 
 def _structural_numbers(*texts: str) -> set[str]:
@@ -179,6 +189,21 @@ def _numbers_changed(
     return tuple(changed)
 
 
+def _is_money_figure(raw: str, *texts: str) -> bool:
+    """L13: is a changed plain number a money/quantity figure rather than a counter?
+
+    A wage/benefit table states its unit once in a header ("Mức lương tối thiểu
+    (đồng/tháng)") and lists bare cells below, so those cells never reach
+    ``amounts_changed``.  Thousands grouping, or a money unit declared for the block,
+    marks a figure; counters ("05 ngày", "5 điều", "12 chỉ tiêu") have neither.
+    """
+
+    value = raw.strip()
+    if _THOUSANDS_GROUPED.fullmatch(value):
+        return True
+    return any(_DECLARED_MONEY_UNIT.search(text or "") for text in texts)
+
+
 def _change_signals(
     left: NormativeSignals, right: NormativeSignals, kind: ChangeKind,
     left_text: str = "", right_text: str = "",
@@ -191,8 +216,11 @@ def _change_signals(
     exception = left.has_exception != right.has_exception or (
         set(left.exception_phrases) != set(right.exception_phrases)
     )
+    # L13: a changed money/quantity figure is a core change even when the unit came from
+    # a table header; leaving it at "medium" hid wage-table revisions from the summary.
+    figures = any(_is_money_figure(item, left_text, right_text) for item in numbers)
     impact: Literal["high", "medium", "low"]
-    if deadlines or amounts or modality or exception:
+    if deadlines or amounts or modality or exception or figures:
         impact = "high"
     elif kind in ("added", "removed", "moved_or_renumbered"):
         impact = "medium"

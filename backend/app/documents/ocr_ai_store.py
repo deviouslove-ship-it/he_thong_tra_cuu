@@ -144,6 +144,14 @@ def _ensure_editable(row: Any, conn_max_version: int | None) -> None:
     raise ReviewError("DOCUMENT_EDIT_DENIED", 403)
 
 
+async def ocr_stage_configured(pool: Any) -> bool:
+    """True when the Admin Portal assigned a model profile to the ``ocr`` stage."""
+    async with pool.acquire() as conn:
+        return bool(
+            await conn.fetchval("SELECT EXISTS (SELECT 1 FROM stage_routes WHERE stage = 'ocr')")
+        )
+
+
 async def create_proposal(
     pool: Any,
     principal: Principal,
@@ -157,6 +165,10 @@ async def create_proposal(
 ) -> dict[str, Any]:
     """Queue a single-page OCR AI proposal with idempotency, dedup and queue cap."""
     actor = UUID(principal.id)
+    # The feature switch wins over document scope and editability, so a deployment
+    # whose OCR AI is off is told so instead of "document not found" (N07).
+    if not ai_enabled:
+        raise ReviewError("OCR_AI_DISABLED", 503)
     async with pool.acquire() as conn, conn.transaction():
         version = await lock_review_version(conn, version_id)
         if version is None or version["document_id"] != document_id:
@@ -170,9 +182,6 @@ async def create_proposal(
             if not row["can_edit"] and row["can_read"]
             else None
         )
-        # The feature switch wins over editability so the UI reports the real reason.
-        if not ai_enabled:
-            raise ReviewError("OCR_AI_DISABLED", 503)
         _ensure_editable(row, max_version)
 
         existing_by_req = await conn.fetchrow(

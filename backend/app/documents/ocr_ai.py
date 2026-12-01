@@ -9,6 +9,8 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
+from .ocr import TABLE_PAGE_WARNING, split_garbage
+
 PROMPT_VERSION = "ocr-v1"
 SCHEMA_VERSION = "ocr-page-candidate-v1"
 MAX_OCR_BLOCKS = 200
@@ -106,7 +108,9 @@ def assemble_candidate_text(candidate: OcrPageCandidate) -> str:
         if block.kind == "text":
             cleaned = unicodedata.normalize("NFC", (block.text or "").strip())
             if cleaned and not _is_prompt_echo(cleaned):
-                parts.append(cleaned)
+                kept, _ = split_garbage(cleaned)
+                if kept:
+                    parts.append(kept)
         else:
             row_lines: list[str] = []
             for row in block.rows or ():
@@ -119,6 +123,16 @@ def assemble_candidate_text(candidate: OcrPageCandidate) -> str:
     if len(assembled) > MAX_OCR_TEXT_CHARS:
         raise ValueError("OCR_AI_TEXT_TOO_LARGE")
     return assembled
+
+
+def candidate_warnings(candidate: OcrPageCandidate) -> list[str]:
+    """The model's own warnings plus the table/garbage risks the pre-filter found."""
+    warnings = list(candidate.warnings)
+    if any(block.kind == "table" for block in candidate.blocks) and not any(
+        TABLE_PAGE_WARNING in warning for warning in warnings
+    ):
+        warnings.append(TABLE_PAGE_WARNING)
+    return warnings
 
 
 def parse_ocr_candidate(raw: str) -> tuple[OcrPageCandidate, str]:

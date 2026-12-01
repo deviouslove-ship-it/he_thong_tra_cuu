@@ -216,6 +216,8 @@ export function AdminDocumentDetailPanel({
   const summary = detail?.document ?? item;
   const version = detail?.versions.find((entry) => entry.id === summary.version_id);
   const unavailable = busy || loading;
+  // An approved or rejected Bản is history: editing it forks a new draft (Bản N).
+  const isImmutableRevision = ["approved", "rejected"].includes(summary.review_status);
 
   function chooseVersion(nextId: string, nextPage = 1) {
     setMode(undefined);
@@ -301,7 +303,9 @@ export function AdminDocumentDetailPanel({
     await runMutation(async () => {
       const result = await patchAdminDocument(accessToken, item.id, summary.version_id, patch);
       chooseVersion(result.version_id, keepPage ? pageNumber : 1);
-      setStatus("Đã lưu bản nháp. Gửi duyệt để thẩm định các thay đổi.");
+      setStatus(result.status === "draft"
+        ? "Đã lưu bản nháp. Gửi duyệt để thẩm định các thay đổi."
+        : "Đã cập nhật thông tin và áp dụng ngay trên bản hiện tại, không tạo bản mới.");
       await reload();
     });
   }
@@ -327,6 +331,10 @@ export function AdminDocumentDetailPanel({
       setMode(undefined);
       return;
     }
+    // Only the version fields fork a new draft on the server; độ mật is applied in place,
+    // so the confirmation must not promise Bản N for it alone (N12).
+    const forksRevision = METADATA_KEYS.some((key) => key in patch);
+    if (forksRevision && isImmutableRevision && !confirmNewVersion()) return;
     void savePatch(patch, false);
   }
 
@@ -345,9 +353,14 @@ export function AdminDocumentDetailPanel({
   }
 
   function startEdit(nextMode: EditMode) {
-    if (["approved", "rejected"].includes(summary.review_status) && !confirmNewVersion()) {
+    // The metadata dialog also edits độ mật, a document attribute the server applies in
+    // place. It confirms a new Bản only when a version field changed (N12), which is
+    // decided in saveMetadata once the user presses Lưu.
+    if (nextMode === "metadata") {
+      setMode(nextMode);
       return;
     }
+    if (isImmutableRevision && !confirmNewVersion()) return;
     setMode(nextMode);
   }
 

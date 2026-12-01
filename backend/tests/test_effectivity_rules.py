@@ -673,3 +673,76 @@ def test_line_broken_number_is_one_target_without_truncated_duplicate() -> None:
     numbers = [ref.number for ref in find_doc_refs(cleaned)]
     assert numbers == ["74/2025/QĐ-UBND", "74/2025/QĐ-UBND"]
     assert "74/2025/QĐ" not in numbers
+
+
+# --------------------------------------------- L14: 132/2026/QĐ-UBND one sentence
+
+
+_OWN_QD = "132/2026/QĐ-UBND"
+
+
+def _qd_relations(text: str, *extra: NodeText):
+    nodes = [NodeText("a1", "article", "000001:a1", text, page=1), *extra]
+    extraction = extract_relations(
+        nodes, own_number_key=number_key(_OWN_QD), title="Quyết định ban hành Quy chế",
+        document_number=_OWN_QD, effective_from=None,
+    )
+    return extraction
+
+
+def test_repeal_sentence_yields_exactly_one_full_target() -> None:
+    # One citing sentence must propose one target: the full number written in it.
+    # It must not also propose the basis law, nor a truncated "74/2025/QĐ".
+    extraction = _qd_relations(
+        "Điều 1. Bãi bỏ Quyết định số 74/2025/QĐ-UBND ngày 10 tháng 3 năm 2025 của "
+        "Ủy ban nhân dân Thành phố theo quy định của Luật Tổ chức chính quyền địa "
+        "phương số 72/2025/QH15."
+    )
+    assert [(rel.action, rel.target.number) for rel in extraction.relations] == [
+        ("repeal", "74/2025/QĐ-UBND")
+    ]
+    assert "74/2025/QĐ" not in [
+        ref.target.number for ref in (*extraction.relations, *extraction.references)
+    ]
+
+def test_basis_law_is_a_reference_not_a_repeal_target() -> None:
+    # The grounds of the statement is cited by the sentence but is not what it changes.
+    for connector in (
+        "theo quy định của", "phù hợp với", "thực hiện", "căn cứ vào", "trên cơ sở của",
+    ):
+        extraction = _qd_relations(
+            "Điều 1. Bãi bỏ Quyết định số 74/2025/QĐ-UBND ngày 10 tháng 3 năm 2025 "
+            f"{connector} Luật Tổ chức chính quyền địa phương số 72/2025/QH15."
+        )
+        assert [rel.target.number for rel in extraction.relations] == [
+            "74/2025/QĐ-UBND"
+        ], connector
+        assert [(ref.kind, ref.target.number) for ref in extraction.references] == [
+            ("basis", "72/2025/QH15")
+        ], connector
+
+
+def test_unicode_hyphen_in_number_is_not_truncated() -> None:
+    # Word/PDF text often carries a non-ASCII hyphen: "QĐ‑UBND" must stay one number.
+    for hyphen in ("\u2010", "\u2011", "\u2013", "\u2014"):
+        cleaned = _clean(f"Bãi bỏ Quyết định số 74/2025/QĐ{hyphen}UBND ngày 10 tháng 3 năm 2025.")
+        assert [ref.number for ref in find_doc_refs(cleaned)] == ["74/2025/QĐ-UBND"], hyphen
+        extraction = _qd_relations(
+            f"Điều 1. Bãi bỏ Quyết định số 74/2025/QĐ {hyphen} UBND ngày 10 tháng 3 năm 2025."
+        )
+        assert [rel.target.number for rel in extraction.relations] == [
+            "74/2025/QĐ-UBND"
+        ], hyphen
+
+
+def test_clause_restating_its_article_does_not_add_a_second_row() -> None:
+    # The same whole-document repeal stated by the article and by its clause is one
+    # relation, so the review queue does not list it twice.
+    statement = "Bãi bỏ Quyết định số 74/2025/QĐ-UBND ngày 10 tháng 3 năm 2025."
+    clause = NodeText(
+        "c1", "clause", "000001:a1:c1", f"1. {statement}", page=1, parent_id="a1",
+    )
+    extraction = _qd_relations(f"Điều 1. {statement}", clause)
+    assert [(rel.action, rel.target.number) for rel in extraction.relations] == [
+        ("repeal", "74/2025/QĐ-UBND")
+    ]

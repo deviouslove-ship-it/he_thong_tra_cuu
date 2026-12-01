@@ -359,18 +359,29 @@ export function ConflictReviewPage({
     if (!accessToken || !trimmed) return;
     setTopicSearching(true);
     setTopicSearchError(undefined);
-    try {
+    // LỖI 10: a document picks the scope only when a clause actually contains the
+    // topic's words ("direct").  The "related" tier also matches by meaning alone and
+    // pulled telecom, notary and logistics circulars into a "lương tối thiểu" sweep.
+    // It stays as a widening fallback so a broad topic can still find documents.
+    const searchDocuments = async (tiers: Array<"direct" | "related">) => {
       const response = await runComprehensiveSearch(accessToken, {
         q: trimmed,
         mode: "auto",
         channels: ["exact", "semantic"],
-        tier: ["direct", "related"],
+        tier: tiers,
         display: "all",
         view: "documents",
         page_size: 12,
         clauses_per_document: 1,
       });
-      const docs = (response.documents ?? []).slice(0, MAX_PICKED_DOCUMENTS).map((doc) => ({
+      return response.documents ?? [];
+    };
+    try {
+      let matched = await searchDocuments(["direct"]);
+      if (matched.length < MIN_PICKED_DOCUMENTS) {
+        matched = await searchDocuments(["direct", "related"]);
+      }
+      const docs = matched.slice(0, MAX_PICKED_DOCUMENTS).map((doc) => ({
         id: doc.document_id,
         title: doc.display_title ?? doc.title,
         document_number: doc.document_number ?? null,
@@ -1215,9 +1226,10 @@ export function ConflictReviewPage({
             </p>
           ) : visibleFindings.length === 0 ? (
             <p className="evidence-meta">
-              {activeScan.findings.length === 0
-                ? "Chưa ghi nhận phát hiện mâu thuẫn hoặc chồng chéo nào trong phạm vi này."
-                : "Không có phát hiện nào khớp bộ lọc loại hiện tại."}
+              {activeScan.findings.length > 0
+                ? "Không có phát hiện nào khớp bộ lọc loại hiện tại."
+                : activeScan.summary_json?.empty_comparison_reason ??
+                  "Chưa ghi nhận phát hiện mâu thuẫn hoặc chồng chéo nào trong phạm vi này."}
             </p>
           ) : (
             <div className="conflict-findings-list">

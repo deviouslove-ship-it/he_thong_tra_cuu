@@ -14,6 +14,7 @@ from ...documents.ocr_ai_store import (
     cancel_proposal,
     create_proposal,
     get_proposal,
+    ocr_stage_configured,
     reject_proposal,
 )
 from ...documents.review import ReviewError
@@ -66,6 +67,16 @@ async def create_ocr_ai_proposal_route(
     principal: Annotated[Principal, Depends(require_curator)],
 ) -> dict[str, Any]:
     pool = database_pool(request)
+    ai_enabled = (
+        request.app.state.settings.ocr_ai_enabled
+        and getattr(request.app.state, "ocr_ai_worker", None) is not None
+    )
+    # N07: the feature switch and the model assignment are reported before document
+    # scope, so the operator sees why OCR AI cannot run instead of "document not found".
+    if not ai_enabled:
+        raise api_error(status.HTTP_503_SERVICE_UNAVAILABLE, "OCR_AI_DISABLED")
+    if not await ocr_stage_configured(pool):
+        raise api_error(status.HTTP_503_SERVICE_UNAVAILABLE, "OCR_AI_NOT_CONFIGURED")
     try:
         result = await create_proposal(
             pool,
@@ -75,10 +86,7 @@ async def create_ocr_ai_proposal_route(
             page_number=body.page_number,
             expected_revision=body.expected_revision,
             request_id=body.request_id,
-            ai_enabled=(
-                request.app.state.settings.ocr_ai_enabled
-                and getattr(request.app.state, "ocr_ai_worker", None) is not None
-            ),
+            ai_enabled=ai_enabled,
         )
     except ReviewError as exc:
         raise api_error(exc.status_code, exc.code) from exc

@@ -364,6 +364,9 @@ export interface AdminUserItem {
   clearance_note?: string | null;
   all_categories?: boolean;
   lock_kind?: "admin_locked" | "disabled";
+  // Lỗi 14: automatic credential lockout (wrong password) is separate from `disabled`.
+  locked_until?: string | null;
+  auto_locked?: boolean;
 }
 
 export interface ModelRegistryState {
@@ -1134,6 +1137,17 @@ export interface ConflictScanRunView {
     ai_filtered: number;
     ai_fallbacks: number;
     dropped_documents_by_acl: number;
+    /** L03: why no clause pair could be compared (null when pairs were compared). */
+    empty_comparison_reason?: string | null;
+    scope_diagnostics?: {
+      documents_in_scope?: number;
+      documents_excluded_inactive?: number;
+      normative_nodes_before_topic_filter?: number;
+      normative_nodes_scanned?: number;
+      topic_query?: string | null;
+      taxonomy_codes?: string[];
+      include_expired?: boolean;
+    } | null;
     disclaimer: string;
   } | null;
   error_code: string | null;

@@ -21,8 +21,7 @@ backend/app/
   vietnamese_nlp/ Unicode normalisation, legal citation parser
   workflow/       fixed pipeline, chat answer, AI selection
 backend/tests/    pytest suites
-frontend/src/     pages/, components/ (+ components/ai/), api/, desktop/, theme/
-src-tauri/        Tauri 2 shell for Windows USER
+frontend/src/     pages/, components/ (+ components/ai/), api/, theme/
 deploy/           windows/ notes, portable/ package source, lan-portable/ offline LAN package source
 scripts/          verify, start-local-stack, packaging, import, embedding, benchmark, OpenAPI export
 evaluation/       public corpus, search eval, coverage and rerank harness (fictional cases)

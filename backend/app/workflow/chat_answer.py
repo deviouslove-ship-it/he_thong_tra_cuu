@@ -192,6 +192,37 @@ def _short(text: str, limit: int) -> str:
     return clean[: cut if cut > limit * 0.6 else limit].rstrip(" ,;:") + "…"
 
 
+# A figure worth quoting: thousands-separated amounts ("5.700.000"), decimals
+# ("12,5%") and a number with its unit ("10 ngày", "25%").  A clause's own numbering
+# ("1.", "a)") and its dates or document numbers are not figures.
+_FIGURE = re.compile(
+    r"\d{1,3}(?:\.\d{3})+|\d+,\d+|\d+\s*(?:đồng|ngày|tháng|năm|giờ|tuần|lần|km|%)\b",
+    re.IGNORECASE,
+)
+
+
+def _quote_with_figure(text: str, limit: int) -> str:
+    """The slice of ``text`` that carries a figure, not just its first ``limit`` chars.
+
+    N21: "Căn cứ nêu: …" stopped at the first 240 characters, which in a wage clause ends
+    at "… như sau:" and drops "Vùng I: 5.700.000 đồng".  The window moves to the figure
+    instead; a clause without a figure is quoted from its beginning as before.
+    """
+
+    clean = " ".join((text or "").split())
+    if len(clean) <= limit:
+        return clean
+    found = _FIGURE.search(clean)
+    if found is None:
+        return _short(clean, limit)
+    begin = max(0, min(found.start() - limit // 3, len(clean) - limit))
+    if begin:
+        space = clean.rfind(" ", 0, begin)  # never cut inside a word
+        begin = space + 1 if space >= 0 else begin
+    window = clean[begin:begin + limit].strip(" ,;:")
+    return ("…" if begin else "") + window + ("…" if begin + limit < len(clean) else "")
+
+
 def _date(value: Any) -> date | None:
     if value is None or isinstance(value, date):
         return value
@@ -504,7 +535,7 @@ def _answer(
         # N21: the summary itself carries the value/number from the clause, not only a title.
         first_excerpt = _best_excerpt(direct[0]) if direct else ""
         if first_excerpt:
-            summary += f" Căn cứ nêu: “{_short(first_excerpt, 240)}”."
+            summary += f" Căn cứ nêu: “{_quote_with_figure(first_excerpt, 240)}”."
         in_force = [item for item in direct if effectivity_rank(item) == 0]
         if in_force:
             summary += (f" Văn bản đang có hiệu lực tại ngày {as_of:%d/%m/%Y}: "
@@ -534,7 +565,7 @@ def _answer(
         if excerpt:
             label = ("Trích đoạn đang áp dụng" if document.role == "direct"
                      else "Trích đoạn liên quan")
-            point += f" {label}: “{_short(excerpt, 260)}”."
+            point += f" {label}: “{_quote_with_figure(excerpt, 260)}”."
         points.append(point)
     if extra_documents:
         notes.append(f"Còn {extra_documents} văn bản liên quan khác; xem đầy đủ ở trang Tìm kiếm "

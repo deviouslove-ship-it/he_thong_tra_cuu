@@ -20,7 +20,6 @@ Users switch themes directly from the Topbar account menu (or quick theme toggle
 
 ## 3. Desktop Multi-Viewport Layout Architecture
 - **Collapsible Left Sidebar (`248px` / `68px`, persisted in `localStorage`)**: Unifies **Tra cứu & Phân tích** and RBAC-scoped **Quản trị & Kiểm duyệt** navigation into one clean vertical hierarchy; slides in as an overlay drawer on `< 980px`.
-- **Minimal Sticky Topbar (`58px`)**: Displays system name + active page breadcrumb, clearance `ClassificationBadge`, desktop `Ghim nổi` toggle (Tauri), and an Account Dropdown Menu (role summary, 2-theme switcher, *Đổi mật khẩu cá nhân*, *Đăng xuất*).
+- **Minimal Sticky Topbar (`58px`)**: Displays system name + active page breadcrumb, clearance `ClassificationBadge`, and an Account Dropdown Menu (role summary, 2-theme switcher, *Đổi mật khẩu cá nhân*, *Đăng xuất*).
 - **Search Workspace**: Sticky `272px` left filter rail (collapsible) + right search bar with segmented mode control and results list.
 - **Admin Users Workspace**: 2-column layout with full-width quick-filterable users table on the left and a sticky `390px` create/edit panel on the right.
-- **Floating Chat Agent Dock / Desktop Orb**: Preserves `#/orb` standalone Tauri Orb and workspace sync.

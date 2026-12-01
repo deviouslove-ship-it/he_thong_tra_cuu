@@ -31,7 +31,7 @@ from ..storage.relevance import analyze_terms, word_plan
 from ..storage.search import SearchQueryError
 from ..storage.security_context import set_user_security_context
 from . import focused
-from .checks import check_point
+from .checks import check_point, strip_ocr_noise
 from .focus import analyze_question
 from .labels import ensure_labels, labels_for
 
@@ -426,7 +426,9 @@ class SynthesisService:
              {"role": "user", "content": json.dumps({key: {
                  "document_number": evidence[item]["document_number"],
                  "label": evidence[item]["label"],
-                 "text": evidence[item]["quote_exact"][:PROMPT_QUOTE_CHARS]}
+                 # L24: the model sees the clause without its broken OCR fragments, so
+                 # it cannot restate them as a quote; the checks use the same text.
+                 "text": evidence[item]["prompt_text"]}
                  for key, item in keys.items()}, ensure_ascii=False)}],
             principal_id=principal_id,
             document_ids=list({evidence[item]["document_id"] for item in members}),
@@ -461,7 +463,8 @@ class SynthesisService:
             for item in members:
                 if item in state.used and item in evidence:
                     verbatim.setdefault(name, []).append(
-                        {k: v for k, v in evidence[item].items() if k != "check_text"}
+                        {k: v for k, v in evidence[item].items()
+                         if k not in ("check_text", "prompt_text")}
                         | {"labels": (labels or {}).get(item, [])}
                     )
         remaining_groups = len({name for name, _ in state.batches[state.position:]})
@@ -541,8 +544,11 @@ def _evidence(candidate: Any, row: Any, result_set: ResultSet) -> dict[str, Any]
         "classification_level": row.get("classification_level") or "THUONG",
         "classification_rank": int(row.get("classification_rank") or 0),
         "effectivity": view.model_dump(mode="json") if view else None,
+        # L24: broken OCR fragments are removed once, here, so the model restates only
+        # readable text and the checks compare against exactly what it was shown.
+        "prompt_text": strip_ocr_noise(row["text_original"][:PROMPT_QUOTE_CHARS]),
         "check_text": f"{row['document_number'] or ''}\n{label}\n"
-                      f"{row['text_original'][:PROMPT_QUOTE_CHARS]}",
+                      f"{strip_ocr_noise(row['text_original'][:PROMPT_QUOTE_CHARS])}",
     }
 
 

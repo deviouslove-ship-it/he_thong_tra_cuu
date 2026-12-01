@@ -21,8 +21,10 @@ from app.documents.native_pdf import ExtractedPage
 from app.documents.ocr import (
     TesseractOcr,
     diagnose,
+    garbage_lines,
     marker_anomalies,
     parse_tsv,
+    split_garbage,
     suspect_tokens,
     table_layout_risk,
 )
@@ -250,3 +252,54 @@ def test_table_layout_risk_flags_ruled_pages() -> None:
     diagnostic = diagnose("a", [], ink_share=0.1, table_risk=True)
     assert diagnostic["table_risk"] is True
     assert "table_layout_risk" in diagnostic["flags"]
+
+
+# S01: a scanned salary table read with the wrong segmentation mixes columns and leaves
+# symbol-only lines.  Those lines must be reported and kept out of the page text.
+S01_TABLE_TEXT = (
+    "Don vị: dong/thang\n"
+    "Vung I 4.960.000\n"
+    "< / =- / Ss / th]\n"
+    "Vung II 4.410.000 H_—\n"
+    "1) Muc luong toi thieu"
+)
+
+
+def test_symbol_only_lines_from_a_table_are_reported_and_removed() -> None:
+    assert garbage_lines(S01_TABLE_TEXT) == ["< / =- / Ss / th]"]
+    kept, removed = split_garbage(S01_TABLE_TEXT)
+    assert removed == ["< / =- / Ss / th]"]
+    assert "< / =- / Ss / th]" not in kept
+    assert "Vung I 4.960.000" in kept
+    assert "GARBAGE_LINES" in diagnose(S01_TABLE_TEXT, [], ink_share=0.1)["flags"]
+
+
+def test_table_page_text_is_not_used_as_a_normal_quote() -> None:
+    """S01: garbage lines never reach the assembled AI text or the reviewer as content."""
+
+    from app.documents.ocr_ai import (
+        TABLE_PAGE_WARNING,
+        OcrBlock,
+        OcrPageCandidate,
+        assemble_candidate_text,
+        candidate_warnings,
+    )
+
+    candidate = OcrPageCandidate.model_validate({
+        "blocks": [
+            {"kind": "text", "text": "Mức lương tối thiểu vùng I"},
+            {"kind": "text", "text": "< / =- / Ss / th]"},
+            {"kind": "table", "rows": [["Vùng I", "4.960.000"], ["Vùng II", "4.410.000"]]},
+        ],
+        "warnings": [],
+        "unreadable": [],
+    })
+    text = assemble_candidate_text(candidate)
+    assert "< / =- / Ss / th]" not in text
+    assert "Mức lương tối thiểu vùng I" in text
+    assert "Vùng I | 4.960.000" in text
+    # A page holding a table always carries the explicit warning for the reviewer.
+    assert TABLE_PAGE_WARNING in candidate_warnings(candidate)
+    assert TABLE_PAGE_WARNING in candidate_warnings(
+        OcrPageCandidate(blocks=[OcrBlock(kind="table", rows=[["a"]])])
+    )

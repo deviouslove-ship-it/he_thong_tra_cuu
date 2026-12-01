@@ -709,3 +709,64 @@ def test_structural_key_is_rendered_in_vietnamese() -> None:
     assert format_structural_key_vi("phuluc::") == "Phụ lục"
     assert format_structural_key_vi("doan") == "Đoạn văn"
     assert format_structural_key_vi("dieu:5/khoan:2") == "Điều 5, Khoản 2"
+
+
+# --------------------------------------------------------------- LỖI 9 regression
+
+
+def test_wage_table_figures_are_core_changes_not_medium() -> None:
+    """LỖI 9: a minimum-wage table revision must be a core change and be summarized.
+
+    The unit is declared once in a header ("(Đơn vị: đồng/tháng)"), so the cells are
+    plain numbers, not ``amounts_and_percents``.  They used to land in
+    ``numbers_changed`` with ``impact_level == "medium"``, which kept them out of
+    ``high_impact_changes`` and out of the "số liệu" summary line.
+    """
+
+    left_text = (
+        "Mức lương tối thiểu tháng\n(Đơn vị: đồng/tháng)\n"
+        "Vùng I 4.960.000\nVùng II 4.410.000\nVùng III 3.860.000\nVùng IV 3.450.000\n"
+        "Mức lương tối thiểu giờ\n(Đơn vị: đồng/giờ)\n"
+        "Vùng I 23.800\nVùng II 21.200\nVùng III 18.600\nVùng IV 16.600"
+    )
+    right_text = (
+        "Mức lương tối thiểu tháng\n(Đơn vị: đồng/tháng)\n"
+        "Vùng I 5.700.000\nVùng II 5.100.000\nVùng III 4.480.000\nVùng IV 4.020.000\n"
+        "Mức lương tối thiểu giờ\n(Đơn vị: đồng/giờ)\n"
+        "Vùng I 27.400\nVùng II 24.500\nVùng III 21.500\nVùng IV 19.400"
+    )
+    left = _node("dieu:3/khoan:1", left_text, ordinal=0)
+    right = _node("dieu:3/khoan:1", right_text, ordinal=0)
+    result = diff_pair(
+        AlignedPair(left=left, right=right, alignment_method="structural_key")
+    )
+    assert result.signals.impact_level == "high", "wage figures are a core change"
+    # Both the monthly and the hourly figures reach the "số liệu" summary axis.
+    assert "4.960.000" in result.signals.numbers_changed
+    assert "5.700.000" in result.signals.numbers_changed
+    assert "16.600" in result.signals.numbers_changed
+    assert "19.400" in result.signals.numbers_changed
+
+
+def test_plain_counters_in_words_stay_medium_impact() -> None:
+    """LỖI 9 guard: a changed count is not a money figure, so it stays "medium"."""
+
+    left = _node("dieu:1", "Phạm vi gồm 5 điều và 05 đối tượng áp dụng.", ordinal=0)
+    right = _node("dieu:1", "Phạm vi gồm 6 điều và 07 đối tượng áp dụng.", ordinal=0)
+    result = diff_pair(
+        AlignedPair(left=left, right=right, alignment_method="structural_key")
+    )
+    assert result.signals.numbers_changed
+    assert result.signals.impact_level == "medium"
+
+
+def test_speed_figure_stays_medium_impact() -> None:
+    """LỖI 9 guard: a non-money table/quantity number keeps the "medium" level."""
+
+    left = _node("dieu:1", "Tốc độ tối đa 60 km/h trong khu đông dân cư.", ordinal=0)
+    right = _node("dieu:1", "Tốc độ tối đa 50 km/h trong khu đông dân cư.", ordinal=0)
+    result = diff_pair(
+        AlignedPair(left=left, right=right, alignment_method="structural_key")
+    )
+    assert result.signals.numbers_changed
+    assert result.signals.impact_level == "medium"

@@ -57,12 +57,6 @@ class Principal:
     def has(self, permission: Permission) -> bool:
         return permission in self.permissions
 
-    def can_access_category(self, category_id: str) -> bool:
-        return self.all_categories or category_id in self.category_ids
-
-    def can_access_document(self, document_id: str) -> bool:
-        return document_id in self.document_ids
-
     def can_access_classification(self, rank: int) -> bool:
         return 0 <= rank <= self.clearance_rank
 

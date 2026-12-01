@@ -12,7 +12,6 @@ from pathlib import Path
 from tempfile import NamedTemporaryFile
 from threading import Lock
 from urllib.parse import quote
-from uuid import UUID
 
 from .encryption import (
     ENVELOPE_MAGIC,
@@ -59,16 +58,6 @@ class SourceFile:
     size: int
     mime_type: str = "application/pdf"
     envelope: EnvelopeMetadata | None = None
-
-
-@dataclass(frozen=True)
-class Provenance:
-    source_url: str | None
-    publisher_domain: str | None
-    retrieved_at: str | None
-    sha256: str
-    redirect_chain: tuple[str, ...] = ()
-    source_verified_by: UUID | None = None
 
 
 def sha256_bytes(content: bytes) -> str:

@@ -79,6 +79,9 @@ MAX_CANDIDATES = 5000
 CLAUSES_PER_DOCUMENT = 5
 
 _TOKEN_RE = re.compile(r"[0-9a-zA-ZÀ-ỹĐđ]+")
+# Mirrors the tokeniser used by the lexical index: a grouped or decimal figure is one
+# token, so query terms and indexed lexemes agree.
+_FIGURE_RE = re.compile(r"[0-9]+(?:[.,][0-9]+)*|[0-9a-zA-ZÀ-ỹĐđ]+")
 
 
 class SearchQueryError(ValueError):
@@ -157,7 +160,10 @@ class SearchPage:
 
 
 def _tokens(text: str) -> list[str]:
-    return [token.casefold() for token in _TOKEN_RE.findall(normalize_text(text))]
+    # A grouped/decimal figure is one lexeme ("5.700.000", "12,5"), matching what
+    # to_tsvector stores; splitting it on "." made the term list "5","700","000" and
+    # an amount query matched nothing.
+    return [token.casefold() for token in _FIGURE_RE.findall(normalize_text(text))]
 
 
 def _normalize_content(text: str) -> str:

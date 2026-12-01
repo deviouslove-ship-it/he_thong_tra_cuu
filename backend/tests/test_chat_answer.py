@@ -123,3 +123,56 @@ def test_answer_puts_in_force_document_first_and_quotes_it() -> None:
     assert "5.700.000" in answer.points[0]
     assert "Văn bản đang có hiệu lực" in answer.summary
     assert "399/2026/NĐ-CP" in answer.summary
+
+
+# A real Điều 3 of a minimum-wage decree: the figure sits ~290 characters in, past the
+# 240-character window the summary used to quote.
+WAGE_CLAUSE = (
+    "1. Mức lương tối thiểu tháng là mức lương thấp nhất làm cơ sở để thỏa thuận và trả "
+    "lương đối với người lao động áp dụng hình thức trả lương theo tháng, bảo đảm mức "
+    "lương theo công việc hoặc chức danh của người lao động làm việc đủ thời giờ làm "
+    "việc bình thường trong tháng và hoàn thành định mức lao động hoặc công việc đã "
+    "thỏa thuận như sau: a) Vùng I: 5.700.000 đồng/tháng; b) Vùng II: 5.100.000 "
+    "đồng/tháng; c) Vùng III: 4.410.000 đồng/tháng."
+)
+
+
+def test_summary_quotes_the_figure_past_the_cut_window() -> None:
+    """L11/N21: the summary carries the amount itself, not a cut just before it."""
+
+    item = _item(str(uuid4()), "Khoản 1 Điều 3", WAGE_CLAUSE, number="399/2026/NĐ-CP",
+                 title="Nghị định quy định mức lương tối thiểu")
+    item["effectivity"] = {"status": "active"}
+    # The excerpt is the window the search found, as in production (up to 520 chars).
+    item["excerpt"] = {**item["excerpt"], "end": 520, "text": WAGE_CLAUSE[:520],
+                       "truncated_after": False}
+    composed = compose(question="Mức lương tối thiểu vùng I là bao nhiêu?",
+                       phrases=["mức lương tối thiểu"], items=[item], rules=[], as_of=AS_OF)
+    answer = composed.answer
+    assert answer is not None
+    assert "5.700.000" in answer.summary, answer.summary
+    assert "5.700.000" in answer.points[0], answer.points[0]
+    # The figure is quoted as stored, not shortened into "5.700.000 đồng/th…" mid-amount.
+    assert "Vùng I: 5.700.000 đồng/tháng" in answer.summary
+    # Nothing is invented around it: the summary is still a slice of the stored clause.
+    quoted = answer.summary.split("Căn cứ nêu: “", 1)[1].rsplit("”", 1)[0].strip("…")
+    assert quoted in " ".join(WAGE_CLAUSE.split())
+
+
+def test_excerpt_without_a_figure_still_quotes_from_the_start() -> None:
+    """A clause with no figure keeps the plain leading quote (no behaviour change)."""
+
+    text = ("Người lao động làm việc theo chế độ hợp đồng lao động được hưởng mức lương "
+            "tối thiểu theo quy định của pháp luật về lao động và theo thỏa thuận trong "
+            "hợp đồng đã giao kết với người sử dụng lao động, bảo đảm điều kiện sinh hoạt "
+            "và làm việc bình thường đối với người lao động chưa thành niên hoặc người "
+            "khuyết tật, người làm công việc nặng nhọc độc hại nguy hiểm và công việc đặc "
+            "biệt nặng nhọc độc hại nguy hiểm.")
+    item = _item(str(uuid4()), "Khoản 1 Điều 3", text, number="399/2026/NĐ-CP",
+                 title="Nghị định quy định mức lương tối thiểu")
+    item["effectivity"] = {"status": "active"}
+    composed = compose(question="Mức lương tối thiểu theo hợp đồng lao động là gì?",
+                       phrases=["mức lương tối thiểu"], items=[item], rules=[], as_of=AS_OF)
+    answer = composed.answer
+    assert answer is not None
+    assert "Người lao động làm việc theo chế độ hợp đồng lao động" in answer.summary

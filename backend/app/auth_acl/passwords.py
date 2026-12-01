@@ -63,7 +63,3 @@ def password_policy_error(password: str, username: str) -> str | None:
     if password.casefold() == username.casefold():
         return "PASSWORD_EQUALS_USERNAME"
     return None
-
-
-def generate_password() -> str:
-    return secrets.token_urlsafe(18)

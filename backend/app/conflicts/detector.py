@@ -68,7 +68,6 @@ SEMANTIC_SIMILARITY_THRESHOLD = 0.58
 OVERLAP_SIMILARITY_THRESHOLD = 0.88
 OVERLAP_SUBJECT_THRESHOLD = 0.62
 OVERLAP_BIGRAM_THRESHOLD = 0.40
-OVERLAP_LEXICAL_THRESHOLD = OVERLAP_SUBJECT_THRESHOLD
 LEXICAL_FALLBACK_SUBJECT_THRESHOLD = 0.30
 LEXICAL_FALLBACK_BIGRAM_THRESHOLD = 0.18
 
@@ -192,6 +191,14 @@ _BOILERPLATE_PATTERNS: tuple[re.Pattern[str], ...] = (
 
 _BOILERPLATE_HEADING_RE = re.compile(
     r"^(?:dieu\s+\d+[\.:]?\s*)?(?:hieu luc thi hanh|trach nhiem thi hanh|to chuc thuc hien)\b"
+)
+# L12: a "Nơi nhận:" block lists the receiving agencies of the whole document.  Those
+# agency names are addressees, never the subject of a normative clause, so authority
+# extraction must not read them.  Matching is line based and accent-insensitive.
+_RECIPIENT_HEADER_FOLDED = frozenset({"noi nhan", "noi gui", "noi nhan / noi gui"})
+# Standard closing lines that end the block ("Chính phủ", "Thủ tướng Chính phủ", ...).
+_RECIPIENT_FOOTER_FOLDED = re.compile(
+    r"^(?:chinh\s+phu|thu\s+tuong(?:\s+chinh\s+phu)?|ban\s+chi\s+dao)$"
 )
 _BARE_ARTICLE_TITLE_RE = re.compile(r"^dieu\s+\d+[a-z]?[\.:]?\s*")
 # L17: a short article is substantive only when it states a rule cue (number/deadline/
@@ -1032,12 +1039,48 @@ def _format_local_authority_vi(matched_folded: str) -> str:
     return f"{prefix}{body} {cap}{level}".strip()
 
 
+def _strip_recipient_block(text: str) -> str:
+    """L12: drop a trailing ``Nơi nhận:`` block from a node's original text.
+
+    The block lists every agency the document is sent to, so its agency names say
+    nothing about who holds the power a clause grants: reading them made two unrelated
+    documents look like they assigned the same task to different authorities.  Only a
+    block that starts its own line and runs to the end of the text (or to a standard
+    closing line) is removed; a clause that merely mentions the words keeps its text.
+    """
+
+    lines = text.splitlines()
+    start = next(
+        (
+            index
+            for index, line in enumerate(lines)
+            if fold_text(line).strip().rstrip(":").strip() in _RECIPIENT_HEADER_FOLDED
+        ),
+        None,
+    )
+    if start is None:
+        return text
+    end = next(
+        (
+            index
+            for index in range(start + 1, len(lines))
+            if _RECIPIENT_FOOTER_FOLDED.match(fold_text(lines[index]).strip())
+        ),
+        len(lines),
+    )
+    return "\n".join(lines[:start] + lines[end:]).strip()
+
+
 def _extract_authority_map(node: LogicalNode) -> dict[str, str]:
     """Return ``normalized_key -> accented_vietnamese_label`` for authority mentions."""
 
     found: dict[str, str] = {}
+    # L12: a "Nơi nhận:" list names the addressees of the whole document, not the subject
+    # of this clause, so it must not feed the authority comparison.
+    authority_text = _strip_recipient_block(node.text_original)
+    authority_text_folded = fold_text(authority_text)
     for pattern, vi_label in _FIXED_AUTHORITY_PATTERNS:
-        for match in pattern.finditer(node.text_folded):
+        for match in pattern.finditer(authority_text_folded):
             raw_folded = match.group(0)
             norm = normalize_issuing_authority(raw_folded)
             if norm and norm not in found:
@@ -1045,7 +1088,7 @@ def _extract_authority_map(node: LogicalNode) -> dict[str, str]:
                     raw_folded
                 )
 
-    normalized_orig = normalize_text(node.text_original)
+    normalized_orig = normalize_text(authority_text)
     for match in _AGENCY_TITLE_RE.finditer(normalized_orig):
         cut = _AGENCY_STOP_SPLIT_RE.split(match.group(0), maxsplit=1)[0]
         display = re.sub(r"\s+", " ", cut).strip(" ,;:-–.")
@@ -1053,11 +1096,6 @@ def _extract_authority_map(node: LogicalNode) -> dict[str, str]:
         if norm and len(norm.split()) >= 2 and norm not in found:
             found[norm] = display
     return found
-
-
-def _extract_authority_phrases(node: LogicalNode) -> tuple[str, ...]:
-    auth_map = _extract_authority_map(node)
-    return tuple(auth_map[k] for k in sorted(auth_map))
 
 
 _AUTHORITY_GENERIC_WORDS = frozenset({

@@ -90,6 +90,27 @@ class _DummyWorker:
         self.wake_calls += 1
 
 
+async def _assign_ocr_profile(pool: asyncpg.Pool, profile_key: str = "ocr-local") -> None:
+    """Assign a local vision profile to the ``ocr`` stage, as the Admin Portal does."""
+    async with pool.acquire() as conn:
+        provider_id = await conn.fetchval(
+            """INSERT INTO providers (adapter, endpoint, approved)
+               VALUES ('ollama_local', 'http://127.0.0.1:11434/v1', TRUE) RETURNING id"""
+        )
+        profile_id = await conn.fetchval(
+            """INSERT INTO model_profiles
+                 (profile_key, provider_id, model_id, revision, capabilities, privacy_zone)
+               VALUES ($1, $2, 'qwen3.5:4b', 'r1', '["ocr"]'::jsonb, 'internal')
+               RETURNING id""",
+            profile_key,
+            provider_id,
+        )
+        await conn.execute(
+            "INSERT INTO stage_routes (mode, stage, profile_id) VALUES ('LOCAL', 'ocr', $1)",
+            profile_id,
+        )
+
+
 async def _setup_scoped_doc(
     pool: asyncpg.Pool,
     store_root: Path,
@@ -159,11 +180,11 @@ async def test_ocr_ai_request_is_idempotent_and_retry_is_explicit(
     monkeypatch.setenv("EVIDENCE_DOCUMENT_STORE_ROOT", str(tmp_path))
     monkeypatch.setenv("EVIDENCE_OCR_AI_ENABLED", "true")
     doc_id, ver_id, revision, curator, _, _, _ = await _setup_scoped_doc(ocr_ai_api_pool, tmp_path)
+    await _assign_ocr_profile(ocr_ai_api_pool)
     app = create_app()
     app.state.db_pool = ocr_ai_api_pool
     worker = _DummyWorker()
     app.state.ocr_ai_worker = worker
-
     url = f"/api/v1/admin/documents/{doc_id}/versions/{ver_id}/ocr-ai"
     req_id = str(uuid4())
     payload = {"page_number": 1, "expected_revision": revision, "request_id": req_id}
@@ -228,6 +249,7 @@ async def test_ocr_ai_requires_document_scope(
         ocr_ai_api_pool,
         tmp_path,
     )
+    await _assign_ocr_profile(ocr_ai_api_pool, "ocr-scope")
     app = create_app()
     app.state.db_pool = ocr_ai_api_pool
     app.state.ocr_ai_worker = _DummyWorker()
@@ -295,3 +317,43 @@ async def test_ocr_ai_requires_document_scope(
             },
         )
         assert res_stale.status_code == 409
+
+
+async def test_ocr_ai_reports_missing_model_assignment_before_scope(
+    ocr_ai_api_pool: asyncpg.Pool,
+    tmp_path: Path,
+    monkeypatch: Any,
+) -> None:
+    """N07: an unassigned ``ocr`` stage must say so, not "document not found"."""
+
+    monkeypatch.setenv("EVIDENCE_DOCUMENT_STORE_ROOT", str(tmp_path))
+    monkeypatch.setenv("EVIDENCE_OCR_AI_ENABLED", "true")
+    doc_id, ver_id, revision, curator, outsider, _, _ = await _setup_scoped_doc(
+        ocr_ai_api_pool,
+        tmp_path,
+    )
+    app = create_app()
+    app.state.db_pool = ocr_ai_api_pool
+    app.state.ocr_ai_worker = _DummyWorker()
+    url = f"/api/v1/admin/documents/{doc_id}/versions/{ver_id}/ocr-ai"
+    payload = {"page_number": 1, "expected_revision": revision, "request_id": str(uuid4())}
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        # No stage_routes row for "ocr": the in-scope curator is told the model is
+        # missing and never reaches the 404 "document not found" branch.
+        unassigned = await client.post(url, headers=_headers(curator, "CURATOR"), json=payload)
+        assert unassigned.status_code == 503, unassigned.text
+        assert unassigned.json()["code"] == "OCR_AI_NOT_CONFIGURED"
+        # The missing assignment also wins over an out-of-scope document.
+        unassigned_outside = await client.post(
+            url, headers=_headers(outsider, "CURATOR"), json=payload,
+        )
+        assert unassigned_outside.json()["code"] == "OCR_AI_NOT_CONFIGURED"
+
+        await _assign_ocr_profile(ocr_ai_api_pool)
+        assigned = await client.post(url, headers=_headers(curator, "CURATOR"), json=payload)
+        assert assigned.status_code == 202, assigned.text
+        assert assigned.json()["status"] == "queued"
+        # Document scope still applies once the stage is assigned.
+        still_outside = await client.post(url, headers=_headers(outsider, "CURATOR"), json=payload)
+        assert still_outside.status_code in (403, 404)

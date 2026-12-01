@@ -6,12 +6,12 @@ inclusion: always
 
 > Steering reconstructed from the implemented code and project documents on 2026-11-09. It is not a historical Kiro steering file. Vietnamese translation: `docs/vi/kiro/steering/tech.vi.md`.
 
-## Stack (from `backend/pyproject.toml`, `frontend/package.json`, `src-tauri/`)
+## Stack (from `backend/pyproject.toml`, `frontend/package.json`)
 
 - **Backend:** Python 3.11+, FastAPI, uvicorn, pydantic 2, asyncpg, httpx, pypdfium2, fpdf2, olefile, defusedxml. Lint `ruff` (line length 100, rules E/F/I/UP). Types `mypy` strict. Tests `pytest` with asyncio auto mode.
 - **Database:** PostgreSQL 18 with pgvector. Migrations are paired SQL files in `backend/app/migrations/NNNN_name.sql` and `NNNN_name.down.sql`.
 - **Frontend:** React 18, Vite 5, TypeScript 5, vitest, eslint 9, package manager `pnpm` (`frontend/pnpm-lock.yaml`).
-- **Desktop:** Tauri 2 (`src-tauri/`, Rust) for the Windows USER app.
+- **Delivery:** browser-only web app over mandatory LAN HTTPS (ADR-012). The Tauri desktop shell and `src-tauri/` were removed; there is no Rust component.
 - **AI:** Model Registry (`LOCAL` mode only, ADR-011) with OpenAI-compatible and Ollama adapters for Ollama, vLLM, and llama.cpp on loopback or allow-listed private LAN (`EVIDENCE_AI_ALLOWED_LAN_ENDPOINTS`), with optional shared Bearer auth via `EVIDENCE_LOCAL_AI_TOKEN`. Embedding reference model `qwen3-embedding:0.6b` (1024 dimensions).
 - **OCR:** Tesseract (`vie+eng`), configured outside the code.
 

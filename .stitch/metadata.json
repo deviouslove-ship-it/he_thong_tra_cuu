@@ -10,14 +10,6 @@
       "implementationStatus": "completed"
     },
     {
-      "id": "chat-agent-floating-dock",
-      "name": "Floating Chat Agent Bottom-Right Launcher & Drawer",
-      "status": "completed",
-      "variantIds": ["v1-bottom-right-dock"],
-      "selectedVariantId": "v1-bottom-right-dock",
-      "implementationStatus": "completed"
-    },
-    {
       "id": "admin-portal",
       "name": "Admin Portal (4 Tabs)",
       "status": "completed",

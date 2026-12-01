@@ -9,7 +9,13 @@ from pathlib import Path
 from threading import RLock
 from typing import Any
 
-from .ocr import OcrEngine, OcrError, suspect_tokens
+from .ocr import (
+    TABLE_PAGE_WARNING,
+    OcrEngine,
+    OcrError,
+    split_garbage,
+    suspect_tokens,
+)
 
 _PDFIUM_LOCK = RLock()
 _MAX_PAGE_CHARACTERS = 50_000
@@ -156,6 +162,11 @@ def _extract_locked(
                             diagnostics = {"suspect_tokens": suspect_tokens(recognized)}
                         diagnostics["preprocessing"] = "red_seal_mask,autocontrast"
                         diagnostics["render_dpi"] = dpi
+                        # S01: a ruled table page must say so, and the junk lines that
+                        # column interleaving produces stay out of the page text.
+                        if diagnostics.get("table_risk"):
+                            recognized, diagnostics["garbage_lines"] = split_garbage(recognized)
+                            diagnostics["warnings"] = [TABLE_PAGE_WARNING]
                         if recognized:
                             text = recognized
                             method = "local_ocr"

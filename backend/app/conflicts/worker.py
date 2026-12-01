@@ -24,6 +24,7 @@ from ..schemas import AmendmentStatus
 from ..storage.security_context import set_system_security_context, set_user_security_context
 from .ai_screen import is_relation_stage_ready, screen_conflict_finding
 from .detector import (
+    EXCLUDED_INACTIVE_STATUSES,
     ApprovedNodeAmendment,
     ApprovedNodeReference,
     DocumentNodesInput,
@@ -38,6 +39,7 @@ from .precedence import (
     AmendmentBetweenPair,
     AuthorityRule,
     DocumentAuthorityMeta,
+    _normalize_status,
     evaluate_precedence,
 )
 from .store import (
@@ -63,6 +65,82 @@ def _clamp_score(value: float | None, *, digits: int) -> float | None:
         return None
     clamped = max(0.0, min(1.0, float(value)))
     return round(clamped, digits)
+
+
+def _scope_diagnostics(
+    doc_inputs: Sequence[DocumentNodesInput],
+    scoped_nodes: Sequence[Any],
+    nodes_before_topic: int,
+    *,
+    include_expired: bool,
+    topic_query: str,
+    taxonomy_filter: set[str],
+) -> dict[str, Any]:
+    """L03: per-filter counts of one scan, so a run that compares nothing can say why."""
+
+    return {
+        "documents_in_scope": len(doc_inputs),
+        "documents_excluded_inactive": sum(
+            1
+            for doc in doc_inputs
+            if _normalize_status(doc.effective_status_at_date) in EXCLUDED_INACTIVE_STATUSES
+        ),
+        "normative_nodes_before_topic_filter": nodes_before_topic,
+        "normative_nodes_scanned": len(scoped_nodes),
+        "topic_query": topic_query or None,
+        "taxonomy_codes": sorted(taxonomy_filter),
+        "include_expired": include_expired,
+    }
+
+
+def _empty_scan_reason(
+    diagnostics: dict[str, Any], *, pairs_evaluated: int
+) -> str | None:
+    """L03: a Vietnamese sentence for a scan that produced no clause pair to compare.
+
+    A bare "no findings" hid the real case in the report: five documents were scanned,
+    zero clause pairs were compared, and the screen looked like a clean result.  A
+    scope that could not be compared must say so.  Returns None when pairs were compared.
+    """
+
+    if pairs_evaluated > 0:
+        return None
+    documents = int(diagnostics.get("documents_in_scope") or 0)
+    nodes = int(diagnostics.get("normative_nodes_scanned") or 0)
+    if documents < 2:
+        return (
+            "Chỉ còn 1 văn bản đủ điều kiện trong phạm vi đã chọn; cần tối thiểu 2 văn bản "
+            "để đối chiếu cặp điều khoản."
+        )
+    if nodes == 0:
+        inactive = int(diagnostics.get("documents_excluded_inactive") or 0)
+        if inactive and inactive >= documents and not diagnostics.get("include_expired"):
+            return (
+                "Toàn bộ văn bản trong phạm vi chưa có hiệu lực, đã hết hiệu lực hoặc bị "
+                "thay thế tại ngày rà soát, nên không có điều khoản nào được đem đối chiếu. "
+                'Bật "Bao gồm hết hiệu lực" nếu muốn rà soát cả các văn bản này.'
+            )
+        topic_query = diagnostics.get("topic_query")
+        if topic_query:
+            return (
+                f"Không có điều khoản nào trong phạm vi khớp chủ đề “{topic_query}”, "
+                "nên chưa thể ghép cặp đối chiếu."
+            )
+        if diagnostics.get("taxonomy_codes"):
+            return (
+                "Không có điều khoản nào thuộc nhóm nội dung đã chọn, "
+                "nên chưa thể ghép cặp đối chiếu."
+            )
+        return (
+            "Các điều khoản trong phạm vi đều là đoạn khuôn mẫu thể thức (căn cứ, nơi nhận, "
+            "trách nhiệm thi hành) nên không được đem đối chiếu."
+        )
+    # Nodes survived filtering, so the pairing thresholds rejected every pair.
+    return (
+        f"Đã nạp {nodes} điều khoản nhưng không cặp điều khoản nào đủ tương đồng để đối "
+        "chiếu — các văn bản trong phạm vi có thể điều chỉnh những lĩnh vực khác nhau. "
+        "Kết quả 0 cặp không đồng nghĩa với việc không có mâu thuẫn."
+    )
 
 
 class ConflictScanWorker:
@@ -589,6 +667,7 @@ class ConflictScanWorker:
         # Ruling P7: read stored pgvector similarities only; never call embedding model.
         include_expired = bool(scope.get("include_expired", False))
         scoped_nodes = filter_normative_nodes(doc_inputs, include_expired=include_expired)
+        nodes_before_topic = len(scoped_nodes)
         topic_query = str(scope.get("topic_query") or "").strip()
         if topic_query:
             scoped_nodes = filter_nodes_by_topic(scoped_nodes, topic_query)
@@ -698,6 +777,16 @@ class ConflictScanWorker:
             "rules": rules,
             "label_backfill_seconds": label_backfill_seconds,
             "labels_backfilled": labels_backfilled,
+            # L03: the counts each filter removed, so a run that compares nothing can say
+            # why instead of looking like "no contradiction found".
+            "scope_diagnostics": _scope_diagnostics(
+                doc_inputs,
+                scoped_nodes,
+                nodes_before_topic,
+                include_expired=include_expired,
+                topic_query=topic_query,
+                taxonomy_filter=taxonomy_filter,
+            ),
         }
 
     async def _execute_run(self, run: dict[str, Any]) -> bool:
@@ -731,6 +820,10 @@ class ConflictScanWorker:
                 ai_filtered=0,
                 ai_fallbacks=0,
                 dropped_by_acl=inputs["dropped_by_acl"],
+                scope_diagnostics={
+                    "documents_in_scope": len(inputs["live_doc_ids"]),
+                    "normative_nodes_scanned": 0,
+                },
             )
             await self._commit_completion(run, progress_total=0, findings=[], summary=summary)
             return True
@@ -884,6 +977,7 @@ class ConflictScanWorker:
             dropped_by_acl=inputs["dropped_by_acl"],
             label_backfill_seconds=float(inputs.get("label_backfill_seconds") or 0.0),
             labels_backfilled=int(inputs.get("labels_backfilled") or 0),
+            scope_diagnostics=inputs.get("scope_diagnostics"),
         )
         # L03: a run cancelled or revoked while the scan was running must keep that
         # terminal state and must not persist findings.  Check once more right before
@@ -914,7 +1008,9 @@ class ConflictScanWorker:
         dropped_by_acl: int,
         label_backfill_seconds: float = 0.0,
         labels_backfilled: int = 0,
+        scope_diagnostics: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
+        diagnostics = dict(scope_diagnostics or {})
         return {
             "total_documents": total_documents,
             "total_normative_nodes": total_nodes,
@@ -948,6 +1044,12 @@ class ConflictScanWorker:
             # L17 Stage 1: label backfill cost is reported separately from pair work.
             "label_backfill_seconds": label_backfill_seconds,
             "labels_backfilled": labels_backfilled,
+            # L03: why nothing was compared, so the UI never shows a bare "no findings".
+            "scope_diagnostics": diagnostics,
+            "empty_comparison_reason": (
+                _empty_scan_reason(diagnostics, pairs_evaluated=pairs_evaluated)
+                if diagnostics else None
+            ),
             "disclaimer": REFERENCE_NOTICE,
         }
 

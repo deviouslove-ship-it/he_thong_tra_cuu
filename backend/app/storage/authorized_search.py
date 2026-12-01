@@ -153,6 +153,9 @@ def query_document_number_key(raw: str) -> str | None:
 
     # L16: normalise spaced hyphens first ("74/2025/QĐ - UBND" is one number).
     normalized = re.sub(r"\s*[-–]\s*", "-", raw)
+    # A stray space inside the type code ("47/2024/QH 15") is the same number as
+    # "47/2024/QH15"; without this the bare regex below stops at "47/2024/QH".
+    normalized = re.sub(r"(/\s*[A-Za-zÀ-ỹĐđ]+)\s+(\d+)(?![\d/])", r"\1\2", normalized)
     parsed = parse_legal_references(normalized)
     if len(parsed.document_numbers) == 1:
         number = reference_document_number(parsed.document_numbers[0])

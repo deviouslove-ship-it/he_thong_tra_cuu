@@ -1,9 +1,12 @@
-﻿"""G4 code checks on AI-written points (design §7) and G3 item reading.  HƯ CẤU text."""
+"""G4 code checks on AI-written points (design §7) and G3 item reading.  HƯ CẤU text."""
 
 from __future__ import annotations
 
+from datetime import date
+from uuid import uuid4
+
 from app.effectivity.extract import parse_amend_item
-from app.synthesis.checks import check_point
+from app.synthesis.checks import check_point, verify_claim
 
 EVIDENCE = {
     "n1": "99/2030/TT-BCA\nKhoản 2 Điều 5\nHồ sơ gồm 02 bản sao, nộp trong thời hạn 10 ngày "
@@ -86,3 +89,176 @@ def test_negation_is_accepted_when_the_closest_sentence_is_negative() -> None:
         "Văn bản không quy định mức phí đối với hộ gia đình.", ["e1"], evidence
     )
     assert "NEGATION_REVERSED" not in claim.reasons
+
+
+# ---------------------------------------------------------------------------
+# L24/S01: broken OCR fragments never reach the model as normal evidence
+# ---------------------------------------------------------------------------
+
+JUNK_LINE = "chê độ bôi dưỡng bang hiện vật < / =- / Ss 1Š B6 2Š „¤¦¨ ################"
+OCR_CLAUSE = (
+    "Điều 3. Chế độ bồi dưỡng bằng hiện vật\n"
+    "1. Người lao động làm việc trong điều kiện có yếu tố nguy hiểm được hưởng chế độ "
+    "bồi dưỡng bằng hiện vật.\n"
+    f"{JUNK_LINE}\n"
+    "2. Mức bồi dưỡng bằng hiện vật được tính theo ngày làm việc thực tế."
+)
+
+
+def test_ocr_noise_lines_are_recognised_and_dropped() -> None:
+    from app.synthesis.checks import ocr_noise_line, strip_ocr_noise
+
+    assert ocr_noise_line(JUNK_LINE)
+    cleaned = strip_ocr_noise(OCR_CLAUSE)
+    assert JUNK_LINE not in cleaned
+    # Every readable line survives: nothing is corrected, only the broken one is cut.
+    assert "Điều 3. Chế độ bồi dưỡng bằng hiện vật" in cleaned
+    assert "Người lao động làm việc trong điều kiện có yếu tố nguy hiểm" in cleaned
+    assert "Mức bồi dưỡng bằng hiện vật được tính theo ngày làm việc thực tế" in cleaned
+
+
+def test_normal_vietnamese_text_is_never_mistaken_for_noise() -> None:
+    from app.synthesis.checks import ocr_noise_line
+
+    normal = (
+        "Hồ sơ gồm 02 bản sao, nộp trong thời hạn 10 ngày làm việc kể từ ngày 01/7/2030.",
+        "CÔNG HÒA XÃ HỘI CHỦ NGHĨA VIỆT NAM",  # an all-caps header is legal text
+        "BỘ CÔNG AN",
+        "Số: 12/2026/TT-BCA",
+        "a) Vùng I: 5.700.000 đồng/tháng;",
+        "Tỷ lệ 12,5% theo Nghị định 399/2026/NĐ-CP và Thông tư 24/2026/TT-BYT.",
+        "QH15 thông qua ngày 20/11/2026.",
+    )
+    for line in normal:
+        assert not ocr_noise_line(line), line
+
+
+def test_ocr_junk_cannot_be_quoted_back_as_a_claim() -> None:
+    """The model is shown the clause without the broken fragment, so it cannot cite it."""
+
+    from app.storage.relevance import analyze_terms, word_plan
+    from app.synthesis import focused
+    from app.synthesis.focus import analyze_question
+
+    node, document = str(uuid4()), str(uuid4())
+    view = {
+        "node_id": node, "document_id": document, "document_version_id": str(uuid4()),
+        "document_number": "24/2026/TT-BYT", "title": "Thông tư chế độ bồi dưỡng HƯ CẤU",
+        "doc_type": "circular", "issuing_body": None, "publication_date": None,
+        "source_format": "pdf", "original_filename": "x.pdf", "label": "Khoản 1 Điều 3",
+        "heading": None, "node_type": "clause", "path": "", "page": 1, "page_end": 1,
+        "quote_exact": OCR_CLAUSE,
+        "excerpt": {"start": 0, "end": len(OCR_CLAUSE), "text": OCR_CLAUSE,
+                    "truncated_before": False, "truncated_after": False, "highlights": []},
+        "viewer_url": "/v", "original_url": "/o", "source_hash": "h", "effectivity": None,
+        "tier": "direct", "match": "phrase", "matched_terms": [], "listing": False,
+        "relevance": 1.0, "extraction_method": "local_ocr",
+    }
+    focus = analyze_question("chế độ bồi dưỡng bằng hiện vật")
+    terms = analyze_terms(focus.subject_text)
+    plan = focused.build_plan(
+        focus,
+        focused.classify(focus, [(view, {"exact": 1})], terms,
+                         word_plan(terms, {unit.tokens: 1.0 for unit in terms.units})),
+        rules=[], relations={}, as_of=date(2030, 1, 1),
+        max_per_batch=focused.BATCH_CLAUSES, ocr_nodes={node},
+    )
+    evidence = plan.claim_evidence[f"ev_{node}"]
+    assert JUNK_LINE not in evidence.given
+    assert JUNK_LINE not in evidence.quote
+    assert "Ss" not in evidence.quote and "1Š" not in evidence.quote
+    # The claim layer then rejects a point that quotes the junk back verbatim.
+    quoted_junk = verify_claim(
+        f"Điều 3 ghi “{JUNK_LINE}”.", [f"ev_{node}"], plan.claim_evidence, focus=focus,
+    )
+    assert not quoted_junk.keep and quoted_junk.reasons == ("QUOTE_NOT_IN_EVIDENCE",)
+    readable = verify_claim(
+        "Người lao động làm việc trong điều kiện có yếu tố nguy hiểm được hưởng chế độ bồi "
+        "dưỡng bằng hiện vật.", [f"ev_{node}"], plan.claim_evidence, focus=focus,
+    )
+    assert readable.keep
+
+
+def test_a_clause_left_with_no_readable_text_is_not_sent_to_the_model() -> None:
+    """A document whose clause is junk only drops that clause; batching stays consistent."""
+
+    from app.storage.relevance import analyze_terms, word_plan
+    from app.synthesis import focused
+    from app.synthesis.focus import analyze_question
+
+    document, readable_node = str(uuid4()), str(uuid4())
+    junk_node = str(uuid4())
+
+    def view(node: str, text: str, label: str) -> dict:
+        return {
+            "node_id": node, "document_id": document, "document_version_id": str(uuid4()),
+            "document_number": "24/2026/TT-BYT", "title": "Thông tư chế độ bồi dưỡng HƯ CẤU",
+            "doc_type": "circular", "issuing_body": None, "publication_date": None,
+            "source_format": "pdf", "original_filename": "x.pdf", "label": label,
+            "heading": None, "node_type": "clause", "path": "", "page": 1, "page_end": 1,
+            "quote_exact": text, "excerpt": {"start": 0, "end": len(text), "text": text,
+                                            "truncated_before": False,
+                                            "truncated_after": False, "highlights": []},
+            "viewer_url": "/v", "original_url": "/o", "source_hash": "h",
+            "effectivity": None, "tier": "direct", "match": "phrase", "matched_terms": [],
+            "listing": False, "relevance": 1.0, "extraction_method": "local_ocr",
+        }
+
+    views = [view(readable_node, "1. Chế độ bồi dưỡng bằng hiện vật áp dụng cho người lao "
+                                  "động làm nghề nặng nhọc.", "Khoản 1 Điều 1"),
+             view(junk_node, "Ss 1Š B6 2Š „¤¦¨ ################", "Khoản 2 Điều 2")]
+    focus = analyze_question("chế độ bồi dưỡng bằng hiện vật")
+    terms = analyze_terms(focus.subject_text)
+    plan = focused.build_plan(
+        focus,
+        focused.classify(focus, [(item, {"exact": 1}) for item in views], terms,
+                         word_plan(terms, {unit.tokens: 1.0 for unit in terms.units})),
+        rules=[], relations={}, as_of=date(2030, 1, 1),
+        max_per_batch=focused.BATCH_CLAUSES, ocr_nodes={junk_node},
+    )
+    assert list(plan.claim_evidence) == [f"ev_{readable_node}"]
+    # Whatever a batch asks for is in the prompt: no evidence id the model was not given.
+    ids = plan.batch_evidence(0)
+    assert f"ev_{junk_node}" not in ids
+    assert all(item in plan.prompt_items for item in ids)
+    # And the shown document no longer lists the clause that was removed.
+    assert [clause.evidence_id for document_ in plan.documents
+            for clause in document_.clauses] == [f"ev_{readable_node}"]
+
+
+def test_plan_of_only_unreadable_ocr_says_so_instead_of_calling_the_model_down() -> None:
+    """Every matched clause is junk: no batch, no model call, an honest message."""
+
+    from app.storage.relevance import analyze_terms, word_plan
+    from app.synthesis import focused
+    from app.synthesis.focus import analyze_question
+
+    node, document = str(uuid4()), str(uuid4())
+    text = "Ss 1Š B6 2Š „¤¦¨ ################"
+    view = {
+        "node_id": node, "document_id": document, "document_version_id": str(uuid4()),
+        "document_number": "24/2026/TT-BYT", "title": "Thông tư chế độ bồi dưỡng HƯ CẤU",
+        "doc_type": "circular", "issuing_body": None, "publication_date": None,
+        "source_format": "pdf", "original_filename": "x.pdf", "label": "Khoản 1 Điều 3",
+        "heading": None, "node_type": "clause", "path": "", "page": 1, "page_end": 1,
+        "quote_exact": text, "excerpt": {"start": 0, "end": len(text), "text": text,
+                                        "truncated_before": False, "truncated_after": False,
+                                        "highlights": []},
+        "viewer_url": "/v", "original_url": "/o", "source_hash": "h", "effectivity": None,
+        "tier": "direct", "match": "phrase", "matched_terms": [], "listing": False,
+        "relevance": 1.0, "extraction_method": "local_ocr",
+    }
+    focus = analyze_question("chế độ bồi dưỡng bằng hiện vật")
+    terms = analyze_terms(focus.subject_text)
+    plan = focused.build_plan(
+        focus,
+        focused.classify(focus, [(view, {"exact": 1})], terms,
+                         word_plan(terms, {unit.tokens: 1.0 for unit in terms.units})),
+        rules=[], relations={}, as_of=date(2030, 1, 1),
+        max_per_batch=focused.BATCH_CLAUSES, ocr_nodes={node},
+    )
+    assert plan.claim_evidence == {} and plan.batches == []
+    answer = focused.response(focused.FocusState(plan=plan), result_set_id="rs",
+                              disclaimer="d")["answer"]
+    assert answer["status"] == "no_evidence"
+    assert "bản scan bị lỗi" in answer["lead"]["text"]

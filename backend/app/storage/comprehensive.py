@@ -24,7 +24,7 @@ import time
 from collections import defaultdict
 from collections.abc import AsyncIterator, Sequence
 from contextlib import asynccontextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date
 from typing import Any
 from uuid import UUID, uuid4
@@ -281,6 +281,14 @@ class ComprehensiveSearch:
         terms = analyze_terms(
             request.terms_query
             or (parsed.phrase if parsed.phrase and request.mode == "phrase" else request.query))
+        # The exact channel matches every term it is given, so a question word that the
+        # corpus never contains ("hiện nay", "là bao nhiêu") used to drop the whole exact
+        # channel to zero.  Search the significant words analyze_terms kept instead.
+        if not parsed.document_number and not terms.empty:
+            significant = tuple(
+                token for segment in terms.segments for token in segment)
+            if significant:
+                parsed = replace(parsed, terms=significant)
         as_of = request.as_of_date or date.today()
         channels = tuple(item for item in request.channels if item in CHANNELS) or CHANNELS
         query_vector: list[float] | None = None

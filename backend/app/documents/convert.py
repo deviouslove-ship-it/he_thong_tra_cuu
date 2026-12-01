@@ -14,7 +14,6 @@ from __future__ import annotations
 
 import hashlib
 import io
-import re
 import struct
 import unicodedata
 import zipfile
@@ -377,10 +376,3 @@ def render_pdf(paragraphs: list[Paragraph], *, max_pages: int) -> bytes:
         if pdf.page > max_pages:
             raise ValueError("PDF_PAGE_LIMIT_EXCEEDED")
     return bytes(pdf.output())
-
-
-_SAFE_NAME = re.compile(r"[^0-9A-Za-z._-]+")
-
-
-def source_file_name(source_sha256: str, source_format: SourceFormat) -> str:
-    return f"{source_sha256}.{_SAFE_NAME.sub('', source_format)}"

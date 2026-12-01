@@ -523,3 +523,225 @@ async def test_browse_dates_come_from_newest_approved_version() -> None:
             await pool.close()
         await connection.execute(f'DROP SCHEMA IF EXISTS "{schema}" CASCADE')
         await connection.close()
+
+
+# --------------------------------------------------------------- LỖI 12 regression
+
+
+def test_recipient_block_agencies_are_not_authority_subjects() -> None:
+    """LỖI 12: the "Nơi nhận:" block must not produce an authority-divergence finding.
+
+    Two Giao thông decrees that assign the same task to two different authorities are a
+    real divergence, but the receiving agencies listed at the end of each clause are
+    addressees, not the subject of the rule, and must not be compared.
+    """
+
+    text_a = (
+        "Khoản 3. Trách nhiệm quản lý nhà nước về hoạt động vận tải\n"
+        "Bộ Giao thông vận tải có thẩm quyền cấp giấy phép kinh doanh vận tải bằng xe ô tô.\n"
+        "Nơi nhận:\n- Bộ Tư pháp;\n- Bộ Công an;\n"
+        "- Ủy ban nhân dân các tỉnh, thành phố trực thuộc Trung ương."
+    )
+    text_b = (
+        "Khoản 2. Trách nhiệm quản lý nhà nước về hoạt động vận tải\n"
+        "Sở Giao thông vận tải có thẩm quyền cấp giấy phép kinh doanh vận tải bằng xe ô tô.\n"
+        "Nơi nhận:\n- Bộ Kế hoạch và Đầu tư;\n- Bộ Nông nghiệp và Phát triển nông thôn."
+    )
+    doc_a = DocumentNodesInput(
+        document_id=uuid4(),
+        document_number="82/2026/NĐ-CP",
+        effective_status_at_date=AmendmentStatus.ACTIVE,
+        records=[
+            NodeRecord(
+                node_id=uuid4(),
+                node_type="clause",
+                path="000004:dieu:4/khoan:3",
+                text_original=text_a,
+                taxonomy_codes=("tham_quyen_trach_nhiem",),
+            )
+        ],
+    )
+    doc_b = DocumentNodesInput(
+        document_id=uuid4(),
+        document_number="83/2026/NĐ-CP",
+        effective_status_at_date=AmendmentStatus.ACTIVE,
+        records=[
+            NodeRecord(
+                node_id=uuid4(),
+                node_type="clause",
+                path="000009:dieu:9/khoan:2",
+                text_original=text_b,
+                taxonomy_codes=("tham_quyen_trach_nhiem",),
+            )
+        ],
+    )
+
+    scoped = filter_normative_nodes([doc_a, doc_b])
+    assert len(scoped) == 2
+    # The real clause bodies still diverge (Bộ vs Sở) and must stay detectable.
+    findings = detect_conflict_candidates(scoped)
+    assert len(findings) == 1
+    explanation = findings[0].explanation
+    # No agency that appears only in a "Nơi nhận:" block may be cited.
+    for recipient_only in (
+        "Bộ Tư pháp",
+        "Bộ Công an",
+        "Bộ Kế hoạch và Đầu tư",
+        "Bộ Nông nghiệp và Phát triển nông thôn",
+    ):
+        assert recipient_only not in explanation
+    assert "Bộ Giao thông vận tải" in explanation
+    assert "Sở Giao thông vận tải" in explanation
+
+
+def test_strip_recipient_block_keeps_the_normative_body() -> None:
+    from app.conflicts.detector import _strip_recipient_block
+
+    text = (
+        "Bộ Công an cấp giấy chứng nhận.\n"
+        "Nơi nhận:\n- Bộ Tư pháp;\n- Ủy ban nhân dân tỉnh."
+    )
+    stripped = _strip_recipient_block(text)
+    assert "Bộ Công an cấp giấy chứng nhận." in stripped
+    assert "Bộ Tư pháp" not in stripped
+    # Text without a recipient block is returned unchanged.
+    plain = "Bộ Công an cấp giấy chứng nhận đủ điều kiện."
+    assert _strip_recipient_block(plain) == plain
+
+
+def test_recipient_block_only_variant_does_not_create_divergence() -> None:
+    """LỖI 12: identical clauses with different addressee lists are not a conflict.
+
+    The plain-text overlap the engine may still report for two identical clauses is
+    outside this bug; what must not happen is an authority contradiction built on the
+    "Nơi nhận:" agencies alone.
+    """
+
+    body = "Bộ Công an có thẩm quyền cấp giấy chứng nhận đủ điều kiện an ninh trật tự."
+    doc_a = DocumentNodesInput(
+        document_id=uuid4(),
+        document_number="10/2026/NĐ-CP",
+        effective_status_at_date=AmendmentStatus.ACTIVE,
+        records=[
+            NodeRecord(
+                node_id=uuid4(),
+                node_type="clause",
+                path="000001:dieu:5",
+                text_original=f"{body}\nNơi nhận:\n- Bộ Tư pháp;\n- Bộ Tài chính.",
+                taxonomy_codes=("tham_quyen_trach_nhiem",),
+            )
+        ],
+    )
+    doc_b = DocumentNodesInput(
+        document_id=uuid4(),
+        document_number="11/2026/NĐ-CP",
+        effective_status_at_date=AmendmentStatus.ACTIVE,
+        records=[
+            NodeRecord(
+                node_id=uuid4(),
+                node_type="clause",
+                path="000001:dieu:5",
+                text_original=f"{body}\nNơi nhận:\n- Bộ Kế hoạch và Đầu tư.",
+                taxonomy_codes=("tham_quyen_trach_nhiem",),
+            )
+        ],
+    )
+
+    scoped = filter_normative_nodes([doc_a, doc_b])
+    findings = detect_conflict_candidates(scoped)
+    assert all(
+        "authority_divergence" not in finding.signals_json["signals"]
+        for finding in findings
+    )
+    assert all("khác cơ quan có thẩm quyền" not in finding.explanation for finding in findings)
+
+
+# --------------------------------------------------------------- LỖI 11 regression
+
+
+def test_empty_scan_reason_explains_zero_pairs() -> None:
+    """LỖI 11: a run with 0 compared pairs must say why, not read as "no conflict"."""
+
+    from app.conflicts.worker import _empty_scan_reason
+
+    # Pairs were compared: nothing to explain.
+    assert _empty_scan_reason({"documents_in_scope": 3}, pairs_evaluated=7) is None
+    # Only one usable document in scope.
+    single = _empty_scan_reason({"documents_in_scope": 1}, pairs_evaluated=0)
+    assert single and "tối thiểu 2 văn bản" in single
+    # Every document was inactive and "Bao gồm hết hiệu lực" was off.
+    inactive = _empty_scan_reason(
+        {
+            "documents_in_scope": 5,
+            "documents_excluded_inactive": 5,
+            "normative_nodes_scanned": 0,
+            "include_expired": False,
+        },
+        pairs_evaluated=0,
+    )
+    assert inactive and "hiệu lực" in inactive
+    assert "Bao gồm hết hiệu lực" in inactive
+    # Nodes exist but nothing cleared the pairing thresholds: must not claim a clean bill.
+    no_pairs = _empty_scan_reason(
+        {
+            "documents_in_scope": 5,
+            "normative_nodes_scanned": 12,
+            "include_expired": True,
+        },
+        pairs_evaluated=0,
+    )
+    assert no_pairs and "12 điều khoản" in no_pairs
+    assert "không đồng nghĩa" in no_pairs
+    # A topic filter that matched no clause names the topic.
+    topic = _empty_scan_reason(
+        {
+            "documents_in_scope": 5,
+            "normative_nodes_scanned": 0,
+            "topic_query": "lương tối thiểu",
+        },
+        pairs_evaluated=0,
+    )
+    assert topic and "lương tối thiểu" in topic
+
+
+def test_scope_diagnostics_counts_each_filter() -> None:
+    from app.conflicts.worker import _scope_diagnostics
+
+    doc_active = DocumentNodesInput(
+        document_id=uuid4(),
+        document_number="01/2026/NĐ-CP",
+        effective_status_at_date=AmendmentStatus.ACTIVE,
+        records=[
+            NodeRecord(
+                node_id=uuid4(),
+                node_type="clause",
+                path="000001:dieu:1",
+                text_original="Thời hạn giải quyết hồ sơ là 10 ngày làm việc.",
+            )
+        ],
+    )
+    doc_repealed = DocumentNodesInput(
+        document_id=uuid4(),
+        document_number="02/2026/NĐ-CP",
+        effective_status_at_date=AmendmentStatus.REPEALED,
+        records=[
+            NodeRecord(
+                node_id=uuid4(),
+                node_type="clause",
+                path="000001:dieu:1",
+                text_original="Thời hạn giải quyết hồ sơ là 20 ngày làm việc.",
+            )
+        ],
+    )
+    scoped = filter_normative_nodes([doc_active, doc_repealed])
+    diagnostics = _scope_diagnostics(
+        [doc_active, doc_repealed],
+        scoped,
+        len(scoped),
+        include_expired=False,
+        topic_query="",
+        taxonomy_filter=set(),
+    )
+    assert diagnostics["documents_in_scope"] == 2
+    assert diagnostics["documents_excluded_inactive"] == 1
+    assert diagnostics["normative_nodes_scanned"] == len(scoped)

@@ -360,7 +360,7 @@ describe("ConflictReviewPage & Phase 2 UI", () => {
     expect(screen.getByText(/Vế B bổ sung ngoại lệ/)).toBeInTheDocument();
   });
 
-  it("marks topic scans as direct+related and clears the topic when leaving topic mode", async () => {
+  it("marks topic scans as direct-only and clears the topic when leaving topic mode", async () => {
     const postedPayloads: Array<Record<string, unknown>> = [];
     const topicSearchPayloads: Array<Record<string, unknown>> = [];
     const fetcher = vi.fn().mockImplementation((url: string, init?: RequestInit) => {
@@ -445,14 +445,191 @@ describe("ConflictReviewPage & Phase 2 UI", () => {
 
     expect(postedPayloads).toHaveLength(1);
     expect(postedPayloads[0].topic_query).toBe("trục xuất");
-    // L17: the topic search itself asks for both direct and related tiers.
+    // LỖI 10: the topic search asks only for the "direct" tier first, so a document is
+    // picked because it contains the topic's words, not merely because it is related by
+    // meaning (that pulled telecom/notary/logistics circulars into a wage sweep).
     expect(topicSearchPayloads).toHaveLength(1);
-    expect(topicSearchPayloads[0].tier).toEqual(["direct", "related"]);
+    expect(topicSearchPayloads[0].tier).toEqual(["direct"]);
 
     // L27: leaving topic mode clears the field so an old topic cannot leak.
     fireEvent.click(screen.getByLabelText("Chọn trực tiếp 2–20 văn bản"));
     fireEvent.click(screen.getByLabelText("Tìm nhanh theo chủ đề"));
     expect(screen.getByLabelText("Chủ đề / nội dung cần rà soát")).toHaveValue("");
+  });
+
+  it("only picks documents whose clauses match the topic, ignoring related-tier noise", async () => {
+    const topicSearchPayloads: Array<Record<string, unknown>> = [];
+    const fetcher = vi.fn().mockImplementation((url: string, init?: RequestInit) => {
+      const reply = (value: unknown, status = 200) =>
+        Promise.resolve(new Response(JSON.stringify(value), { status }));
+      if (url.endsWith("/api/v1/categories")) {
+        return reply([{ id: "cat-1", code: "THOI_SU", name: "Thời sự" }]);
+      }
+      if (url.includes("/api/v1/conflicts/scans?") && (!init?.method || init.method === "GET")) {
+        return reply({ total: 0, items: [] });
+      }
+      if (url.endsWith("/api/v1/search/comprehensive") && init?.method === "POST") {
+        const body = JSON.parse(String(init.body)) as { tier?: string[] };
+        topicSearchPayloads.push(body as Record<string, unknown>);
+        // Only "direct"-tier clauses carry the topic words.  The related tier returns
+        // off-topic circulars, which the page must not put into the scanned scope.
+        const documents =
+          body.tier?.includes("direct") && body.tier.length === 1
+            ? [
+                {
+                  rank: 1, document_id: "doc-wage", document_version_id: "v1",
+                  document_number: "399/2026/NĐ-CP",
+                  title: "Mức lương tối thiểu", doc_type: "decree",
+                  best_tier: "direct", tier_counts: {}, listing: false,
+                  matched_clause_count: 1, has_more_clauses: false, clauses: [], groups: [],
+                },
+                {
+                  rank: 2, document_id: "doc-wage-old", document_version_id: "v2",
+                  document_number: "74/2024/NĐ-CP",
+                  title: "Quy định mức lương tối thiểu", doc_type: "decree",
+                  best_tier: "direct", tier_counts: {}, listing: false,
+                  matched_clause_count: 1, has_more_clauses: false, clauses: [], groups: [],
+                },
+              ]
+            : [
+                {
+                  rank: 1, document_id: "doc-wage", document_version_id: "v1",
+                  document_number: "399/2026/NĐ-CP",
+                  title: "Mức lương tối thiểu", doc_type: "decree",
+                  best_tier: "direct", tier_counts: {}, listing: false,
+                  matched_clause_count: 1, has_more_clauses: false, clauses: [], groups: [],
+                },
+                {
+                  rank: 2, document_id: "doc-wage-old", document_version_id: "v2",
+                  document_number: "74/2024/NĐ-CP",
+                  title: "Quy định mức lương tối thiểu", doc_type: "decree",
+                  best_tier: "direct", tier_counts: {}, listing: false,
+                  matched_clause_count: 1, has_more_clauses: false, clauses: [], groups: [],
+                },
+                {
+                  rank: 3, document_id: "doc-telecom", document_version_id: "v3",
+                  document_number: "64/2026/TT-BKHCN", title: "Quy định về viễn thông",
+                  doc_type: "circular", best_tier: "related", tier_counts: {}, listing: false,
+                  matched_clause_count: 1, has_more_clauses: false, clauses: [], groups: [],
+                },
+                {
+                  rank: 4, document_id: "doc-notary", document_version_id: "v4",
+                  document_number: "17/2026/TT-BTP", title: "Quy định về công chứng",
+                  doc_type: "circular", best_tier: "related", tier_counts: {}, listing: false,
+                  matched_clause_count: 1, has_more_clauses: false, clauses: [], groups: [],
+                },
+              ];
+        return reply({
+          result_set_id: "rs-wage",
+          query: "lương tối thiểu",
+          as_of_date: "2026-01-15",
+          page: 1,
+          page_size: 12,
+          view: "documents",
+          total_items: documents.length,
+          has_more: false,
+          items: [],
+          documents,
+          hidden_items: 0,
+          scope: { documents_in_scope: 4, categories: [], as_of_date: "2026-01-15", statement: "" },
+          channels: {},
+          totals: { clauses: 0, documents: documents.length, only_semantic: 0, only_relation: 0,
+                    only_concept: 0 },
+          ranking: { reranked: false, reranked_count: 0, total: documents.length },
+          concepts: [],
+          sections: [],
+          display: "all",
+        });
+      }
+      return reply({});
+    });
+    vi.stubGlobal("fetch", fetcher);
+
+    render(<ConflictReviewPage accessToken="tok-user" />);
+    await waitFor(() =>
+      expect(fetcher.mock.calls.some(([u]) => String(u).endsWith("/api/v1/categories"))).toBe(true),
+    );
+
+    fireEvent.click(screen.getByLabelText("Tìm nhanh theo chủ đề"));
+    fireEvent.change(screen.getByLabelText("Chủ đề / nội dung cần rà soát"), {
+      target: { value: "lương tối thiểu" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Tìm văn bản liên quan" }));
+    await screen.findByText(/Đã chọn 2\/20 văn bản liên quan/);
+
+    // Only the two wage documents are in scope; the related-tier circulars are not.
+    expect(screen.getByText(/399\/2026\/NĐ-CP/)).toBeInTheDocument();
+    expect(screen.getByText(/74\/2024\/NĐ-CP/)).toBeInTheDocument();
+    expect(screen.queryByText(/64\/2026\/TT-BKHCN/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/17\/2026\/TT-BTP/)).not.toBeInTheDocument();
+    // The direct-only query already found enough documents, so no widening was needed.
+    expect(topicSearchPayloads).toHaveLength(1);
+    expect(topicSearchPayloads[0].tier).toEqual(["direct"]);
+  });
+
+  it("explains why a scan compared zero clause pairs instead of showing a bare no-findings line", async () => {
+    const fetcher = vi.fn().mockImplementation((url: string, init?: RequestInit) => {
+      const reply = (value: unknown, status = 200) =>
+        Promise.resolve(new Response(JSON.stringify(value), { status }));
+      if (url.endsWith("/api/v1/categories")) {
+        return reply([{ id: "cat-gtvt", code: "GTVT", name: "Giao thông vận tải" }]);
+      }
+      if (url.includes("/api/v1/conflicts/scans?") && (!init?.method || init.method === "GET")) {
+        return reply({ total: 0, items: [] });
+      }
+      if (url.endsWith("/api/v1/conflicts/scans") && init?.method === "POST") {
+        return reply(
+          {
+            run_id: "run-zero",
+            status: "completed",
+            scope_document_count: 5,
+            created_at: "2026-01-15T08:00:00Z",
+            deduplicated: false,
+          },
+          202,
+        );
+      }
+      if (url.includes("/api/v1/conflicts/scans/run-zero")) {
+        return reply(makeScanDetail({
+          id: "run-zero",
+          run_id: "run-zero",
+          status: "completed",
+          scope_document_count: 5,
+          findings: [],
+          total_findings: 0,
+          summary_json: {
+            ...makeScanDetail().summary_json!,
+            total_documents: 5,
+            total_normative_nodes: 0,
+            candidate_pairs_evaluated: 0,
+            total_findings: 0,
+            empty_comparison_reason:
+              "Toàn bộ văn bản trong phạm vi chưa có hiệu lực, đã hết hiệu lực hoặc bị thay thế " +
+              "tại ngày rà soát, nên không có điều khoản nào được đem đối chiếu. " +
+              'Bật "Bao gồm hết hiệu lực" nếu muốn rà soát cả các văn bản này.',
+          },
+        }));
+      }
+      return reply({});
+    });
+    vi.stubGlobal("fetch", fetcher);
+
+    render(<ConflictReviewPage accessToken="tok-user" />);
+    await waitFor(() =>
+      expect(fetcher.mock.calls.some(([u]) => String(u).endsWith("/api/v1/categories"))).toBe(true),
+    );
+
+    // Scan one category that yields no comparable clause pair.
+    fireEvent.click(screen.getByLabelText("Quét theo 1 danh mục"));
+    const categorySelect = await screen.findByLabelText("Danh mục rà soát");
+    fireEvent.change(categorySelect, { target: { value: "cat-gtvt" } });
+    fireEvent.click(screen.getByRole("button", { name: /Bắt đầu rà soát mâu thuẫn/ }));
+
+    expect(await screen.findByText(/chưa có hiệu lực, đã hết hiệu lực hoặc bị thay thế/))
+      .toBeInTheDocument();
+    // The bare "no findings" line must not be what the reader sees for a 0-pair run.
+    expect(screen.queryByText(/Chưa ghi nhận phát hiện mâu thuẫn hoặc chồng chéo nào/))
+      .not.toBeInTheDocument();
   });
 
   it("cancels an active scan and stops polling", async () => {

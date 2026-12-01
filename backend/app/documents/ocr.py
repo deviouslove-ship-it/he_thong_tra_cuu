@@ -35,6 +35,14 @@ LOW_SHARE = 0.10
 RETRY_MEAN_CONFIDENCE = 70.0
 MIN_WORDS = 30
 INK_PAGE_SHARE = 0.03
+# A line where fewer than this share of characters are letters/digits is OCR noise from
+# a table or a column read out of order, not text (< / =- / Ss / th]).
+LOW_TEXT_SHARE = 0.5
+# Shown to whoever reads the page: cell values on a ruled page are unreliable until the
+# reader checks them against the scan (S01).
+TABLE_PAGE_WARNING = (
+    "Trang có bảng/kẻ ô: số liệu từng ô phải đối chiếu với trang gốc trước khi dùng."
+)
 _VIETNAMESE_LETTERS = frozenset(
     "abcdefghijklmnopqrstuvwxyzđ"
     "àáảãạăằắẳẵặâầấẩẫậèéẻẽẹêềếểễệìíỉĩịòóỏõọôồốổỗộơờớởỡợùúủũụưừứửữựỳýỷỹỵ"
@@ -108,6 +116,43 @@ def marker_anomalies(text: str, limit: int = 10) -> list[str]:
     return found
 
 
+def garbage_lines(text: str, limit: int = 10) -> list[str]:
+    """Lines that are mostly symbols instead of words ("< / =- / Ss / th]").
+
+    A table read with the wrong page segmentation produces such lines: the columns
+    interleave and the cell rules become stray punctuation.  They are not Vietnamese
+    text and must never reach a reader or the AI as a normal quote (S01).
+    """
+
+    found: list[str] = []
+    for raw in text.splitlines():
+        line = raw.strip()
+        if len(line) < 4:
+            continue
+        # Letters and digits the language can actually use; stray punctuation is not.
+        readable = sum(char.isalpha() or char.isdigit() for char in line)
+        if readable / len(line) < LOW_TEXT_SHARE:
+            found.append(line[:60])
+            if len(found) >= limit:
+                break
+    return found
+
+
+def split_garbage(text: str) -> tuple[str, list[str]]:
+    """Split a page into readable lines and the garbage lines removed from it."""
+    kept: list[str] = []
+    removed: list[str] = []
+    for raw in text.splitlines():
+        line = raw.strip()
+        if len(line) >= 4:
+            readable = sum(char.isalpha() or char.isdigit() for char in line)
+            if readable / len(line) < LOW_TEXT_SHARE:
+                removed.append(line[:60])
+                continue
+        kept.append(raw)
+    return "\n".join(kept).strip(), removed
+
+
 def table_layout_risk(image: bytes) -> bool:
     """Detect a scanned table from long horizontal/vertical dark lines (N20).
 
@@ -154,6 +199,7 @@ def diagnose(text: str, words: list[tuple[str, float]], *, ink_share: float | No
     share = round(len(low) / len(confidences), 3) if confidences else 0.0
     suspects = suspect_tokens(text)
     markers = marker_anomalies(text)
+    garbage = garbage_lines(text)
     flags: list[str] = []
     if not text.strip():
         flags.append("NO_TEXT")
@@ -165,6 +211,8 @@ def diagnose(text: str, words: list[tuple[str, float]], *, ink_share: float | No
         flags.append("SUSPECT_CHARACTERS")
     if markers:
         flags.append("SUSPECT_POINT_MARKERS")
+    if garbage:
+        flags.append("GARBAGE_LINES")
     if rotation:
         flags.append("ROTATED")
     if table_risk:
@@ -173,7 +221,7 @@ def diagnose(text: str, words: list[tuple[str, float]], *, ink_share: float | No
         "engine": "tesseract", "words": len(confidences), "mean_confidence": mean,
         "low_confidence_share": share,
         "low_confidence_words": [word for word, _ in sorted(low, key=lambda item: item[1])][:15],
-        "suspect_tokens": suspects, "suspect_markers": markers,
+        "suspect_tokens": suspects, "suspect_markers": markers, "garbage_lines": garbage,
         "ink_share": ink_share, "rotation": rotation, "table_risk": table_risk,
         "flags": flags,
     }

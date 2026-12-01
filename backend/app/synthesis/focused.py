@@ -33,7 +33,13 @@ from typing import Any
 from ..schemas import AnswerDocument, EvidenceRef
 from ..storage.relevance import QueryTerms, WordPlan, assess
 from ..workflow.chat_answer import Rule, compose
-from .checks import ClaimEvidence, clean_text, verify_claim
+from .checks import (
+    ClaimEvidence,
+    clean_text,
+    has_evidence_text,
+    strip_ocr_noise,
+    verify_claim,
+)
 from .focus import QuestionFocus, aspects_in, mentions_focus
 
 PROMPT_QUOTE_CHARS = 900
@@ -74,7 +80,6 @@ class FocusPlan:
         return [clause.evidence_id for document in self.documents
                 if str(document.document_id) in wanted
                 for clause in document.clauses if not clause.same_as]
-
 
 @dataclass
 class FocusState:
@@ -196,19 +201,34 @@ def build_plan(
     starts = {f"ev_{view['node_id']}": int(view["excerpt"]["start"]) for view in primary}
     batch: list[str] = []
     size = 0
+    kept_documents: list[AnswerDocument] = []
     for document in plan.documents:
-        clauses = [clause for clause in document.clauses if not clause.same_as]
-        if not clauses:
-            continue
-        if batch and size + len(clauses) > max_per_batch:
+        prepared: list[tuple[Any, str]] = []
+        kept: list[Any] = []
+        for clause in document.clauses:
+            if clause.same_as:
+                kept.append(clause)
+                continue
+            ref = plan.evidence[clause.evidence_id]
+            # L24/S01: a scan read by OCR keeps fragments of broken reading.  They are
+            # cut before the model sees the clause, so a claim can never quote them.
+            cut = strip_ocr_noise(_cut(ref.quote_exact, starts.get(clause.evidence_id, 0)))
+            if not has_evidence_text(cut):
+                continue  # nothing readable left: not evidence the model may restate
+            prepared.append((clause, cut))
+            kept.append(clause)
+        if not prepared:
+            continue  # every clause of this document was unreadable
+        # The document keeps the clauses the model was given, so a batch's evidence ids
+        # and the prompt never disagree.
+        kept_documents.append(document.model_copy(update={"clauses": kept}))
+        if batch and size + len(prepared) > max_per_batch:
             plan.batches.append(batch)
             batch, size = [], 0
         batch.append(str(document.document_id))
-        size += len(clauses)
-        for clause in clauses:
-            ref = plan.evidence[clause.evidence_id]
-            cut = _cut(ref.quote_exact, starts.get(clause.evidence_id, 0))
-            view = ref.effectivity
+        size += len(prepared)
+        for clause, cut in prepared:
+            view = plan.evidence[clause.evidence_id].effectivity
             verified = bool(view and view.verification == "verified")
             heading = f" – {clause.heading}" if clause.heading else ""
             name = _doc_name(document)
@@ -231,6 +251,7 @@ def build_plan(
             }
             if ocr_nodes and str(clause.node_id) in ocr_nodes:
                 plan.ocr_evidence.add(clause.evidence_id)
+    plan.documents = kept_documents
     if batch:
         plan.batches.append(batch)
     return plan
@@ -462,6 +483,12 @@ def response(state: FocusState, *, result_set_id: str, disclaimer: str) -> dict[
                             "thị. Hãy đọc trích dẫn nguyên văn bên dưới.",
                     "evidence_ids": [], "source": "system"}
             status = "no_valid_claims"
+        elif not plan.claim_evidence:
+            # Every clause the search matched was unreadable after OCR noise was removed.
+            lead = {"text": "Các đoạn khớp câu hỏi chỉ có chữ đọc từ bản scan bị lỗi nên không "
+                            "dùng để diễn giải. Hãy đối chiếu bản gốc hoặc đọc lại trang scan.",
+                    "evidence_ids": [], "source": "system"}
+            status = "no_evidence"
         else:
             reason = state.model_error
             reason_text = {

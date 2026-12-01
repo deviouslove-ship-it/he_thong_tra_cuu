@@ -12,6 +12,4 @@
    - Tab 4 (`ai_audit`): AI Model Registry, stage routing, and hash-chained audit log verification.
 3. **Login & Mandatory Password Change Modal (`LoginPanel`)**
    - Centered modal overlay (`position: fixed; inset: 0`).
-4. **Floating Chat Agent Widget (`ChatAgentDock`) & Native Desktop Orb (`DesktopOrb`)**
-   - Bottom-right persistent Chat Agent launcher button + expandable quick-query drawer.
-   - Native Tauri `#/orb` 72x72 circular floating window.
+

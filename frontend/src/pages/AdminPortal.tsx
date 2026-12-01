@@ -280,9 +280,11 @@ export function AdminPortal({
   const uploadController = useRef<AbortController | null>(null);
   const uploadEpoch = useRef(0);
 
-  // Review state
-  const [reviewCategoryIds, setReviewCategoryIds] = useState<string[]>([]);
-  const [reviewNote, setReviewNote] = useState("");
+  // Review state — N13/N14: the source note and the category ticks belong to one draft,
+  // never to the queue, so opening another document must not carry them over.
+  const [reviewCategoryIdsByDraft, setReviewCategoryIdsByDraft] =
+    useState<Record<string, string[]>>({});
+  const [reviewNoteByDraft, setReviewNoteByDraft] = useState<Record<string, string>>({});
   const [reviewDraft, setReviewDraft] = useState<PdfDraftListItem>();
   // L41: a rejection has its own required reason, separate from the review note.
   const [rejectReason, setRejectReason] = useState("");
@@ -550,6 +552,12 @@ export function AdminPortal({
       await refreshAll();
     } catch (caught) {
       setErrorMsg(uploadErrorMessage(caught));
+      // N-D2: a rejected file must not stay selected behind the scenes, otherwise the
+      // next single selection is treated as "one file plus another" and asks to start a batch.
+      if (caught instanceof ApiRequestError && caught.code === "DUPLICATE_PDF_HASH") {
+        setPdfFile(null);
+        if (fileInputRef.current) fileInputRef.current.value = "";
+      }
     }
   }
 
@@ -620,14 +628,38 @@ export function AdminPortal({
     }
   }
 
+  function reviewNoteFor(versionId: string): string {
+    return reviewNoteByDraft[versionId] ?? "";
+  }
+
+  function setReviewNoteFor(versionId: string, value: string) {
+    setReviewNoteByDraft((prev) => ({ ...prev, [versionId]: value }));
+  }
+
+  function reviewCategoriesFor(versionId: string): string[] {
+    return reviewCategoryIdsByDraft[versionId] ?? [];
+  }
+
+  function toggleReviewCategory(versionId: string, categoryId: string) {
+    setReviewCategoryIdsByDraft((prev) => {
+      const current = prev[versionId] ?? [];
+      return {
+        ...prev,
+        [versionId]: current.includes(categoryId)
+          ? current.filter((id) => id !== categoryId)
+          : [...current, categoryId],
+      };
+    });
+  }
+
   function draftApproveBlockedReason(item: PdfDraftListItem): string | undefined {
     if (item.open_review_tasks > 0) {
       return `Còn ${item.open_review_tasks} tác vụ rà soát mở chưa xử lý.`;
     }
-    if (reviewCategoryIds.length === 0) {
+    if (reviewCategoriesFor(item.document_version_id).length === 0) {
       return "Chọn ít nhất 1 danh mục áp dụng trước khi phê duyệt.";
     }
-    if (!reviewNote.trim()) {
+    if (!reviewNoteFor(item.document_version_id).trim()) {
       return "Nhập ghi chú thẩm định nguồn trước khi phê duyệt.";
     }
     return undefined;
@@ -646,14 +678,15 @@ export function AdminPortal({
 
   async function handleApproveDraft(item: PdfDraftListItem) {
     setErrorMsg(undefined);
-    if (reviewCategoryIds.length === 0) {
+    const categoryIds = reviewCategoriesFor(item.document_version_id);
+    if (categoryIds.length === 0) {
       setErrorMsg("Chọn ít nhất một danh mục thẩm định trước khi phê duyệt.");
       return;
     }
     try {
       const res = await approveAdminDraft(accessToken, item.document_version_id, {
-        category_ids: reviewCategoryIds,
-        review_note: reviewNote,
+        category_ids: categoryIds,
+        review_note: reviewNoteFor(item.document_version_id),
         resolve_all_tasks: false,
         revision: item.source_review_revision,
       });
@@ -817,18 +850,21 @@ export function AdminPortal({
   async function handleToggleUserLock(u: AdminUserItem) {
     setErrorMsg(undefined);
     setStatusMsg(undefined);
+    // Lỗi 14: an automatically locked account is not `disabled`, so the next click must
+    // clear the credential lock instead of locking it a second time.
+    const nextDisabled = !u.disabled && !u.auto_locked;
     try {
       // L02: a dedicated endpoint so lock/unlock cannot wipe category scope.
-      await lockAdminUser(accessToken, u.id, !u.disabled);
+      await lockAdminUser(accessToken, u.id, nextDisabled);
       if (uName.trim().toLowerCase() === u.username.toLowerCase()) {
-        setUDisabled(!u.disabled);
+        setUDisabled(nextDisabled);
       }
       setStatusMsg(
-        !u.disabled
+        nextDisabled
           ? `Đã khóa tài khoản "${u.username}".`
-          : u.lock_kind === "admin_locked"
-            ? `Đã mở khóa tài khoản "${u.username}".`
-            : `Đã kích hoạt lại tài khoản "${u.username}".`,
+          : u.disabled && u.lock_kind !== "admin_locked"
+            ? `Đã kích hoạt lại tài khoản "${u.username}".`
+            : `Đã mở khóa tài khoản "${u.username}".`,
       );
       await refreshAll();
     } catch (caught) {
@@ -1223,39 +1259,6 @@ export function AdminPortal({
 
           <section className="admin-card" aria-label="Hàng đợi rà soát và phê duyệt">
             <h2>Hàng đợi nháp & Phê duyệt</h2>
-            {canReview && (
-              <div className="form-stack">
-                <label className="field-label">
-                  Ghi chú thẩm định nguồn
-                  <input
-                    onChange={(e) => setReviewNote(e.target.value)}
-                    type="text"
-                    value={reviewNote}
-                  />
-                </label>
-                <fieldset className="field-set">
-                  <legend>Danh mục áp dụng khi phê duyệt</legend>
-                  <div className="category-pills">
-                    {categories.map((cat) => (
-                      <label className="fact-chip" key={cat.id}>
-                        <input
-                          checked={reviewCategoryIds.includes(cat.id)}
-                          onChange={() =>
-                            setReviewCategoryIds((prev) =>
-                              prev.includes(cat.id)
-                                ? prev.filter((id) => id !== cat.id)
-                                : [...prev, cat.id],
-                            )
-                          }
-                          type="checkbox"
-                        />
-                        <span>{cat.name}</span>
-                      </label>
-                    ))}
-                  </div>
-                </fieldset>
-              </div>
-            )}
             <div className="admin-list">
               {drafts.map((item) => (
                 <article className="evidence-card" key={item.document_version_id}>
@@ -1308,6 +1311,33 @@ export function AdminPortal({
                     )}
                     {canReview && item.status === "pending_review" && (
                       <div className="action-group">
+                        {/* N13/N14: note and categories are bound to this draft's id. */}
+                        <label className="field-label">
+                          Ghi chú thẩm định nguồn
+                          <input
+                            onChange={(e) =>
+                              setReviewNoteFor(item.document_version_id, e.target.value)}
+                            type="text"
+                            value={reviewNoteFor(item.document_version_id)}
+                          />
+                        </label>
+                        <fieldset className="field-set">
+                          <legend>Danh mục áp dụng khi phê duyệt</legend>
+                          <div className="category-pills">
+                            {categories.map((cat) => (
+                              <label className="fact-chip" key={cat.id}>
+                                <input
+                                  checked={reviewCategoriesFor(item.document_version_id)
+                                    .includes(cat.id)}
+                                  onChange={() =>
+                                    toggleReviewCategory(item.document_version_id, cat.id)}
+                                  type="checkbox"
+                                />
+                                <span>{cat.name}</span>
+                              </label>
+                            ))}
+                          </div>
+                        </fieldset>
                         {draftApproveBlockedReason(item) && (
                           <p className="evidence-meta" role="status">
                             Chưa thể phê duyệt: {draftApproveBlockedReason(item)}
@@ -1315,14 +1345,16 @@ export function AdminPortal({
                         )}
                         <button
                           className="primary-button"
-                          disabled={busy || reviewCategoryIds.length === 0 || item.open_review_tasks > 0 || !reviewNote.trim()}
+                          disabled={busy || reviewCategoriesFor(item.document_version_id).length === 0
+                            || item.open_review_tasks > 0
+                            || !reviewNoteFor(item.document_version_id).trim()}
                           onClick={() => void runMutation(() => handleApproveDraft(item))}
                           title={
                             item.open_review_tasks > 0
                               ? `Còn ${item.open_review_tasks} tác vụ rà soát mở chưa xử lý`
-                              : reviewCategoryIds.length === 0
+                              : reviewCategoriesFor(item.document_version_id).length === 0
                               ? "Chọn ít nhất 1 danh mục áp dụng trước khi phê duyệt"
-                              : !reviewNote.trim()
+                              : !reviewNoteFor(item.document_version_id).trim()
                               ? "Nhập ghi chú thẩm định nguồn trước khi phê duyệt"
                               : undefined
                           }
@@ -1655,9 +1687,15 @@ export function AdminPortal({
                         />
                       </td>
                       <td>
-                        <span className={u.disabled ? "compact-badge locked" : "compact-badge active"}>
+                        <span className={
+                          u.auto_locked || u.disabled
+                            ? "compact-badge locked"
+                            : "compact-badge active"
+                        }>
                           {u.disabled
                             ? (u.lock_kind === "admin_locked" ? "Đang bị khóa" : "Đã vô hiệu hóa")
+                            : u.auto_locked
+                            ? "Tạm khóa (sai mật khẩu)"
                             : "Đang hoạt động"}
                         </span>
                       </td>
@@ -1690,17 +1728,21 @@ export function AdminPortal({
                             disabled={u.id === currentUser.id}
                             onClick={() => void runMutation(() => handleToggleUserLock(u))}
                             title={
-                              u.disabled
+                              u.auto_locked && !u.disabled
+                                ? "Mở khóa tài khoản đang bị tạm khóa do sai mật khẩu"
+                                : u.disabled
                                 ? "Kích hoạt lại tài khoản và thu hồi trạng thái vô hiệu hóa"
                                 : "Khóa tài khoản tạm thời"
                             }
                             type="button"
                           >
-                            {u.disabled
+                            {u.disabled || u.auto_locked
                               ? <Unlock aria-hidden="true" className="ui-icon" size={14} strokeWidth={1.75} />
                               : <LockKeyhole aria-hidden="true" className="ui-icon" size={14} strokeWidth={1.75} />}
                             {u.disabled
                               ? (u.lock_kind === "admin_locked" ? "Mở khóa" : "Kích hoạt lại")
+                              : u.auto_locked
+                              ? "Mở khóa"
                               : "Khóa"}
                           </button>
                           <button

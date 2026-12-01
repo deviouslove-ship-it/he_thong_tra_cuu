@@ -24,7 +24,14 @@ TYPE_WORDS: dict[str, str] = {
 _TYPE_ALT = "|".join(
     sorted((re.escape(word) for word in TYPE_WORDS), key=len, reverse=True)
 )
-_NUMBER = r"\d{1,5}[a-z]?/(?:\d{4}/)?[A-ZĐÐ][0-9A-Za-zĐđÐ&\-]*(?:\([0-9A-Za-zĐđ]+\))?"
+# The type-code segment may use a Unicode hyphen ("QĐ‑UBND", U+2010/U+2011/U+2013/U+2014):
+# it is part of the number, so it must be consumed here or the reference is truncated
+# to "74/2025/QĐ" (L14/L13).
+_HYPHENS = r"\-\u2010\u2011\u2012\u2013\u2014\u2015"
+_NUMBER = (
+    rf"\d{{1,5}}[a-z]?/(?:\d{{4}}/)?[A-ZĐÐ][0-9A-Za-zĐđÐ&{_HYPHENS}]*"
+    r"(?:\([0-9A-Za-zĐđ]+\))?"
+)
 _DATE_WORDS = (
     r"(?P<d>\d{1,2})\s*tháng\s*(?P<m>\d{1,2})\s*năm\s*(?P<y>\d{4})"
     r"|(?P<d2>\d{1,2})[/.\-](?P<m2>\d{1,2})[/.\-](?P<y2>\d{4})"
@@ -93,6 +100,15 @@ _RELATION_WORDS = re.compile(
 )
 _OWN_EFFECTIVE = re.compile(
     rf"kể\s+từ\s+ngày\s+(?:{_TYPE_ALT})\s+này\s+có\s+hiệu\s+lực", re.IGNORECASE
+)
+# A document named as the legal grounds of a statement, not as its object: "bãi bỏ
+# Quyết định X … theo quy định của Luật Y số 72/2025/QH15".  The relation verb stated
+# earlier belongs to the target before it, so the grounded document must not inherit it
+# (L14: the basis law was read as a second "Bãi bỏ toàn bộ" target).
+_BASIS_BEFORE = re.compile(
+    r"(?:theo\s+quy\s+định(?:\s+(?:của|tại))?|phù\s+hợp\s+với|căn\s+cứ(?:\s+vào)?"
+    r"|trên\s+cơ\s+sở(?:\s+của)?|thực\s+hiện|dẫn\s+chiếu(?:\s+(?:tại|theo))?)\s*$",
+    re.IGNORECASE,
 )
 # "thay thế một phần / một số điều của <văn bản>": the replaced Điều is not named.
 _PARTIAL_REPLACE_BEFORE = re.compile(
@@ -182,13 +198,16 @@ class Extraction:
 def _clean(text: str) -> str:
     normalized = unicode_nfc(text)
     # L14: a document number split across a line break ("74/2025/QĐ-\nUBND") is one
-    # number; normalize the spaces around the hyphen in the number itself.
-    normalized = re.sub(r"-\s*\n\s*", "-", normalized)
+    # number; normalize the spaces around the hyphen in the number itself and fold the
+    # Unicode hyphen variants to "-" so "QĐ‑ UBND" cannot lose its type code.
+    normalized = re.sub(rf"[{_HYPHENS}]\s*\n\s*", "-", normalized)
     normalized = re.sub(
-        r"(\d{1,5}[a-z]?/(?:\d{4}/)?[A-ZĐ][0-9A-ZĐa-z&\-]*)\s*[-–—]\s*([A-ZĐ0-9]+)\b",
+        rf"(\d{{1,5}}[a-z]?/(?:\d{{4}}/)?[A-ZĐ][0-9A-ZĐa-z&{_HYPHENS}]*)"
+        rf"\s*[{_HYPHENS}]\s*([A-ZĐ0-9]+)\b",
         r"\1-\2",
         normalized,
     )
+    normalized = re.sub(rf"[{_HYPHENS}]", "-", normalized)
     return re.sub(r"\s+", " ", normalized).strip()
 
 
@@ -505,6 +524,10 @@ def _classify(sentence: str, ref_start: int, ref_end: int) -> tuple[str | None, 
     raw_before = sentence[max(0, ref_start - 300):ref_start]
     before = raw_before.lower()
     after = sentence[ref_end:].lower()
+    # A document introduced as the grounds of the statement is cited, not changed: the
+    # relation verb before it belongs to the target named earlier in the sentence.
+    if _BASIS_BEFORE.search(before):
+        return "ref:basis", None
     if sentence.lstrip().lower().startswith("căn cứ"):
         return "ref:basis", None
     if re.search(r"này\s+(?:quy\s+định\s+chi\s+tiết|hướng\s+dẫn)", before):
@@ -710,6 +733,7 @@ def extract_relations(
                         sentence[:1200], confidence,
                         source_path=src_path, quote_node_id=node.node_id,
                         quote_page=node.page, partial=partial_replace,
+                        ancestors=_ancestor_ids(node, by_id),
                     )
     return result
 
@@ -782,6 +806,7 @@ def _add_relation(
     quote_node_id: str | None = None,
     quote_page: int | None = None,
     partial: bool = False,
+    ancestors: Sequence[str] = (),
 ) -> None:
     base_key = f"{action}|{ref.number_key}|{(path or '').lower()}"
     if partial:
@@ -792,6 +817,13 @@ def _add_relation(
         priors = [
             item for item in result.relations if item.key.split("|src=", 1)[0] == base_key
         ]
+        # A whole-document relation says nothing about which unit states it, so a clause
+        # or point restating the sentence its article already stated is the same relation,
+        # not a second queue row (L14).
+        if not partial and path is None and any(
+            item.source_node_id in ancestors for item in priors
+        ):
+            return
         if any(_same_statement(item, source_path, valid_from, own) for item in priors):
             return
         # A different source unit or a different stated date is a different relation:

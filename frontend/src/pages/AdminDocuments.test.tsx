@@ -181,3 +181,65 @@ it("shows a rejection reason before resubmit and spaces the version sentence", a
   expect(notice.textContent).not.toContain("..");
   expect(notice.textContent).not.toContain("2ở");
 });
+
+it("does not promise a new Bản when only độ mật changes on a rejected version", async () => {
+  // N12: độ mật is a document attribute the server applies in place. Saving only it
+  // must not claim "Lưu thay đổi sẽ tạo Bản 2".
+  const confirmSpy = vi.spyOn(window, "confirm").mockReturnValue(true);
+  const rejected = {
+    ...item, review_status: "rejected", version_id: "rejected-1", version_number: 1,
+  };
+  const fetcher = vi.fn((url: string, init?: RequestInit) => {
+    if (url.includes("/documents?")) return reply({ items: [rejected], total: 1, page_size: 20 });
+    if (url.includes("/documents/doc?")) return reply({
+      document: rejected,
+      versions: [{ id: "rejected-1", version_number: 1, review_status: "rejected" }],
+      categories: [], page_count: 1, node_count: 0, nodes: [], page: null, history: [],
+      revision: 3, embedding: { indexed_nodes: 0, total_nodes: 0, index_ready: false },
+      can_submit: false, can_review: false,
+    });
+    return reply(init?.method === "PATCH" ? { version_id: "rejected-1", revision: 4 } : []);
+  });
+  openManagement("CURATOR", fetcher);
+  fireEvent.click(await screen.findByRole("button", { name: `Chi tiết ${item.document_number}` }));
+  const page = await screen.findByRole("region", { name: "Hồ sơ văn bản" });
+  fireEvent.click(await within(page).findByRole("button", { name: "Sửa thông tin" }));
+  expect(await within(page).findByLabelText("Độ mật")).toBeInTheDocument();
+  // Changing only the classification state keeps the promise truthful: no Bản N.
+  fireEvent.change(within(page).getByLabelText("Trạng thái bảo mật"), {
+    target: { value: "recalled" },
+  });
+  fireEvent.click(within(page).getByRole("button", { name: "Lưu thông tin" }));
+  await waitFor(() => expect(fetcher.mock.calls.some(([, init]) => init?.method === "PATCH"))
+    .toBe(true));
+  expect(confirmSpy).not.toHaveBeenCalled();
+});
+
+it("confirms the new Bản before saving a metadata field on a rejected version", async () => {
+  const confirmSpy = vi.spyOn(window, "confirm").mockReturnValue(true);
+  const rejected = {
+    ...item, review_status: "rejected", version_id: "rejected-1", version_number: 1,
+  };
+  const fetcher = vi.fn((url: string) => {
+    if (url.includes("/documents?")) return reply({ items: [rejected], total: 1, page_size: 20 });
+    if (url.includes("/documents/doc?")) return reply({
+      document: rejected,
+      versions: [{ id: "rejected-1", version_number: 1, review_status: "rejected" }],
+      categories: [], page_count: 1, node_count: 0, nodes: [], page: null, history: [],
+      revision: 3, embedding: { indexed_nodes: 0, total_nodes: 0, index_ready: false },
+      can_submit: false, can_review: false,
+    });
+    return reply([]);
+  });
+  openManagement("CURATOR", fetcher);
+  fireEvent.click(await screen.findByRole("button", { name: `Chi tiết ${item.document_number}` }));
+  const page = await screen.findByRole("region", { name: "Hồ sơ văn bản" });
+  fireEvent.click(await within(page).findByRole("button", { name: "Sửa thông tin" }));
+  fireEvent.change(await within(page).findByLabelText("Trích yếu"), {
+    target: { value: "Trích yếu sau khi sửa" },
+  });
+  fireEvent.click(within(page).getByRole("button", { name: "Lưu thông tin" }));
+  await waitFor(() => expect(confirmSpy).toHaveBeenCalledWith(
+    expect.stringContaining("Lưu thay đổi sẽ tạo Bản 2 ở trạng thái nháp"),
+  ));
+});

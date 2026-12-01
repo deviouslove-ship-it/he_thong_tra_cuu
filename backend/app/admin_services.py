@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import re
-from datetime import date, datetime, time, timedelta, timezone
+from datetime import UTC, date, datetime, time, timedelta, timezone
 from typing import Any
 from uuid import UUID
 
@@ -249,7 +249,7 @@ async def list_users(pool: Any) -> list[dict[str, Any]]:
                       u.disabled_at, u.last_login_at, u.created_at,
                       u.clearance_rank, u.clearance_expires_at, u.clearance_note,
                       u.all_categories,
-                      u.lock_kind,
+                      u.lock_kind, u.locked_until,
                       COALESCE(
                         ARRAY(
                           SELECT ur.role_code FROM user_roles ur
@@ -274,6 +274,7 @@ async def list_users(pool: Any) -> list[dict[str, Any]]:
                FROM users u
                ORDER BY u.username ASC"""
         )
+    now = datetime.now(UTC)
     return [
         {
             "id": str(row["id"]),
@@ -292,6 +293,10 @@ async def list_users(pool: Any) -> list[dict[str, Any]]:
             "clearance_note": row["clearance_note"],
             "all_categories": bool(row["all_categories"]),
             "lock_kind": row["lock_kind"],
+            "locked_until": row["locked_until"].isoformat() if row["locked_until"] else None,
+            # Lỗi 14: an automatic credential lockout only sets locked_until, so the
+            # row must report it separately from disabled_at to render the right state.
+            "auto_locked": bool(row["locked_until"] is not None and row["locked_until"] > now),
             "last_login_at": row["last_login_at"].isoformat() if row["last_login_at"] else None,
             "created_at": row["created_at"].isoformat(),
         }

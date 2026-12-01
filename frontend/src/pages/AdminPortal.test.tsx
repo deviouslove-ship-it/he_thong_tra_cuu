@@ -663,3 +663,101 @@ it("clears an action error when the App-controlled tab changes (L37)", async () 
   );
   await waitFor(() => expect(screen.queryByText(/Bản PDF này/)).not.toBeInTheDocument());
 });
+
+// N-D2: after a duplicate-PDF rejection the rejected file must not stay selected,
+// otherwise the next single pick is offered as "one file plus this one".
+it("forgets the rejected file after a duplicate PDF so the next pick is a normal single choice", async () => {
+  const fetcher = vi.fn().mockImplementation((url: string, init?: RequestInit) => {
+    const reply = (value: unknown, status = 200) =>
+      Promise.resolve(new Response(JSON.stringify(value), { status }));
+    if (url.endsWith("/documents/drafts") && init?.method === "POST") {
+      return reply({ code: "DUPLICATE_PDF_HASH", message: "Bản PDF này đã được nhập." }, 409);
+    }
+    return reply([]);
+  });
+  vi.stubGlobal("fetch", fetcher);
+  vi.spyOn(window, "confirm").mockReturnValue(true);
+  render(<AdminPortal accessToken="curator-fixture" activeTab="documents" currentUser={{
+    id: "curator", username: "curator", display_name: "Biên tập", roles: ["CURATOR"],
+    permissions: [], must_change_password: false,
+  }} onTabChange={() => undefined} />);
+  await waitFor(() => expect(fetcher.mock.calls.length).toBeGreaterThan(0));
+  fireEvent.change(screen.getByLabelText("Tiêu đề văn bản"), { target: { value: "Văn bản" } });
+  fireEvent.change(screen.getByLabelText("Tệp văn bản gốc (PDF, Word, TXT)"), {
+    target: { files: [new File(["%PDF-"], "trung.pdf", { type: "application/pdf" })] },
+  });
+  fireEvent.submit(screen.getByRole("button", { name: "Tạo bản nháp" }).closest("form")!);
+  await screen.findByText(/Bản PDF này/);
+  // Selecting two files is what promotes a still-remembered single file into batch row 1.
+  // After the rejection nothing may be remembered, so no promotion box may appear.
+  fireEvent.change(screen.getByLabelText("Tệp văn bản gốc (PDF, Word, TXT)"), {
+    target: { files: [
+      new File(["%PDF-2"], "khac-1.pdf", { type: "application/pdf" }),
+      new File(["%PDF-3"], "khac-2.pdf", { type: "application/pdf" }),
+    ] },
+  });
+  expect(window.confirm).not.toHaveBeenCalled();
+  expect(screen.queryByText(/chế độ một văn bản/)).not.toBeInTheDocument();
+  expect(screen.queryByText(/trung\.pdf/)).not.toBeInTheDocument();
+});
+
+// N13/N14: the review note and the category ticks belong to one draft, not the queue.
+it("keeps the review note and category ticks bound to one draft (N13/N14)", async () => {
+  const draft = (id: string, number: string) => ({
+    document_version_id: id, document_id: `doc-${id}`, document_number: number,
+    title: `Văn bản ${number}`, status: "pending_review", page_count: 1,
+    open_review_tasks: 0, sha256: "a".repeat(64), source_review_revision: 1,
+    classification_level: "THUONG", classification_rank: 0,
+  });
+  const fetcher = vi.fn().mockImplementation((url: string) => {
+    const reply = (value: unknown, status = 200) =>
+      Promise.resolve(new Response(JSON.stringify(value), { status }));
+    if (url.endsWith("/documents/drafts")) {
+      return reply([draft("v-a", "127/2026"), draft("v-b", "46/2026")]);
+    }
+    if (url.includes("/admin/categories")) {
+      return reply([{ id: "cat-1", code: "DD", name: "Đất đai – Xây dựng" }]);
+    }
+    return reply([]);
+  });
+  vi.stubGlobal("fetch", fetcher);
+  render(<AdminPortal accessToken="reviewer-fixture" activeTab="documents" currentUser={{
+    id: "reviewer", username: "reviewer", display_name: "Thẩm định", roles: ["REVIEWER"],
+    permissions: [], must_change_password: false,
+  }} onTabChange={() => undefined} />);
+  const notes = await screen.findAllByLabelText("Ghi chú thẩm định nguồn");
+  expect(notes).toHaveLength(2);
+  fireEvent.change(notes[0], { target: { value: "GHI CHU A" } });
+  const categoryGroups = screen.getAllByText("Đất đai – Xây dựng");
+  fireEvent.click(categoryGroups[0].closest("label")!.querySelector("input")!);
+  // The second draft must start empty: nothing carries over from the first.
+  expect((screen.getAllByLabelText("Ghi chú thẩm định nguồn")[1] as HTMLInputElement).value)
+    .toBe("");
+  const secondTicks = screen.getAllByText("Đất đai – Xây dựng")[1]
+    .closest("label")!.querySelector("input") as HTMLInputElement;
+  expect(secondTicks.checked).toBe(false);
+  expect((screen.getAllByLabelText("Ghi chú thẩm định nguồn")[0] as HTMLInputElement).value)
+    .toBe("GHI CHU A");
+});
+
+// Lỗi 14: an automatically locked account must show as locked and offer "Mở khóa".
+it("shows an automatically locked account as locked and offers to unlock it", async () => {
+  const fetcher = vi.fn().mockImplementation((url: string) => {
+    const reply = (value: unknown, status = 200) =>
+      Promise.resolve(new Response(JSON.stringify(value), { status }));
+    if (url.endsWith("/admin/users")) {
+      return reply([{
+        id: "user-1", username: "e2e_nocat", display_name: "E2E", roles: ["USER"],
+        category_ids: [], review_category_ids: [], must_change_password: false,
+        disabled: false, auto_locked: true, locked_until: "2026-12-01T10:00:00Z",
+        created_at: "2026-01-01T00:00:00Z",
+      }]);
+    }
+    return reply([]);
+  });
+  vi.stubGlobal("fetch", fetcher);
+  render(<AdminPortal accessToken="admin-fixture" activeTab="users" currentUser={ADMIN}
+    onTabChange={() => undefined} />);
+  expect(await screen.findByText(/Tạm khóa \(sai mật khẩu\)/)).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Mở khóa" })).toBeInTheDocument();
+});

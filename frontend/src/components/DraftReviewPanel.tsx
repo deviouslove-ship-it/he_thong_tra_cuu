@@ -20,6 +20,7 @@ const OCR_FLAG_LABELS: Record<string, string> = {
   LITTLE_TEXT_FOR_INK: "trang có nhiều nội dung nhưng đọc được ít chữ (có thể sót bảng, dấu, chữ mờ)",
   SUSPECT_CHARACTERS: "có ký tự/từ không phải tiếng Việt",
   SUSPECT_POINT_MARKERS: "ký hiệu điểm có thể bị đọc nhầm (ví dụ “l)” thành “1)”)",
+  GARBAGE_LINES: "có dòng chỉ là ký hiệu rác, thường do bảng/kẻ ô đọc lẫn cột",
   DOCUMENT_NUMBER_NOT_FOUND: "không thấy số hiệu văn bản đã khai báo trong chữ OCR",
   ROTATED: "trang bị xoay, đã đọc lại sau khi xoay",
   table_layout_risk: "trang có bảng/kẻ ô, chữ OCR dễ lẫn cột — đọc lại bằng OCR AI hoặc đối chiếu bản giấy",
@@ -61,6 +62,9 @@ function OcrPageCheck({ task, onShowPage }: { task: ReviewTask; onShowPage: (pag
     </p>}
     {(diagnostics.suspect_markers?.length ?? 0) > 0 && <p className="evidence-meta">
       Dòng có ký hiệu điểm nghi đọc nhầm: {diagnostics.suspect_markers?.join(" | ")}
+    </p>}
+    {(diagnostics.garbage_lines?.length ?? 0) > 0 && <p className="evidence-meta">
+      Dòng chỉ có ký hiệu rác (đã loại khỏi chữ trang): {diagnostics.garbage_lines?.join(" | ")}
     </p>}
     {(diagnostics.low_confidence_words?.length ?? 0) > 0 && <p className="evidence-meta">
       Từ độ tin cậy thấp: {diagnostics.low_confidence_words?.join(", ")}

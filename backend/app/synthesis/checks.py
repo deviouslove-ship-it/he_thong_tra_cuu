@@ -396,3 +396,65 @@ def has_valid_vietnamese_diacritics(text: str) -> bool:
         return True
     accented = _VI_ACCENTED_RE.findall(cleaned)
     return len(accented) >= 2 and (len(accented) / len(letters)) >= 0.05
+
+
+# A clause read by OCR keeps fragments of broken reading ("chê độ bôi dưỡng bang hiện vật
+# < / =- / Ss", "1Š B6", "„¤¦¨").  A model shown them restates them as a normal quote.
+# They are removed from the text the model sees before any claim is checked; nothing is
+# corrected or rewritten, and the stored original stays untouched.
+_OCR_NOISE_GLYPHS = frozenset("<>={}#*~^@\\|§„¤¦¨©®°±¶¸¹²³¼½¾×÷⁄‰†‡¬")
+_OCR_TOKEN = re.compile(r"[0-9A-Za-zÀ-ỹĐđ]+")
+# "QH15", "NĐ-CP", "BCA": an all-caps abbreviation, not a misread syllable ("B6").
+_OCR_ABBREVIATION = re.compile(r"^[A-ZĐÀ-Ỹ]{2,6}\d{0,3}$")
+_VI_ALPHABET = frozenset(
+    "abcdefghijklmnopqrstuvwxyzđ"
+    "àáảãạăằắẳẵặâầấẩẫậèéẻẽẹêềểễệìíỉĩịòóỏõọôồốổỗộơờớởỡợùúủũụưừứửữựỳýỷỹỵ")
+_VI_VOWELS = frozenset("aeiouyàáảãạăằắẳẵặâầấẩẫậèéẻẽẹêềểễệìíỉĩịòóỏõọôồốổỗộơờớởỡợùúủũụưừứửữựỳýỷỹỵ")
+# Too little readable text left for a claim to be about anything.
+MIN_EVIDENCE_LETTERS = 12
+
+
+def _broken_token(token: str) -> bool:
+    """A token no Vietnamese legal text has as written ("1Š", "B6", "h2", "¤")."""
+
+    letters = [char for char in token.casefold() if char.isalpha()]
+    if any(char not in _VI_ALPHABET for char in letters):
+        return True
+    if any(char in _OCR_NOISE_GLYPHS for char in token):
+        return True
+    if letters and any(char.isdigit() for char in token) and not _OCR_ABBREVIATION.match(token):
+        return True
+    return len(letters) >= 3 and not any(char in _VI_VOWELS for char in letters)
+
+
+def ocr_noise_line(line: str) -> bool:
+    """True for a line that reads as a broken OCR fragment, not as legal text."""
+
+    text = unicodedata.normalize("NFC", line)
+    tokens = _OCR_TOKEN.findall(text)
+    if not tokens:
+        return bool(text.strip())  # a line of symbols only ("-----", "#####")
+    if sum(1 for char in text if char in _OCR_NOISE_GLYPHS) >= 3:
+        return True
+    broken = [token for token in tokens if _broken_token(token)]
+    if len(broken) >= 2 and len(broken) / len(tokens) >= 0.34:
+        return True
+    # A long mixed-case line without a single diacritic is a lost text layer, not
+    # Vietnamese prose.  An all-caps header ("CONG HOA XA HOI ...") is left alone.
+    letters = [char for char in text.casefold() if char.isalpha()]
+    upper = sum(1 for char in text if char.isalpha() and char.isupper())
+    accented = sum(1 for char in letters if char not in "abcdefghijklmnopqrstuvwxyzđ")
+    return len(letters) >= 20 and accented == 0 and upper * 2 <= len(letters)
+
+
+def strip_ocr_noise(text: str) -> str:
+    """``text`` without the lines that are broken OCR reading (never shown as evidence)."""
+
+    return "\n".join(line for line in str(text or "").splitlines()
+                     if not ocr_noise_line(line))
+
+
+def has_evidence_text(text: str, minimum: int = MIN_EVIDENCE_LETTERS) -> bool:
+    """False when too little readable text is left for the model to interpret."""
+
+    return sum(1 for char in text or "" if char.isalpha()) >= minimum

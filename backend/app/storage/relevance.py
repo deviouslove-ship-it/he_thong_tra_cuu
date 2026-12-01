@@ -40,7 +40,14 @@ from uuid import UUID
 from ..vietnamese_nlp.unicode_norm import _normalize_tone_spelling, normalize_text
 
 # Letters/digits plus combining marks (a decomposed text keeps its syllables whole).
-_TOKEN_RE = re.compile(r"[0-9A-Za-zÀ-ỹĐđ\u0300-\u036f]+")
+# A separator between two digits belongs to the number ("5.700.000", "12,5"), so the
+# amount survives as one token instead of becoming "5", "700" and "000".
+_TOKEN_RE = re.compile(
+    r"[0-9]+(?:[.,][0-9]+)*|\w+", re.UNICODE
+)
+# A grouped or decimal figure ("5.700.000", "12,5") is one number, not several.
+_FIGURE_RE = re.compile(r"\d+(?:[.,]\d+)+")
+_FIGURE_SLOT_RE = re.compile("\u0000(\\d+)\u0000")
 _SPLIT_RE = re.compile(r"[,;:.!?()\[\]{}\"“”'‘’«»/\\|…–—\-]+|\s-\s")
 _DOC_NUMBER_RE = re.compile(
     r"\b\d{1,5}/(?:\d{4}/)?[A-ZĐ][A-ZĐa-zđ0-9]*(?:-[A-ZĐa-zđ0-9]+)*", re.UNICODE
@@ -51,6 +58,27 @@ _REFERENCE_RE = re.compile(
 _NUMBER_BODY_RE = re.compile(
     r"\b\d{1,5}/\d{4}(?:/[0-9A-Za-zÀ-ỹĐđ]+(?:-[0-9A-Za-zÀ-ỹĐđ]+)*)?"
 )
+# A document number typed with a stray space inside its type code ("QH 15" for
+# "QH15", "QĐ - UBND" for "QĐ-UBND") is the same number: the space is typing noise,
+# not a separate citation.  The first alternative is the "code letters + space +
+# digits" shape; the second keeps a normal number complete up to its hyphen suffix.
+_DOC_NUMBER_LOOSE_RE = re.compile(
+    r"\b\d{1,5}\s*/\s*\d{4}\s*/\s*[A-Za-zÀ-ỹĐđ]{1,6}\s+\d{1,5}(?![\d/])"
+    r"|\b\d{1,5}\s*/\s*\d{4}\s*/\s*[A-Za-zÀ-ỹĐđ][A-Za-zÀ-ỹĐđ0-9]*"
+    r"(?:\s*[-\u2013]\s*[A-Za-zÀ-ỹĐđ0-9]+)*"
+)
+
+
+def strip_document_numbers(text: str) -> str:
+    """Blank out every cited document number, leaving a segment boundary.
+
+    A stray space inside the type code ("47/2024/QH 15") is typing noise, so the
+    whole citation is removed instead of leaving "15" behind as a keyword.
+    """
+
+    return _NUMBER_BODY_RE.sub(" | ", _DOC_NUMBER_LOOSE_RE.sub(" | ", text))
+
+
 _LISTING_TITLE_RE = re.compile(r"\bdanh muc\b.*\b(?:van ban|vbqppl)\b|\bhe thong hoa\b")
 
 # Function words and question words: they separate phrases and never count as evidence.
@@ -174,10 +202,22 @@ def analyze_terms(question: str) -> QueryTerms:
     """Phrase segments and bigram units of the question (references removed)."""
 
     text = normalize_text(question)
-    text = _NUMBER_BODY_RE.sub(" | ", _REFERENCE_RE.sub(" | ", text))
+    text = strip_document_numbers(_REFERENCE_RE.sub(" | ", text))
+    # Figures are masked before the phrase split: the split treats "." and "," as
+    # sentence punctuation, which used to break "5.700.000" into three numbers and made
+    # any question about an amount match nothing.  NUL is not a letter, so the masked
+    # figure survives _SPLIT_RE and is restored before tokenising.
+    figures: list[str] = []
+
+    def _mask(match: re.Match[str]) -> str:
+        figures.append(match.group(0))
+        return f"\u0000{len(figures) - 1}\u0000"
+
+    text = _FIGURE_RE.sub(_mask, text)
     segments: list[tuple[str, ...]] = []
     all_tokens: list[str] = []
     for chunk in _SPLIT_RE.split(text):
+        chunk = _FIGURE_SLOT_RE.sub(lambda m: figures[int(m.group(1))], chunk)
         tokens = [_norm_token(token) for token in _TOKEN_RE.findall(chunk)]
         all_tokens += tokens
         for words in _split_segment(tokens):

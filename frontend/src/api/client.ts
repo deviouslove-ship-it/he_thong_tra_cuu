@@ -736,6 +736,7 @@ export interface OcrDiagnostics {
   low_confidence_words?: string[];
   suspect_tokens?: string[];
   suspect_markers?: string[];
+  garbage_lines?: string[];
   ink_share?: number | null;
   rotation?: number;
   flags?: string[];

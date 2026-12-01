@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+from datetime import UTC, datetime
 from hashlib import sha256
 from io import BytesIO
 from pathlib import Path
@@ -613,6 +614,35 @@ async def test_admin_lock_self_guards_categories_and_lockout_details(
             assert details["retry_after_seconds"] > 0
             assert details["locked_until"]
             assert int(blocked_login.headers["Retry-After"]) > 0
+
+            # Lỗi 14 (a): an automatic credential lockout sets only locked_until, so the
+            # user list must report it instead of falling back to disabled_at alone.
+            users = await client.get("/api/v1/admin/users", headers=headers)
+            target = next(item for item in users.json() if item["id"] == target_id)
+            assert target["disabled"] is False
+            assert target["lock_kind"] == "disabled"
+            assert target["auto_locked"] is True
+            assert target["locked_until"] is not None
+            assert datetime.fromisoformat(target["locked_until"]) > datetime.now(UTC)
+
+            # Lỗi 14 (b): one admin unlock call clears the automatic lock, then the
+            # account can sign in again without the lock-then-unlock workaround.
+            auto_unlocked = await client.patch(
+                f"/api/v1/admin/users/{target_id}/lock",
+                headers=headers,
+                json={"disabled": False},
+            )
+            assert auto_unlocked.status_code == 200
+            users = await client.get("/api/v1/admin/users", headers=headers)
+            target = next(item for item in users.json() if item["id"] == target_id)
+            assert target["auto_locked"] is False
+            assert target["locked_until"] is None
+            assert (
+                await client.post(
+                    "/api/v1/auth/login",
+                    json={"username": "target", "password": "TargetPass!2026"},
+                )
+            ).status_code == 200
 
             # L02: locking through the list does not change category scope.
             await client.patch(
