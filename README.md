@@ -29,6 +29,20 @@ python scripts/bootstrap_extensions.py
 Migration sẽ báo `DB_EXTENSIONS_REQUIRED` kèm hướng dẫn này nếu thiếu `pgcrypto`/`vector`;
 sau khi tạo xong, role ứng dụng thường chạy migration mà không cần quyền superuser.
 
+### Phụ thuộc Python của backend (cài từ file khóa)
+
+Phụ thuộc khai báo trong `backend/pyproject.toml`. Cài vào `EvidenceRAG\backend-venv` **từ file khóa**, không cài tay từng gói và không bỏ `pypdf`:
+
+```powershell
+uv sync --project backend --extra dev --extra ocr
+# hoặc, cùng tập gói đã khóa hash cho Python 3.11:
+uv pip sync backend/requirements-dev.lock
+```
+
+`backend/uv.lock` khóa cả cây phụ thuộc (kể cả extra `dev` và `ocr`). `backend/requirements-dev.lock` là bản `uv pip compile --extra dev --generate-hashes --python-version 3.11`. Cả hai đều gồm **`pypdf`** (không kéo thêm gói nào) cùng `pypdfium2`. `pypdf` là phụ thuộc bắt buộc: khi nạp PDF, backend đọc chữ trong appearance của form widget (số hiệu, ngày ban hành điền vào chỗ trống của header). Thiếu `pypdf` thì các trường đó không điền được.
+
+Gói offline và gói LAN (`scripts/package-portable.ps1`, `scripts/build-lan-portable.ps1`) không cài lại từ PyPI. Chúng sao chép `EvidenceRAG\backend-venv\Lib\site-packages` — venv phải đã cài từ khóa ở trên — rồi kiểm tra `import pypdf` trước khi đóng gói. Gói thiếu `pypdf` sẽ dừng.
+
 Lần chạy đầu trên DB trống, `scripts/seed_local_runtime.py` tạo một danh mục thử và bốn
 tài khoản dùng mật khẩu `EVIDENCE_BOOTSTRAP_PASSWORD`, bắt buộc đổi ở lần đăng nhập đầu:
 

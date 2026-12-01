@@ -6,6 +6,7 @@ Các đường dẫn dưới đây là placeholder cấu hình, không phải gi
 
 1. Owner cấp `installation.programs_root` qua deployment profile hoặc `EVIDENCE_PROGRAMS_ROOT`.
 2. Cài runtime/tool/model theo dependency manifest dưới root; không sửa PATH toàn hệ thống.
+   Phụ thuộc Python của backend (kể cả **`pypdf`**, bắt buộc khi đọc chữ form widget lúc nạp PDF) cài từ file khóa, không cài tay từng gói: `uv sync --project backend --extra dev --extra ocr` hoặc `uv pip sync backend/requirements-dev.lock` vào `EvidenceRAG\backend-venv`. `backend/uv.lock` và `backend/requirements-dev.lock` đã khóa `pypdf` (không có phụ thuộc riêng) cùng `pypdfium2`.
 3. Cấu hình `DATABASE_URL`, data/log/backup root riêng. Để bật API nhập PDF nháp, đặt `EVIDENCE_DOCUMENT_STORE_ROOT` là đường dẫn tuyệt đối của kho tài liệu có quyền truy cập giới hạn; PDF gốc được lưu theo SHA-256 dưới `originals/`. Đây là dữ liệu triển khai, tách khỏi Core và không được đặt cứng trong mã.
 4. Áp migration trong maintenance window.
 5. Chạy `verify-egress`, smoke test, backup và restore.
@@ -15,7 +16,7 @@ Các đường dẫn dưới đây là placeholder cấu hình, không phải gi
 
 `scripts/package-portable.ps1 -PackageDirectory <thư mục đích> [-Zip] [-Force] [-SkipBuild]`
 tạo một thư mục tự chứa (khoảng 216 MB, 77 MB khi nén) gồm: Python chuyển vị trí được và các
-gói của backend (không dùng venv vì venv ghi cứng đường dẫn), PostgreSQL kèm pgvector và
+gói của backend đã cài từ `backend/uv.lock` hoặc `backend/requirements-dev.lock` (gồm **`pypdf`**; script kiểm tra `import pypdf` và dừng nếu thiếu; không dùng venv vì venv ghi cứng đường dẫn), PostgreSQL kèm pgvector và
 `vcruntime140*.dll`, bản web đã build, mã backend, bộ khởi chạy (`evidence.ps1` +
 `start/stop/status/open-firewall/close-firewall.cmd`), `config\evidence.env` và `README.txt`.
 

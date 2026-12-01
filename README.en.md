@@ -27,6 +27,20 @@ python scripts/bootstrap_extensions.py
 
 Migration reports `DB_EXTENSIONS_REQUIRED` with this instruction when `pgcrypto`/`vector` are missing; after the extensions exist, the application role normally runs migrations without superuser rights.
 
+### Backend Python dependencies (install from the lock files)
+
+Dependencies are declared in `backend/pyproject.toml`. Install the locked set as a whole into `EvidenceRAG\backend-venv`, including required `pypdf`:
+
+```powershell
+uv sync --project backend --extra dev --extra ocr
+# or the hashed set pinned for Python 3.11:
+uv pip sync backend/requirements-dev.lock
+```
+
+`backend/uv.lock` pins the whole dependency tree (including the `dev` and `ocr` extras). `backend/requirements-dev.lock` is the `uv pip compile --extra dev --generate-hashes --python-version 3.11` output. Both include **`pypdf`** (it pulls in no further packages) together with `pypdfium2`. `pypdf` is required: on PDF intake the backend reads text from form-widget appearances (the document number and issue date filled into blank header slots). Without `pypdf` those fields stay empty.
+
+The offline and LAN packages (`scripts/package-portable.ps1`, `scripts/build-lan-portable.ps1`) do not install from PyPI. They copy `EvidenceRAG\backend-venv\Lib\site-packages` — that venv must already be installed from the lock files above — then check `import pypdf` before packaging. A package missing `pypdf` stops.
+
 On the first run against an empty database, `scripts/seed_local_runtime.py` creates a trial category and four accounts that use the password `EVIDENCE_BOOTSTRAP_PASSWORD`; a password change is forced at first login:
 
 | Account | Role | Used for |

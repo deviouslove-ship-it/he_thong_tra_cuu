@@ -6,6 +6,7 @@ English counterpart of `README.md` (the Vietnamese original). The paths below ar
 
 1. The owner provides `installation.programs_root` through the deployment profile or `EVIDENCE_PROGRAMS_ROOT`.
 2. Install runtimes/tools/models per the dependency manifest under that root; do not change the system-wide PATH.
+   Backend Python dependencies, including required **`pypdf`** (reads form-widget text on PDF intake), come from the lock files rather than a hand-picked `pip install`: `uv sync --project backend --extra dev --extra ocr` or `uv pip sync backend/requirements-dev.lock` into `EvidenceRAG\backend-venv`. `backend/uv.lock` and `backend/requirements-dev.lock` pin `pypdf` (no further dependencies) together with `pypdfium2`.
 3. Configure `DATABASE_URL` and separate data/log/backup roots. To enable the draft-PDF intake API, set `EVIDENCE_DOCUMENT_STORE_ROOT` to the absolute path of a document store with restricted access; original PDFs are stored by SHA-256 under `originals/`. This is deployment data, separate from the Core, and must not be hard-coded.
 4. Apply migrations in a maintenance window.
 5. Run `verify-egress`, a smoke test, backup and restore.
@@ -13,7 +14,7 @@ English counterpart of `README.md` (the Vietnamese original). The paths below ar
 
 ## Ready-to-run package (portable): the simplest way to run on another machine
 
-`scripts/package-portable.ps1 -PackageDirectory <target folder> [-Zip] [-Force] [-SkipBuild]` creates a self-contained folder (about 216 MB, 77 MB compressed) with: relocatable Python and the backend packages (no venv, because a venv hard-codes paths), PostgreSQL with pgvector and `vcruntime140*.dll`, the built web app, backend code, the launcher (`evidence.ps1` + `start/stop/status/open-firewall/close-firewall.cmd`), `config\evidence.env` and `README.txt`.
+`scripts/package-portable.ps1 -PackageDirectory <target folder> [-Zip] [-Force] [-SkipBuild]` creates a self-contained folder (about 216 MB, 77 MB compressed) with: relocatable Python and the backend packages already installed from `backend/uv.lock` or `backend/requirements-dev.lock` (including **`pypdf`**; the script checks `import pypdf` and stops if it is missing; no venv, because a venv hard-codes paths), PostgreSQL with pgvector and `vcruntime140*.dll`, the built web app, backend code, the launcher (`evidence.ps1` + `start/stop/status/open-firewall/close-firewall.cmd`), `config\evidence.env` and `README.txt`.
 
 - No hard-coded paths or IPs: every path is computed from the location of `evidence.ps1`; the access address is detected at run time; ports/bind addresses are configured in `evidence.env`. The packaging script scans text files and stops if any development-machine path remains.
 - The package is **clean**: no database, documents, accounts or passwords. The first run creates a new PostgreSQL cluster (UTF8, locale C, `scram-sha-256`, listening on `127.0.0.1` only), the `evidence_rag` database, a random password (`secrets\postgres.password`), runs migrations and creates four accounts `admin/curator/reviewer/chuyenvien` with one random initial password (or `-BootstrapPassword`). It approves no document.
