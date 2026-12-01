@@ -28,7 +28,7 @@ class Settings:
     auth_ttl_seconds: int = 8 * 60 * 60
     query_timeout_seconds: float = 45
     pdf_timeout_seconds: float = 120
-    search_statement_timeout_ms: int = 15000
+    search_statement_timeout_ms: int = 25000
     search_rate_limit_per_minute: int = 30
     search_max_page_depth: int = 1000
     search_count_cap: int = 8000
@@ -103,7 +103,7 @@ class Settings:
             query_timeout_seconds=float(os.getenv("EVIDENCE_QUERY_TIMEOUT_SECONDS", "45")),
             pdf_timeout_seconds=float(os.getenv("EVIDENCE_PDF_TIMEOUT_SECONDS", "120")),
             search_statement_timeout_ms=int(
-                os.getenv("EVIDENCE_SEARCH_STATEMENT_TIMEOUT_MS", "15000")
+                os.getenv("EVIDENCE_SEARCH_STATEMENT_TIMEOUT_MS", "25000")
             ),
             search_rate_limit_per_minute=int(
                 os.getenv("EVIDENCE_SEARCH_RATE_PER_MINUTE", "30")

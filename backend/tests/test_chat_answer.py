@@ -176,3 +176,42 @@ def test_excerpt_without_a_figure_still_quotes_from_the_start() -> None:
     answer = composed.answer
     assert answer is not None
     assert "Người lao động làm việc theo chế độ hợp đồng lao động" in answer.summary
+
+
+def test_fee_question_prefers_fee_table_over_repeal_clause() -> None:
+    """Bug 9: Q&A on fee rates selects the fee rate table over a repealing clause."""
+    repeal_text = (
+        "1. Bãi bỏ Nghị quyết số 31/2017/NQ-HĐND ngày 06 tháng 12 năm 2017 của Hội đồng nhân dân "
+        "tỉnh về lệ phí đăng ký cư trú."
+    )
+    fee_text = (
+        "1. Mức thu lệ phí đăng ký cư trú như sau: Đăng ký thường trú: 15.000 đồng/lần đăng ký; "
+        "Đăng ký tạm trú, gia hạn tạm trú: 10.000 đồng/lần đăng ký; Tách hộ: 10.000 đồng/lần."
+    )
+    doc_id = str(uuid4())
+    repeal_item = {
+        **_item(
+            doc_id, "Khoản 1 Điều 5", repeal_text, rank=1,
+            number="04/2022/NQ-HĐND", title="Nghị quyết quy định lệ phí đăng ký cư trú",
+        ),
+        "path": "000005:dieu:5/000001:khoan:1",
+    }
+    fee_item = {
+        **_item(
+            doc_id, "Khoản 1 Điều 4", fee_text, rank=2,
+            number="04/2022/NQ-HĐND", title="Nghị quyết quy định lệ phí đăng ký cư trú",
+        ),
+        "path": "000004:dieu:4/000001:khoan:1",
+    }
+    composed = compose(
+        question="Mức thu lệ phí đăng ký cư trú theo Nghị quyết 04/2022/NQ-HĐND là bao nhiêu?",
+        phrases=["lệ phí đăng ký cư trú"],
+        items=[repeal_item, fee_item],
+        rules=[],
+        as_of=AS_OF,
+    )
+    answer = composed.answer
+    assert answer is not None
+    assert "15.000" in answer.summary
+    assert "Điều 4" in answer.points[0]
+

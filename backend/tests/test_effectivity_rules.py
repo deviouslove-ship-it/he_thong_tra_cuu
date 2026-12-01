@@ -746,3 +746,60 @@ def test_clause_restating_its_article_does_not_add_a_second_row() -> None:
     assert [(rel.action, rel.target.number) for rel in extraction.relations] == [
         ("repeal", "74/2025/QĐ-UBND")
     ]
+
+
+def test_circular_79_2024_article_39_extracts_both_repeals_without_title_citation() -> None:
+    """Bug 3: Điều 39(2) of 79/2024/TT-BCA extracts 24/2023 (repeal) & 28/2024 (Điều 2)."""
+    from app.effectivity.service import _deduplicate_proposal_rows
+
+    tt79 = "79/2024/TT-BCA"
+    inline_clause = NodeText(
+        "c2", "clause", "000039:dieu:39/000002:khoan:2",
+        "2. Kể từ ngày Thông tư này có hiệu lực thi hành, các văn bản sau đây hết hiệu lực "
+        "thi hành: a) Thông tư số 24/2023/TT-BCA ngày 01 tháng 7 năm 2023 của Bộ trưởng "
+        "Bộ Công an quy định về cấp, thu hồi đăng ký, biển số xe cơ giới, trừ trường hợp "
+        "quy định tại khoản 7 Điều này; "
+        "b) Điều 2 Thông tư số 28/2024/TT-BCA ngày 29 tháng 6 năm 2024 của Bộ trưởng Bộ Công an "
+        "sửa đổi, bổ sung một số điều của Thông tư số 32/2023/TT-BCA ngày 01 tháng 8 năm 2023 "
+        "và Thông tư số 24/2023/TT-BCA.",
+        parent_id="a39",
+    )
+    res_inline = extract_relations(
+        [_article("Điều 39. Hiệu lực thi hành", "a39"), inline_clause],
+        own_number_key=number_key(tt79),
+        title="Thông tư",
+        document_number=tt79,
+        effective_from=date(2025, 1, 1),
+    )
+    summary = [(r.action, r.target.number, r.target_path) for r in res_inline.relations]
+    assert summary == [
+        ("repeal", "24/2023/TT-BCA", None),
+        ("repeal_partial", "28/2024/TT-BCA", "Điều 2"),
+    ]
+    assert "32/2023/TT-BCA" not in {r.target.number for r in res_inline.relations}
+    assert res_inline.relations[0].condition and "khoản 7" in res_inline.relations[0].condition
+
+    # Bug 4: basis law after "không còn phù hợp với" & deduplication of queue rows.
+    basis_res = _qd_relations(
+        "Điều 1. Bãi bỏ Quyết định số 74/2025/QĐ-UBND do không còn phù hợp với "
+        "Luật Tổ chức chính quyền địa phương số 72/2025/QH15."
+    )
+    assert [(r.action, r.target.number) for r in basis_res.relations] == [
+        ("repeal", "74/2025/QĐ-UBND")
+    ]
+    assert [r.target.number for r in basis_res.references] == ["72/2025/QH15"]
+
+    deduped = _deduplicate_proposal_rows([
+        {"source_document_id": "s1", "source_node_id": "n1", "action": "repeal",
+         "target_number": "74/2025/QĐ", "target_path": None, "review_status": "draft",
+         "resolution_state": "unresolved", "confidence": 0.8},
+        {"source_document_id": "s1", "source_node_id": "n1", "action": "repeal",
+         "target_number": "74/2025/QĐ-UBND", "target_path": None, "review_status": "draft",
+         "resolution_state": "resolved", "confidence": 0.9},
+        {"source_document_id": "s1", "source_node_id": "n1", "action": "repeal",
+         "target_number": "74/2025/QĐ-UBND", "target_path": None, "review_status": "draft",
+         "resolution_state": "unresolved", "confidence": 0.8},
+    ])
+    assert len(deduped) == 1
+    assert deduped[0]["target_number"] == "74/2025/QĐ-UBND"
+

@@ -793,6 +793,7 @@ export interface SideView {
   text_original: string;
   page_start: number | null;
   page_end: number | null;
+  ocr?: boolean;
 }
 
 export interface DiffSegmentView {
@@ -854,6 +855,7 @@ export interface DocumentSide {
   version_id: string;
   version_number: number;
   effectivity: EffectivityView;
+  has_ocr?: boolean;
 }
 
 export interface CompareSummary {

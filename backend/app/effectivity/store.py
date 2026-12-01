@@ -275,19 +275,37 @@ async def extract_version_relations(connection: Any, version_id: UUID) -> dict[s
             reference.kind, reference.target.number, reference.quote, reference.key,
         )
         counts["references"] += int(inserted is not None)
+    skip_keys = {
+        (proposal.source_node_id, proposal.action, proposal.target.number_key,
+         (proposal.target_path or "").strip().lower())
+        for proposal in extraction.relations
+        if proposal.target is not None
+    }
     counts["node_dates"] = await _store_node_dates(connection, meta, nodes)
-    counts["node_relations"] = await _store_node_amendments(connection, meta, nodes, own_key)
+    counts["node_relations"] = await _store_node_amendments(
+        connection, meta, nodes, own_key, skip_keys=skip_keys,
+    )
     return counts
 
 
 async def _store_node_amendments(
-    connection: Any, meta: Any, nodes: Sequence[NodeText], own_key: str | None,
+    connection: Any,
+    meta: Any,
+    nodes: Sequence[NodeText],
+    own_key: str | None,
+    *,
+    skip_keys: set[tuple[str, str, str, str]] | frozenset[tuple[str, str, str, str]] = frozenset(),
 ) -> int:
     """G3: "Sửa đổi khoản X Điều Y như sau" -> node-level proposal matched on the tree."""
 
     added = 0
     targets: dict[str, tuple[str, UUID | None]] = {}
+    seen_item_keys: set[tuple[str, str, str, str]] = set(skip_keys)
     for node, ref, action, path in node_amendment_items(nodes, own_number_key=own_key):
+        dedup_key = (node.node_id, action, ref.number_key, path.strip().lower())
+        if dedup_key in seen_item_keys:
+            continue
+        seen_item_keys.add(dedup_key)
         if ref.number_key not in targets:
             targets[ref.number_key] = await match_target(
                 connection, ref, exclude_document=meta["id"]

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Sequence
 from datetime import UTC, date, datetime
 from typing import Any
@@ -14,6 +15,7 @@ from ..storage.security_context import (
     set_system_security_context,
     set_user_security_context,
 )
+from .extract import number_key
 from .resolver import STATUSES
 from .store import (
     clause_view,
@@ -115,6 +117,57 @@ def _proposal(row: Any) -> dict[str, Any]:
     }
 
 
+_TRUNCATED_DRAFT_RE = re.compile(r"^\d{1,5}[a-z]?/\d{4}/[A-ZĐ]+$")
+
+
+def _deduplicate_proposal_rows(rows: Sequence[Any]) -> list[Any]:
+    """Prune truncated-number drafts (when full number exists) and duplicate pairs."""
+    full_keys_by_source: dict[str, set[str]] = {}
+    for row in rows:
+        num = str(row["target_number"] or "").strip()
+        if not num:
+            continue
+        src = str(row["source_document_id"])
+        full_keys_by_source.setdefault(src, set()).add(number_key(num))
+
+    best: dict[tuple[str, str, str, str, str], Any] = {}
+    order: list[tuple[str, str, str, str, str]] = []
+    for row in rows:
+        src = str(row["source_document_id"])
+        num = str(row["target_number"] or "").strip()
+        nkey = number_key(num) if num else ""
+        if (
+            row["review_status"] == "draft"
+            and num
+            and _TRUNCATED_DRAFT_RE.match(num)
+            and any(k.startswith(nkey + "-") for k in full_keys_by_source.get(src, ()))
+        ):
+            continue
+        dedup_key = (
+            src,
+            str(row["source_node_id"]),
+            str(row["action"]),
+            nkey,
+            str(row["target_path"] or "").strip().lower(),
+        )
+        existing = best.get(dedup_key)
+        if existing is None:
+            best[dedup_key] = row
+            order.append(dedup_key)
+        else:
+            existing_score = (
+                1 if existing["resolution_state"] == "resolved" else 0,
+                float(existing["confidence"] or 0.0),
+            )
+            candidate_score = (
+                1 if row["resolution_state"] == "resolved" else 0,
+                float(row["confidence"] or 0.0),
+            )
+            if candidate_score > existing_score:
+                best[dedup_key] = row
+    return [best[key] for key in order]
+
+
 async def list_proposals(
     pool: Any, *, reviewer_id: UUID, status: str | None = "draft",
     source_document_id: UUID | None = None, limit: int = 200, offset: int = 0,
@@ -123,9 +176,10 @@ async def list_proposals(
 
     async with pool.acquire() as connection, connection.transaction(readonly=True):
         await set_staff_security_context(connection, reviewer_id)
-        rows = await connection.fetch(
+        raw_rows = await connection.fetch(
             _PROPOSAL_SQL, reviewer_id, status, source_document_id, limit, offset
         )
+    rows = _deduplicate_proposal_rows(raw_rows)
     groups: dict[str, dict[str, Any]] = {}
     for row in rows:
         key = str(row["source_document_id"])
@@ -553,6 +607,17 @@ async def extract_all(pool: Any, *, actor_id: UUID | None) -> dict[str, Any]:
                     _date(detected.get("issue_date")),
                 )
                 totals["dates_detected"] = totals.get("dates_detected", 0) + 1
+            await connection.execute(
+                """DELETE FROM node_amendments a
+                   WHERE a.source_document_id = $1
+                     AND a.review_status = 'draft'
+                     AND a.proposed_by = 'rule'
+                     AND a.superseded_by IS NULL
+                     AND NOT EXISTS (
+                         SELECT 1 FROM node_amendments other WHERE other.superseded_by = a.id
+                     )""",
+                version["document_id"],
+            )
             counts = await extract_version_relations(connection, version["id"])
             for key, value in counts.items():
                 totals[key] = totals.get(key, 0) + int(value)

@@ -122,6 +122,7 @@ class LogicalNode:
     taxonomy_codes: tuple[str, ...] = ()
     # L17: nearest Điều/Mục/Chương heading, used for subject and taxonomy matching.
     parent_heading: str | None = None
+    ocr: bool = False
 
 
 @dataclass(frozen=True)
@@ -143,6 +144,7 @@ class NodeRecord:
     embedding: tuple[float, ...] | None = None
     taxonomy_codes: tuple[str, ...] = ()
     parent_heading: str | None = None
+    ocr: bool = False
 
 
 def stitch_logical_nodes(records: Sequence[NodeRecord]) -> list[LogicalNode]:
@@ -191,6 +193,7 @@ def _build_logical_node(group: list[NodeRecord], ordinal: int) -> LogicalNode:
         embedding=first.embedding,
         parent_heading=first.parent_heading,
         taxonomy_codes=first.taxonomy_codes,
+        ocr=any(record.ocr for record in group),
     )
 
 

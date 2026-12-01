@@ -733,8 +733,16 @@ export function EvidenceChat({
             signal: controller.signal, idempotencyKey: newIdempotencyKey(), onTurnId,
           });
         } catch (caught) {
-          // The failed turn was invalidated (e.g. memory item deleted): ask again.
-          if (!(caught instanceof ApiRequestError && caught.code === "TURN_NOT_FOUND")) throw caught;
+          // If the failed turn cannot be retried cleanly (not found, cancelled,
+          // busy or server error), start a fresh turn instead of repeating the old failure.
+          if (!(caught instanceof ApiRequestError) ||
+              caught.status === 401 ||
+              caught.status === 410 ||
+              caught.status === 429 ||
+              caught.code === "CLIENT_TIMEOUT" ||
+              caught.code === "QUERY_TIMEOUT") {
+            throw caught;
+          }
         }
       }
       lastTurnRef.current = null;

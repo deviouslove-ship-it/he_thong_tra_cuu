@@ -784,6 +784,9 @@ export function DocumentComparePage({ accessToken, preset }: DocumentComparePage
               <strong>{result.left_doc.document_number ?? result.left_doc.title}</strong>
               <span>{result.left_doc.title}</span>
               <small>Phiên bản {result.left_doc.version_number}</small>
+              {result.left_doc.has_ocr && (
+                <span className="tag tag-warning">OCR (từ bản scan)</span>
+              )}
               <EffectivityBadges view={result.left_doc.effectivity} />
             </div>
             <span className="compare-vs">so với</span>
@@ -791,9 +794,22 @@ export function DocumentComparePage({ accessToken, preset }: DocumentComparePage
               <strong>{result.right_doc.document_number ?? result.right_doc.title}</strong>
               <span>{result.right_doc.title}</span>
               <small>Phiên bản {result.right_doc.version_number}</small>
+              {result.right_doc.has_ocr && (
+                <span className="tag tag-warning">OCR (từ bản scan)</span>
+              )}
               <EffectivityBadges view={result.right_doc.effectivity} />
             </div>
           </div>
+
+          {(result.left_doc.has_ocr ||
+            result.right_doc.has_ocr ||
+            result.items.some((item) => item.left?.ocr || item.right?.ocr)) && (
+            <p className="compare-ocr-warning notice-box" role="note">
+              Cảnh báo OCR: Một hoặc cả hai văn bản sử dụng nội dung nhận dạng từ bản scan (OCR)
+              nên có thể có sai khác nhỏ về ký tự hoặc định dạng; vui lòng kiểm tra lại bằng bản
+              PDF gốc trước khi kết luận.
+            </p>
+          )}
 
           <div aria-label="Tổng hợp kết quả so sánh" className="compare-summary-cards" role="group">
             <div className="compare-count-card" data-kind="added">

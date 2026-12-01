@@ -10,12 +10,31 @@ import re
 NODE_FILTER = "/*node_filter*/"
 
 _VI_UPPER = "ÀÁẠẢÃÂẦẤẬẨẪĂẰẮẶẲẴÈÉẸẺẼÊỀẾỆỂỄÌÍỊỈĨÒÓỌỎÕÔỒỐỘỔỖƠỜỚỢỞỠÙÚỤỦŨƯỪỨỰỬỮỲÝỴỶỸĐ"
+_NUM_FOLD_FROM = (
+    "àáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩ"
+    "òóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđ"
+    "ÀÁẠẢÃÂẦẤẬẨẪĂẰẮẶẲẴÈÉẸẺẼÊỀẾỆỂỄÌÍỊỈĨ"
+    "ÒÓỌỎÕÔỒỐỘỔỖƠỜỚỢỞỠÙÚỤỦŨƯỪỨỰỬỮỲÝỴỶỸĐÐ"
+    "\u2010\u2011\u2012\u2013\u2014\u2015\u2212"
+)
+_NUM_FOLD_TO = (
+    "aaaaaaaaaaaaaaaaaeeeeeeeeeeeiiiii"
+    "ooooooooooooooooouuuuuuuuuuuyyyyyd"
+    "aaaaaaaaaaaaaaaaaeeeeeeeeeeeiiiii"
+    "ooooooooooooooooouuuuuuuuuuuyyyyydd"
+    "-------"
+)
 
 
 def number_key_sql(column: str) -> str:
     """SQL search key for a document number; mirrors ``canonical_document_number``."""
 
-    return f"lower(translate(regexp_replace({column}, '\\s+', '', 'g'), 'đĐ–—', 'dd--'))"
+    translated = (
+        f"lower(translate(regexp_replace(COALESCE({column}, ''), '\\s+', '', 'g'), "
+        f"'{_NUM_FOLD_FROM}', '{_NUM_FOLD_TO}'))"
+    )
+    without_prefix = f"regexp_replace({translated}, '^so:?(?=[0-9])', '')"
+    return f"btrim(regexp_replace({without_prefix}, '-{{2,}}', '-', 'g'), '.-/')"
 
 
 def vi_lower_sql(expression: str, *, builtin_unicode: bool = False) -> str:
@@ -185,13 +204,16 @@ def _tier_parts(kind: str) -> tuple[str, str, str, str]:
 
     if kind == "phrase":
         condition = (
-            f"$1::text <> '' AND {_FOLDED} "
-            f"AND ({_ALL_TERMS} OR ($12::text <> '' AND {_NUMBER_KEY} = $12))"
+            f"($1::text <> '' AND {_FOLDED} AND {_ALL_TERMS}) "
+            f"OR ($12::text <> '' AND {_NUMBER_KEY} = $12)"
         )
         node_condition = (
             f"($1::text <> '' AND {_FOLDED} AND {_ALL_TERMS}) OR ($12::text <> '')"
         )
-        tier = f"CASE WHEN {_EXACT} THEN 1 ELSE 2 END"
+        tier = (
+            f"CASE WHEN $12::text <> '' AND {_NUMBER_KEY} = $12 THEN 1 "
+            f"WHEN {_EXACT} THEN 1 ELSE 2 END"
+        )
         score = """ts_rank_cd(to_tsvector('simple'::regconfig, text_folded),
                               phraseto_tsquery('simple'::regconfig, $2))"""
     elif kind == "terms":

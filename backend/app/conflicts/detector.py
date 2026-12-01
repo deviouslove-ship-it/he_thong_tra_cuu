@@ -184,9 +184,10 @@ _BOILERPLATE_PATTERNS: tuple[re.Pattern[str], ...] = (
         r"co hieu luc(?:\s+thi hanh)?\s+ke tu ngay\b"
     ),
     re.compile(
-        r"\bchiu trach nhiem thi hanh\s+"
+        r"\b(?:chiu trach nhiem thi hanh|to chuc thuc hien)\s+"
         r"(?:nghi dinh|thong tu|quyet dinh|chi thi|luat|phap lenh)\s+nay\b"
     ),
+    re.compile(r"\.{4,}|_{4,}|…{2,}"),
 )
 
 _BOILERPLATE_HEADING_RE = re.compile(
@@ -260,14 +261,14 @@ _LOCAL_LEVEL_VI: tuple[tuple[str, str], ...] = (
 _AGENCY_TITLE_RE = re.compile(
     r"(?:(?:Bộ\s+trưởng\s+)?Bộ|(?:Giám\s+đốc\s+)?Sở|(?:Tổng\s+)?Cục|Chi\s+cục)\s+"
     r"[A-ZĐÀÁẢÃẠĂẰẮẲẴẶÂẦẤẨẪẬÈÉẺẼẸÊỀẾỂỄỆÌÍỈĨỊÒÓỎÕỌÔỒỐỔỖỘƠỜỚỞỠỢÙÚỦŨỤƯỪỨỬỮỰỲÝỶỸỴ]"
-    r"[A-Za-zÀ-ỹĐđ0-9\s\-–&,]{1,80}"
+    r"[A-Za-zÀ-ỹĐđ0-9\s\-–&]{1,80}"
 )
 _AGENCY_STOP_SPLIT_RE = re.compile(
     r"(?<!\w)(?:"
     r"quyết định|cấp|phê duyệt|thẩm định|thu hồi|kiểm tra|ban hành|thanh tra|"
     r"thực hiện|quy định|hướng dẫn|có trách nhiệm|chủ trì|phối hợp|báo cáo|"
-    r"tổ chức|xem xét|giải quyết|tiếp nhận|quản lý|nộp|gửi|tại|theo|của|"
-    r"cho|đối với|là|phải|được|không|trên|trong|về|và các|hoặc"
+    r"tổ chức|xem xét|giải quyết|tiếp nhận|quản lý|nộp|gửi|thuộc|trực\s+thuộc|"
+    r"tại|theo|của|cho|đối với|là|phải|được|không|trên|trong|về|và các|hoặc"
     r")(?!\w)"
 )
 
@@ -361,8 +362,8 @@ def _domain_content_words(text: str) -> list[str]:
 def is_boilerplate_normative_node(node: LogicalNode) -> bool:
     """Return True for non-substantive legal preambles, VBHN headers, or closing clauses."""
 
-    stripped = node.text_original.strip()
-    folded = re.sub(r"\s+", " ", node.text_folded).strip()
+    stripped = _strip_recipient_block(node.text_original).strip()
+    folded = re.sub(r"\s+", " ", fold_text(stripped)).strip()
     if not folded:
         return True
     if (
@@ -376,6 +377,16 @@ def is_boilerplate_normative_node(node: LogicalNode) -> bool:
         if len(remainder) < 12 or not _ARTICLE_RULE_CUE_RE.search(remainder):
             return True
     if _BOILERPLATE_HEADING_RE.search(folded) and len(folded) < 420:
+        return True
+    if (
+        re.match(
+            r"^(?:mau\s+so\s+[0-9a-z]+|ban\s+ke\s+khai|giay\s+de\s+nghi|don\s+de\s+nghi)\b",
+            folded,
+        )
+        and not _ARTICLE_RULE_CUE_RE.search(folded)
+    ):
+        return True
+    if len(re.findall(r"\.{4,}|_{4,}|…{2,}", stripped)) >= 3:
         return True
     return any(pattern.search(folded) for pattern in _BOILERPLATE_PATTERNS)
 
@@ -1039,14 +1050,23 @@ def _format_local_authority_vi(matched_folded: str) -> str:
     return f"{prefix}{body} {cap}{level}".strip()
 
 
+_RECIPIENT_LINE_START_RE = re.compile(
+    r"^(?:\d+[a-z]?[.)]\s*)?(?:noi\s+nhan(?:\s*/\s*noi\s+gui)?|noi\s+gui)\s*"
+    r"(?::$|:(?=\s*(?:$|-|•|\bnhu\s|\bcac\s|\bbo\s|\bchinh\s+phu|\bthu\s+tuong"
+    r"|\bubnd\b|\bhdnd\b|\bcuc\b|\btong\s+cuc\b|\bso\s|\bluu\b)))"
+)
+_RECIPIENT_INLINE_RE = re.compile(
+    r"(?:[.;]\s+|\s{2,})(?:Nơi\s+nhận|Nơi\s+gửi)\s*:"
+    r"(?=\s*(?:-|•|Như\b|Các\b|Bộ\b|Cục\b|Tổng\s+cục\b|Ủy\b|Thủ\b|Chính\b|Văn\b|Sở\b|UBND\b|HĐND\b|Lưu\b))",
+    re.IGNORECASE,
+)
+
+
 def _strip_recipient_block(text: str) -> str:
     """L12: drop a trailing ``Nơi nhận:`` block from a node's original text.
 
-    The block lists every agency the document is sent to, so its agency names say
-    nothing about who holds the power a clause grants: reading them made two unrelated
-    documents look like they assigned the same task to different authorities.  Only a
-    block that starts its own line and runs to the end of the text (or to a standard
-    closing line) is removed; a clause that merely mentions the words keeps its text.
+    Handles standalone headers ("Nơi nhận:"), numbered clause headers ("3. Nơi nhận:"),
+    and inline/two-column OCR blocks ("... thi hành. Nơi nhận: - Bộ ...; - Lưu: VT.").
     """
 
     lines = text.splitlines()
@@ -1055,11 +1075,16 @@ def _strip_recipient_block(text: str) -> str:
             index
             for index, line in enumerate(lines)
             if fold_text(line).strip().rstrip(":").strip() in _RECIPIENT_HEADER_FOLDED
+            or _RECIPIENT_LINE_START_RE.match(fold_text(line).strip())
         ),
         None,
     )
     if start is None:
-        return text
+        inline = _RECIPIENT_INLINE_RE.search(text)
+        if inline is None:
+            return text
+        cut_at = inline.start() + (1 if text[inline.start()] in ".;" else 0)
+        return text[:cut_at].strip()
     end = next(
         (
             index
@@ -1104,18 +1129,55 @@ _AUTHORITY_GENERIC_WORDS = frozenset({
 })
 
 
+_PARENT_AGENCY_QUALIFIER_PREFIXES = (
+    "bo ",
+    "tong cuc ",
+    "uy ban ",
+    "ubnd ",
+    "chinh phu",
+    "thu tuong",
+    "hdnd ",
+)
+
+
+def _authorities_equivalent(auth_a: str, auth_b: str) -> bool:
+    """Return True when two agency keys denote the same or subordinate/parent unit."""
+
+    if not auth_a or not auth_b:
+        return False
+    if auth_a == auth_b:
+        return True
+    short, long = (auth_a, auth_b) if len(auth_a) <= len(auth_b) else (auth_b, auth_a)
+    if long.startswith(short + " "):
+        suffix = long[len(short) + 1:].strip()
+        if any(
+            suffix == prefix.strip() or suffix.startswith(prefix)
+            for prefix in _PARENT_AGENCY_QUALIFIER_PREFIXES
+        ):
+            return True
+    return False
+
+
+def _shares_equivalent_authority(keys_a: set[str], keys_b: set[str]) -> bool:
+    return any(_authorities_equivalent(ka, kb) for ka in keys_a for kb in keys_b)
+
+
 def _authority_action_groups(node: LogicalNode) -> list[tuple[str, frozenset[str]]]:
     """Map each authority mentioned in a sentence to the action words of that sentence."""
 
     authority_map = _extract_authority_map(node)
     if not authority_map:
         return []
+    clean_orig = _strip_recipient_block(node.text_original)
+    if not clean_orig:
+        return []
     groups: list[tuple[str, frozenset[str]]] = []
-    for sentence in _SENTENCE_BOUNDARY.split(node.text_folded):
-        present = [key for key in authority_map if key and key in sentence]
+    for raw_sentence in _SENTENCE_BOUNDARY.split(fold_text(clean_orig)):
+        norm_sentence = normalize_issuing_authority(raw_sentence)
+        present = [key for key in authority_map if key and key in norm_sentence]
         if not present:
             continue
-        words = set(_domain_content_words(sentence))
+        words = set(_domain_content_words(raw_sentence))
         for key in present:
             words -= set(key.split())
         action = frozenset(words - _AUTHORITY_GENERIC_WORDS)
@@ -1136,21 +1198,33 @@ def _has_authority_divergence(
     if not map_a or not map_b or set(map_a) == set(map_b):
         return (False, auth_a, auth_b)
 
-    text_a = pair.node_a.node.text_folded
-    text_b = pair.node_b.node.text_folded
+    text_a = fold_text(_strip_recipient_block(pair.node_a.node.text_original))
+    text_b = fold_text(_strip_recipient_block(pair.node_b.node.text_original))
     # L17 precision: "Bộ X hướng dẫn; UBND tỉnh tổ chức kiểm tra" is a division of
     # labour, not a conflicting assignment.
     if _COORDINATION_RE.search(text_a) or _COORDINATION_RE.search(text_b):
         return (False, auth_a, auth_b)
     # L17 Stage 2: only the same action group assigned to two different agencies is a
-    # conflict; different actions are a normal division of responsibility.
+    # conflict; different actions or equivalent subordinate/parent forms are not.
     groups_a = _authority_action_groups(pair.node_a.node)
     groups_b = _authority_action_groups(pair.node_b.node)
     if groups_a and groups_b:
-        for authority_a, action_a in groups_a:
-            for authority_b, action_b in groups_b:
-                if authority_a != authority_b and action_a & action_b:
-                    return (True, auth_a, auth_b)
+        shared_a = {
+            authority_a
+            for authority_a, action_a in groups_a
+            if any(action_a & action_b for _, action_b in groups_b)
+        }
+        shared_b = {
+            authority_b
+            for authority_b, action_b in groups_b
+            if any(action_a & action_b for _, action_a in groups_a)
+        }
+        if not shared_a or not shared_b:
+            return (False, auth_a, auth_b)
+        if _shares_equivalent_authority(shared_a, shared_b):
+            return (False, auth_a, auth_b)
+        return (True, auth_a, auth_b)
+    if _shares_equivalent_authority(set(map_a), set(map_b)):
         return (False, auth_a, auth_b)
     has_authority_context = "tham_quyen_trach_nhiem" in pair.shared_labels or (
         bool(_AUTHORITY_VERBS_RE.search(text_a)) and bool(_AUTHORITY_VERBS_RE.search(text_b))
@@ -1184,13 +1258,21 @@ def _matching_amendment_actions(
             and am.valid_from > as_of_date
         ):
             continue
-        for src_ids, tgt_ids, tgt_key, tgt_doc in (
-            (ids_a, ids_b, key_b, doc_b),
-            (ids_b, ids_a, key_a, doc_a),
+        for src_doc, src_ids, tgt_ids, tgt_key, tgt_doc in (
+            (doc_a, ids_a, ids_b, key_b, doc_b),
+            (doc_b, ids_b, ids_a, key_a, doc_a),
         ):
-            if am.source_node_id not in src_ids:
+            node_matches = am.source_node_id in src_ids
+            doc_level_whole = (
+                am.source_document_id == src_doc
+                and am.target_document_id == tgt_doc
+                and am.target_node_id is None
+                and am.target_path is None
+                and action in {"replace", "repeal"}
+            )
+            if not node_matches and not doc_level_whole:
                 continue
-            target_matches = (
+            target_matches = doc_level_whole or (
                 (am.target_node_id is not None and am.target_node_id in tgt_ids)
                 or (
                     am.target_node_id is None
@@ -1207,6 +1289,41 @@ def _matching_amendment_actions(
             if target_matches:
                 actions.append(action)
     return tuple(sorted(set(actions)))
+
+
+def _has_pair_amendment_or_title_link(
+    pair: CandidatePair,
+    amendments: Sequence[ApprovedNodeAmendment],
+    references: Sequence[ApprovedNodeReference],
+) -> bool:
+    """True when a draft/approved amendment or title citation links the two documents."""
+
+    doc_a = pair.node_a.document_id
+    doc_b = pair.node_b.document_id
+    for am in amendments:
+        action = am.action.strip().lower()
+        if action not in AMENDMENT_PRECEDENCE_ACTIONS:
+            continue
+        if (
+            (am.source_document_id == doc_a and am.target_document_id == doc_b)
+            or (am.source_document_id == doc_b and am.target_document_id == doc_a)
+        ):
+            return True
+    for ref in references:
+        if ref.verified and ref.target_document_id in {doc_a, doc_b}:
+            return True
+    for src_title, tgt_num in (
+        (pair.node_a.document_title or "", pair.node_b.document_number),
+        (pair.node_b.document_title or "", pair.node_a.document_number),
+    ):
+        if src_title and tgt_num:
+            canon_tgt = canonical_document_number(tgt_num)
+            if canon_tgt and any(
+                canonical_document_number(m) == canon_tgt
+                for m in _DOC_NUMBER.findall(src_title)
+            ):
+                return True
+    return False
 
 
 def _has_cross_reference(
@@ -1457,9 +1574,10 @@ def classify_candidate_pair(
         node_a.effective_status_at_date not in INACTIVE_STATUSES
         and node_b.effective_status_at_date not in INACTIVE_STATUSES
     )
-    high_overlap = (
-        _overlap_titles_compatible(pair)
-        and
+    has_doc_link = _has_pair_amendment_or_title_link(
+        pair, approved_amendments, approved_references
+    )
+    high_overlap = _overlap_titles_compatible(pair) and (
         (
             pair.similarity_score is not None
             and (
@@ -1475,7 +1593,7 @@ def classify_candidate_pair(
             and pair.lexical_bigram >= OVERLAP_BIGRAM_THRESHOLD
         )
     )
-    if co_effective and not cross_ref_matched and high_overlap:
+    if co_effective and not cross_ref_matched and not has_doc_link and high_overlap:
         overlap_signals: tuple[str, ...] = ("scope_overlap_without_link",)
         base_signals_json["signals"] = list(overlap_signals)
         return ConflictCandidateFinding(

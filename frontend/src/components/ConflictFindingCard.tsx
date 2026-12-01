@@ -3,6 +3,7 @@ import {
   CONFLICT_HIGHLIGHT_LEGEND,
   extractAiScreenSummary,
 } from "./conflictHighlight";
+import { formatStructuralKeyVi } from "./documentDisplay";
 import { EffectivityBadges } from "./EffectivityBadges";
 import { OpenOriginalButton } from "./OpenOriginalButton";
 import type {
@@ -240,7 +241,10 @@ export function ConflictFindingCard({
           <div className="conflict-side-head">
             <strong className="conflict-doc-title">{sideAHeading}</strong>
             <span className="tag">
-              {finding.node_a_label || finding.node_a_path || "Đoạn văn"}
+              {finding.node_a_label ||
+                formatStructuralKeyVi(finding.node_a_path) ||
+                finding.node_a_path ||
+                "Đoạn văn"}
             </span>
             {finding.node_a_page_start != null && (
               <span className="tag page-tag">Trang {finding.node_a_page_start}</span>
@@ -285,7 +289,10 @@ export function ConflictFindingCard({
           <div className="conflict-side-head">
             <strong className="conflict-doc-title">{sideBHeading}</strong>
             <span className="tag">
-              {finding.node_b_label || finding.node_b_path || "Đoạn văn"}
+              {finding.node_b_label ||
+                formatStructuralKeyVi(finding.node_b_path) ||
+                finding.node_b_path ||
+                "Đoạn văn"}
             </span>
             {finding.node_b_page_start != null && (
               <span className="tag page-tag">Trang {finding.node_b_page_start}</span>

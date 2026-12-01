@@ -87,14 +87,16 @@ export function formatStructuralKeyVi(raw?: string | null): string {
   if (!key) return "";
   const parts: string[] = [];
   for (const token of key.split("/")) {
-    const piece = token.trim();
+    const piece = token.trim().replace(/^\d{1,6}:/, "");
     if (!piece) continue;
     if (piece.toLowerCase() === "doan") {
       parts.push("Đoạn văn");
       continue;
     }
     const [name, value = ""] = piece.split(":");
-    const label = STRUCTURAL_KEY_LABELS[name.toLowerCase()];
+    const lowerName = name.toLowerCase();
+    if (lowerName === "tiep") continue;
+    const label = STRUCTURAL_KEY_LABELS[lowerName];
     if (!label) continue;
     const cleaned = value.replace(/:/g, "").trim();
     parts.push(cleaned ? `${label} ${cleaned}` : label);

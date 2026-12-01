@@ -1580,4 +1580,80 @@ describe("ConflictReviewPage & Phase 2 UI", () => {
     );
     await waitFor(() => expect(cleanupBodies).toEqual([{ include_completed: false }]));
   });
+
+  it("drops off-topic passing-mention circulars when focused wage decrees exist (Bug 5)", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockImplementation((url: string, init?: RequestInit) => {
+        const reply = (value: unknown) =>
+          Promise.resolve(new Response(JSON.stringify(value), { status: 200 }));
+        if (url.endsWith("/api/v1/categories")) return reply([]);
+        if (url.includes("/api/v1/conflicts/scans")) return reply({ total: 0, items: [] });
+        if (url.endsWith("/api/v1/search/comprehensive") && init?.method === "POST") {
+          return reply({
+            result_set_id: "rs-focus",
+            query: "lương tối thiểu",
+            as_of_date: "2026-01-15",
+            page: 1,
+            page_size: 12,
+            view: "documents",
+            total_items: 4,
+            has_more: false,
+            items: [],
+            documents: [
+              {
+                rank: 1, document_id: "d1", document_version_id: "v1",
+                document_number: "399/2026/NĐ-CP",
+                title: "Quy định mức lương tối thiểu đối với người lao động", doc_type: "decree",
+                best_tier: "direct", tier_counts: {}, listing: false,
+                matched_clause_count: 3, has_more_clauses: false, clauses: [], groups: [],
+              },
+              {
+                rank: 2, document_id: "d2", document_version_id: "v2",
+                document_number: "74/2024/NĐ-CP",
+                title: "Quy định mức lương tối thiểu", doc_type: "decree",
+                best_tier: "direct", tier_counts: {}, listing: false,
+                matched_clause_count: 2, has_more_clauses: false, clauses: [], groups: [],
+              },
+              {
+                rank: 3, document_id: "d3", document_version_id: "v3",
+                document_number: "10/2026/TT-BYT",
+                title: "Quy định quản lý thiết bị y tế", doc_type: "circular",
+                best_tier: "direct", tier_counts: {}, listing: false,
+                matched_clause_count: 1, has_more_clauses: false, clauses: [], groups: [],
+              },
+              {
+                rank: 4, document_id: "d4", document_version_id: "v4",
+                document_number: "12/2026/TT-BNV",
+                title: "Quy định tiêu chuẩn chức danh công chức", doc_type: "circular",
+                best_tier: "direct", tier_counts: {}, listing: false,
+                matched_clause_count: 1, has_more_clauses: false, clauses: [], groups: [],
+              },
+            ],
+            hidden_items: 0,
+            scope: { documents_in_scope: 4, categories: [], as_of_date: "2026-01-15", statement: "" },
+            channels: {},
+            totals: { clauses: 7, documents: 4, only_semantic: 0, only_relation: 0, only_concept: 0 },
+            ranking: { reranked: false, reranked_count: 0, total: 4 },
+            concepts: [],
+            sections: [],
+            display: "all",
+          });
+        }
+        return reply({});
+      }),
+    );
+
+    render(<ConflictReviewPage accessToken="tok-focus" />);
+    fireEvent.click(screen.getByLabelText("Tìm nhanh theo chủ đề"));
+    fireEvent.change(screen.getByLabelText("Chủ đề / nội dung cần rà soát"), {
+      target: { value: "lương tối thiểu" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Tìm văn bản liên quan" }));
+    await screen.findByText(/Đã chọn 2\/20 văn bản liên quan/);
+    expect(screen.getByText(/399\/2026\/NĐ-CP/)).toBeInTheDocument();
+    expect(screen.getByText(/74\/2024\/NĐ-CP/)).toBeInTheDocument();
+    expect(screen.queryByText(/10\/2026\/TT-BYT/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/12\/2026\/TT-BNV/)).not.toBeInTheDocument();
+  });
 });

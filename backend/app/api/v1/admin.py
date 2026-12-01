@@ -53,6 +53,7 @@ from ...documents.management_read import detail as managed_document_detail
 from ...documents.management_read import list_documents
 from ...documents.management_read import original as managed_document_original
 from ...documents.management_write import DocumentAction, change_availability, change_version
+from ...documents.metadata_extract import extract_upload_metadata
 from ...documents.ocr import configured_ocr_engine
 from ...documents.preview import inspect_pdf_preview
 from ...documents.provenance import sha256_bytes
@@ -231,6 +232,27 @@ class EmbeddingPreflightRequest(BaseModel):
 class EmbeddingJobRequest(EmbeddingPreflightRequest):
     # The administrator saw the preflight counts and confirmed the rebuild.
     confirmed: bool = False
+
+
+class DraftMetadataPreviewResponse(BaseModel):
+    title: str | None = None
+    doc_type: str | None = None
+    document_number: str | None = None
+    issuing_body: str | None = None
+    publication_date: str | None = None
+    source_format: str | None = None
+    detected_from: str = "none"
+
+
+@router.post("/documents/drafts/inspect-metadata", response_model=DraftMetadataPreviewResponse)
+async def inspect_draft_metadata(
+    request: Request,
+    file: Annotated[UploadFile, File()],
+    _principal: Annotated[Principal, Depends(require_curator)],
+) -> DraftMetadataPreviewResponse:
+    upload = await _read_bounded_pdf(file, request.app.state.settings.max_upload_bytes)
+    extracted = await run_in_threadpool(extract_upload_metadata, file.filename, upload)
+    return DraftMetadataPreviewResponse(**extracted)
 
 
 @router.post("/documents/preview", response_model=PdfPreviewResponse)

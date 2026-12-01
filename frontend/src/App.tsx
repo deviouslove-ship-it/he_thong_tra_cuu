@@ -34,6 +34,7 @@ import {
 import { ClassificationBadge } from "./components/ClassificationBadge";
 import { LoginPanel } from "./components/LoginPanel";
 import { formatRoleList } from "./components/roleLabels";
+import { installVietnameseValidation } from "./components/viValidation";
 import { AdminPortal, type AdminTab } from "./pages/AdminPortal";
 import { ConflictReviewPage } from "./pages/ConflictReviewPage";
 import { DocumentComparePage } from "./pages/DocumentComparePage";
@@ -198,6 +199,8 @@ export default function App() {
   const [adminTab, setAdminTab] = useState<AdminTab>("categories");
   const [searchQuery, setSearchQuery] = useState<string>();
   const [comparePreset, setComparePreset] = useState<ComparePreset>();
+
+  useEffect(() => installVietnameseValidation(), []);
 
   const clearSessionState = useCallback(() => {
     clearStoredToken();

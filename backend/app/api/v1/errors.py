@@ -83,8 +83,8 @@ _MESSAGES = {
     "OCR_AI_CANCELLED": "Tác vụ OCR AI đã bị hủy.",
     "OCR_AI_NOT_CONFIGURED": "Chưa cấu hình model OCR cục bộ cho tác vụ này.",
     "OCR_AI_DISABLED": (
-        "OCR AI chưa bật trên máy chủ. Quản trị viên cần bật EVIDENCE_OCR_AI_ENABLED "
-        "rồi khởi động lại."
+        "Tính năng đọc trang bằng OCR AI hiện đang tắt trên máy chủ. "
+        "Vui lòng liên hệ quản trị viên để kích hoạt."
     ),
     "OCR_AI_EXPIRED": "Tác vụ đọc trang đã hết hạn. Hãy gửi yêu cầu mới.",
     "OCR_AI_MODEL_CHANGED": "Cấu hình hoặc model OCR đã thay đổi. Hãy tạo lại yêu cầu đọc trang.",

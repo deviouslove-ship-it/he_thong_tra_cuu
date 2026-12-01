@@ -353,21 +353,56 @@ export function ConflictReviewPage({
     );
   }
 
+function stripVietnameseDiacritics(input: string): string {
+  return input
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[đĐ]/g, "d")
+    .toLowerCase()
+    .trim();
+}
+
+function focusTopicDocuments<
+  T extends {
+    title: string;
+    display_title?: string | null;
+    matched_clause_count?: number;
+    clauses?: Array<{ heading?: string | null; match?: string }>;
+  },
+>(docs: T[], query: string): T[] {
+  const foldedQuery = stripVietnameseDiacritics(query).replace(/\s+/g, " ");
+  if (!foldedQuery || docs.length <= MIN_PICKED_DOCUMENTS) {
+    return docs;
+  }
+  const focused = docs.filter((doc) => {
+    const foldedTitle = stripVietnameseDiacritics(doc.display_title ?? doc.title ?? "");
+    if (foldedTitle.includes(foldedQuery)) {
+      return true;
+    }
+    const firstHeading = stripVietnameseDiacritics(doc.clauses?.[0]?.heading ?? "");
+    if (firstHeading && firstHeading.includes(foldedQuery)) {
+      return true;
+    }
+    return (doc.matched_clause_count ?? 0) >= 2;
+  });
+  return focused.length >= MIN_PICKED_DOCUMENTS ? focused : docs;
+}
+
   async function handleSearchByTopic(event: React.FormEvent) {
     event.preventDefault();
     const trimmed = topicQuery.trim();
     if (!accessToken || !trimmed) return;
     setTopicSearching(true);
     setTopicSearchError(undefined);
-    // LỖI 10: a document picks the scope only when a clause actually contains the
-    // topic's words ("direct").  The "related" tier also matches by meaning alone and
-    // pulled telecom, notary and logistics circulars into a "lương tối thiểu" sweep.
-    // It stays as a widening fallback so a broad topic can still find documents.
-    const searchDocuments = async (tiers: Array<"direct" | "related">) => {
+    const searchDocuments = async (
+      mode: "phrase" | "auto",
+      channels: Array<"exact" | "semantic">,
+      tiers: Array<"direct" | "related">,
+    ) => {
       const response = await runComprehensiveSearch(accessToken, {
         q: trimmed,
-        mode: "auto",
-        channels: ["exact", "semantic"],
+        mode,
+        channels,
         tier: tiers,
         display: "all",
         view: "documents",
@@ -377,9 +412,24 @@ export function ConflictReviewPage({
       return response.documents ?? [];
     };
     try {
-      let matched = await searchDocuments(["direct"]);
+      let matched = focusTopicDocuments(
+        await searchDocuments("phrase", ["exact"], ["direct"]),
+        trimmed,
+      );
       if (matched.length < MIN_PICKED_DOCUMENTS) {
-        matched = await searchDocuments(["direct", "related"]);
+        const directAuto = focusTopicDocuments(
+          await searchDocuments("auto", ["exact", "semantic"], ["direct"]),
+          trimmed,
+        );
+        if (directAuto.length > matched.length) {
+          matched = directAuto;
+        }
+      }
+      if (matched.length < MIN_PICKED_DOCUMENTS) {
+        const widened = await searchDocuments("auto", ["exact", "semantic"], ["direct", "related"]);
+        if (widened.length > matched.length) {
+          matched = widened;
+        }
       }
       const docs = matched.slice(0, MAX_PICKED_DOCUMENTS).map((doc) => ({
         id: doc.document_id,

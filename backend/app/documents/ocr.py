@@ -25,6 +25,7 @@ import os
 import re
 import subprocess
 import unicodedata
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Protocol
@@ -153,13 +154,48 @@ def split_garbage(text: str) -> tuple[str, list[str]]:
     return "\n".join(kept).strip(), removed
 
 
-def table_layout_risk(image: bytes) -> bool:
-    """Detect a scanned table from long horizontal/vertical dark lines (N20).
+TABLE_PAGE_WARNING = (
+    "Trang có bảng/kẻ ô — cần kiểm tra kỹ số liệu, tên hàng và cột sau khi OCR."
+)
 
-    Pixel projections are content-independent: a page with at least two long horizontal
-    and two long vertical rules is usually a form/table and OCR with ``--psm 3`` often
-    interleaves columns.  ``recognize`` retries those pages with ``--psm 6`` and keeps
-    whichever reading has better confidence.
+
+def _has_contiguous_rule(
+    values: Sequence[int], threshold: int, min_run: int, max_gap: int = 2
+) -> bool:
+    """True when a row/column has a nearly continuous dark stroke of length >= ``min_run``."""
+    run = 0
+    gap = 0
+    for val in values:
+        if val < threshold:
+            run += 1 + gap
+            gap = 0
+            if run >= min_run:
+                return True
+        elif run > 0:
+            if gap < max_gap:
+                gap += 1
+            else:
+                run = 0
+                gap = 0
+    return False
+
+
+def _distinct_line_count(positions: Sequence[int], min_spacing: int = 6) -> int:
+    count = 0
+    last = -min_spacing - 1
+    for pos in positions:
+        if pos - last >= min_spacing:
+            count += 1
+            last = pos
+    return count
+
+
+def table_layout_risk(image: bytes) -> bool:
+    """Detect a scanned table from contiguous horizontal/vertical dark rules (N20).
+
+    Uses continuous run-length detection rather than full-page ink density so partial
+    tables (e.g. a wage table covering 20-40% of page height) are still caught while
+    ordinary horizontal lines of printed characters do not false-trigger.
     """
 
     try:
@@ -173,22 +209,34 @@ def table_layout_risk(image: bytes) -> bool:
             width, height = gray.size
             if width < 20 or height < 20:
                 return False
+            histogram = gray.histogram()
             data = list(gray.getdata())
     except Exception:  # corrupted image is reported by the OCR step itself
         return False
-    dark = 110
+    total = sum(histogram) or 1
+    running, background = 0, 255
+    for level in range(255, -1, -1):
+        running += histogram[level]
+        if running >= total * 0.5:
+            background = level
+            break
+    dark = max(90, min(170, background - 35))
+    min_h_run = max(12, int(width * 0.25))
+    min_v_run = max(10, int(height * 0.14))
 
-    horizontal = 0
-    for y in range(height):
-        row = data[y * width:(y + 1) * width]
-        if sum(1 for value in row if value < dark) >= width * 0.55:
-            horizontal += 1
-    vertical = 0
-    for x in range(width):
-        column = [data[y * width + x] for y in range(height)]
-        if sum(1 for value in column if value < dark) >= height * 0.55:
-            vertical += 1
-    return horizontal >= 2 and vertical >= 2
+    h_rows = [
+        y
+        for y in range(height)
+        if _has_contiguous_rule(data[y * width:(y + 1) * width], dark, min_h_run)
+    ]
+    if _distinct_line_count(h_rows) < 2:
+        return False
+    v_cols = [
+        x
+        for x in range(width)
+        if _has_contiguous_rule(data[x::width], dark, min_v_run)
+    ]
+    return _distinct_line_count(v_cols) >= 2
 
 
 def diagnose(text: str, words: list[tuple[str, float]], *, ink_share: float | None,
@@ -201,6 +249,7 @@ def diagnose(text: str, words: list[tuple[str, float]], *, ink_share: float | No
     markers = marker_anomalies(text)
     garbage = garbage_lines(text)
     flags: list[str] = []
+    warnings: list[str] = []
     if not text.strip():
         flags.append("NO_TEXT")
     if confidences and (mean < LOW_MEAN_CONFIDENCE or share > LOW_SHARE):
@@ -217,13 +266,14 @@ def diagnose(text: str, words: list[tuple[str, float]], *, ink_share: float | No
         flags.append("ROTATED")
     if table_risk:
         flags.append("table_layout_risk")
+        warnings.append(TABLE_PAGE_WARNING)
     return {
         "engine": "tesseract", "words": len(confidences), "mean_confidence": mean,
         "low_confidence_share": share,
         "low_confidence_words": [word for word, _ in sorted(low, key=lambda item: item[1])][:15],
         "suspect_tokens": suspects, "suspect_markers": markers, "garbage_lines": garbage,
         "ink_share": ink_share, "rotation": rotation, "table_risk": table_risk,
-        "flags": flags,
+        "flags": flags, "warnings": warnings,
     }
 
 

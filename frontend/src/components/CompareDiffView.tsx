@@ -152,6 +152,11 @@ function SideHeader({ side, doc, sourceFormat, accessToken, sideName }: {
     <div className="compare-side-head">
       <strong className="compare-side-label">{sideLabel(side)}</strong>
       {pages && <span className="tag page-tag">{pages}</span>}
+      {side.ocr && (
+        <span className="tag tag-warning" title="Văn bản nhận dạng OCR từ bản scan">
+          OCR (bản scan)
+        </span>
+      )}
       <ClassificationBadge level={doc.classification_level} rank={doc.classification_rank} />
       <EffectivityBadges compact view={doc.effectivity} />
       <OpenOriginalButton

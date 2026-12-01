@@ -140,9 +140,16 @@ def _canonical_value(value: float) -> str:
     return str(int(value)) if float(value).is_integer() else f"{value:g}"
 
 
-_STRUCTURAL_NUMBER_RE = re.compile(
-    r"(?i)\b(?:điều|khoản|điểm|chương|mục|phần|phụ\s+lục)\s+(\d+[a-z]?)\b"
+_STRUCTURAL_LIST_RE = re.compile(
+    r"(?i)\b(?:điều|khoản|điểm|chương|mục|phần|phụ\s+lục)\s+(?:từ\s+)?"
+    r"([0-9a-zđ]+(?:\s*(?:,|;|đến|-|–|(?:và|hoặc)(?!\s*\d+\s*"
+    r"(?:ngày|tháng|năm|giờ|phút|%|đồng|triệu|tỷ|nghìn|trăm|đối\s+tượng|lần|người|km|kg|lít|m\b|cm\b|mm\b)))"
+    r"\s*(?:điều|khoản|điểm|chương|mục|phần|phụ\s+lục)?\s*[0-9a-zđ]+)*)"
 )
+_LEADING_ITEM_ORDINAL_RE = re.compile(
+    r"(?:^|\n|[.;:]\s+)\s*(\d+)(?=[a-zđ]?\s*[.)]\s+)", re.IGNORECASE,
+)
+_DOC_REF_TOKEN_RE = re.compile(r"\b(\d{1,5})[a-z]?/(?:(\d{4})/)?[A-ZĐ][0-9A-Za-zĐđ\-]*\b")
 # L13: a wage/benefit table declares its unit once ("Mức lương tối thiểu (đồng/tháng)")
 # and lists bare cells below, so those cells reach ``numbers_changed`` instead of
 # ``amounts_changed``.  Thousands grouping, or a unit declared for the whole block,
@@ -157,9 +164,17 @@ _DECLARED_MONEY_UNIT = re.compile(
 
 def _structural_numbers(*texts: str) -> set[str]:
     numbers: set[str] = set()
-    for text in texts:
-        for match in _STRUCTURAL_NUMBER_RE.finditer(text or ""):
+    for raw in texts:
+        text = raw or ""
+        for match in _STRUCTURAL_LIST_RE.finditer(text):
+            for num in re.findall(r"\b(\d+)[a-z]?\b", match.group(1), re.IGNORECASE):
+                numbers.add(_canonical_number(num))
+        for match in _LEADING_ITEM_ORDINAL_RE.finditer(text):
             numbers.add(_canonical_number(match.group(1)))
+        for match in _DOC_REF_TOKEN_RE.finditer(text):
+            numbers.add(_canonical_number(match.group(1)))
+            if match.group(2):
+                numbers.add(_canonical_number(match.group(2)))
     return numbers
 
 

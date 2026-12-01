@@ -770,3 +770,45 @@ def test_speed_figure_stays_medium_impact() -> None:
     )
     assert result.signals.numbers_changed
     assert result.signals.impact_level == "medium"
+
+
+def test_structural_ordinals_and_cited_article_lists_not_flagged_as_figure_changes() -> None:
+    """Bug 7 & 12: leading ordinals, Điều lists, doc numbers ignored; OCR flag propagated."""
+    from uuid import uuid4
+
+    from app.analysis.signals import NodeRecord, stitch_logical_nodes
+
+    left = _node(
+        "dieu:2/khoan:9",
+        "9. Thực hiện theo quy định tại Điều 147, 148, 149 của văn bản 12/VBHN-BCA.",
+        ordinal=0,
+    )
+    right = _node(
+        "dieu:2/khoan:10",
+        "10. Thực hiện theo quy định tại Điều 147, 150 của văn bản 14/VBHN-BCA.",
+        ordinal=0,
+    )
+    result = diff_pair(
+        AlignedPair(left=left, right=right, alignment_method="structural_key")
+    )
+    assert result.signals.numbers_changed == ()
+
+    stitched = stitch_logical_nodes([
+        NodeRecord(
+            node_id=uuid4(),
+            node_type="clause",
+            path="000001:dieu:1",
+            text_original="Nội dung OCR",
+            ocr=True,
+        ),
+        NodeRecord(
+            node_id=uuid4(),
+            node_type="paragraph",
+            path="000001:dieu:1/tiep:1",
+            text_original="Tiếp theo",
+            ocr=False,
+        ),
+    ])
+    assert len(stitched) == 1
+    assert stitched[0].ocr is True
+

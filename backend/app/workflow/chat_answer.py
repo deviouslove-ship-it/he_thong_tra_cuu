@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import re
 from collections import OrderedDict
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import date
 from typing import Any, Literal
@@ -63,6 +63,24 @@ _STATUS_TEXT = {
     AmendmentStatus.SUSPENDED: "đang bị tạm ngưng hiệu lực",
     AmendmentStatus.NOT_YET_EFFECTIVE: "chưa có hiệu lực",
 }
+_ASK_FIGURE_RE = re.compile(
+    r"\b(?:bao\s+nhiêu|mức\s+thu|mức\s+lương|mức\s+phạt|mức\s+phí|lệ\s+phí|phí|"
+    r"tỷ\s+lệ|thời\s+hạn|bao\s+lâu|giá\s+trị)\b",
+    re.IGNORECASE,
+)
+_FRAMEWORK_HEADING_RE = re.compile(
+    r"\b(?:hiệu\s+lực\s+thi\s+hành|tổ\s+chức\s+thực\s+hiện|trách\s+nhiệm\s+thi\s+hành|"
+    r"điều\s+khoản\s+thi\s+hành)\b",
+    re.IGNORECASE,
+)
+_REPEAL_LEAD_RE = re.compile(
+    r"^\s*(?:\d+[a-z]?\.\s*|[a-zđ]\)\s*)?(?:bãi\s+bỏ|hết\s+hiệu\s+lực)\b",
+    re.IGNORECASE,
+)
+_EFFECTIVITY_QUESTION_RE = re.compile(
+    r"\b(?:hiệu\s+lực|bãi\s+bỏ|thay\s+thế|hết\s+hiệu\s+lực)\b",
+    re.IGNORECASE,
+)
 
 
 def _folded_words(text: str) -> str:
@@ -219,8 +237,14 @@ def _quote_with_figure(text: str, limit: int) -> str:
     if begin:
         space = clean.rfind(" ", 0, begin)  # never cut inside a word
         begin = space + 1 if space >= 0 else begin
-    window = clean[begin:begin + limit].strip(" ,;:")
-    return ("…" if begin else "") + window + ("…" if begin + limit < len(clean) else "")
+    raw_end = begin + limit
+    if raw_end < len(clean):
+        cut = clean.rfind(" ", begin, raw_end)
+        end = cut if cut > begin + limit * 0.6 else raw_end
+    else:
+        end = len(clean)
+    window = clean[begin:end].strip(" ,;:")
+    return ("…" if begin else "") + window + ("…" if end < len(clean) else "")
 
 
 def _date(value: Any) -> date | None:
@@ -276,7 +300,8 @@ def compose(
         document_role = roles[document_id]
         limit = 1 if document_role == "reference" else max_clauses
         picked, also = _pick_clauses(members, rules, limit,
-                                     keep_listing=document_role == "reference")
+                                     keep_listing=document_role == "reference",
+                                     question=question)
         if strict and document_role != "reference" and any(
                 strict <= aspects_in(focus, [item["quote_exact"], item.get("heading") or ""])
                 for item in members if not item.get("listing")):
@@ -376,6 +401,7 @@ def compose(
         documents_in_scope=documents_in_scope,
         missing_aspect=(focus.aspect_label, focus.subject_text)
         if strict and not aspect_documents else None,
+        quotes={item.evidence_id: item.quote_exact for item in composition.evidence},
     )
     return composition
 
@@ -393,6 +419,7 @@ def _article_key(item: dict[str, Any]) -> str:
 
 def _pick_clauses(
     members: list[dict[str, Any]], rules: Sequence[Rule], limit: int, *, keep_listing: bool,
+    question: str = "",
 ) -> tuple[list[dict[str, Any]], dict[str, list[str]]]:
     """At most ``limit`` clauses, one per Điều: the best one represents its article.
 
@@ -402,16 +429,29 @@ def _pick_clauses(
     """
 
     usable = [item for item in members if keep_listing or not item.get("listing")] or members
+    asks_figure = bool(question and _ASK_FIGURE_RE.search(question))
+    asks_effectivity = bool(question and _EFFECTIVITY_QUESTION_RE.search(question))
 
     def framework(item: dict[str, Any]) -> bool:
-        codes = {code for _, code in topics_of(rules, _topic_heading(item), "")}
+        heading_text = _topic_heading(item) or ""
+        codes = {code for _, code in topics_of(rules, heading_text, "")}
         # Sample forms appended to a document ("Mẫu số …, ban hành kèm theo …") restate
         # the subject in their own title; the articles that regulate it come first.
         form = bool(_FORM_RE.search(item.get("quote_exact") or ""))
+        if not asks_effectivity and (
+            _FRAMEWORK_HEADING_RE.search(heading_text)
+            or _REPEAL_LEAD_RE.search(item.get("quote_exact") or "")
+        ):
+            return True
         return bool(codes & FRAMEWORK_GROUPS) or form
 
-    def order(item: dict[str, Any]) -> tuple[bool, bool, float, int]:
-        return (item.get("tier") != "direct", framework(item),
+    def lacks_figure(item: dict[str, Any]) -> bool:
+        if not asks_figure:
+            return False
+        return not bool(_FIGURE.search(item.get("quote_exact") or ""))
+
+    def order(item: dict[str, Any]) -> tuple[bool, bool, bool, float, int]:
+        return (item.get("tier") != "direct", framework(item), lacks_figure(item),
                 -float(item.get("relevance") or 0.0), int(item.get("rank") or 0))
 
     def heading_only(item: dict[str, Any]) -> bool:
@@ -473,19 +513,29 @@ def _document_name(document: AnswerDocument) -> str:
     return f"{kind} {number}"
 
 
-def _best_excerpt(document: AnswerDocument) -> str:
-    """The clause excerpt that best answers the question (direct tier first, numbers)."""
+def _best_excerpt(
+    document: AnswerDocument, quotes: Mapping[str, str] | None = None,
+) -> str:
+    """The clause excerpt that best answers the question (direct tier first, real figures)."""
+
+    def clause_text(clause: AnswerClause) -> str:
+        full = (quotes or {}).get(clause.evidence_id) or ""
+        excerpt = (clause.excerpt.text or "").strip()
+        if full and not _FIGURE.search(excerpt) and _FIGURE.search(full):
+            return full.strip()
+        return excerpt or full.strip()
 
     clauses = sorted(
         document.clauses,
         key=lambda clause: (
             0 if clause.tier == "direct" else 1,
-            0 if any(char.isdigit() for char in clause.excerpt.text or "") else 1,
+            0 if _FIGURE.search(clause_text(clause)) else 1,
+            0 if any(char.isdigit() for char in clause_text(clause)) else 1,
             0 if clause.match in {"phrase", "number"} else 1,
         ),
     )
     for clause in clauses:
-        text = (clause.excerpt.text or "").strip()
+        text = clause_text(clause)
         if text:
             return text
     return ""
@@ -496,6 +546,7 @@ def _answer(
     topics: OrderedDict[str, list[tuple[str, str]]], as_of: date, result_set_id: str | None,
     extra_documents: int, weak_count: int, documents_in_scope: int | None,
     missing_aspect: tuple[str, str] | None = None,
+    quotes: Mapping[str, str] | None = None,
 ) -> ChatAnswer:
     def effectivity_rank(item: AnswerDocument) -> int:
         """L11: documents in force are listed before replaced/repealed ones."""
@@ -533,7 +584,7 @@ def _answer(
                    + (f" và {len(related)} văn bản có nội dung liên quan" if related else "")
                    + ". Điều, khoản cụ thể và trích dẫn nguyên văn ở danh sách bên dưới.")
         # N21: the summary itself carries the value/number from the clause, not only a title.
-        first_excerpt = _best_excerpt(direct[0]) if direct else ""
+        first_excerpt = _best_excerpt(direct[0], quotes=quotes) if direct else ""
         if first_excerpt:
             summary += f" Căn cứ nêu: “{_quote_with_figure(first_excerpt, 240)}”."
         in_force = [item for item in direct if effectivity_rank(item) == 0]
@@ -561,7 +612,7 @@ def _answer(
                  + (f" — {articles}" if articles else "") + ".")
         # L11/N21: quote the best clause even when effectivity is unknown, so the
         # answer carries the amount/deadline instead of only a heading.
-        excerpt = _best_excerpt(document)
+        excerpt = _best_excerpt(document, quotes=quotes)
         if excerpt:
             label = ("Trích đoạn đang áp dụng" if document.role == "direct"
                      else "Trích đoạn liên quan")

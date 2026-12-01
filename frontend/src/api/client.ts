@@ -728,6 +728,31 @@ export function fetchAdminDraftPdf(
   });
 }
 
+export interface DraftMetadataPreview {
+  title?: string | null;
+  doc_type?: string | null;
+  document_number?: string | null;
+  issuing_body?: string | null;
+  publication_date?: string | null;
+  source_format?: string | null;
+  detected_from?: string;
+}
+
+export function inspectAdminDraftMetadata(
+  accessToken: string,
+  file: File,
+  signal?: AbortSignal,
+): Promise<DraftMetadataPreview> {
+  const form = new FormData();
+  form.append("file", file);
+  return request("/api/v1/admin/documents/drafts/inspect-metadata", {
+    method: "POST",
+    headers: bearerHeader(accessToken),
+    body: form,
+    signal,
+  });
+}
+
 /** Diagnostics of one OCR page (documents/ocr.py); for the reviewer, never evidence. */
 export interface OcrDiagnostics {
   words?: number;
@@ -739,6 +764,8 @@ export interface OcrDiagnostics {
   garbage_lines?: string[];
   ink_share?: number | null;
   rotation?: number;
+  table_risk?: boolean;
+  warnings?: string[];
   flags?: string[];
 }
 

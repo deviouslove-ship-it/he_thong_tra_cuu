@@ -751,7 +751,11 @@ export function AdminDocumentDetailPanel({
           </nav>}
           <p className="evidence-meta">Chỉ mục theo nghĩa: {detail.embedding.index_ready
             ? `${detail.embedding.indexed_nodes}/${detail.embedding.total_nodes} mục đã lập chỉ mục`
-            : "Chưa có chỉ mục hoạt động"}</p>
+            : "Chưa có chỉ mục hoạt động"}
+            {detail.embedding.index_ready
+              && detail.embedding.indexed_nodes === 0
+              && detail.embedding.total_nodes > 0
+              && " (Quản trị viên có thể bổ sung vector tại mục AI & Kiểm toán → Embedding)"}</p>
         </div>
       </> : <p className="evidence-meta">Tài khoản này chỉ có quyền xem thông tin quản lý của văn bản.</p>}
       {(detail.can_review || detail.can_submit) && <div className="document-detail-section">

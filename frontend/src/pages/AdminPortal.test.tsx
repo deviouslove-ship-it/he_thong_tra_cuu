@@ -761,3 +761,65 @@ it("shows an automatically locked account as locked and offers to unlock it", as
   expect(await screen.findByText(/Tạm khóa \(sai mật khẩu\)/)).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Mở khóa" })).toBeInTheDocument();
 });
+
+it("offers Nghị quyết doc type, auto-fills metadata on file select, and validates forms in Vietnamese (Bugs 14 & 15)", async () => {
+  const fetcher = vi.fn().mockImplementation((url: string, init?: RequestInit) => {
+    const reply = (value: unknown, status = 200) =>
+      Promise.resolve(new Response(JSON.stringify(value), { status }));
+    if (url.endsWith("/documents/drafts/inspect-metadata") && init?.method === "POST") {
+      return reply({
+        title: "Nghị quyết quy định mức thu lệ phí cư trú",
+        doc_type: "resolution",
+        document_number: "04/2022/NQ-HĐND",
+        issuing_body: "Hội đồng nhân dân tỉnh Tuyên Quang",
+        publication_date: "2022-07-07",
+        source_format: "pdf",
+        detected_from: "content",
+      });
+    }
+    return reply([]);
+  });
+  vi.stubGlobal("fetch", fetcher);
+
+  render(
+    <AdminPortal
+      accessToken="curator-fixture"
+      activeTab="documents"
+      currentUser={{
+        id: "curator",
+        username: "curator",
+        display_name: "Biên tập",
+        roles: ["CURATOR"],
+        permissions: [],
+        must_change_password: false,
+      }}
+      onTabChange={() => undefined}
+    />,
+  );
+
+  // Nghị quyết option is present in Loại văn bản selector.
+  const docTypeSelect = screen.getByLabelText("Loại văn bản") as HTMLSelectElement;
+  expect(within(docTypeSelect).getByRole("option", { name: "Nghị quyết" })).toHaveValue("resolution");
+
+  // Submitting empty form shows Vietnamese error rather than native English popup.
+  fireEvent.submit(screen.getByRole("button", { name: "Tạo bản nháp" }).closest("form")!);
+  expect(await screen.findByText("Vui lòng nhập tiêu đề văn bản.")).toBeInTheDocument();
+
+  // Picking a file auto-fills metadata from inspect-metadata response.
+  const chooser = screen.getByLabelText("Tệp văn bản gốc (PDF, Word, TXT)");
+  fireEvent.change(chooser, {
+    target: { files: [new File(["%PDF-1.4"], "04-2022-NQ-HDND.pdf", { type: "application/pdf" })] },
+  });
+
+  await waitFor(() => {
+    expect(screen.getByLabelText("Tiêu đề văn bản")).toHaveValue(
+      "Nghị quyết quy định mức thu lệ phí cư trú",
+    );
+  });
+  expect(docTypeSelect).toHaveValue("resolution");
+  expect(screen.getByLabelText(/Số hiệu/)).toHaveValue("04/2022/NQ-HĐND");
+  expect(screen.getByLabelText(/Cơ quan ban hành/)).toHaveValue(
+    "Hội đồng nhân dân tỉnh Tuyên Quang",
+  );
+  expect(screen.getByLabelText(/Ngày ban hành/)).toHaveValue("2022-07-07");
+});

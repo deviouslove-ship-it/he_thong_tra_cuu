@@ -690,12 +690,13 @@ class ConflictScanWorker:
                       COALESCE(a.source_document_id, sn.document_id) AS source_document_id,
                       COALESCE(a.target_document_id, tn.document_id) AS target_document_id,
                       a.source_node_id,
-                      a.target_node_id, a.target_path, a.action, a.valid_from, a.source_quote
+                      a.target_node_id, a.target_path, a.action, a.valid_from, a.source_quote,
+                      a.review_status
                FROM node_amendments a
                JOIN document_nodes sn ON sn.id = a.source_node_id
                JOIN document_versions sv ON sv.id = sn.document_version_id
                LEFT JOIN document_nodes tn ON tn.id = a.target_node_id
-               WHERE a.review_status = 'approved'
+               WHERE a.review_status IN ('approved', 'draft')
                  AND a.superseded_by IS NULL
                  AND sv.review_status = 'approved'
                  AND sv.retired_at IS NULL
@@ -708,6 +709,7 @@ class ConflictScanWorker:
         for arow in amend_rows:
             src_doc = arow["source_document_id"]
             tgt_doc = arow["target_document_id"]
+            is_approved = arow["review_status"] == "approved"
             approved_amendments.append(
                 ApprovedNodeAmendment(
                     source_document_id=src_doc,
@@ -718,10 +720,10 @@ class ConflictScanWorker:
                     action=arow["action"],
                     amendment_id=arow["id"],
                     valid_from=arow["valid_from"],
-                    approved=True,
+                    approved=is_approved,
                 )
             )
-            if src_doc is not None and tgt_doc is not None:
+            if is_approved and src_doc is not None and tgt_doc is not None:
                 pair_key = (min(src_doc, tgt_doc), max(src_doc, tgt_doc))
                 pair_amendments[pair_key].append(
                     AmendmentBetweenPair(

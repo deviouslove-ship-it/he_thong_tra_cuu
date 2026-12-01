@@ -303,3 +303,29 @@ def test_table_page_text_is_not_used_as_a_normal_quote() -> None:
     assert TABLE_PAGE_WARNING in candidate_warnings(
         OcrPageCandidate(blocks=[OcrBlock(kind="table", rows=[["a"]])])
     )
+
+
+def test_partial_height_table_detected_and_diagnose_warns() -> None:
+    """Bug 11, 13 & 16: partial table warning, suspect task, and friendly OCR AI msg."""
+    from PIL import Image, ImageDraw
+
+    from app.api.v1.errors import _MESSAGES
+    from app.documents.ocr import TABLE_PAGE_WARNING as OCR_TABLE_WARNING
+    from app.documents.review import PAGE_TASK
+
+    picture = Image.new("L", (400, 400), 255)
+    canvas = ImageDraw.Draw(picture)
+    # Table covering only ~25% of page height (below legacy 55% threshold).
+    for y in (100, 140, 200):
+        canvas.line((40, y, 360, y), fill=0, width=2)
+    for x in (40, 200, 360):
+        canvas.line((x, 100, x, 200), fill=0, width=2)
+    output = BytesIO()
+    picture.save(output, format="PNG")
+
+    assert table_layout_risk(output.getvalue()) is True
+    diag = diagnose("Vùng I 4.960.000", [], ink_share=0.1, table_risk=True)
+    assert OCR_TABLE_WARNING in diag["warnings"]
+    assert "EVIDENCE_OCR_AI_ENABLED" not in _MESSAGES["OCR_AI_DISABLED"]
+    assert PAGE_TASK.match("page_2_text_layer_suspect") is not None
+

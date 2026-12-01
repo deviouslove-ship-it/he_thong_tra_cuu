@@ -222,3 +222,27 @@ def test_system_mode_reports_normalization_status() -> None:
     assert body["search_normalization_status"] == "stale"
     assert body["search_normalization_revision"] == "vietnamese-tone-v3"
     assert body["search_normalization_stale_nodes"] == 2
+
+
+def test_phrase_tier_matches_doc_number_and_search_timeout_returns_504() -> None:
+    """Bug 2 & 8: phrase tier checks doc number directly; timeout surfaces as QUERY_TIMEOUT."""
+    from app.storage.search import SearchQueryError
+    from app.storage.search_paging import _tier_parts, number_key_sql
+
+    cond, _node_cond, _tier, _score = _tier_parts("phrase")
+    assert "document_number" in cond
+    assert "lower(translate(" in number_key_sql("d.document_number")
+
+    class TimeoutSearchService:
+        async def search(self, *_args, **_kwargs):
+            raise SearchQueryError("SEARCH_TIMEOUT", 504)
+
+        async def search_documents(self, *_args, **_kwargs):
+            raise SearchQueryError("SEARCH_TIMEOUT", 504)
+
+    app = create_app()
+    with TestClient(app) as client:
+        app.state.search_service = TimeoutSearchService()
+        res = client.get("/api/v1/search", headers=HEADERS, params={"q": "1583/QĐ-BCA-QLXNC"})
+    assert res.status_code == 504
+    assert res.json()["code"] in {"SEARCH_TIMEOUT", "QUERY_TIMEOUT"}

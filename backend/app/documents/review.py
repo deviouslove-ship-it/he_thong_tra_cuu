@@ -34,8 +34,8 @@ class ReviewError(Exception):
         self.status_code = status_code
 
 
-PAGE_TASK = re.compile(r"^page_(\d+)_(needs_review|needs_ocr)$")
-PAGE_TASK_SQL = "^page_[0-9]+_(needs_review|needs_ocr)$"
+PAGE_TASK = re.compile(r"^page_(\d+)_(needs_review|needs_ocr|text_layer_suspect)$")
+PAGE_TASK_SQL = "^page_[0-9]+_(needs_review|needs_ocr|text_layer_suspect)$"
 PAGE_TEXT_PREVIEW = 8000
 
 
@@ -142,12 +142,26 @@ async def submit_draft_for_review(
             version_id,
             curator_id,
         )
+        doc_meta = await connection.fetchrow(
+            """SELECT COALESCE(v.admin_metadata->>'document_number', d.document_number)
+                        AS document_number,
+                      COALESCE(v.admin_metadata->>'title', d.title) AS title
+               FROM document_versions v
+               JOIN documents d ON d.id = v.document_id
+               WHERE v.id = $1""",
+            version_id,
+        )
         await append_audit(
             connection,
             principal_id=curator_id,
             action="document.submit_review",
             target_type="document_version",
             target_id=str(version_id),
+            metadata={
+                "document_id": str(row["document_id"]),
+                "document_number": doc_meta["document_number"] if doc_meta else None,
+                "title": doc_meta["title"] if doc_meta else None,
+            },
         )
     return {"document_version_id": str(version_id), "status": "pending_review"}
 
@@ -433,6 +447,15 @@ async def approve_document_version(
             if row["admin_metadata"] is not None:
                 raise ReviewError("EFFECTIVITY_PROCESSING_FAILED", 503) from None
             effectivity = {"error": "EFFECTIVITY_PROCESSING_FAILED"}
+        doc_meta = await connection.fetchrow(
+            """SELECT COALESCE(v.admin_metadata->>'document_number', d.document_number)
+                        AS document_number,
+                      COALESCE(v.admin_metadata->>'title', d.title) AS title
+               FROM document_versions v
+               JOIN documents d ON d.id = v.document_id
+               WHERE v.id = $1""",
+            version_id,
+        )
         await append_audit(
             connection,
             principal_id=reviewer_id,
@@ -441,6 +464,8 @@ async def approve_document_version(
             target_id=str(version_id),
             metadata={
                 "document_id": str(row["document_id"]),
+                "document_number": doc_meta["document_number"] if doc_meta else None,
+                "title": doc_meta["title"] if doc_meta else None,
                 "category_ids": [str(c) for c in set(category_ids)],
                 "approved_nodes": int(approved_nodes or 0),
                 "effectivity": effectivity,

@@ -324,6 +324,8 @@ class ComprehensiveSearch:
                     connection, allowed, as_of, classification_ranks=rank_filter,
                     publication_date_from=request.publication_date_from,
                     publication_date_to=request.publication_date_to,
+                    category_ids=request.category_ids,
+                    doc_types=request.doc_types,
                 )
                 if allowed and (not request.classification_levels or rank_filter) else []
             )
@@ -331,9 +333,21 @@ class ComprehensiveSearch:
             ranked: dict[str, list[tuple[str, str]]] = {name: [] for name in CHANNELS}
             channel_info: dict[str, dict[str, Any]] = {}
             if versions and "exact" in channels:
+                exact_versions = versions
+                doc_number_filter = parsed.document_number or ""
+                if doc_number_filter:
+                    matched_versions = await self.search._number_matched_version_ids(
+                        connection, versions, doc_number_filter
+                    )
+                    if matched_versions:
+                        exact_versions = matched_versions
+                    else:
+                        doc_number_filter = ""
                 ranked["exact"], info = await self._exact(
-                    connection, parsed, request, versions, as_of,
-                    phrase_only=request.mode == "phrase")
+                    connection, parsed, request, exact_versions, as_of,
+                    phrase_only=request.mode == "phrase",
+                    doc_number_filter=doc_number_filter,
+                )
                 channel_info["exact"] = info
             if versions and "semantic" in channels:
                 index = await active_index(connection)
@@ -348,11 +362,29 @@ class ComprehensiveSearch:
                 # active index instead; the count was informational only and has no UI.
                 info["nodes_without_vector"] = None
                 if index is not None and query_vector is not None:
-                    hits = await semantic_candidates(
-                        connection, index=index, query_vector=query_vector, version_ids=versions,
-                        category_ids=request.category_ids, doc_types=request.doc_types,
-                        top_n=self.semantic_top_n, clearance_rank=eff_clearance,
-                    )
+                    try:
+                        sem_budget_ms = max(2000, min(10000, self._timeout_ms // 2))
+                        async with connection.transaction():
+                            await connection.execute(
+                                f"SET LOCAL statement_timeout = {sem_budget_ms}"
+                            )
+                            hits = await semantic_candidates(
+                                connection, index=index, query_vector=query_vector,
+                                version_ids=versions, category_ids=None, doc_types=None,
+                                top_n=self.semantic_top_n, clearance_rank=eff_clearance,
+                            )
+                    except Exception as exc:
+                        if (
+                            isinstance(exc, TimeoutError)
+                            or exc.__class__.__name__ == "QueryCanceledError"
+                        ):
+                            hits = []
+                            info["note"] = (
+                                "Kênh theo nghĩa vượt thời gian chờ; "
+                                "kết quả tạm dùng các kênh còn lại."
+                            )
+                        else:
+                            raise
                     top = hits[0][2] if hits else 0.0
                     # L12: relative threshold alone let an out-of-corpus question
                     # surface arbitrary top hits; require the shared absolute floor too.
@@ -367,7 +399,7 @@ class ComprehensiveSearch:
                 channel_info["semantic"] = info
             if versions and "concept" in channels:
                 ranked["concept"] = await self._concept_hits(
-                    connection, concepts, request, versions, as_of
+                    connection, concepts, request, versions, as_of, scoped_by_versions=True
                 )
                 skipped = [item["expansion"] for item in concepts if item.get("skipped")]
                 channel_info["concept"] = {
@@ -767,7 +799,7 @@ class ComprehensiveSearch:
         except TimeoutError as exc:
             raise SearchQueryError("SEARCH_BUSY", 429) from exc
         try:
-            async with asyncio.timeout(self._timeout_ms * 4 / 1000):
+            async with asyncio.timeout(max(35.0, self._timeout_ms * 3 / 1000)):
                 async with self.search._pool.acquire() as connection:
                     async with connection.transaction():
                         await self.search._set_session(
@@ -810,26 +842,32 @@ class ComprehensiveSearch:
     async def _exact(
         self, connection: Any, parsed: SearchQuery, request: ComprehensiveRequest,
         versions: list[UUID], as_of: date, *, limit: int | None = None,
-        phrase_only: bool = False,
+        phrase_only: bool = False, doc_number_filter: str | None = None,
     ) -> tuple[list[tuple[str, str]], dict[str, Any]]:
         cap = limit or self.search._count_cap
         params = self.search._params(
-            parsed=parsed, category_ids=request.category_ids, doc_types=request.doc_types,
+            parsed=parsed, category_ids=None, doc_types=None,
             issuing_body=None, as_of_date=as_of, only_active=False,
             limit=search_module.MAX_CANDIDATES,
             terms_array=list(dict.fromkeys([*parsed.terms, *map(fold_text, parsed.terms)])),
             version_ids=versions,
         )
-        window = (*params, parsed.document_number or "", 1, 1, 1, 1,
+        number_param = (
+            (parsed.document_number or "")
+            if doc_number_filter is None
+            else doc_number_filter
+        )
+        window = (*params, number_param, 1, 1, 1, 1,
                   fold_text(parsed.terms_text))
         kind = "phrase" if parsed.is_phrase else "terms"
+        base_sql = getattr(search_module, "_FAST_EXACT_BASE_SQL", search_module._BASE_SQL)
         rows = await self.search._fetch_rows(
-            connection, candidates_sql(search_module._BASE_SQL, kind, cap + 1), window
+            connection, candidates_sql(base_sql, kind, cap + 1), window
         )
         if kind == "phrase" and not rows and not phrase_only:
             kind = "terms"
             rows = await self.search._fetch_rows(
-                connection, candidates_sql(search_module._BASE_SQL, kind, cap + 1), window
+                connection, candidates_sql(base_sql, kind, cap + 1), window
             )
         capped = len(rows) > cap
         hits = [(str(row["node_id"]), str(row["document_id"])) for row in rows[:cap]]
@@ -911,7 +949,7 @@ class ComprehensiveSearch:
 
     async def _concept_hits(
         self, connection: Any, concepts: list[dict[str, Any]], request: ComprehensiveRequest,
-        versions: list[UUID], as_of: date,
+        versions: list[UUID], as_of: date, *, scoped_by_versions: bool = False,
     ) -> list[tuple[str, str]]:
         selected = [item for item in concepts if item["selected"]][:MAX_EXPANSIONS]
         if not selected:
@@ -926,13 +964,15 @@ class ComprehensiveSearch:
         if not phrases:
             return []
         limit = CONCEPT_LIMIT * len(phrases)
-        category_ids = list(request.category_ids or []) or None
-        doc_types = list(request.doc_types or []) or None
+        category_ids = None if scoped_by_versions else (list(request.category_ids or []) or None)
+        doc_types = None if scoped_by_versions else (list(request.doc_types or []) or None)
         try:
-            # L06: give the concept channel its own bounded slice; a slow query must not
-            # consume the whole request budget or turn the search into SEARCH_TIMEOUT.
-            channel_budget = max(0.5, min(5.0, self._timeout_ms / 1000 / 3))
-            async with asyncio.timeout(channel_budget):
+            # L06: run inside a PostgreSQL SAVEPOINT with statement_timeout instead of
+            # cancelling via asyncio.timeout, which leaves the outer transaction aborted
+            # (InFailedSQLTransactionError) for subsequent queries.
+            channel_budget_ms = max(500, min(5000, int(self._timeout_ms) // 3))
+            async with connection.transaction():
+                await connection.execute(f"SET LOCAL statement_timeout = {channel_budget_ms}")
                 rows = await connection.fetch(
                     _concept_hits_sql("phrase"), versions, phrases, limit,
                     category_ids, doc_types,
@@ -944,12 +984,14 @@ class ComprehensiveSearch:
                         _concept_hits_sql("terms"), versions, phrases, limit,
                         category_ids, doc_types,
                     )
-        except TimeoutError:
-            # The channel shares the request's wall-clock budget; a slow concept query
-            # must not fail the whole search.
-            for item in selected:
-                item["skipped"] = True
-            return []
+        except Exception as exc:
+            if isinstance(exc, TimeoutError) or exc.__class__.__name__ == "QueryCanceledError":
+                # The channel shares the request's wall-clock budget; a slow concept query
+                # must not fail the whole search.
+                for item in selected:
+                    item["skipped"] = True
+                return []
+            raise
         return [(str(row["node_id"]), str(row["document_id"])) for row in rows]
 
     async def _relation_hits(

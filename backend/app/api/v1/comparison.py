@@ -111,6 +111,7 @@ class SideView(BaseModel):
     text_original: str
     page_start: int | None = None
     page_end: int | None = None
+    ocr: bool = False
 
 
 class AmendmentLinkView(BaseModel):
@@ -150,6 +151,7 @@ class DocumentSide(DocumentMeta):
     version_id: UUID
     version_number: int
     effectivity: EffectivityView
+    has_ocr: bool = False
 
 
 class CompareResponse(BaseModel):

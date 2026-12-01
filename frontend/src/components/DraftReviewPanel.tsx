@@ -34,7 +34,21 @@ const RISK_LABELS: Record<string, string> = {
 
 function pageTaskLabel(task: ReviewTask): string | undefined {
   const page = task.page;
-  if (!page) return undefined;
+  const matched = /^page_(\d+)_(needs_review|needs_ocr|text_layer_suspect)$/.exec(task.reason);
+  const pageNum = page?.page_number ?? (matched ? Number(matched[1]) : undefined);
+  const reasonKind = matched?.[2];
+  if (reasonKind === "text_layer_suspect") {
+    return `Trang ${pageNum}: lớp văn bản PDF có dấu hiệu lỗi font hoặc scan; hãy đối chiếu với trang gốc`;
+  }
+  if (!page) {
+    if (reasonKind === "needs_ocr") {
+      return `Trang ${pageNum}: trang scan cần OCR hoặc đối chiếu với trang gốc`;
+    }
+    if (reasonKind === "needs_review") {
+      return `Trang ${pageNum}: cần rà soát nội dung với bản gốc`;
+    }
+    return undefined;
+  }
   if (page.extraction_method === "local_ocr") {
     return `Trang ${page.page_number}: chữ do OCR đọc từ bản scan; đối chiếu với trang scan rồi xác nhận`;
   }
@@ -48,7 +62,15 @@ function OcrPageCheck({ task, onShowPage }: { task: ReviewTask; onShowPage: (pag
   const page = task.page;
   if (!page) return null;
   const diagnostics = page.ocr_diagnostics ?? {};
+  const flagSet = new Set(diagnostics.flags ?? []);
+  const hasTableWarning = Boolean(diagnostics.table_risk || flagSet.has("table_layout_risk"));
   const flags = (diagnostics.flags ?? []).map((flag) => OCR_FLAG_LABELS[flag] ?? flag);
+  if (hasTableWarning && !flagSet.has("table_layout_risk")) {
+    flags.push(OCR_FLAG_LABELS.table_layout_risk);
+  }
+  const extraWarnings = (diagnostics.warnings ?? []).filter(
+    (w) => w.trim() && !(hasTableWarning && w.toLowerCase().includes("bảng/kẻ ô")),
+  );
   return <div className="ocr-page-check">
     {page.extraction_method === "local_ocr" && <p className="evidence-meta">
       {diagnostics.words ?? 0} từ · độ tin cậy trung bình {diagnostics.mean_confidence ?? "?"}%
@@ -56,7 +78,15 @@ function OcrPageCheck({ task, onShowPage }: { task: ReviewTask; onShowPage: (pag
         && ` · ${Math.round(diagnostics.low_confidence_share * 100)}% từ dưới 60%`}
       {diagnostics.rotation ? ` · đã xoay ${diagnostics.rotation}°` : ""}
     </p>}
+    {hasTableWarning && (
+      <p className="status-pill status-warning">
+        Trang có bảng/kẻ ô — cần kiểm tra kỹ số liệu và cột sau khi OCR.
+      </p>
+    )}
     {flags.length > 0 && <p className="status-pill status-warning">Cần chú ý: {flags.join("; ")}.</p>}
+    {extraWarnings.map((warning, idx) => (
+      <p className="status-pill status-warning" key={idx}>{warning}</p>
+    ))}
     {(diagnostics.suspect_tokens?.length ?? 0) > 0 && <p className="evidence-meta">
       Từ nghi đọc sai: {diagnostics.suspect_tokens?.join(", ")}
     </p>}

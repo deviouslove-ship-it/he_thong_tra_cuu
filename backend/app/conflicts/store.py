@@ -185,6 +185,50 @@ async def _enrich_runs_scope_labels(conn: Any, runs: Sequence[dict[str, Any]]) -
         ]
 
 
+_STRUCTURAL_PATH_LABELS_VI = {
+    "dieu": "Điều",
+    "khoan": "Khoản",
+    "diem": "Điểm",
+    "chuong": "Chương",
+    "muc": "Mục",
+    "phuluc": "Phụ lục",
+    "part": "Phần",
+    "doan": "Đoạn văn",
+}
+
+
+def _format_structural_path_vi(raw: str | None) -> str | None:
+    key = (raw or "").strip()
+    if not key:
+        return None
+    parts: list[str] = []
+    for token in key.split("/"):
+        piece = re.sub(r"^\d{1,6}:", "", token.strip())
+        if not piece:
+            continue
+        if piece.lower() == "doan":
+            parts.append("Đoạn văn")
+            continue
+        name, _, value = piece.partition(":")
+        lower_name = name.lower()
+        if lower_name == "tiep":
+            continue
+        label = _STRUCTURAL_PATH_LABELS_VI.get(lower_name)
+        if not label:
+            continue
+        cleaned = value.replace(":", "").strip()
+        parts.append(f"{label} {cleaned}" if cleaned else label)
+    return ", ".join(parts) or None
+
+
+def _display_node_label(label: Any, path: Any) -> str | None:
+    text = str(label).strip() if label is not None else ""
+    if text and ":" not in text:
+        return text
+    formatted = _format_structural_path_vi(text or (str(path) if path is not None else None))
+    return formatted or (text or (str(path) if path is not None else None))
+
+
 def _serialize_finding(row: Any) -> dict[str, Any]:
     signals = _decode_json(row["signals_json"]) or {}
     basis = _decode_json(row["precedence_basis_json"]) or {}
@@ -199,11 +243,11 @@ def _serialize_finding(row: Any) -> dict[str, Any]:
         "document_a_title": row.get("doc_a_title"),
         "document_b_number": row.get("doc_b_number"),
         "document_b_title": row.get("doc_b_title"),
-        "node_a_label": row.get("node_a_label"),
+        "node_a_label": _display_node_label(row.get("node_a_label"), row.get("node_a_path")),
         "node_a_path": row.get("node_a_path"),
         "node_a_text": row.get("node_a_text"),
         "node_a_page_start": row.get("node_a_page_start"),
-        "node_b_label": row.get("node_b_label"),
+        "node_b_label": _display_node_label(row.get("node_b_label"), row.get("node_b_path")),
         "node_b_path": row.get("node_b_path"),
         "node_b_text": row.get("node_b_text"),
         "node_b_page_start": row.get("node_b_page_start"),
@@ -718,9 +762,11 @@ _FINDINGS_SELECT_COLS = """
     cf.*,
     da.document_number AS doc_a_number, da.title AS doc_a_title,
     db.document_number AS doc_b_number, db.title AS doc_b_title,
-    na.citation_label AS node_a_label, na.path AS node_a_path,
+    COALESCE(NULLIF(na.citation_label, ''), NULLIF(na.label_original, '')) AS node_a_label,
+    na.path AS node_a_path,
     na.text_original AS node_a_text, na.page_start AS node_a_page_start,
-    nb.citation_label AS node_b_label, nb.path AS node_b_path,
+    COALESCE(NULLIF(nb.citation_label, ''), NULLIF(nb.label_original, '')) AS node_b_label,
+    nb.path AS node_b_path,
     nb.text_original AS node_b_text, nb.page_start AS node_b_page_start
 """
 

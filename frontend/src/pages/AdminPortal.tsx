@@ -32,6 +32,7 @@ import {
   deleteAdminCategory,
   deleteAdminUser,
   getAdminModelRegistry,
+  inspectAdminDraftMetadata,
   listAdminAuditEvents,
   listAdminCategories,
   listAdminDrafts,
@@ -106,6 +107,9 @@ const MAX_PDF_BATCH = 50;
 // Same codes the Search page filters on; free text here made filtering unreliable.
 const DOC_TYPE_OPTIONS = [
   { value: "law", label: "Luật" },
+  { value: "code", label: "Bộ luật" },
+  { value: "ordinance", label: "Pháp lệnh" },
+  { value: "resolution", label: "Nghị quyết" },
   { value: "decree", label: "Nghị định" },
   { value: "circular", label: "Thông tư" },
   { value: "joint_circular", label: "Thông tư liên tịch" },
@@ -116,6 +120,66 @@ const DOC_TYPE_OPTIONS = [
   { value: "other", label: "Văn bản khác" },
 ];
 
+type UploadMetaField = "title" | "docType" | "docNumber" | "publicationDate" | "issuingBody";
+
+const ALLOWED_DOC_TYPES = new Set(DOC_TYPE_OPTIONS.map((item) => item.value));
+
+function guessUploadMetaFromFilename(filename: string): {
+  title?: string;
+  doc_type?: string;
+  document_number?: string;
+} {
+  const stem = filename.replace(/\.(pdf|docx?|txt)$/i, "").trim();
+  if (!stem) return {};
+  let docNumber: string | undefined;
+  const withYear = /(?:^|[^0-9])(\d{1,5}[a-z]?)[/\-_](\d{4})[/\-_]([A-Za-zĐđ0-9]+(?:[-_][A-Za-zĐđ0-9]+)*)/i.exec(stem);
+  if (withYear) {
+    const tail = withYear[3]
+      .replace(/_+/g, "-")
+      .toUpperCase()
+      .replace(/^ND(?=-|$)/, "NĐ")
+      .replace(/^QD(?=-|$)/, "QĐ")
+      .replace(/-HDND$/, "-HĐND");
+    docNumber = `${withYear[1]}/${withYear[2]}/${tail}`;
+  } else {
+    const noYear = /(?:^|[^0-9])(\d{1,5})[/\-_](QĐ|QD|TT|NĐ|ND|NQ|CT|CV|VPCP)[-_]([A-Za-zĐđ0-9\-_]+)/i.exec(stem);
+    if (noYear) {
+      const code = noYear[2].toUpperCase().replace("QD", "QĐ").replace("ND", "NĐ");
+      const tail = noYear[3].replace(/_+/g, "-").toUpperCase();
+      docNumber = `${noYear[1]}/${code}-${tail}`;
+    }
+  }
+  const upperNum = (docNumber ?? "").toUpperCase();
+  const foldedStem = stem.toLowerCase();
+  let docType: string | undefined;
+  if (upperNum.includes("VBHN")) docType = "consolidated";
+  else if (upperNum.includes("TTLT")) docType = "joint_circular";
+  else if (upperNum.includes("/QH") || upperNum.includes("-QH")) docType = "law";
+  else if (upperNum.includes("UBTVQH") || upperNum.includes("/PL")) docType = "ordinance";
+  else if (upperNum.includes("/NQ") || upperNum.includes("-NQ")) docType = "resolution";
+  else if (upperNum.includes("/NĐ") || upperNum.includes("/ND")) docType = "decree";
+  else if (upperNum.includes("/TT")) docType = "circular";
+  else if (upperNum.includes("/QĐ") || upperNum.includes("/QD")) docType = "decision";
+  else if (upperNum.includes("/CT")) docType = "directive";
+  else if (upperNum.includes("/VPCP") || upperNum.includes("/CV")) docType = "official_letter";
+  else if (foldedStem.includes("nghi-quyet") || foldedStem.includes("nghi_quyet")) docType = "resolution";
+  else if (foldedStem.includes("nghi-dinh") || foldedStem.includes("nghi_dinh")) docType = "decree";
+  else if (foldedStem.includes("thong-tu-lien-tich")) docType = "joint_circular";
+  else if (foldedStem.includes("thong-tu") || foldedStem.includes("thong_tu")) docType = "circular";
+  else if (foldedStem.includes("quyet-dinh") || foldedStem.includes("quyet_dinh")) docType = "decision";
+  else if (foldedStem.includes("chi-thi")) docType = "directive";
+  else if (foldedStem.includes("bo-luat")) docType = "code";
+  else if (foldedStem.includes("phap-lenh")) docType = "ordinance";
+  else if (foldedStem.includes("cong-van")) docType = "official_letter";
+
+  const title = stem.replace(/[_]+/g, " ").trim();
+  return {
+    ...(title ? { title } : {}),
+    ...(docType ? { doc_type: docType } : {}),
+    ...(docNumber ? { document_number: docNumber } : {}),
+  };
+}
+
 interface BatchPdf {
   id: number;
   file: File;
@@ -125,6 +189,7 @@ interface BatchPdf {
   officialUrl: string;
   publicationDate: string;
   issuingBody: string;
+  touched?: Partial<Record<UploadMetaField, boolean>>;
   // L21: each file in a batch keeps its own classification level.
   classificationLevel: ClassificationLevel;
   state: "ready" | "uploading" | "success" | "failed" | "unknown";
@@ -245,7 +310,15 @@ export function AdminPortal({
   );
   const auditTargetText = (event: AuditEventsResponse["events"][number]): string => {
     const base = formatAuditTarget(event.target_type);
+    const metaDocNum =
+      typeof event.metadata?.document_number === "string"
+        ? event.metadata.document_number.trim()
+        : "";
+    const metaTitle =
+      typeof event.metadata?.title === "string" ? event.metadata.title.trim() : "";
+    const metaLabel = [metaDocNum, metaTitle].filter(Boolean).join(" · ") || undefined;
     const named = event.target_label
+      ?? metaLabel
       ?? (event.target_type === "category" && event.target_id
         ? categoryLabelById.get(event.target_id) : undefined);
     return named ? `${base}: ${named}` : base;
@@ -279,6 +352,8 @@ export function AdminPortal({
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const uploadController = useRef<AbortController | null>(null);
   const uploadEpoch = useRef(0);
+  const singleTouchedRef = useRef<Set<UploadMetaField>>(new Set());
+  const singleMetaEpoch = useRef(0);
 
   // Review state — N13/N14: the source note and the category ticks belong to one draft,
   // never to the queue, so opening another document must not carry them over.
@@ -385,35 +460,125 @@ export function AdminPortal({
     setDocTitle("");
     setDocNumber("");
     setOfficialUrl("");
+    singleTouchedRef.current.clear();
+    singleMetaEpoch.current += 1;
     if (fileInputRef.current) fileInputRef.current.value = "";
     return () => {
       uploadEpoch.current += 1;
+      singleMetaEpoch.current += 1;
       uploadController.current?.abort();
       uploadController.current = null;
     };
   }, [accessToken]);
 
   function batchItem(file: File, id: number): BatchPdf {
+    const guess = guessUploadMetaFromFilename(file.name);
     return {
       id,
       file,
-      title: file.name.replace(/\.(pdf|docx?|txt)$/i, "").trim() || `Tệp ${id + 1}`,
-      docType,
-      docNumber: "",
+      title: guess.title || `Tệp ${id + 1}`,
+      docType: guess.doc_type && ALLOWED_DOC_TYPES.has(guess.doc_type) ? guess.doc_type : docType,
+      docNumber: guess.document_number ?? "",
       officialUrl: "",
       publicationDate: "",
       issuingBody: "",
+      touched: {},
       classificationLevel: docClassification,
       state: "ready",
     };
   }
 
+  function applySingleMetadataPreview(preview: {
+    title?: string | null;
+    doc_type?: string | null;
+    document_number?: string | null;
+    issuing_body?: string | null;
+    publication_date?: string | null;
+  }) {
+    const touched = singleTouchedRef.current;
+    if (!touched.has("title") && preview.title && preview.title.trim()) {
+      setDocTitle(preview.title.trim());
+    }
+    if (!touched.has("docType") && preview.doc_type && ALLOWED_DOC_TYPES.has(preview.doc_type)) {
+      setDocType(preview.doc_type);
+    }
+    if (!touched.has("docNumber") && preview.document_number && preview.document_number.trim()) {
+      setDocNumber(preview.document_number.trim());
+    }
+    if (!touched.has("publicationDate") && preview.publication_date && preview.publication_date.trim()) {
+      setDocPublicationDate(preview.publication_date.trim());
+    }
+    if (!touched.has("issuingBody") && preview.issuing_body && preview.issuing_body.trim()) {
+      setDocIssuingBody(preview.issuing_body.trim());
+    }
+  }
+
+  function inspectSingleFile(file: File) {
+    const guess = guessUploadMetaFromFilename(file.name);
+    if (guess.document_number || guess.doc_type) {
+      applySingleMetadataPreview(guess);
+    }
+    if (!accessToken) return;
+    const epoch = ++singleMetaEpoch.current;
+    void inspectAdminDraftMetadata(accessToken, file)
+      .then((preview) => {
+        if (epoch !== singleMetaEpoch.current) return;
+        if (!preview || Array.isArray(preview) || typeof preview !== "object") return;
+        applySingleMetadataPreview(preview);
+      })
+      .catch(() => {
+        // Optional helper: ignore inspect errors cleanly so upload stays manual-editable.
+      });
+  }
+
+  function inspectBatchItemFiles(files: File[]) {
+    if (!accessToken || files.length === 0) return;
+    for (const file of files) {
+      void inspectAdminDraftMetadata(accessToken, file)
+        .then((preview) => {
+          if (!preview || Array.isArray(preview) || typeof preview !== "object") return;
+          setBatchFiles((current) =>
+            current.map((entry) => {
+              if (entry.file !== file) return entry;
+              const touched = entry.touched ?? {};
+              return {
+                ...entry,
+                title:
+                  !touched.title && preview.title?.trim() ? preview.title.trim() : entry.title,
+                docType:
+                  !touched.docType && preview.doc_type && ALLOWED_DOC_TYPES.has(preview.doc_type)
+                    ? preview.doc_type
+                    : entry.docType,
+                docNumber:
+                  !touched.docNumber && preview.document_number?.trim()
+                    ? preview.document_number.trim()
+                    : entry.docNumber,
+                publicationDate:
+                  !touched.publicationDate && preview.publication_date?.trim()
+                    ? preview.publication_date.trim()
+                    : entry.publicationDate,
+                issuingBody:
+                  !touched.issuingBody && preview.issuing_body?.trim()
+                    ? preview.issuing_body.trim()
+                    : entry.issuingBody,
+              };
+            }),
+          );
+        })
+        .catch(() => {
+          // Optional helper: manual fields stay intact if inspect endpoint is unavailable.
+        });
+    }
+  }
+
   function promotedBatchItem(file: File, id: number): BatchPdf {
     // Mixing the one-file form with a batch must not drop the metadata already typed.
+    const base = batchItem(file, id);
     return {
-      ...batchItem(file, id),
-      title: docTitle.trim() || batchItem(file, id).title,
-      docNumber,
+      ...base,
+      title: docTitle.trim() || base.title,
+      docType: docType,
+      docNumber: docNumber || base.docNumber,
       officialUrl,
       publicationDate: docPublicationDate,
       issuingBody: docIssuingBody,
@@ -430,6 +595,7 @@ export function AdminPortal({
     if (incoming.length === 1 && batchFiles.length === 0) {
       setPdfFile(incoming[0]);
       setBatchNotice(undefined);
+      inspectSingleFile(incoming[0]);
       return;
     }
     // L21: another selection adds to the list instead of replacing it.  Moving from
@@ -455,6 +621,7 @@ export function AdminPortal({
       setOfficialUrl("");
       setDocPublicationDate("");
       setDocIssuingBody("");
+      singleTouchedRef.current.clear();
     }
     const known = new Set(prior.map((item) => `${item.file.name}:${item.file.size}`));
     const fresh = incoming.filter(
@@ -470,11 +637,14 @@ export function AdminPortal({
     if (normalized.length <= 1) {
       setBatchFiles([]);
       setBatchNotice(undefined);
-      setPdfFile(normalized[0]?.file ?? null);
+      const only = normalized[0]?.file ?? null;
+      setPdfFile(only);
+      if (only) inspectSingleFile(only);
       return;
     }
     setBatchFiles(normalized);
     setPdfFile(null);
+    inspectBatchItemFiles(fresh);
   }
 
   function removeBatchFile(id: number) {
@@ -502,7 +672,14 @@ export function AdminPortal({
   }
 
   async function handleUploadDraft() {
-    if (!pdfFile || !docTitle.trim()) return;
+    if (!docTitle.trim()) {
+      setErrorMsg("Vui lòng nhập tiêu đề văn bản.");
+      return;
+    }
+    if (!pdfFile) {
+      setErrorMsg("Vui lòng chọn tệp văn bản gốc.");
+      return;
+    }
     if (resubmitTarget) {
       const nextVersion = (resubmitTarget.version_number ?? 1) + 1;
       const confirmed = window.confirm(
@@ -543,6 +720,7 @@ export function AdminPortal({
       setOfficialUrl("");
       setDocPublicationDate("");
       setDocIssuingBody("");
+      singleTouchedRef.current.clear();
       setResubmitTarget(undefined);
       setDocClassification("THUONG");
       setDocRegistryNo("");
@@ -719,6 +897,10 @@ export function AdminPortal({
     event.preventDefault();
     setErrorMsg(undefined);
     setStatusMsg(undefined);
+    if (!catCode.trim() || !catName.trim()) {
+      setErrorMsg("Vui lòng nhập đầy đủ mã danh mục và tên danh mục.");
+      return;
+    }
     try {
       const wasEditing = Boolean(editingCategoryId);
       const saveCategory = editingCategoryId
@@ -811,6 +993,10 @@ export function AdminPortal({
     event.preventDefault();
     setErrorMsg(undefined);
     setStatusMsg(undefined);
+    if (!uName.trim() || !uDisplay.trim()) {
+      setErrorMsg("Vui lòng nhập đầy đủ tên đăng nhập và họ tên hiển thị.");
+      return;
+    }
     const existing = users.some((u) => u.username.toLowerCase() === uName.trim().toLowerCase());
     if (!existing && uPass.trim().length < 12) {
       setErrorMsg("Tài khoản tạo mới bắt buộc có mật khẩu khởi tạo tối thiểu 12 ký tự.");
@@ -1034,7 +1220,7 @@ export function AdminPortal({
                   </button>
                 </p>
               )}
-              <form className="form-stack"
+              <form className="form-stack" noValidate
                 onDragOver={(event) => event.preventDefault()}
                 onDrop={handlePdfDrop}
                 onSubmit={(event) => {
@@ -1046,7 +1232,10 @@ export function AdminPortal({
                   Tiêu đề văn bản
                   <input
                     disabled={busy}
-                    onChange={(e) => setDocTitle(e.target.value)}
+                    onChange={(e) => {
+                      singleTouchedRef.current.add("title");
+                      setDocTitle(e.target.value);
+                    }}
                     required
                     type="text"
                     value={docTitle}
@@ -1056,7 +1245,10 @@ export function AdminPortal({
                   Số hiệu (ví dụ: 381/2026/NĐ-CP)
                   <input
                     disabled={busy}
-                    onChange={(e) => setDocNumber(e.target.value)}
+                    onChange={(e) => {
+                      singleTouchedRef.current.add("docNumber");
+                      setDocNumber(e.target.value);
+                    }}
                     type="text"
                     value={docNumber}
                   />
@@ -1066,7 +1258,10 @@ export function AdminPortal({
                     Ngày ban hành (nếu biết)
                     <input
                       disabled={busy}
-                      onChange={(e) => setDocPublicationDate(e.target.value)}
+                      onChange={(e) => {
+                        singleTouchedRef.current.add("publicationDate");
+                        setDocPublicationDate(e.target.value);
+                      }}
                       type="date"
                       value={docPublicationDate}
                     />
@@ -1076,7 +1271,10 @@ export function AdminPortal({
                     <input
                       disabled={busy}
                       maxLength={300}
-                      onChange={(e) => setDocIssuingBody(e.target.value)}
+                      onChange={(e) => {
+                        singleTouchedRef.current.add("issuingBody");
+                        setDocIssuingBody(e.target.value);
+                      }}
                       type="text"
                       value={docIssuingBody}
                     />
@@ -1086,7 +1284,10 @@ export function AdminPortal({
                   Loại văn bản
                   <select
                     disabled={busy}
-                    onChange={(e) => setDocType(e.target.value)}
+                    onChange={(e) => {
+                      singleTouchedRef.current.add("docType");
+                      setDocType(e.target.value);
+                    }}
                     required
                     value={docType}
                   >
@@ -1174,11 +1375,21 @@ export function AdminPortal({
                     <legend>{item.file.name}</legend>
                     <label className="field-label">Tiêu đề văn bản
                       <input aria-label={`Tiêu đề tệp ${index + 1}`} required maxLength={500}
-                        value={item.title} onChange={(event) => updateBatchFile(item.id, { title: event.target.value })} />
+                        value={item.title}
+                        onChange={(event) =>
+                          updateBatchFile(item.id, {
+                            title: event.target.value,
+                            touched: { ...(item.touched ?? {}), title: true },
+                          })} />
                     </label>
                     <label className="field-label">Loại văn bản
                       <select aria-label={`Loại văn bản tệp ${index + 1}`} required
-                        value={item.docType} onChange={(event) => updateBatchFile(item.id, { docType: event.target.value })}>
+                        value={item.docType}
+                        onChange={(event) =>
+                          updateBatchFile(item.id, {
+                            docType: event.target.value,
+                            touched: { ...(item.touched ?? {}), docType: true },
+                          })}>
                         {DOC_TYPE_OPTIONS.map((option) => (
                           <option key={option.value} value={option.value}>{option.label}</option>
                         ))}
@@ -1186,18 +1397,31 @@ export function AdminPortal({
                     </label>
                     <label className="field-label">Số hiệu
                       <input aria-label={`Số hiệu tệp ${index + 1}`} maxLength={100}
-                        value={item.docNumber} onChange={(event) => updateBatchFile(item.id, { docNumber: event.target.value })} />
+                        value={item.docNumber}
+                        onChange={(event) =>
+                          updateBatchFile(item.id, {
+                            docNumber: event.target.value,
+                            touched: { ...(item.touched ?? {}), docNumber: true },
+                          })} />
                     </label>
                     <div className="compact-form-grid">
                       <label className="field-label">Ngày ban hành
                         <input aria-label={`Ngày ban hành tệp ${index + 1}`} type="date"
                           value={item.publicationDate}
-                          onChange={(event) => updateBatchFile(item.id, { publicationDate: event.target.value })} />
+                          onChange={(event) =>
+                            updateBatchFile(item.id, {
+                              publicationDate: event.target.value,
+                              touched: { ...(item.touched ?? {}), publicationDate: true },
+                            })} />
                       </label>
                       <label className="field-label">Cơ quan ban hành
                         <input aria-label={`Cơ quan ban hành tệp ${index + 1}`} maxLength={300}
                           value={item.issuingBody}
-                          onChange={(event) => updateBatchFile(item.id, { issuingBody: event.target.value })} />
+                          onChange={(event) =>
+                            updateBatchFile(item.id, {
+                              issuingBody: event.target.value,
+                              touched: { ...(item.touched ?? {}), issuingBody: true },
+                            })} />
                       </label>
                       <label className="field-label">Độ mật văn bản
                         <select
@@ -1491,7 +1715,7 @@ export function AdminPortal({
                 Mẫu: Thủ tục hành chính
               </button>
             </div>
-            <form className="form-stack" onSubmit={(event) => { event.preventDefault(); void runMutation(() => handleCreateCategory(event)); }}>
+            <form className="form-stack" noValidate onSubmit={(event) => { event.preventDefault(); void runMutation(() => handleCreateCategory(event)); }}>
               <label className="field-label">
                 Mã danh mục
                 <input
@@ -1781,7 +2005,7 @@ export function AdminPortal({
             <div className="compact-card-header">
               <h2>{uName ? `Cập nhật: ${uName}` : "Thêm tài khoản mới"}</h2>
             </div>
-            <form className="form-stack" onSubmit={(event) => { event.preventDefault(); void runMutation(() => handleUpsertUser(event)); }}>
+            <form className="form-stack" noValidate onSubmit={(event) => { event.preventDefault(); void runMutation(() => handleUpsertUser(event)); }}>
               <div className="compact-form-grid">
                 <label className="field-label">
                   Tên đăng nhập

@@ -119,3 +119,41 @@ it("shows authorized potential duplicate sources for review", async () => {
     }} />);
   expect(await screen.findByText(/Nguồn tương tự/)).toHaveTextContent("02/2026");
 });
+
+it("renders Vietnamese label for text_layer_suspect and warns on table scan pages (Bugs 11 & 16)", async () => {
+  URL.createObjectURL = vi.fn(() => "blob:review-fixture");
+  URL.revokeObjectURL = vi.fn();
+  vi.stubGlobal("fetch", vi.fn().mockImplementation((url: string) => {
+    if (url.endsWith("/pdf")) return Promise.resolve(new Response("%PDF-", {
+      status: 200, headers: { "Content-Type": "application/pdf" },
+    }));
+    if (url.includes("/review-tasks")) return Promise.resolve(new Response(JSON.stringify([{
+      id: "task-suspect",
+      reason: "page_2_text_layer_suspect",
+      risk: "high",
+      status: "open",
+      page: {
+        page_number: 2,
+        extraction_method: "native_text",
+        text_quality: "text_layer_suspect",
+        text: "Vùng I 4.960.000",
+        text_truncated: false,
+        ocr_diagnostics: { table_risk: true, flags: ["table_layout_risk"] },
+      },
+    }]), { status: 200 }));
+    return Promise.resolve(new Response("[]", { status: 200 }));
+  }));
+  render(<DraftReviewPanel accessToken="reviewer-fixture" canResolve canReextract={false}
+    onUpdated={vi.fn().mockResolvedValue(undefined)} draft={{
+      document_id: "doc", document_version_id: "version", title: "Bảng lương S01",
+      doc_type: "decree", status: "pending_review", sha256: "a".repeat(64), page_count: 2,
+      open_review_tasks: 1,
+    }} />);
+  expect(
+    await screen.findByText(/Trang 2: lớp văn bản PDF có dấu hiệu lỗi font hoặc scan/),
+  ).toBeInTheDocument();
+  expect(screen.queryByText(/page_2_text_layer_suspect/)).not.toBeInTheDocument();
+  expect(
+    screen.getByText(/Trang có bảng\/kẻ ô — cần kiểm tra kỹ số liệu và cột sau khi OCR/),
+  ).toBeInTheDocument();
+});

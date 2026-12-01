@@ -745,3 +745,84 @@ def test_scope_diagnostics_counts_each_filter() -> None:
     assert diagnostics["documents_in_scope"] == 2
     assert diagnostics["documents_excluded_inactive"] == 1
     assert diagnostics["normative_nodes_scanned"] == len(scoped)
+
+
+def test_subordinate_agency_inline_recipient_and_doc_amendment_link_regressions() -> None:
+    """Bug 6 regressions: Cục Xe-Máy equivalence, Nơi nhận, doc-level repeal, annex label."""
+    from app.conflicts.detector import (
+        ApprovedNodeAmendment,
+        classify_candidate_pair,
+        generate_candidate_pairs,
+    )
+    from app.conflicts.store import _format_structural_path_vi
+
+    assert _format_structural_path_vi("000326:phuluc:I") == "Phụ lục I"
+
+    doc_a = DocumentNodesInput(
+        document_id=uuid4(),
+        document_number="10/2025/TT-BQP",
+        effective_status_at_date=AmendmentStatus.ACTIVE,
+        records=[
+            NodeRecord(
+                node_id=uuid4(),
+                node_type="clause",
+                path="000001:dieu:5",
+                text_original=(
+                    "Cục Xe-Máy / Bộ Quốc phòng thực hiện cấp giấy chứng nhận kiểm định an toàn "
+                    "kỹ thuật phương tiện quân sự trong 05 ngày làm việc."
+                ),
+                taxonomy_codes=("tham_quyen_trach_nhiem",),
+            )
+        ],
+    )
+    doc_b = DocumentNodesInput(
+        document_id=uuid4(),
+        document_number="11/2025/TT-BQP",
+        effective_status_at_date=AmendmentStatus.ACTIVE,
+        records=[
+            NodeRecord(
+                node_id=uuid4(),
+                node_type="clause",
+                path="000001:dieu:5",
+                text_original=(
+                    "Cục Xe-Máy thuộc Bộ Quốc phòng thực hiện cấp giấy chứng nhận kiểm định "
+                    "an toàn kỹ thuật phương tiện quân sự trong 05 ngày làm việc. "
+                    "Nơi nhận: - Bộ Tư pháp; - Lưu: VT."
+                ),
+                taxonomy_codes=("tham_quyen_trach_nhiem",),
+            )
+        ],
+    )
+    scoped = filter_normative_nodes([doc_a, doc_b])
+    findings = detect_conflict_candidates(scoped)
+    assert all(
+        "authority_divergence" not in f.signals_json.get("signals", [])
+        for f in findings
+    )
+
+    # Document-level repeal suppresses overlap (draft) or yields superseded_already (approved).
+    pair = generate_candidate_pairs(scoped)[0]
+    draft_am = ApprovedNodeAmendment(
+        source_document_id=doc_a.document_id,
+        target_document_id=doc_b.document_id,
+        source_node_id=uuid4(),
+        target_node_id=None,
+        target_path=None,
+        action="repeal",
+        approved=False,
+    )
+    assert classify_candidate_pair(pair, approved_amendments=[draft_am]) is None
+
+    approved_am = ApprovedNodeAmendment(
+        source_document_id=doc_a.document_id,
+        target_document_id=doc_b.document_id,
+        source_node_id=uuid4(),
+        target_node_id=None,
+        target_path=None,
+        action="repeal",
+        approved=True,
+    )
+    approved_finding = classify_candidate_pair(pair, approved_amendments=[approved_am])
+    assert approved_finding is not None
+    assert approved_finding.finding_type == "superseded_already"
+

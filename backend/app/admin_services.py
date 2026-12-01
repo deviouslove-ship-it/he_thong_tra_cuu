@@ -17,7 +17,7 @@ from .auth_acl.policy import level_of, normalize_classification, normalize_roles
 from .model_registry.profiles import ModelProfile, OperatingMode, PrivacyZone
 from .model_registry.runtime import EndpointPolicy, RegistryRuntimeError, validate_profile
 from .model_registry.stages import ACTIVE_STAGES, STAGES, StagePolicy
-from .storage.security_context import set_user_security_context
+from .storage.security_context import set_system_security_context, set_user_security_context
 
 _VALID_ROLES = frozenset({"USER", "CURATOR", "REVIEWER", "SYS_ADMIN", "AUDITOR"})
 # Vietnam (Asia/Saigon) is UTC+7 year-round; a fixed offset needs no tz database.
@@ -1222,7 +1222,8 @@ async def list_audit_events(
           AND ($3::timestamptz IS NULL OR a.occurred_at >= $3)
           AND ($4::timestamptz IS NULL OR a.occurred_at < $4)
     """
-    async with pool.acquire() as connection:
+    async with pool.acquire() as connection, connection.transaction(readonly=True):
+        await set_system_security_context(connection)
         total = int(await connection.fetchval(
             f"""SELECT count(*) FROM audit_events a
                 LEFT JOIN users u ON u.id = a.principal_id
@@ -1259,6 +1260,13 @@ async def list_audit_events(
             _collect_uuids(row["target_id"], ids)
         _collect_uuids(metadata, ids)
         target_key = row["target_id"].lower() if isinstance(row["target_id"], str) else ""
+        raw_doc_num = metadata.get("document_number")
+        raw_title = metadata.get("title")
+        meta_doc_label = _document_label(
+            raw_doc_num if isinstance(raw_doc_num, str) else None,
+            raw_title if isinstance(raw_title, str) else None,
+        )
+        target_label = labels.get(target_key) or (meta_doc_label or None)
         events.append({
             "id": str(row["id"]),
             "principal_id": str(row["principal_id"]) if row["principal_id"] else None,
@@ -1266,7 +1274,7 @@ async def list_audit_events(
             "action": row["action"],
             "target_type": row["target_type"],
             "target_id": row["target_id"],
-            "target_label": labels.get(target_key),
+            "target_label": target_label,
             "resolved": {key: labels[key] for key in ids if key in labels},
             "metadata": metadata,
             "previous_hash": row["previous_hash"],

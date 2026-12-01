@@ -183,8 +183,11 @@ async def _load_side(
 
     rows = await connection.fetch(
         """SELECT n.id, n.node_type, n.path, n.text_original, n.citation_label,
-                  n.label_original, n.page_start, n.page_end
+                  n.label_original, n.page_start, n.page_end,
+                  COALESCE(sp.extraction_method IN ('local_ocr', 'ai_ocr', 'ocr'), FALSE) AS is_ocr
            FROM document_nodes n
+           LEFT JOIN source_spans ss ON ss.id = n.source_span_id
+           LEFT JOIN source_pages sp ON sp.id = ss.page_id
            WHERE n.document_version_id = $1 AND n.review_status = 'approved'
              AND node_source_text_valid(n.id)
            ORDER BY n.path
@@ -227,6 +230,7 @@ async def _load_side(
             page_end=row["page_end"],
             embedding=embeddings.get(row["id"]),
             taxonomy_codes=taxonomies.get(row["id"], ()),
+            ocr=bool(row["is_ocr"]) if "is_ocr" in row.keys() else False,
         )
         for row in rows
     ]
@@ -347,6 +351,7 @@ def _side_view(node: LogicalNode | None) -> dict[str, Any] | None:
         "text_original": node.text_original,
         "page_start": node.page_start,
         "page_end": node.page_end,
+        "ocr": node.ocr,
     }
 
 
@@ -517,12 +522,14 @@ async def compare_documents(
                 "version_id": left_version["id"],
                 "version_number": left_version["version_number"],
                 "effectivity": doc_views[str(selection.left_document_id)].model_dump(mode="json"),
+                "has_ocr": any(node.ocr for node in left_nodes),
             },
             "right_doc": {
                 **await _document_meta(connection, selection.right_document_id),
                 "version_id": right_version["id"],
                 "version_number": right_version["version_number"],
                 "effectivity": doc_views[str(selection.right_document_id)].model_dump(mode="json"),
+                "has_ocr": any(node.ocr for node in right_nodes),
             },
             "summary": {
                 "total_items": len(items),

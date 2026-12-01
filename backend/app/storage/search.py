@@ -364,11 +364,25 @@ FROM (
       AND ($3::smallint[] IS NULL OR d.classification_rank = ANY($3::smallint[]))
       AND ($4::date IS NULL OR dv.publication_date >= $4::date)
       AND ($5::date IS NULL OR dv.publication_date <= $5::date)
+      AND ($6::uuid[] IS NULL OR EXISTS (
+            SELECT 1 FROM document_categories dc
+            WHERE dc.document_id = dv.document_id
+              AND dc.category_id = ANY($6::uuid[])))
+      AND ($7::text[] IS NULL OR d.doc_type = ANY($7::text[]))
+      AND ($8::text IS NULL OR position(lower($8) in lower(COALESCE(d.issuing_body, ''))) > 0)
     ORDER BY dv.document_id, dv.version_number DESC
 ) sv
 JOIN source_provenance prov
   ON prov.document_version_id = sv.version_id AND prov.verified_at IS NOT NULL
 """
+
+_MATCHED_NUMBER_VERSIONS_SQL = (
+    "SELECT dv.id AS version_id FROM document_versions dv "
+    "JOIN documents d ON d.id = dv.document_id "
+    "WHERE dv.id = ANY($1::uuid[]) AND d.document_number IS NOT NULL "
+    "AND (" + number_key_sql("d.document_number") + " = $2 "
+    "OR regexp_replace(" + number_key_sql("d.document_number") + ", '\\\\([^)]*\\\\)$', '') = $2)"
+)
 
 # $11 holds the version ids returned by ``_SELECTED_VERSIONS_SQL``; nodes are
 # restricted to them once, and the version row is then a primary-key lookup.
@@ -426,6 +440,53 @@ WITH matched_nodes AS (
       AND (NOT $8::boolean OR COALESCE(eff.status, 'unknown') = 'active')
       -- Type anchors: every prepared statement receives all 11 parameters, so
       -- parameters unused by a specific tier still need a declared type.
+      AND ($1::text IS NULL OR TRUE)
+      AND ($2::text IS NULL OR TRUE)
+      AND ($3::text[] IS NULL OR TRUE)
+      AND ($9::int IS NULL OR TRUE)
+      AND ($10::text IS NULL OR TRUE)
+)
+"""
+
+_FAST_EXACT_BASE_SQL = """
+WITH matched_nodes AS (
+    SELECT n.id, n.document_id, n.document_version_id, n.citation_label,
+           n.label_original, n.text_original, n.text_normalized, n.text_folded,
+           n.text_indexed, n.page_start, n.page_end, n.source_span_id
+    FROM document_nodes n
+    WHERE n.document_version_id = ANY($11::uuid[])
+      AND n.review_status = 'approved'
+      AND n.source_span_id IS NOT NULL
+      AND (
+""" + NODE_FILTER + """
+      )
+), base AS (
+    SELECT n.id AS node_id, n.document_id, n.document_version_id,
+           COALESCE(n.citation_label, n.label_original) AS label,
+           n.text_original, n.text_normalized,
+           n.text_folded, n.text_indexed, n.page_start,
+           d.document_number, d.title, d.doc_type, d.issuing_body,
+           d.classification_level, d.classification_rank,
+           sv.official_url, sv.original_file_sha256 AS source_hash,
+           COALESCE(sp.page_number, n.page_start) AS page_number,
+           'unknown'::text AS amendment_state
+    FROM matched_nodes n
+    JOIN document_versions sv ON sv.id = n.document_version_id
+      AND sv.review_status = 'approved' AND sv.retired_at IS NULL
+    JOIN documents d ON d.id = n.document_id
+      AND d.deleted_at IS NULL AND d.suspended_at IS NULL
+    JOIN source_spans ss ON ss.id = n.source_span_id
+    JOIN source_pages sp
+      ON sp.id = ss.page_id AND sp.document_version_id = sv.id
+     AND sp.text_quality = 'usable'
+    WHERE ($4::uuid[] IS NULL OR EXISTS (
+              SELECT 1 FROM document_categories dc
+              WHERE dc.document_id = n.document_id
+                AND dc.category_id = ANY($4::uuid[])))
+      AND ($5::text[] IS NULL OR d.doc_type = ANY($5::text[]))
+      AND ($6::text IS NULL OR position(lower($6) in lower(COALESCE(d.issuing_body, ''))) > 0)
+      AND ($12::text = '' OR """ + number_key_sql("d.document_number") + """ = $12)
+      AND (NOT $8::boolean OR TRUE)
       AND ($1::text IS NULL OR TRUE)
       AND ($2::text IS NULL OR TRUE)
       AND ($3::text[] IS NULL OR TRUE)
@@ -781,18 +842,29 @@ class SearchService:
                 if not rank_filter:
                     return [], totals, len(allowed), snapshot_ok, False
             versions = await self._selected_version_ids(
-                connection, allowed, as_of_date, classification_ranks=rank_filter
+                connection, allowed, as_of_date, classification_ranks=rank_filter,
+                category_ids=category_ids, doc_types=doc_types,
+                issuing_body=issuing_body.strip() if issuing_body else None,
             )
             if not versions:
                 return [], totals, len(allowed), snapshot_ok, False
+            doc_number_filter = parsed.document_number or ""
+            if doc_number_filter:
+                matched_versions = await self._number_matched_version_ids(
+                    connection, versions, doc_number_filter
+                )
+                if matched_versions:
+                    versions = matched_versions
+                else:
+                    doc_number_filter = ""
             params = self._params(
-                parsed=parsed, category_ids=category_ids, doc_types=doc_types,
-                issuing_body=issuing_body.strip() if issuing_body else None,
+                parsed=parsed, category_ids=None, doc_types=None,
+                issuing_body=None,
                 as_of_date=as_of_date, only_active=only_active, limit=MAX_CANDIDATES,
                 terms_array=list(dict.fromkeys([*parsed.terms, *map(fold_text, parsed.terms)])),
                 version_ids=versions,
             )
-            window_params = (*params, parsed.document_number or "",
+            window_params = (*params, doc_number_filter,
                              (page - 1) * page_size + 1, page * page_size,
                              clause_end - clause_page_size + 1, clause_end,
                              fold_text(parsed.terms_text))
@@ -816,7 +888,7 @@ class SearchService:
             phrase_found = bool(rows[0]["phrase_found"])
             if include_approximate_count and kind == "terms" and totals["clauses"] <= 200:
                 count = await connection.fetchrow(
-                    self._approx_count_sql(), *params, parsed.document_number or ""
+                    self._approx_count_sql(), *params, doc_number_filter
                 )
                 totals["approximate"] = int(count["approximate"] or 0)
             page_rows = [row for row in rows if row["node_id"] is not None]
@@ -889,6 +961,9 @@ class SearchService:
         classification_ranks: list[int] | None = None,
         publication_date_from: date | None = None,
         publication_date_to: date | None = None,
+        category_ids: list[UUID] | None = None,
+        doc_types: list[str] | None = None,
+        issuing_body: str | None = None,
     ) -> list[UUID]:
         return [
             row["version_id"]
@@ -899,6 +974,26 @@ class SearchService:
                 classification_ranks or None,
                 publication_date_from,
                 publication_date_to,
+                list(category_ids) if category_ids else None,
+                list(doc_types) if doc_types else None,
+                issuing_body or None,
+            )
+        ]
+
+    @staticmethod
+    async def _number_matched_version_ids(
+        connection: Any,
+        version_ids: list[UUID],
+        number_key: str,
+    ) -> list[UUID]:
+        if not version_ids or not number_key:
+            return []
+        return [
+            row["version_id"]
+            for row in await connection.fetch(
+                _MATCHED_NUMBER_VERSIONS_SQL,
+                list(version_ids),
+                number_key,
             )
         ]
 

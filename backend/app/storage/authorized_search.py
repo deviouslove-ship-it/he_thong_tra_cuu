@@ -122,7 +122,15 @@ def _query_tokens(query: str) -> list[str]:
 _ARTICLE_REFERENCE_RE = re.compile(
     r"\b(?:điều|khoản|điểm)\s+(?:\d+(?:\.\d+)?|[a-zđ])\b", re.IGNORECASE
 )
-_NUMBER_BODY_RE = re.compile(r"\b\d{1,4}/\d{4}(?:/[0-9A-Za-zÀ-ỹĐđ]+(?:-[0-9A-Za-zÀ-ỹĐđ]+)*)?")
+_TYPE_BEFORE_NUMBER_RE = re.compile(
+    r"\b(?:bộ\s+luật|pháp\s+lệnh|nghị\s+quyết|nghị\s+định|thông\s+tư\s+liên\s+tịch|"
+    r"thông\s+tư|quyết\s+định|chỉ\s+thị|văn\s+bản\s+hợp\s+nhất|công\s+văn|luật)"
+    r"(?:\s+số)?\s+(?=\d{1,6}/)",
+    re.IGNORECASE,
+)
+_NUMBER_BODY_RE = re.compile(
+    r"\b\d{1,6}/(?:\d{4}/)?[0-9A-Za-zÀ-ỹĐđ]+(?:-[0-9A-Za-zÀ-ỹĐđ]+)*"
+)
 
 
 def _extract_search_keywords(query: str, *, strip_references: bool = False) -> list[str]:
@@ -130,14 +138,16 @@ def _extract_search_keywords(query: str, *, strip_references: bool = False) -> l
 
     Question words are dropped so "là gì"/"như thế nào" do not dominate the
     match; when nothing else is left the raw tokens are kept instead.  With
-    ``strip_references`` the cited article/clause/point and document number are
-    removed first: they are matched by dedicated channels, and their digits or
-    "nđ"/"cp" fragments would otherwise match almost every clause.
+    ``strip_references`` the cited article/clause/point and document number (plus
+    its leading type word like "Nghị quyết") are removed first: they are matched
+    by dedicated channels, and their digits or "nghị quyết" would otherwise
+    inflate repealing clauses over substantive tables.
     """
 
     text = normalize_text(query)
     if strip_references:
-        text = _NUMBER_BODY_RE.sub(" ", _ARTICLE_REFERENCE_RE.sub(" ", text))
+        text = _TYPE_BEFORE_NUMBER_RE.sub(" ", _ARTICLE_REFERENCE_RE.sub(" ", text))
+        text = _NUMBER_BODY_RE.sub(" ", text)
     tokens = _query_tokens(text)
     keywords = [tok for tok in tokens if len(tok) > 1 and tok not in _VI_QUESTION_STOPWORDS]
     return list(dict.fromkeys(keywords or tokens))[:_MAX_KEYWORDS]

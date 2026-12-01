@@ -27,7 +27,7 @@ _TYPE_ALT = "|".join(
 # The type-code segment may use a Unicode hyphen ("QĐ‑UBND", U+2010/U+2011/U+2013/U+2014):
 # it is part of the number, so it must be consumed here or the reference is truncated
 # to "74/2025/QĐ" (L14/L13).
-_HYPHENS = r"\-\u2010\u2011\u2012\u2013\u2014\u2015"
+_HYPHENS = r"\-\u2010\u2011\u2012\u2013\u2014\u2015\u2212\u00ad"
 _NUMBER = (
     rf"\d{{1,5}}[a-z]?/(?:\d{{4}}/)?[A-ZĐÐ][0-9A-Za-zĐđÐ&{_HYPHENS}]*"
     r"(?:\([0-9A-Za-zĐđ]+\))?"
@@ -51,7 +51,7 @@ _BAD_NAME_WORD = (
 )
 _NAMED_DOC_REF = re.compile(
     rf"(?P<type>{_TYPE_ALT})\s+"
-    rf"(?P<name>(?:{_BAD_NAME_WORD}[^\s.;,]+(?:\s+|$)){{0,8}}?)"
+    rf"(?P<name>(?:{_BAD_NAME_WORD}[^\s.;,]+(?:\s+|$)){{0,12}}?)"
     rf"(?P<so>số)\s+(?P<number>{_NUMBER})"
     rf"(?:\s+(?P<ngay>ngày\s+)?(?:{_DATE_WORDS}))?",
     re.IGNORECASE,
@@ -87,8 +87,11 @@ _PATH_BEFORE = re.compile(
     rf"((?:{_UNIT_ID}(?:\s*(?:,|;|và)\s*(?:\d+[a-z]?\b|[a-zđ]\b)?\s*|\s+))+)"
     r"(?:(?:của|tại|ban\s+hành\s+kèm\s+theo)\s*)?$"
 )
-# A subject position: sentence start, list number, "và", comma or semicolon (with optional "Các").
-_SUBJECT_BEFORE = re.compile(r"(?:^|\d+[a-z]?\.|\bvà|,|;)\s*(?:các\s+)?$", re.IGNORECASE)
+# A subject position: sentence start, list number/letter,
+# "và", comma or semicolon (with optional "Các").
+_SUBJECT_BEFORE = re.compile(
+    r"(?:^|\d+[a-z]?\.|[a-zđ]\)|[-•–]|\bvà|,|;|:)\s*(?:các\s+)?$", re.IGNORECASE,
+)
 _CONDITION = re.compile(
     r"trừ\s+trường\s+hợp|cho\s+đến\s+khi|đến\s+hết\s+ngày|chuyển\s+tiếp"
     r"|tiếp\s+tục\s+(?:được\s+)?(?:áp\s+dụng|thực\s+hiện|sử\s+dụng)|trong\s+thời\s+hạn",
@@ -106,10 +109,29 @@ _OWN_EFFECTIVE = re.compile(
 # earlier belongs to the target before it, so the grounded document must not inherit it
 # (L14: the basis law was read as a second "Bãi bỏ toàn bộ" target).
 _BASIS_BEFORE = re.compile(
-    r"(?:theo\s+quy\s+định(?:\s+(?:của|tại))?|phù\s+hợp\s+với|căn\s+cứ(?:\s+vào)?"
-    r"|trên\s+cơ\s+sở(?:\s+của)?|thực\s+hiện|dẫn\s+chiếu(?:\s+(?:tại|theo))?)\s*$",
+    r"(?:theo\s+quy\s+định(?:\s+(?:của|tại))?|phù\s+hợp\s+với|không\s+(?:còn\s+)?phù\s+hợp\s+với"
+    r"|trái\s+với|căn\s+cứ(?:\s+(?:vào|theo))?|trên\s+cơ\s+sở(?:\s+của)?|thực\s+hiện"
+    r"|dẫn\s+chiếu(?:\s+(?:tại|theo))?)\s*$",
     re.IGNORECASE,
 )
+_BASIS_SEGMENT = re.compile(
+    r"(?:theo\s+quy\s+định(?:\s+(?:của|tại))?|không\s+(?:còn\s+)?phù\s+hợp\s+với|phù\s+hợp\s+với"
+    r"|trái\s+với|căn\s+cứ(?:\s+(?:vào|theo))?|trên\s+cơ\s+sở(?:\s+của)?|để\s+thực\s+hiện"
+    r"|thi\s+hành|thực\s+hiện|dẫn\s+chiếu(?:\s+(?:tại|theo))?|\btheo\b)"
+    r"(?:(?!bãi\s+bỏ|thay\s+thế|hết\s+hiệu\s+lực|sửa\s+đổi|ngưng\s+hiệu\s+lực)[^.;()])*$",
+    re.IGNORECASE,
+)
+_LIST_COLON_LEAD = re.compile(
+    r"(?:sau\s+đây|dưới\s+đây|như\s+sau|hết\s+hiệu\s+lực(?:\s+thi\s+hành)?"
+    r"|bãi\s+bỏ|ngưng\s+hiệu\s+lực|thay\s+thế)[^:]{0,120}:$",
+    re.IGNORECASE,
+)
+_TITLE_SUBCITATION_RE = re.compile(
+    r"(?:sửa\s+đổi(?:,\s*bổ\s+sung)?|quy\s+định\s+chi\s+tiết|hướng\s+dẫn(?:\s+thi\s+hành)?)"
+    r"(?:\s+một\s+số\s+(?:điều|khoản|quy\s+định))?\s+(?:của|tại|thi\s+hành)\b",
+    re.IGNORECASE,
+)
+_TRUNCATED_NUMBER_RE = re.compile(r"^\d{1,5}[a-z]?/\d{4}/[A-ZĐ]+$")
 # "thay thế một phần / một số điều của <văn bản>": the replaced Điều is not named.
 _PARTIAL_REPLACE_BEFORE = re.compile(
     r"(?:thay\s+thế|thay\s+cho)\s+(?:cho\s+)?"
@@ -197,16 +219,21 @@ class Extraction:
 
 def _clean(text: str) -> str:
     normalized = unicode_nfc(text)
+    normalized = re.sub(r"[\u200b\u200c\u200d\ufeff]", "", normalized)
+    normalized = normalized.replace("\u00a0", " ")
     # L14: a document number split across a line break ("74/2025/QĐ-\nUBND") is one
     # number; normalize the spaces around the hyphen in the number itself and fold the
     # Unicode hyphen variants to "-" so "QĐ‑ UBND" cannot lose its type code.
     normalized = re.sub(rf"[{_HYPHENS}]\s*\n\s*", "-", normalized)
-    normalized = re.sub(
-        rf"(\d{{1,5}}[a-z]?/(?:\d{{4}}/)?[A-ZĐ][0-9A-ZĐa-z&{_HYPHENS}]*)"
-        rf"\s*[{_HYPHENS}]\s*([A-ZĐ0-9]+)\b",
-        r"\1-\2",
-        normalized,
-    )
+    prev: str | None = None
+    while prev != normalized:
+        prev = normalized
+        normalized = re.sub(
+            rf"(\d{{1,5}}[a-z]?/(?:\d{{4}}/)?[A-ZĐ][0-9A-ZĐa-z&{_HYPHENS}]*)"
+            rf"\s*[{_HYPHENS}]\s*([A-ZĐ0-9]+)\b",
+            r"\1-\2",
+            normalized,
+        )
     normalized = re.sub(rf"[{_HYPHENS}]", "-", normalized)
     return re.sub(r"\s+", " ", normalized).strip()
 
@@ -370,33 +397,40 @@ def _window(text: str, start: int, end: int, size: int = 160) -> str:
 
 
 def _sentences(text: str) -> list[tuple[int, str]]:
-    result: list[tuple[int, str]] = []
+    raw_spans: list[tuple[int, int]] = []
     offset = 0
     for part in _SENTENCE_SPLIT.split(text):
         index = text.find(part, offset)
-        result.append((index, part))
+        raw_spans.append((index, index + len(part)))
         offset = index + len(part)
-    return result
+    merged: list[tuple[int, int]] = []
+    for start, end in raw_spans:
+        if merged and _LIST_COLON_LEAD.search(text[merged[-1][0]:merged[-1][1]].rstrip()):
+            prev_start, _ = merged[-1]
+            merged[-1] = (prev_start, end)
+        else:
+            merged.append((start, end))
+    return [(start, text[start:end]) for start, end in merged]
 
 
 def _context_verb(article_text: str) -> str | None:
-    head = article_text[:500].lower()
+    head = article_text[:1200].lower()
     if "bãi bỏ một phần" in head or "bãi bỏ một số" in head:
         return "repeal_partial"
     if (
         "bãi bỏ toàn bộ" in head
-        or re.search(r"bãi\s+bỏ[^.]{0,200}sau\s+đây", head)
-        or re.search(r"sau\s+đây[^.]{0,160}(?:bị\s+)?bãi\s+bỏ", head)
+        or re.search(r"bãi\s+bỏ[^.]{0,220}(?:sau\s+đây|dưới\s+đây)", head)
+        or re.search(r"(?:sau\s+đây|dưới\s+đây)[^.]{0,180}(?:bị\s+)?bãi\s+bỏ", head)
     ):
         return "repeal"
     if (
-        re.search(r"hết\s+hiệu\s+lực[^.]{0,160}sau\s+đây", head)
-        or re.search(r"sau\s+đây[^.]{0,160}hết\s+hiệu\s+lực", head)
+        re.search(r"hết\s+hiệu\s+lực[^.]{0,220}(?:sau\s+đây|dưới\s+đây)", head)
+        or re.search(r"(?:sau\s+đây|dưới\s+đây)[^.]{0,200}hết\s+hiệu\s+lực", head)
     ):
         return "repeal"
     if (
-        re.search(r"ngưng\s+hiệu\s+lực[^.]{0,200}sau\s+đây", head)
-        or re.search(r"sau\s+đây[^.]{0,160}ngưng\s+hiệu\s+lực", head)
+        re.search(r"ngưng\s+hiệu\s+lực[^.]{0,220}(?:sau\s+đây|dưới\s+đây)", head)
+        or re.search(r"(?:sau\s+đây|dưới\s+đây)[^.]{0,180}ngưng\s+hiệu\s+lực", head)
     ):
         return "suspend"
     return None
@@ -518,15 +552,60 @@ def _resolve_source_node_in_tree(
     return fallback_node
 
 
+def _has_open_paren(raw_before: str) -> bool:
+    last_open = raw_before.rfind("(")
+    if last_open == -1:
+        return False
+    tail = raw_before[last_open:]
+    return ")" not in tail and len(tail) <= 180 and ";" not in tail
+
+
+def _tail_since_boundary(sentence: str, ref_start: int) -> tuple[str, bool]:
+    """Text in the same clause/bullet after the last `;`/`:`/bullet and prior-ref flag."""
+    before = sentence[:ref_start]
+    boundary = 0
+    for match in re.finditer(r"(?:;|:|\b[a-zđ]\)\s|\b\d+[a-z]?\.\s)", before):
+        boundary = match.end()
+    seg = before[boundary:]
+    seg_refs = find_doc_refs(seg)
+    if not seg_refs:
+        return seg, False
+    return seg, True
+
+
+def _item_prefix_is_target(prefix: str) -> tuple[bool, str | None]:
+    stripped = re.sub(r"^\s*(?:\d+[a-z]?\.|[a-zđ]\)|[-•–])\s*", "", prefix)
+    path_match = _PATH_BEFORE.search(stripped)
+    path = path_match.group(1).strip(" ,;") if path_match else None
+    rest = (stripped[:path_match.start()] if path_match is not None else stripped).strip(" :,-")
+    rest = re.sub(r"^(?:của|tại)\s*$", "", rest, flags=re.IGNORECASE).strip()
+    return len(rest) == 0 or len(prefix) < 40, path
+
+
 def _classify(sentence: str, ref_start: int, ref_end: int) -> tuple[str | None, str | None]:
     """(action or reference kind, target path) for one reference inside one sentence."""
 
-    raw_before = sentence[max(0, ref_start - 300):ref_start]
+    raw_before = sentence[max(0, ref_start - 700):ref_start]
     before = raw_before.lower()
     after = sentence[ref_end:].lower()
+    seg, has_prior_ref_in_seg = _tail_since_boundary(sentence, ref_start)
     # A document introduced as the grounds of the statement is cited, not changed: the
     # relation verb before it belongs to the target named earlier in the sentence.
     if _BASIS_BEFORE.search(before):
+        return "ref:basis", None
+    if has_prior_ref_in_seg:
+        seg_refs = find_doc_refs(seg)
+        after_first_in_seg = seg[seg_refs[0].end:]
+        after_prev_in_seg = seg[seg_refs[-1].end:]
+        if _TITLE_SUBCITATION_RE.search(after_first_in_seg) and not re.search(
+            r"bãi\s+bỏ|thay\s+thế|ngưng\s+hiệu\s+lực|đình\s+chỉ",
+            after_prev_in_seg,
+            re.IGNORECASE,
+        ):
+            return None, None
+        if _BASIS_SEGMENT.search(after_prev_in_seg):
+            return "ref:basis", None
+    elif _BASIS_SEGMENT.search(seg):
         return "ref:basis", None
     if sentence.lstrip().lower().startswith("căn cứ"):
         return "ref:basis", None
@@ -535,7 +614,7 @@ def _classify(sentence: str, ref_start: int, ref_end: int) -> tuple[str | None, 
     if re.search(r"thay\s+thế\s+(?:cụm\s+)?từ", sentence.lower()):
         return None, None
     # Ignore references inside parenthetical amendment notes: "(đã được sửa đổi tại Thông tư B)"
-    if raw_before.count("(") > raw_before.count(")"):
+    if _has_open_paren(raw_before):
         return None, None
     # Ignore historical amendment chains: "... đã được sửa đổi, bổ sung tại/theo Thông tư B"
     if re.search(
@@ -585,6 +664,18 @@ def _classify(sentence: str, ref_start: int, ref_end: int) -> tuple[str | None, 
         ):
             return "repeal_partial", path
         return "repeal", None
+    # "... các văn bản sau đây hết hiệu lực thi hành: a) Thông tư A; b) Điều 2 Thông tư B"
+    if re.search(
+        r"(?:sau\s+đây|dưới\s+đây)\s+hết\s+hiệu\s+lực(?:\s+thi\s+hành)?[^:]{0,40}:"
+        r"|hết\s+hiệu\s+lực(?:\s+thi\s+hành)?\s+(?:sau\s+đây|dưới\s+đây)?\s*:",
+        clean_before_lower,
+    ):
+        if path or re.search(
+            r"(?:một\s+số|một\s+phần)\s+(?:điều|khoản|điểm|nội\s+dung|quy\s+định|văn\s+bản)",
+            clean_before_lower,
+        ) and not re.search(r"các\s+văn\s+bản", clean_before_lower):
+            return "repeal_partial", path
+        return ("repeal_partial" if path else "repeal"), path
     # "<document> [và <document>] ... hết hiệu lực [kể từ ngày X này có hiệu lực]".
     subject = _SUBJECT_BEFORE.search(collapsed_before)
     if re.search(r"hết\s+hiệu\s+lực", after) and (subject or path):
@@ -636,6 +727,7 @@ def extract_relations(
         for ancestor in _ancestor_ids(item_node, by_id)
     }
     seen: set[str] = set()
+    all_doc_number_keys: set[str] = set()
     first_article_seen = False
     # The articles state relations with their dates; the preamble repeats them, so
     # it is read last and only adds what the articles did not say.
@@ -649,6 +741,8 @@ def extract_relations(
         if node.node_type == "article":
             first_article_seen = True
         refs = [ref for ref in find_doc_refs(text) if ref.number_key != own_number_key]
+        for ref in refs:
+            all_doc_number_keys.add(ref.number_key)
         if not refs:
             continue
         if consolidated:
@@ -676,13 +770,60 @@ def extract_relations(
             # A list item under "Bãi bỏ ... sau đây:": the first document is the
             # target; later ones belong to its title ("... sửa đổi Thông tư Y").
             ref = refs[0]
-            if ref.start < 40:
+            ok_target, item_path = _item_prefix_is_target(text[:ref.start])
+            if ok_target and not _TITLE_SUBCITATION_RE.search(text[:ref.start]):
                 stated = bool(item_dates(text))
-                _add_relation(
-                    result, seen, node, context, ref, None,
-                    item_valid_from(text, effective_from),
-                    effective_from is not None and not stated, None, text[:1200], 0.9,
+                item_action = (
+                    "repeal_partial" if (context == "repeal" and item_path) else context
                 )
+                condition = text[:600] if _CONDITION.search(text) else None
+                for target_path in _split_target_paths(item_path):
+                    _add_relation(
+                        result, seen, node, item_action, ref, target_path,
+                        item_valid_from(text, effective_from),
+                        effective_from is not None and not stated, condition, text[:1200], 0.9,
+                    )
+                continue
+        # Inline list inside one clause/point: "2. ... sau đây hết hiệu lực: a) ...; b) ..."
+        colon_idx = text.find(":")
+        inline_ctx = (
+            _context_verb(text[:colon_idx + 1])
+            if colon_idx != -1 and node.node_type in {"clause", "point"}
+            else None
+        )
+        if inline_ctx:
+            lead = text[:colon_idx + 1]
+            tail = text[colon_idx + 1:].strip()
+            parts = re.split(r"(?:^|;\s*)(?=[a-zđ]\)\s|\d+[a-z]?\.\s|[-•–]\s)", tail)
+            parts = [part.strip(" ;") for part in parts if part.strip(" ;")]
+            if len(parts) <= 1 and ";" in tail:
+                parts = [part.strip(" ;") for part in tail.split(";") if part.strip(" ;")]
+            handled_inline = False
+            for part in parts:
+                part_refs = [r for r in find_doc_refs(part) if r.number_key != own_number_key]
+                if not part_refs:
+                    continue
+                first_ref = part_refs[0]
+                ok_target, item_path = _item_prefix_is_target(part[:first_ref.start])
+                if not ok_target:
+                    continue
+                handled_inline = True
+                stated = bool(item_dates(part) or item_dates(lead))
+                valid_dt = (
+                    item_valid_from(part, None)
+                    or item_valid_from(lead, effective_from)
+                )
+                item_action = (
+                    "repeal_partial" if (inline_ctx == "repeal" and item_path) else inline_ctx
+                )
+                condition = part[:600] if _CONDITION.search(part) else None
+                for target_path in _split_target_paths(item_path):
+                    _add_relation(
+                        result, seen, node, item_action, first_ref, target_path,
+                        valid_dt, effective_from is not None and not stated, condition,
+                        part[:1200], 0.9, ancestors=_ancestor_ids(node, by_id),
+                    )
+            if handled_inline:
                 continue
         for sentence_start, sentence in _sentences(text):
             sentence_refs = [
@@ -706,12 +847,10 @@ def extract_relations(
                     _add_reference(result, seen, node, verdict[4:], ref, sentence)
                     continue
                 # Avoid creating a duplicate proposal on a clause/point node when the
-                # parent article already registered the document-level relation and
-                # node_amendment_items extracts the clause-level item.
+                # item-level extractor (node_amendment_items) already extracts it.
                 if (
                     node.node_type in {"clause", "point"}
                     and (node.node_id, ref.number_key) in node_item_keys
-                    and f"modify|{ref.number_key}|" in seen
                     and verdict in {"modify", "add", "repeal_partial", "suspend", "replace"}
                 ):
                     continue
@@ -735,6 +874,19 @@ def extract_relations(
                         quote_page=node.page, partial=partial_replace,
                         ancestors=_ancestor_ids(node, by_id),
                     )
+    # L14: drop any proposal carrying a truncated document number ("74/2025/QĐ")
+    # when the full number ("74/2025/QĐ-UBND") also appears in the same document.
+    result.relations = [
+        rel for rel in result.relations
+        if not (
+            rel.target is not None
+            and _TRUNCATED_NUMBER_RE.match(rel.target.number)
+            and any(
+                full.startswith(rel.target.number_key + "-")
+                for full in all_doc_number_keys
+            )
+        )
+    ]
     return result
 
 

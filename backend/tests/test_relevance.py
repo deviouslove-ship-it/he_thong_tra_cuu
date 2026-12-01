@@ -199,3 +199,13 @@ def test_number_only_query_marks_direct_without_words() -> None:
     assert count == 1
     assert candidate.tier == "direct"
     assert candidate.match == "number"
+
+
+def test_yearless_document_numbers_strip_cleanly() -> None:
+    """Bug 8: yearless official letter / decision numbers count as pure numbers."""
+    from app.storage.relevance import strip_document_numbers
+
+    for num in ("12126/VPCP-KGVX", "1583/QĐ-BCA-QLXNC"):
+        assert strip_document_numbers(num).strip(" | ") == ""
+        assert analyze_terms(num).empty
+

@@ -56,13 +56,17 @@ async def change_availability(
             raise ReviewError("DOCUMENT_NOT_FOUND", 404)
         changed = await conn.fetch(
             f"UPDATE documents SET {assignments} WHERE id=ANY($1::uuid[]) AND {condition} "
-            "RETURNING id",
+            "RETURNING id, document_number, title",
             document_ids,
         )
         for row in sorted(changed, key=lambda item: item["id"]):
             await append_audit(conn, principal_id=actor_id, action=f"document.{action}",
                                target_type="document", target_id=str(row["id"]),
-                               metadata={"reason": reason})
+                               metadata={
+                                   "reason": reason,
+                                   "document_number": row["document_number"],
+                                   "title": row["title"],
+                               })
     return len(changed)
 
 

@@ -1046,4 +1046,42 @@ describe("DocumentComparePage", () => {
     const err = await caughtPromise;
     expect(err).toMatchObject({ code: "CLIENT_TIMEOUT", status: 408 });
   });
+
+  it("displays OCR badge and scan warning when comparing OCR documents (Bug 12)", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockImplementation(async (input: string) => {
+        if (input.endsWith("/api/v1/documents/doc-1/versions")) {
+          return new Response(
+            JSON.stringify(makeVersions("doc-1", "40/2025/QĐ", "Văn bản scan A")),
+            { status: 200 },
+          );
+        }
+        if (input.endsWith("/api/v1/compare/documents")) {
+          const base = makeCompareResponse();
+          base.left_doc = { ...base.left_doc, has_ocr: true };
+          base.right_doc = { ...base.right_doc, has_ocr: true };
+          base.items[1] = {
+            ...base.items[1],
+            left: { ...base.items[1].left!, ocr: true },
+          };
+          return new Response(JSON.stringify(base), { status: 200 });
+        }
+        return new Response("{}", { status: 200 });
+      }),
+    );
+
+    render(
+      <DocumentComparePage
+        accessToken="tok-1"
+        preset={{ mode: "versions", leftDocumentId: "doc-1" }}
+      />,
+    );
+    const compareBtn = await screen.findByRole("button", { name: "So sánh" });
+    await waitFor(() => expect(compareBtn).toBeEnabled());
+    fireEvent.click(compareBtn);
+
+    expect(await screen.findByText(/Cảnh báo OCR:/)).toBeInTheDocument();
+    expect(screen.getAllByText(/OCR \(từ bản scan\)/).length).toBeGreaterThanOrEqual(1);
+  });
 });

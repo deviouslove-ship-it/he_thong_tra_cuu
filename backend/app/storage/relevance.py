@@ -67,6 +67,15 @@ _DOC_NUMBER_LOOSE_RE = re.compile(
     r"|\b\d{1,5}\s*/\s*\d{4}\s*/\s*[A-Za-zÀ-ỹĐđ][A-Za-zÀ-ỹĐđ0-9]*"
     r"(?:\s*[-\u2013]\s*[A-Za-zÀ-ỹĐđ0-9]+)*"
 )
+# Yearless document numbers such as "12126/VPCP-KGVX" or "1583/QĐ-BCA-QLXNC".
+# Requires either a hyphenated authority suffix or >=2 uppercase letters after "/"
+# so ordinary fractions or rate denominators ("1/2", "10/tháng") stay untouched.
+_DOC_NUMBER_NO_YEAR_RE = re.compile(
+    r"\b\d{1,6}\s*/\s*(?:"
+    r"[A-Za-zÀ-ỹĐđ]{2,}[A-Za-zÀ-ỹĐđ0-9]*(?:\s*[-\u2013]\s*[A-Za-zÀ-ỹĐđ0-9]+)+"
+    r"|[A-ZĐ]{2,}[A-ZĐ0-9]{0,12}"
+    r")\b"
+)
 
 
 def strip_document_numbers(text: str) -> str:
@@ -76,7 +85,8 @@ def strip_document_numbers(text: str) -> str:
     whole citation is removed instead of leaving "15" behind as a keyword.
     """
 
-    return _NUMBER_BODY_RE.sub(" | ", _DOC_NUMBER_LOOSE_RE.sub(" | ", text))
+    cleaned = _NUMBER_BODY_RE.sub(" | ", _DOC_NUMBER_LOOSE_RE.sub(" | ", text))
+    return _DOC_NUMBER_NO_YEAR_RE.sub(" | ", cleaned)
 
 
 _LISTING_TITLE_RE = re.compile(r"\bdanh muc\b.*\b(?:van ban|vbqppl)\b|\bhe thong hoa\b")
@@ -258,7 +268,7 @@ _TOTAL_SQL = """
 SELECT count(*) FROM document_nodes n
 WHERE n.document_version_id = ANY($1::uuid[]) AND n.review_status = 'approved'
 """
-DF_CAP = 20_000
+DF_CAP = 2_000
 
 
 async def unit_weights(
@@ -273,11 +283,31 @@ async def unit_weights(
 
     if terms.empty or not versions:
         return {}
-    total = int(await connection.fetchval(_TOTAL_SQL, list(versions)) or 0)
-    rows = await connection.fetch(
-        _DF_SQL, list(versions), [unit.folded_text for unit in terms.units], DF_CAP,
-    )
-    df = {int(row["position"]): int(row["df"]) for row in rows}
+    total = 0
+    df: dict[int, int] = {}
+    tx_factory = getattr(connection, "transaction", None)
+    try:
+        if callable(tx_factory):
+            async with tx_factory():
+                execute = getattr(connection, "execute", None)
+                if callable(execute):
+                    await execute("SET LOCAL statement_timeout = 3000")
+                total = int(await connection.fetchval(_TOTAL_SQL, list(versions)) or 0)
+                rows = await connection.fetch(
+                    _DF_SQL, list(versions), [unit.folded_text for unit in terms.units], DF_CAP,
+                )
+                df = {int(row["position"]): int(row["df"]) for row in rows}
+        else:
+            total = int(await connection.fetchval(_TOTAL_SQL, list(versions)) or 0)
+            rows = await connection.fetch(
+                _DF_SQL, list(versions), [unit.folded_text for unit in terms.units], DF_CAP,
+            )
+            df = {int(row["position"]): int(row["df"]) for row in rows}
+    except Exception as exc:
+        if not (isinstance(exc, TimeoutError) or exc.__class__.__name__ == "QueryCanceledError"):
+            raise
+        total = max(total, len(versions) * 100)
+        df = {}
     weights: dict[tuple[str, ...], float] = {}
     for position, unit in enumerate(terms.units, start=1):
         count = df.get(position, 0)

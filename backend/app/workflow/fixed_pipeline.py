@@ -293,9 +293,11 @@ class FixedPipeline:
         number_key = query_document_number_key(request.question)
         try:
             if parsed.is_unique_local_reference or number_key:
+                node_limit = 24 if number_key and not parsed.is_unique_local_reference else 12
                 evidence = self._rank_evidence(list(
                     await self.dependencies.search_authorized_nodes(
                         principal_id=principal_id, scope=request.scope, query=effective_query,
+                        limit=node_limit,
                     )
                 ), effective_query)
                 direct: set[str] = set()
@@ -315,6 +317,8 @@ class FixedPipeline:
                 principal_id=principal_id, scope=request.scope, question=effective_query,
             )
         except SearchQueryError as exc:
+            if exc.code == "SEARCH_TIMEOUT":
+                raise
             _LOG.warning("chat retrieval unavailable (%s); extractive fallback", exc.code)
             return None
 

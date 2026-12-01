@@ -447,20 +447,19 @@ def create_app() -> FastAPI:
                 with suppress(KeyError):
                     app.state.memory.fail_turn(session_id, principal.id, turn.turn_id)
                 code = exc.code if isinstance(exc, SearchQueryError) else exc.detail
+                if code == "SEARCH_TIMEOUT":
+                    code = "QUERY_TIMEOUT"
                 cancelled = code in {"TURN_CANCELLED", "REQUEST_CANCELLED"}
                 yield _sse("turn_cancelled" if cancelled else "turn_error", {
                     **base, "event_sequence": 2, "code": code,
                 })
-            except TimeoutError:
-                # Evidence retrieval hit its database budget; tell the user to retry
-                # instead of reporting a generic failure.
+            except Exception as exc:
                 with suppress(KeyError):
                     app.state.memory.fail_turn(session_id, principal.id, turn.turn_id)
-                yield _sse("turn_error", {**base, "event_sequence": 2, "code": "QUERY_TIMEOUT"})
-            except Exception:
-                with suppress(KeyError):
-                    app.state.memory.fail_turn(session_id, principal.id, turn.turn_id)
-                yield _sse("turn_error", {**base, "event_sequence": 2, "code": "QUERY_FAILED"})
+                if isinstance(exc, TimeoutError) or exc.__class__.__name__ == "QueryCanceledError":
+                    yield _sse("turn_error", {**base, "event_sequence": 2, "code": "QUERY_TIMEOUT"})
+                else:
+                    yield _sse("turn_error", {**base, "event_sequence": 2, "code": "QUERY_FAILED"})
             finally:
                 app.state.execution.cancel_turn(principal.id, str(session_id), turn.turn_id)
                 with suppress(KeyError):
@@ -547,6 +546,7 @@ def create_app() -> FastAPI:
                 principal_id=principal.id, session_id=str(session_id),
                 turn_id=retry_turn_state.turn_id,
                 timeout=app.state.settings.query_timeout_seconds,
+                watch_disconnect=False,
                 cancelled=lambda: retry_turn_state.status != "running",
             )
             events = _build_turn_events(result, lookup_revision=revision)
@@ -557,15 +557,17 @@ def create_app() -> FastAPI:
         except SearchQueryError as exc:
             with suppress(KeyError):
                 app.state.memory.fail_turn(session_id, principal.id, retry_turn_state.turn_id)
-            raise api_error(exc.status_code, exc.code) from exc
-        except TimeoutError as exc:
-            # Evidence retrieval hit its database budget.
+            code = "QUERY_TIMEOUT" if exc.code == "SEARCH_TIMEOUT" else exc.code
+            raise api_error(exc.status_code, code) from exc
+        except HTTPException:
             with suppress(KeyError):
                 app.state.memory.fail_turn(session_id, principal.id, retry_turn_state.turn_id)
-            raise api_error(504, "QUERY_TIMEOUT") from exc
-        except Exception:
+            raise
+        except Exception as exc:
             with suppress(KeyError):
                 app.state.memory.fail_turn(session_id, principal.id, retry_turn_state.turn_id)
+            if isinstance(exc, TimeoutError) or exc.__class__.__name__ == "QueryCanceledError":
+                raise api_error(504, "QUERY_TIMEOUT") from exc
             raise
         try:
             if retry_turn_state.status == "cancelled":

@@ -452,36 +452,61 @@ async def semantic_candidates(
     eff_rank = min(eff_rank, 3)
     cast = f"{kind}({dimensions})"
     index_id = UUID(str(index["id"]))
-    await connection.execute(f"SET LOCAL hnsw.ef_search = {max(40, min(1000, top_n * 2))}")
+    rank_rows = await connection.fetch(
+        """SELECT DISTINCT classification_rank
+           FROM node_embeddings
+           WHERE embedding_index_id = $1 AND classification_rank <= $2""",
+        index_id, eff_rank,
+    )
+    active_ranks = sorted(int(row["classification_rank"]) for row in rank_rows)
+    if not active_ranks:
+        return []
+    await connection.execute(f"SET LOCAL hnsw.ef_search = {max(40, min(200, top_n))}")
     await connection.execute("SET LOCAL hnsw.iterative_scan = relaxed_order")
+    need_scope_joins = bool(category_ids) or bool(doc_types)
+    limit_param = "$5" if need_scope_joins else "$3"
+    scope_join_sql = (
+        "JOIN documents d ON d.id = n.document_id "
+        "AND d.deleted_at IS NULL AND d.suspended_at IS NULL "
+        "JOIN document_versions dv ON dv.id = n.document_version_id "
+        "AND dv.review_status = 'approved' AND dv.retired_at IS NULL"
+        if need_scope_joins
+        else ""
+    )
+    scope_where_sql = (
+        "AND ($3::uuid[] IS NULL OR EXISTS ("
+        "SELECT 1 FROM document_categories dc "
+        "WHERE dc.document_id = n.document_id AND dc.category_id = ANY($3::uuid[]))) "
+        "AND ($4::text[] IS NULL OR d.doc_type = ANY($4::text[]))"
+        if need_scope_joins
+        else ""
+    )
     branches = [
         f"""(SELECT e.document_node_id::text AS node_id, n.document_id::text AS document_id,
                     1 - (e.embedding::{cast} <=> $1::{cast}) AS similarity,
                     (e.embedding::{cast} <=> $1::{cast}) AS distance
              FROM node_embeddings e
              JOIN document_nodes n ON n.id = e.document_node_id
-             JOIN documents d ON d.id = n.document_id
-               AND d.deleted_at IS NULL AND d.suspended_at IS NULL
-             JOIN document_versions dv ON dv.id = n.document_version_id
-               AND dv.review_status = 'approved' AND dv.retired_at IS NULL
+             {scope_join_sql}
              WHERE e.embedding_index_id = '{index_id}'
                AND e.classification_rank = {rank}
                AND n.document_version_id = ANY($2::uuid[]) AND n.review_status = 'approved'
-               AND ($3::uuid[] IS NULL OR EXISTS (
-                     SELECT 1 FROM document_categories dc
-                     WHERE dc.document_id = n.document_id AND dc.category_id = ANY($3::uuid[])))
-               AND ($4::text[] IS NULL OR d.doc_type = ANY($4::text[]))
+               {scope_where_sql}
              ORDER BY e.embedding::{cast} <=> $1::{cast}
-             LIMIT $5)"""
-        for rank in range(0, eff_rank + 1)
+             LIMIT {limit_param})"""
+        for rank in active_ranks
     ]
+    params: list[Any] = [vector_literal(query_vector), list(version_ids)]
+    if need_scope_joins:
+        params.extend([list(category_ids or []) or None, list(doc_types or []) or None, top_n])
+    else:
+        params.append(top_n)
     rows = await connection.fetch(
         f"""SELECT node_id, document_id, similarity
             FROM ({" UNION ALL ".join(branches)}) partitioned
             ORDER BY distance ASC
-            LIMIT $5""",
-        vector_literal(query_vector), list(version_ids), list(category_ids or []) or None,
-        list(doc_types or []) or None, top_n,
+            LIMIT {limit_param}""",
+        *params,
     )
     return [(row["node_id"], row["document_id"], float(row["similarity"])) for row in rows]
 

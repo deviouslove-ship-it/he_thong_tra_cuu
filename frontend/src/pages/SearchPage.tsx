@@ -46,8 +46,8 @@ const KIND_OPTIONS: Array<{ value: SearchKind; label: string; hint: string }> = 
     hint: "Điều khoản chứa nguyên vẹn cụm từ đã nhập (có hoặc không dấu).",
   },
 ];
-const DOC_TYPE_OPTIONS = ["law", "code", "decree", "circular", "joint_circular", "directive",
-  "decision", "official_letter", "consolidated", "other"];
+const DOC_TYPE_OPTIONS = ["law", "code", "ordinance", "resolution", "decree", "circular",
+  "joint_circular", "directive", "decision", "official_letter", "consolidated", "other"];
 const RELEVANT_TIERS = ["direct", "related", "unscored"];
 const PAGE_SIZE = 10;
 const QUERY_MAX_CHARS = 500;
