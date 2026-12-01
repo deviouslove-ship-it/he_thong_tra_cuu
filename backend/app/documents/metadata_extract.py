@@ -363,11 +363,27 @@ def _soften_caps(line: str) -> str:
     return line
 
 
+def _is_header_dateline(line: str) -> bool:
+    """Place + ngày/tháng/năm line, including a template whose day or month is still blank."""
+
+    folded = fold_text(line)
+    if len(line) > 90 or _BODY_ZONE_STOP_RE.match(folded):
+        return False
+    return bool(re.search(r"\bngay\b", folded) and re.search(r"\b(?:thang|nam)\b", folded))
+
+
+def _is_motto_line(line: str) -> bool:
+    folded = fold_text(line)
+    return folded.startswith("cong hoa") or folded.startswith("doc lap")
+
+
 def _extract_subject_title(first_page: str, *, issuer: str | None) -> str | None:
     """Title block after the administrative header when it is not a legal type name.
 
-    "BẢN TỔNG HỢP Ý KIẾN" plus its trích yếu is the document's title. Numbered
-    sections and "Kính gửi" / "Căn cứ" start the body and are not part of it.
+    "BẢN TỔNG HỢP Ý KIẾN" plus its trích yếu is the document's title. The title
+    starts after the "Số:" / dateline anchor, so a date later in the body cannot
+    pull a table cell into the title. Numbered sections and "Kính gửi" / "Căn cứ"
+    start the body.
     """
 
     issuer_folded = fold_text(issuer or "")
@@ -376,37 +392,28 @@ def _extract_subject_title(first_page: str, *, issuer: str | None) -> str | None
         for raw in first_page.splitlines()
     ]
     lines = [line for line in lines if line]
-    start = 0
-    for index, line in enumerate(lines[:30]):
-        folded = fold_text(line)
-        if (
-            re.match(r"^so\s*:", folded)
-            or _MOTTO_LINE_RE.match(line)
-            or _FOLDED_DATE_VI_RE.search(folded)
-            or _FOLDED_DATE_SLASH_RE.search(folded)
-        ):
-            start = index + 1
+    anchor = False
     parts: list[str] = []
-    for line in lines[start:start + 8]:
+    for line in lines[:40]:
         folded = fold_text(line)
+        if not anchor:
+            if re.match(r"^so\s*:", folded) or _is_header_dateline(line):
+                anchor = True
+            continue
         if (
             _BODY_ZONE_STOP_RE.match(folded)
             or _HEADING_STOP_RE.match(line)
             or _SECTION_START_RE.match(line)
         ):
             break
-        if re.match(r"^so\s*:", folded) or _MOTTO_LINE_RE.match(line):
+        if re.match(r"^so\s*:", folded) or _is_motto_line(line) or _is_header_dateline(line):
             continue
-        if _FOLDED_DATE_VI_RE.search(folded) or _FOLDED_DATE_SLASH_RE.search(folded):
-            if len(line) < 80:
-                continue
         if issuer_folded and folded and folded in issuer_folded:
             continue
         if _HEADER_TYPE_BOUNDARY_RE.match(folded.upper()) and not parts:
-            # A known type heading is handled by ``_extract_header_title``.
             return None
         parts.append(_soften_caps(line))
-        if len(" ".join(parts)) > 220:
+        if len(" ".join(parts)) > 280:
             break
     title = re.sub(r"\s+", " ", " ".join(parts)).strip(" .:-–")
     if len(title) < 12:
@@ -575,6 +582,174 @@ def _ocr_first_page_preview(pdf: Any) -> str:
         return ""
 
 
+def _cmap_of(font: Any) -> dict[int, str]:
+    cmap: dict[int, str] = {}
+    to_unicode = font.get("/ToUnicode") if hasattr(font, "get") else None
+    if to_unicode is None:
+        return cmap
+    data = to_unicode.get_object().get_data().decode("latin1", "replace")
+    for block in re.finditer(r"beginbfrange(.*?)endbfrange", data, re.S):
+        for match in re.finditer(
+            r"<([0-9A-Fa-f]+)>\s*<([0-9A-Fa-f]+)>\s*<([0-9A-Fa-f]+)>", block.group(1),
+        ):
+            lo, hi, dst = (int(match.group(i), 16) for i in (1, 2, 3))
+            for offset, code in enumerate(range(lo, hi + 1)):
+                cmap[code] = chr(dst + offset)
+    for block in re.finditer(r"beginbfchar(.*?)endbfchar", data, re.S):
+        for src, dst in re.findall(r"<([0-9A-Fa-f]+)>\s*<([0-9A-Fa-f]+)>", block.group(1)):
+            cmap[int(src, 16)] = chr(int(dst, 16))
+    return cmap
+
+
+def _codes_to_text(codes: list[int], cmap: dict[int, str]) -> str:
+    if not cmap or not any(code in cmap for code in codes):
+        return ""
+    return "".join(cmap.get(code, "") for code in codes).strip()
+
+
+def _appearance_strings(obj: Any, seen: set[tuple[int, int]] | None = None) -> list[str]:
+    """Text painted inside a widget appearance (the digits typed into a header blank)."""
+
+    from pypdf.generic import IndirectObject
+
+    if seen is None:
+        seen = set()
+    if isinstance(obj, IndirectObject):
+        key = (obj.idnum, obj.generation)
+        if key in seen:
+            return []
+        seen.add(key)
+        obj = obj.get_object()
+    found: list[str] = []
+    data = b""
+    if hasattr(obj, "get_data"):
+        try:
+            data = obj.get_data() or b""
+        except Exception:
+            data = b""
+    fonts: list[Any] = []
+    resources = obj.get("/Resources") if hasattr(obj, "get") else None
+    if resources is not None:
+        resources = resources.get_object()
+        font_dict = resources.get("/Font")
+        if font_dict is not None:
+            fonts = [item.get_object() for item in font_dict.get_object().values()]
+        xobjects = resources.get("/XObject")
+        if xobjects is not None:
+            for child in xobjects.get_object().values():
+                found.extend(_appearance_strings(child, seen))
+    cmap = _cmap_of(fonts[0]) if fonts else {}
+    for match in re.finditer(rb"<([0-9A-Fa-f]+)>\s*Tj", data):
+        raw_hex = match.group(1).decode()
+        if len(raw_hex) % 2:
+            continue
+        payload = bytes.fromhex(raw_hex)
+        codes = [int.from_bytes(payload[i:i + 2], "big") for i in range(0, len(payload), 2)]
+        text = _codes_to_text(codes, cmap)
+        if text:
+            found.append(text)
+    for match in re.finditer(rb"\(((?:\\.|[^)\\])*)\)\s*Tj", data):
+        inner = match.group(1).replace(b"\\(", b"(").replace(b"\\)", b")").replace(b"\\\\", b"\\")
+        if len(inner) >= 2 and inner[0] == 0:
+            codes = [int.from_bytes(inner[i:i + 2], "big") for i in range(0, len(inner) - 1, 2)]
+            text = _codes_to_text(codes, cmap)
+        else:
+            codes = list(inner)
+            text = _codes_to_text(codes, cmap) or inner.decode("latin1", "replace").strip()
+        if text:
+            found.append(text)
+    return found
+
+
+def _header_digit_widgets(content: bytes) -> tuple[float, list[tuple[float, str]]]:
+    """Digit strings painted in page-1 form widgets, with the page width.
+
+    Vietnamese report templates leave "Số: ____/BC-…" and "ngày ____ tháng ____"
+    blank in the page text and draw the typed digits in a widget appearance.
+    Ordinary text extraction therefore sees only the blanks.
+    """
+
+    from pypdf import PdfReader
+
+    reader = PdfReader(io.BytesIO(content))
+    if not reader.pages:
+        return 600.0, []
+    page = reader.pages[0]
+    width = float(page.mediabox.width)
+    height = float(page.mediabox.height)
+    fills: list[tuple[float, str]] = []
+    for annot in page.get("/Annots") or []:
+        obj = annot.get_object()
+        if str(obj.get("/Subtype")) != "/Widget":
+            continue
+        rect = obj.get("/Rect")
+        if rect is None:
+            continue
+        x0, y0, _x1, y1 = (float(item) for item in rect)
+        if y1 - y0 <= 0 or y0 > height * 0.95:
+            continue
+        appearance = obj.get("/AP")
+        if appearance is None:
+            continue
+        normal = appearance.get_object().get("/N")
+        if normal is None:
+            continue
+        digits = [item for item in _appearance_strings(normal) if re.fullmatch(r"\d{1,6}", item)]
+        if digits:
+            fills.append((x0, digits[0]))
+    fills.sort(key=lambda item: item[0])
+    return width, fills
+
+
+def _fill_dateline_gaps(text: str, values: list[str]) -> str:
+    """Put widget digits into a 'ngày ____ tháng ____ năm' template, left to right.
+
+    The month or the day may already be printed; only the blank side is filled.
+    ``re.IGNORECASE`` is not used: it fails to match Vietnamese letters such as ă.
+    """
+
+    remaining = list(values)
+
+    def replace(match: re.Match[str]) -> str:
+        day = match.group(2) or ""
+        month = match.group(4) or ""
+        if not day and remaining:
+            day = remaining.pop(0)
+        if not month and remaining:
+            month = remaining.pop(0)
+        return f"{match.group(1)} {day} {match.group(3)} {month} {match.group(5)}"
+
+    return re.sub(
+        r"(ngày|Ngày)(\s+\d{1,2})?\s+(tháng|Tháng)(\s+\d{1,2})?\s+(năm|Năm)",
+        replace,
+        text,
+        count=1,
+    )
+
+
+def _splice_header_widgets(content: bytes, text: str) -> str:
+    try:
+        width, fills = _header_digit_widgets(content)
+    except Exception:
+        return text
+    if not fills:
+        return text
+    split_at = width * 0.45
+    numbers = [value for x, value in fills if x < split_at]
+    dates = [value for x, value in fills if x >= split_at]
+    head, rest = text[:4000], text[4000:]
+    if numbers:
+        head = re.sub(
+            r"(?i)(s[ốôo]\s*:\s*)(?=/)",
+            lambda match, number=numbers[0]: f"{match.group(1)}{number} ",
+            head,
+            count=1,
+        )
+    if dates:
+        head = _fill_dateline_gaps(head, dates)
+    return head + rest
+
+
 def _extract_preview_pages(filename: str | None, content: bytes) -> tuple[str | None, list[str]]:
     if not content:
         return None, []
@@ -609,6 +784,8 @@ def _extract_preview_pages(filename: str | None, content: bytes) -> tuple[str | 
                             pages.append(ocr_first[:8000])
                 finally:
                     pdf.close()
+            if pages:
+                pages[0] = _splice_header_widgets(content, pages[0])[:8000]
             return source_format, pages
         if source_format == "txt":
             full_text = _clean_preview_text(decode_text(content))
@@ -888,6 +1065,21 @@ def _extract_header_title(
                         continue
                     if subtitle:
                         prev_joined = " ".join(subtitle)
+                        # The trích yếu has already closed ("... năm 2025"). The next
+                        # uppercase sentence is the body, not another title line.
+                        if (
+                            re.search(
+                                r"(?:năm\s+\d{4}|20\d{2}\s*[-–—]\s*20\d{2})\s*$",
+                                prev_joined,
+                                re.I,
+                            )
+                            and re.match(r"^[A-ZĐÀ-Ỹ]", next_line)
+                            and len(next_line) > 40
+                            and not re.match(
+                                r"^(?:Và|Của|Về|Cho|Trong|Theo|Để)\b", next_line,
+                            )
+                        ):
+                            break
                         # Stop before opening body/consolidated preamble paragraphs in DOCX/PDF.
                         has_preamble_cue = bool(
                             re.search(

@@ -4,6 +4,9 @@ from __future__ import annotations
 
 import io
 import zipfile
+from pathlib import Path
+
+import pytest
 
 from app.documents.metadata_extract import extract_upload_metadata
 
@@ -404,6 +407,164 @@ def test_summary_report_docx_uses_document_title_not_filename() -> None:
     )
     assert untyped["doc_type"] in {None, "other", ""}
     assert untyped["title"] and "tổng hợp" in untyped["title"].lower()
+
+
+def _pdf_with_header_widgets(lines: list[str], widgets: list[tuple[list[float], str]]) -> bytes:
+    """Text-layer header with the digits drawn only in widget appearances.
+
+    Real summary reports leave ``Số: /BC-…`` and ``ngày __ tháng`` blank in the
+    page text and paint the typed digits inside a form widget.
+    """
+
+    from pypdf import PdfReader, PdfWriter
+    from pypdf.generic import (
+        ArrayObject,
+        DecodedStreamObject,
+        DictionaryObject,
+        NameObject,
+        NumberObject,
+    )
+
+    raw = _report_pdf(lines)
+    reader = PdfReader(io.BytesIO(raw))
+    page = reader.pages[0]
+    annots = ArrayObject()
+    for rect, digits in widgets:
+        width = rect[2] - rect[0]
+        height = rect[3] - rect[1]
+        stream = DecodedStreamObject()
+        stream.set_data(f"BT /F1 12 Tf 2 2 Td ({digits}) Tj ET".encode())
+        stream.update({
+            NameObject("/Type"): NameObject("/XObject"),
+            NameObject("/Subtype"): NameObject("/Form"),
+            NameObject("/BBox"): ArrayObject([
+                NumberObject(0), NumberObject(0), NumberObject(width), NumberObject(height),
+            ]),
+            NameObject("/Resources"): DictionaryObject({
+                NameObject("/Font"): DictionaryObject({
+                    NameObject("/F1"): DictionaryObject({
+                        NameObject("/Type"): NameObject("/Font"),
+                        NameObject("/Subtype"): NameObject("/Type1"),
+                        NameObject("/BaseFont"): NameObject("/Helvetica"),
+                    }),
+                }),
+            }),
+        })
+        annots.append(DictionaryObject({
+            NameObject("/Type"): NameObject("/Annot"),
+            NameObject("/Subtype"): NameObject("/Widget"),
+            NameObject("/Rect"): ArrayObject([NumberObject(value) for value in rect]),
+            NameObject("/FT"): NameObject("/Tx"),
+            NameObject("/AP"): DictionaryObject({NameObject("/N"): stream}),
+        }))
+    page[NameObject("/Annots")] = annots
+    writer = PdfWriter()
+    writer.add_page(page)
+    out = io.BytesIO()
+    writer.write(out)
+    return out.getvalue()
+
+
+def test_widget_digits_fill_blank_report_header_not_a_body_date() -> None:
+    """Số hiệu and the header day live in widgets; a body date must not win."""
+
+    content = _pdf_with_header_widgets(
+        [
+            "ỦY BAN NHÂN DÂN TỈNH ĐẮK LẮK",
+            "Số: /BC-UBND",
+            "Đắk Lắk, ngày tháng 6 năm 2026",
+            "BÁO CÁO",
+            "Cập nhật kết quả thực hiện kế hoạch phát triển năm 2025",
+            "Tại Kỳ họp thứ 2, UBND tỉnh đã có Báo cáo số 0316/BC-UBND ngày 18/12/2025.",
+        ],
+        [([120, 700, 160, 720], "219"), ([380, 700, 420, 720], "12")],
+    )
+    meta = extract_upload_metadata("bc-blank-widgets.pdf", content)
+    assert meta["document_number"] == "219/BC-UBND"
+    assert meta["publication_date"] == "2026-06-12"
+    assert meta["title"]
+    assert "năm 2025" in meta["title"]
+    assert "Tại Kỳ họp" not in meta["title"]
+    assert "18/12/2025" not in meta["title"]
+
+
+def test_docx_title_is_the_heading_not_a_later_table_cell() -> None:
+    content = _docx(
+        [
+            "BẢN TỔNG HỢP Ý KIẾN, TIẾP THU, GIẢI TRÌNH Ý KIẾN GÓP Ý",
+            "HỒ SƠ DỰ ÁN LUẬT VĂN BẢN QUY PHẠM PHÁP LUẬT",
+            "Căn cứ Luật Ban hành văn bản quy phạm pháp luật năm 2025.",
+            "Công văn số 6337/BTP-CTXDVBQPPL ngày 14 tháng 8 năm 2026.",
+        ],
+        table_rows=[[
+            "BỘ TƯ PHÁP",
+            "Hà Nội, ngày 24 tháng 8 năm 2026",
+        ]],
+    )
+    # A later table cell must not become the title just because it mentions a date.
+    extra = _docx(
+        [
+            "BẢN TỔNG HỢP Ý KIẾN, TIẾP THU, GIẢI TRÌNH",
+            "Căn cứ Luật Ban hành văn bản quy phạm pháp luật.",
+            "Tiếp thu Bộ Y tế Hồ sơ dự án Luật đầy đủ theo quy định ngày 14 tháng 8 năm 2026",
+        ],
+        table_rows=[["BỘ TƯ PHÁP", "Hà Nội, ngày 24 tháng 8 năm 2026"]],
+    )
+    meta = extract_upload_metadata("bc 06 moj tonghop ykien luat vbqppl.docx", content)
+    assert "tổng hợp ý kiến" in (meta["title"] or "").lower()
+    assert "hồ sơ dự án luật" in (meta["title"] or "").lower()
+    assert meta["publication_date"] == "2026-08-24"
+    assert meta["doc_type"] != "law"
+    later = extract_upload_metadata("bc 15 bca tonghop ykien nd tingia.docx", extra)
+    assert "tổng hợp ý kiến" in (later["title"] or "").lower()
+    assert "tiếp thu bộ y tế" not in (later["title"] or "").lower()
+    assert "tingia" not in (later["title"] or "").lower()
+
+
+def test_real_summary_reports_when_the_fixtures_are_present() -> None:
+    """The attached text-layer reports, skipped when those binaries are not checked in."""
+
+    roots = [
+        Path("/home/ubuntu/.cursor/projects/agent-repos-he-thong-tra-cuu/uploads"),
+        Path(__file__).resolve().parents[2] / "test-data" / "bao-cao",
+    ]
+    root = next((item for item in roots if item.is_dir() and any(item.glob("bc-07*.pdf"))), None)
+    if root is None:
+        pytest.skip("Real summary-report fixtures are not present")
+
+    def load(prefix: str) -> bytes:
+        matches = sorted(root.glob(prefix + "*"))
+        assert matches, prefix
+        return matches[0].read_bytes()
+
+    expected = {
+        "bc-02": ("28/BC-UBND", "2026-01-30", "ủy ban nhân dân"),
+        "bc-04": ("735/BC-VPUB", "2025-12-16", "hưng yên"),
+        "bc-07": ("219/BC-UBND", "2026-06-12", "đắk lắk"),
+        "bc-08": ("226/BC-UBND", "2026-06-16", "đắk lắk"),
+        "bc-10": ("545/BC-VPUBND", "2026-07-02", "đắk lắk"),
+        "bc-11": ("145/BC-BCĐ", "2026-07-08", "đắk lắk"),
+    }
+    for prefix, (number, day, issuer_bit) in expected.items():
+        meta = extract_upload_metadata(prefix + ".pdf", load(prefix))
+        assert meta["document_number"] == number, prefix
+        assert meta["publication_date"] == day, prefix
+        assert issuer_bit in (meta["issuing_body"] or "").lower(), prefix
+        assert meta["doc_type"] == "other"
+        assert meta["title"]
+        assert "tại kỳ họp" not in meta["title"].lower()
+    bc06 = extract_upload_metadata("bc-06.docx", load("bc-06"))
+    assert "tổng hợp ý kiến" in (bc06["title"] or "").lower()
+    assert "tiếp thu bộ y tế" not in (bc06["title"] or "").lower()
+    assert bc06["publication_date"] == "2026-08-24"
+    assert bc06["issuing_body"] == "Bộ Tư pháp"
+    assert bc06["doc_type"] != "law"
+    bc15 = extract_upload_metadata("bc-15.docx", load("bc-15"))
+    assert "tổng hợp ý kiến" in (bc15["title"] or "").lower()
+    assert "tin giả" in (bc15["title"] or "").lower()
+    assert "tingia" not in (bc15["title"] or "").lower()
+    assert bc15["issuing_body"] == "Bộ Công an"
+    assert bc15["doc_type"] != "law"
 
 
 
