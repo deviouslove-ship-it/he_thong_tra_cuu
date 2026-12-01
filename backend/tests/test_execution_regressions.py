@@ -9,7 +9,8 @@ from fastapi import HTTPException, Request
 from app.api.v1.execution import QueryExecution
 from app.main import _session_query, _validate_replay_evidence, create_app
 from app.memory.service import EphemeralMemoryService, MemoryCapacityError, StoredEvent
-from app.schemas import EvidenceRef, Fact, Scope, TurnRequest
+from app.schemas import AmendmentStatus, CitationResponse, EvidenceRef, Fact, Scope, TurnRequest
+from app.storage.citations import AuthorizedCitation
 
 
 def _request() -> Request:
@@ -139,6 +140,63 @@ async def test_replay_rechecks_current_acl(monkeypatch: pytest.MonkeyPatch) -> N
     with pytest.raises(HTTPException) as raised:
         await _validate_replay_evidence(app, str(uuid4()), [StoredEvent(
             "evidence_verified", {"evidence": [evidence.model_dump(mode="json")]}
+        )])
+    assert raised.value.detail == "CITATION_INVALID"
+
+
+def _citation_for(
+    evidence: EvidenceRef, *, page: int, span_pages: tuple[int, ...],
+) -> AuthorizedCitation:
+    authorized = evidence.model_copy(update={"page": page})
+    return AuthorizedCitation(
+        response=CitationResponse(
+            evidence=authorized, quote_exact=authorized.quote_exact,
+            amendment_state=authorized.amendment_state, as_of_date=authorized.as_of_date,
+        ),
+        original_file_path="originals/fixture.pdf", source_hash=authorized.source_hash,
+        span_pages=span_pages,
+    )
+
+
+async def test_later_page_of_the_same_clause_stays_valid(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Opening page 2 of a clause that starts on page 1 is still that citation."""
+
+    app = create_app()
+    app.state.db_pool = object()
+    app.state.settings = SimpleNamespace(
+        dev_allow_in_memory_store=False, document_store_root="/tmp", max_upload_bytes=8_000_000,
+    )
+    node_id = uuid4()
+    evidence = EvidenceRef(
+        evidence_id=f"ev_{node_id}", document_id=uuid4(), document_version_id=uuid4(),
+        node_id=node_id, document_number="545/BC-VPUBND", title="Báo cáo",
+        label="Đoạn không đánh số", quote_exact="Tổng số hồ sơ tồn đọng là 42 hồ sơ.",
+        page=2, source_hash="b" * 64, as_of_date=date(2026, 10, 26),
+        amendment_state=AmendmentStatus.UNKNOWN, viewer_url="/api/v1/citations/example/pdf",
+    )
+    found = _citation_for(evidence, page=1, span_pages=(1, 2))
+
+    async def authorized(*_args: object, **_kwargs: object) -> dict[str, AuthorizedCitation]:
+        return {evidence.evidence_id: found}
+
+    monkeypatch.setattr("app.main.get_authorized_citations", authorized)
+    monkeypatch.setattr("app.main.verify_immutable_pdf", lambda *_a, **_k: None)
+    events = [StoredEvent("evidence_verified", {"evidence": [evidence.model_dump(mode="json")]})]
+    await _validate_replay_evidence(app, str(uuid4()), events)
+
+    outside = evidence.model_copy(update={"page": 9})
+    with pytest.raises(HTTPException) as raised:
+        await _validate_replay_evidence(app, str(uuid4()), [StoredEvent(
+            "evidence_verified", {"evidence": [outside.model_dump(mode="json")]},
+        )])
+    assert raised.value.detail == "CITATION_INVALID"
+
+    tampered = evidence.model_copy(update={"quote_exact": "Một câu không có trong nguồn."})
+    with pytest.raises(HTTPException) as raised:
+        await _validate_replay_evidence(app, str(uuid4()), [StoredEvent(
+            "evidence_verified", {"evidence": [tampered.model_dump(mode="json")]},
         )])
     assert raised.value.detail == "CITATION_INVALID"
 

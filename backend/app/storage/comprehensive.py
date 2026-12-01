@@ -469,6 +469,7 @@ class ComprehensiveSearch:
         # (e.g. searching by a report's own title beats verified statutes that mention it),
         # then effectivity section and relevance tier, preserving RRF/rerank order within.
         fused.sort(key=lambda item: (
+            0 if (item.match == "number" and item.section != "terminated") else 1,
             0 if (item.title_match and item.section != "terminated") else 1,
             order.index(item.section),
             TIER_ORDER.get(item.tier, 3),

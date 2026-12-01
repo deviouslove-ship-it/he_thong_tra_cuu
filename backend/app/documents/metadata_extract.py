@@ -16,9 +16,14 @@ from .convert import decode_text, detect_format, doc_paragraphs, docx_paragraphs
 from .native_pdf import _PDFIUM_LOCK
 from .ocr import TesseractOcr, configured_ocr_engine
 
+# "Số: 545/BC-VPUBND", "Số: 28 / BC - UBND", "Số: 79/2024/TT-BCA".
+# Spaces around "/" and "-" are typing/PDF-extraction noise, not a different number.
 _DOC_NUMBER_RE = re.compile(
     r"(?i)\bS[ốôo]\s*:?\s*"
-    r"(\d{1,5}[a-z]?\s*/\s*(?:\d{4}\s*/\s*)?[A-ZĐÀ-Ỹ][0-9A-Za-zÀ-Ỹà-ỹĐđ&\-–—−]*)\b"
+    r"(\d{1,5}[a-z]?\s*/\s*"
+    r"(?:\d{4}[a-z]?\s*/\s*)?"
+    r"[A-ZĐÀ-Ỹ][0-9A-Za-zÀ-Ỹà-ỹĐđ]*"
+    r"(?:\s*[&\-–—−]\s*[0-9A-Za-zÀ-Ỹà-ỹĐđ]+)*)"
 )
 _BARE_DOC_NUMBER_RE = re.compile(
     r"(?i)\b(\d{1,5}[a-z]?/(?:\d{4}/)?(?:TTLT|VBHN|UBTVQH|QH|NĐ|ND|NQ|TT|QĐ|QD|CT|VPCP|CV|BC|KH|TTr|TB|HD)"
@@ -229,7 +234,7 @@ _TRAILING_TYPE_WORD_RE = re.compile(
     re.IGNORECASE,
 )
 _FOLDED_DATE_VI_RE = re.compile(
-    r"\bngay\s+(\d{1,2})\s+thang\s+(\d{1,2})\s+nam\s+((?:19|20)\d{2})\b",
+    r"\bngay\s*(\d{1,2})\s*thang\s*(\d{1,2})\s*nam\s*((?:19|20)\d{2})\b",
     re.IGNORECASE,
 )
 _FOLDED_DATE_SLASH_RE = re.compile(
@@ -240,6 +245,173 @@ _FOLDED_ADOPTION_DATE_RE = re.compile(
     r"\bthong\s+qua\s+ngay\s+(\d{1,2})\s*(?:thang\s+(\d{1,2})\s+nam\s+|[/.\-]\s*(\d{1,2})\s*[/.\-]\s*)((?:19|20)\d{2})\b",
     re.IGNORECASE,
 )
+
+
+_HEADER_BREAK_RE = re.compile(
+    r"[ \t]{2,}(?="
+    r"CỘNG\s+HÒA\s+XÃ\s+HỘI|"
+    r"Độc\s+lập\s*[-–—]\s*Tự\s+do|"
+    r"Số\s*:|"
+    r"[^\W\d_][^,\n]{0,40},\s*ngày\s+\d"
+    r")",
+    re.IGNORECASE,
+)
+_SECTION_START_RE = re.compile(
+    r"^(?:\d{1,2}|[IVXLC]{1,6})[.)]\s+\S",
+    re.IGNORECASE,
+)
+_MOTTO_LINE_RE = re.compile(
+    r"^(?:CỘNG\s+HÒA\s+XÃ\s+HỘI|Độc\s+lập\s*[-–—]\s*Tự\s+do|ĐỘC\s+LẬP\s*[-–—])\b",
+    re.IGNORECASE,
+)
+
+
+def _split_admin_header(text: str) -> str:
+    """Break a merged two-column header line into the lines the layout uses.
+
+    Nghị định 30/2020/NĐ-CP puts the issuer and "Số:" on the left and the motto
+    plus place-date on the right. PDF text often joins those cells onto one line.
+    Short lines are left untouched.
+    """
+
+    out: list[str] = []
+    for line in text.splitlines():
+        if len(line) >= 70 and _HEADER_BREAK_RE.search(line):
+            line = _HEADER_BREAK_RE.sub("\n", line)
+        out.append(line)
+    return "\n".join(out)
+
+
+def _is_abbreviation_token(word: str) -> bool:
+    """Short token with no Vietnamese vowel mark (UBND, HĐND, BCA), kept uppercase."""
+
+    import unicodedata
+
+    letters = [char for char in word if char.isalpha()]
+    if not letters or len(letters) > 6:
+        return False
+    for char in letters:
+        decomposed = unicodedata.normalize("NFD", char)
+        if any(unicodedata.combining(part) for part in decomposed):
+            return False
+        if char.casefold() in "đăâêôơư":
+            return False
+    return True
+
+
+def _present_agency(block: str) -> str | None:
+    words = block.split()
+    if not words:
+        return None
+    shown: list[str] = []
+    for word in words:
+        if _is_abbreviation_token(word):
+            shown.append(word.upper())
+            continue
+        lower = word.casefold()
+        shown.append(lower[:1].upper() + lower[1:])
+    text = " ".join(shown).strip()
+    return text or None
+
+
+def _issuer_block_above_number(first_page: str) -> str | None:
+    """Uppercase issuer lines sitting above the document's own "Số:" line."""
+
+    lines = [
+        _collapse_spaced_caps(re.sub(r"\s+", " ", raw).strip())
+        for raw in first_page.splitlines()
+    ]
+    lines = [line for line in lines if line]
+    number_at: int | None = None
+    for index, line in enumerate(lines[:25]):
+        if re.match(r"(?i)^s[ốôo]\s*:", _strip_ocr_edge_noise(line)):
+            number_at = index
+            break
+    if number_at is None:
+        return None
+    block: list[str] = []
+    for line in reversed(lines[max(0, number_at - 8):number_at]):
+        cleaned = _strip_ocr_edge_noise(line)
+        cleaned = re.sub(
+            r"\s*(?:CỘNG\s+HÒA\s+XÃ\s+HỘI|ĐỘC\s+LẬP\s*[-–—]|Độc\s+lập\s*[-–—]).*$",
+            "",
+            cleaned,
+            flags=re.IGNORECASE,
+        ).strip(" -–—_:|")
+        if not cleaned or _MOTTO_LINE_RE.match(cleaned):
+            if block:
+                break
+            continue
+        if _HEADER_TYPE_BOUNDARY_RE.match(fold_text(cleaned).upper()):
+            if block:
+                break
+            continue
+        if not _is_predominantly_upper(cleaned):
+            if block:
+                break
+            continue
+        block.append(cleaned)
+    if not block:
+        return None
+    return " ".join(reversed(block))
+
+
+def _soften_caps(line: str) -> str:
+    letters = [char for char in line if char.isalpha()]
+    if letters and sum(char.isupper() for char in letters) / len(letters) >= 0.8 and len(line) > 8:
+        return line[:1].upper() + line[1:].lower()
+    return line
+
+
+def _extract_subject_title(first_page: str, *, issuer: str | None) -> str | None:
+    """Title block after the administrative header when it is not a legal type name.
+
+    "BẢN TỔNG HỢP Ý KIẾN" plus its trích yếu is the document's title. Numbered
+    sections and "Kính gửi" / "Căn cứ" start the body and are not part of it.
+    """
+
+    issuer_folded = fold_text(issuer or "")
+    lines = [
+        _strip_ocr_edge_noise(_collapse_spaced_caps(re.sub(r"\s+", " ", raw).strip()))
+        for raw in first_page.splitlines()
+    ]
+    lines = [line for line in lines if line]
+    start = 0
+    for index, line in enumerate(lines[:30]):
+        folded = fold_text(line)
+        if (
+            re.match(r"^so\s*:", folded)
+            or _MOTTO_LINE_RE.match(line)
+            or _FOLDED_DATE_VI_RE.search(folded)
+            or _FOLDED_DATE_SLASH_RE.search(folded)
+        ):
+            start = index + 1
+    parts: list[str] = []
+    for line in lines[start:start + 8]:
+        folded = fold_text(line)
+        if (
+            _BODY_ZONE_STOP_RE.match(folded)
+            or _HEADING_STOP_RE.match(line)
+            or _SECTION_START_RE.match(line)
+        ):
+            break
+        if re.match(r"^so\s*:", folded) or _MOTTO_LINE_RE.match(line):
+            continue
+        if _FOLDED_DATE_VI_RE.search(folded) or _FOLDED_DATE_SLASH_RE.search(folded):
+            if len(line) < 80:
+                continue
+        if issuer_folded and folded and folded in issuer_folded:
+            continue
+        if _HEADER_TYPE_BOUNDARY_RE.match(folded.upper()) and not parts:
+            # A known type heading is handled by ``_extract_header_title``.
+            return None
+        parts.append(_soften_caps(line))
+        if len(" ".join(parts)) > 220:
+            break
+    title = re.sub(r"\s+", " ", " ".join(parts)).strip(" .:-–")
+    if len(title) < 12:
+        return None
+    return title[:500]
 
 
 def _normalize_doc_number(raw: str) -> str:
@@ -633,8 +805,15 @@ def _extract_header_issuing_body(first_page: str) -> str | None:
     for pattern, canonical in _TOP_LEVEL_UPPER_AGENCIES:
         if pattern.search(top_upper):
             return canonical
+    # Unknown agency (for example "VĂN PHÒNG UBND TỈNH ..."): the uppercase block
+    # above "Số:" is the issuer. Abbreviations stay uppercase; no agency list.
+    block = _issuer_block_above_number(first_page)
+    if block:
+        presented = _present_agency(_TRAILING_TYPE_WORD_RE.sub("", block).strip())
+        if presented:
+            return presented
     if upper_header_lines:
-        body = _issuing_body_from_page("\n".join(upper_header_lines))
+        body = _issuing_body_from_page(first_page)
         if body:
             return _TRAILING_TYPE_WORD_RE.sub("", body).strip() or body
     return None
@@ -684,9 +863,19 @@ def _extract_header_title(
                     prefix_words = len(vi_prefix.split())
                     raw_words = collapsed.split()
                     inline_tail = " ".join(raw_words[prefix_words:]).strip(" .:-–")
+                    if (
+                        inline_tail
+                        and _is_predominantly_upper(inline_tail)
+                        and len(inline_tail) > 3
+                    ):
+                        inline_tail = inline_tail[:1] + inline_tail[1:].lower()
                 subtitle: list[str] = [inline_tail] if inline_tail else []
                 for next_line in non_empty[idx + 1: idx + 8]:
-                    if _HEADING_STOP_RE.match(next_line) or _TITLE_EXTRA_STOP_RE.match(next_line):
+                    if (
+                        _HEADING_STOP_RE.match(next_line)
+                        or _TITLE_EXTRA_STOP_RE.match(next_line)
+                        or _SECTION_START_RE.match(next_line)
+                    ):
                         break
                     if (
                         next_line == next_line.upper()
@@ -790,7 +979,8 @@ def _extract_dateline_from_lines(lines: list[str]) -> str | None:
                     continue
                 if prefix.endswith(","):
                     place_candidates.append(iso)
-                else:
+                elif len(folded) <= 90:
+                    # A long trích yếu ("... trước ngày 31/12/2025") is not the dateline.
                     plain_candidates.append(iso)
     if place_candidates:
         return place_candidates[0]
@@ -802,6 +992,14 @@ def _extract_dateline_from_lines(lines: list[str]) -> str | None:
 def _extract_pub_date(pages: list[str], doc_type: str | None) -> str | None:
     if not pages:
         return None
+    # A place-and-date line anywhere in the opening (left/right column order varies)
+    # beats a year mentioned later in the trích yếu.
+    opening = [line.strip() for line in pages[0].splitlines() if line.strip()][:20]
+    place_date = _extract_dateline_from_lines([
+        line for line in opening if "," in line and len(line) <= 120
+    ])
+    if place_date is not None:
+        return place_date
     # Step 1: Strictly scan the page-1 header zone above the doc-type heading & body
     # so dates of referenced legal documents in subtitles/preambles are never stolen.
     header_above_heading = _header_zone_lines(pages[0], stop_at_type_heading=True)
@@ -859,6 +1057,8 @@ def extract_upload_metadata(filename: str | None, content: bytes) -> dict[str, A
     """Extract editable document metadata from the first 1-2 pages or filename."""
 
     source_format, pages = _extract_preview_pages(filename, content)
+    if pages:
+        pages = [_split_admin_header(pages[0]), *pages[1:]]
     fn_num, fn_type, fn_title, fn_date = _guess_from_filename(filename)
 
     if not pages:
@@ -879,7 +1079,11 @@ def extract_upload_metadata(filename: str | None, content: bytes) -> dict[str, A
     number_type = _doc_type_from_number(doc_number)
 
     heading_type, content_title, _ = _extract_header_title(first_page, number_type=number_type)
-    doc_type = heading_type or number_type or fn_type
+    # A type read off the file's own header or its số hiệu is confident. A filename
+    # word ("luat" inside "tonghop ykien luat") is not, once the file has text.
+    doc_type = heading_type or number_type
+    if doc_type is None and fn_num and _doc_type_from_number(fn_num):
+        doc_type = fn_type
     header_body = _extract_header_issuing_body(first_page)
     suffix_body = _issuing_body_from_suffix(doc_number)
     issuing_body: str | None
@@ -895,6 +1099,8 @@ def extract_upload_metadata(filename: str | None, content: bytes) -> dict[str, A
     else:
         issuing_body = header_body or suffix_body
     publication_date = _extract_pub_date(pages, doc_type) or fn_date
+    if not content_title:
+        content_title = _extract_subject_title(first_page, issuer=header_body)
     title = content_title or fn_title
 
     return {

@@ -288,5 +288,123 @@ def test_extract_upload_metadata_scanned_decision_not_misclassified_as_official_
     assert meta["title"] and meta["title"].startswith("Quyết định về việc")
 
 
+def _report_pdf(lines: list[str]) -> bytes:
+    from fpdf import FPDF
+
+    pdf = FPDF()
+    pdf.set_auto_page_break(auto=True, margin=15)
+    pdf.add_font("DejaVu", "", "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf")
+    pdf.add_page()
+    pdf.set_font("DejaVu", size=11)
+    for line in lines:
+        pdf.set_x(pdf.l_margin)
+        pdf.multi_cell(pdf.epw, 7, line)
+    return bytes(pdf.output())
+
+
+def _docx(paragraphs: list[str], *, table_rows: list[list[str]] | None = None) -> bytes:
+    def paragraph(text: str) -> str:
+        return f"<w:p><w:r><w:t>{text}</w:t></w:r></w:p>"
+
+    body = []
+    if table_rows:
+        cells = []
+        for row in table_rows:
+            inner = "".join(f"<w:tc>{paragraph(cell)}</w:tc>" for cell in row)
+            cells.append(f"<w:tr>{inner}</w:tr>")
+        body.append(f"<w:tbl>{''.join(cells)}</w:tbl>")
+    body.extend(paragraph(text) for text in paragraphs)
+    xml = (
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+        f"<w:body>{''.join(body)}</w:body></w:document>"
+    )
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as zf:
+        zf.writestr("word/document.xml", xml)
+    return buf.getvalue()
+
+
+def test_summary_report_pdf_reads_own_header_not_the_next_section() -> None:
+    """A báo cáo header (NĐ 30 layout) fills số hiệu, date and issuer; the title stops."""
+
+    content = _report_pdf([
+        "VĂN PHÒNG UBND TỈNH ĐẮK LẮK",
+        "CỘNG HÒA XÃ HỘI CHỦ NGHĨA VIỆT NAM",
+        "Độc lập - Tự do - Hạnh phúc",
+        "Số: 545/BC-VPUBND",
+        "Đắk Lắk, ngày 02 tháng 7 năm 2026",
+        "BÁO CÁO",
+        "Kết quả thực hiện nhiệm vụ được giao",
+        "1. Kết quả thực hiện nhiệm vụ thường xuyên",
+        "Căn cứ Nghị định số 73/2024/NĐ-CP ngày 30 tháng 6 năm 2024 của Chính phủ.",
+    ])
+    meta = extract_upload_metadata("545-bc-vpubnd.pdf", content)
+    assert meta["document_number"] == "545/BC-VPUBND"
+    assert meta["publication_date"] == "2026-07-02"
+    assert meta["issuing_body"]
+    assert "UBND" in meta["issuing_body"]
+    assert "Đắk Lắk" in meta["issuing_body"]
+    assert meta["doc_type"] == "other"
+    assert meta["title"]
+    assert meta["title"].startswith("Báo cáo kết quả thực hiện")
+    assert "1. Kết quả" not in meta["title"]
+    assert "73/2024" not in (meta["document_number"] or "")
+
+    spaced = _report_pdf([
+        "ỦY BAN NHÂN DÂN TỈNH ĐẮK LẮK",
+        "Số: 28 / BC - UBND",
+        "Đắk Lắk, ngày 12 tháng 6 năm 2026",
+        "BÁO CÁO",
+        "Tình hình thực hiện kế hoạch năm 2025, hoàn thành trước ngày 31/12/2025",
+        "1. Kết quả thực hiện nhiệm vụ",
+    ])
+    meta_spaced = extract_upload_metadata("bc-spaced.pdf", spaced)
+    assert meta_spaced["document_number"] == "28/BC-UBND"
+    assert meta_spaced["publication_date"] == "2026-06-12"
+    assert meta_spaced["issuing_body"] == "Ủy ban nhân dân tỉnh Đắk Lắk"
+    assert "31/12/2025" not in (meta_spaced["publication_date"] or "")
+    assert "1. Kết quả" not in (meta_spaced["title"] or "")
+
+
+def test_summary_report_docx_uses_document_title_not_filename() -> None:
+    """A report DOCX title is the heading, and a filename containing 'luat' is not a law."""
+
+    content = _docx(
+        [
+            "BẢN TỔNG HỢP Ý KIẾN",
+            "Về dự thảo luật ban hành văn bản quy phạm pháp luật",
+            "Kính gửi: Bộ Tư pháp",
+        ],
+        table_rows=[[
+            "BỘ TƯ PHÁP\nSố: 06/BC-BTP",
+            "Hà Nội, ngày 24 tháng 8 năm 2026",
+        ]],
+    )
+    meta = extract_upload_metadata(
+        "bc 06 moj tonghop ykien luat vbqppl.docx", content,
+    )
+    assert meta["document_number"] == "06/BC-BTP"
+    assert meta["publication_date"] == "2026-08-24"
+    assert meta["issuing_body"] == "Bộ Tư pháp"
+    assert meta["title"]
+    assert "tổng hợp ý kiến" in meta["title"].lower()
+    assert "bc 06" not in meta["title"].lower()
+    assert meta["doc_type"] != "law"
+
+    no_number = _docx([
+        "BỘ TƯ PHÁP",
+        "Hà Nội, ngày 24 tháng 8 năm 2026",
+        "BẢN TỔNG HỢP Ý KIẾN",
+        "Về dự thảo luật ban hành văn bản quy phạm pháp luật",
+        "Kính gửi: Bộ Tư pháp",
+    ])
+    untyped = extract_upload_metadata(
+        "bc 06 moj tonghop ykien luat vbqppl.docx", no_number,
+    )
+    assert untyped["doc_type"] in {None, "other", ""}
+    assert untyped["title"] and "tổng hợp" in untyped["title"].lower()
+
+
 
 

@@ -23,6 +23,8 @@ class AuthorizedCitation:
     original_filename: str = "document.pdf"
     classification_level: str = "THUONG"
     classification_rank: int = 0
+    # Every PDF page that belongs to this clause (first span through the last).
+    span_pages: tuple[int, ...] = ()
 
 
 _CITATION_SQL = """SELECT n.id AS node_id, d.id AS document_id,
@@ -41,13 +43,32 @@ _CITATION_SQL = """SELECT n.id AS node_id, d.id AS document_id,
    JOIN source_provenance prov
      ON prov.document_version_id = dv.id
     AND prov.verified_at IS NOT NULL
-   -- Every span of the quote (one per page) is re-checked; the viewer opens the
-   -- first page.
+   -- Every span of the quote (one per page) is re-checked. ``original_page`` is the
+   -- first span; ``span_pages`` is every page of the clause.
    JOIN source_spans ss ON ss.id = n.source_span_id
    JOIN source_pages sp ON sp.id = ss.page_id
     AND sp.document_version_id = dv.id
     AND node_source_text_valid(n.id)
 """
+
+# Pages the node's own source spans occupy. ``original_page`` stays the first span
+# (citation GET). A chat answer may open a later page of the same clause.
+_SPAN_PAGES_SQL = """
+COALESCE(
+  (SELECT array_agg(sp_all.page_number ORDER BY nss.ordinal)
+   FROM node_source_spans nss
+   JOIN source_spans ss_all ON ss_all.id = nss.source_span_id
+   JOIN source_pages sp_all ON sp_all.id = ss_all.page_id
+   WHERE nss.node_id = n.id),
+  ARRAY[sp.page_number]
+) AS span_pages,
+"""
+
+# Injected into the SELECT list, after original_page's source columns are in scope.
+_CITATION_SQL = _CITATION_SQL.replace(
+    "sp.page_number AS original_page,",
+    "sp.page_number AS original_page,\n          " + _SPAN_PAGES_SQL.strip(),
+)
 
 
 def _node_id(citation_id: str) -> UUID | None:
@@ -140,4 +161,14 @@ def _citation(citation_id: str, row: Any, as_of_date: date) -> AuthorizedCitatio
         original_filename=row.get("original_filename") or "document.pdf",
         classification_level=level,
         classification_rank=rank,
+        span_pages=_span_pages(row),
     )
+
+
+def _span_pages(row: Any) -> tuple[int, ...]:
+    raw = row.get("span_pages") if hasattr(row, "get") else None
+    pages = tuple(int(page) for page in raw or () if page is not None)
+    if pages:
+        return pages
+    original = row.get("original_page") if hasattr(row, "get") else None
+    return (int(original),) if original is not None else ()
