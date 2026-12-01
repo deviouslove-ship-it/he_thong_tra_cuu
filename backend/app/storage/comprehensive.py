@@ -469,6 +469,7 @@ class ComprehensiveSearch:
         # (e.g. searching by a report's own title beats verified statutes that mention it),
         # then effectivity section and relevance tier, preserving RRF/rerank order within.
         fused.sort(key=lambda item: (
+            0 if (item.match == "number" and item.section != "terminated") else 1,
             0 if (item.title_match and item.section != "terminated") else 1,
             order.index(item.section),
             TIER_ORDER.get(item.tier, 3),
@@ -681,10 +682,12 @@ class ComprehensiveSearch:
         if not (0 <= start < end <= len(text)):
             start, end = 0, min(len(text), 520)
         first_span_len = row.get("first_span_len") if hasattr(row, "get") else None
+        span_pages = _span_page_list(row.get("span_pages") if hasattr(row, "get") else None)
         in_excerpt_hl = [s for s, e in item.highlights if start <= s and e <= end]
         focus_offset = in_excerpt_hl[0] if in_excerpt_hl else (start if start > 0 else None)
         focus_page = resolve_focus_page(
-            row["page_number"], row["page_end"], len(text), first_span_len, focus_offset
+            row["page_number"], row["page_end"], len(text), first_span_len, focus_offset,
+            span_pages,
         )
         as_of = result_set.as_of.isoformat()
         return {
@@ -1363,6 +1366,14 @@ SELECT n.id::text AS node_id, n.document_version_id, d.document_number, d.title,
        COALESCE(n.citation_label, n.label_original, n.node_type::text) AS label,
        n.text_original, COALESCE(sp.page_number, n.page_start) AS page_number,
        n.page_end, length(ss.text_original) AS first_span_len,
+       COALESCE(
+         (SELECT array_agg(sp_all.page_number ORDER BY nss.ordinal)
+          FROM node_source_spans nss
+          JOIN source_spans ss_all ON ss_all.id = nss.source_span_id
+          JOIN source_pages sp_all ON sp_all.id = ss_all.page_id
+          WHERE nss.node_id = n.id),
+         ARRAY[COALESCE(sp.page_number, n.page_start)]
+       ) AS span_pages,
        n.node_type::text AS node_type, n.label_original, n.path,
        dv.original_file_sha256 AS source_hash, d.issuing_body, dv.publication_date,
        dv.source_format, dv.original_filename, sp.extraction_method,
@@ -1420,16 +1431,29 @@ def _is_title_match(query_folded: str, query_tokens: set[str], title: str) -> bo
     return False
 
 
+def _span_page_list(raw: Any) -> tuple[int, ...]:
+    if not raw:
+        return ()
+    return tuple(dict.fromkeys(int(page) for page in raw if page is not None))
+
+
 def resolve_focus_page(
     page_start: int | None,
     page_end: int | None,
     text_len: int,
     first_span_len: int | None,
     focus_offset: int | None,
+    span_pages: Sequence[int] | None = None,
 ) -> int | None:
-    """Resolve the PDF page containing ``focus_offset`` for a multi-page node."""
+    """Resolve the PDF page containing ``focus_offset`` for a multi-page node.
+
+    ``span_pages`` is the clause's own source-span pages, in reading order. The
+    result is one of those pages: a numeric hole between the first and last span
+    is never chosen.
+    """
+    pages = _span_page_list(span_pages)
     if page_start is None:
-        return None
+        return pages[0] if pages else None
     if (
         page_end is None
         or page_end <= page_start
@@ -1439,7 +1463,12 @@ def resolve_focus_page(
         or first_span_len >= text_len
         or focus_offset <= first_span_len
     ):
-        return page_start
+        return pages[0] if pages and page_start not in pages else page_start
+    if len(pages) >= 2:
+        later = pages[1:]
+        remaining = max(1, text_len - int(first_span_len))
+        frac = min(0.999, max(0.0, (focus_offset - int(first_span_len)) / remaining))
+        return later[min(len(later) - 1, int(frac * len(later)))]
     if page_end == page_start + 1:
         return page_end
     remaining = max(1, text_len - first_span_len)

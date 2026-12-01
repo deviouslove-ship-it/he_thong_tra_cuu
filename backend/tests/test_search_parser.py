@@ -204,6 +204,9 @@ def test_title_match_helper_and_multipage_focus_page() -> None:
     assert resolve_focus_page(3, 4, 500, 220, 100) == 3
     assert resolve_focus_page(3, 4, 500, 220, 310) == 4
     assert resolve_focus_page(3, 3, 500, 500, 310) == 3
+    # Spans on pages 1 and 3 leave page 2 empty: the figure opens on a real span.
+    assert resolve_focus_page(1, 3, 400, 120, 300, span_pages=(1, 3)) == 3
+    assert resolve_focus_page(1, 3, 400, 120, 40, span_pages=(1, 3)) == 1
 
     sql = document_page_sql("WITH base AS (SELECT 1)", "terms")
     assert "COALESCE(length(" in sql and "position(" in sql

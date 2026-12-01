@@ -132,3 +132,74 @@ async def test_asked_document_comes_first_and_is_labelled(
     assert results, f"không có kết quả cho {typed!r}"
     assert results[0]["number"] == ASKED, results
     assert results[0]["match"] == "number", results
+
+
+def test_curator_typed_symbol_is_a_document_number() -> None:
+    from app.storage.relevance import analyze_terms
+
+    assert query_document_number_key("BC-TEST-15") == "bc-test-15"
+    assert query_document_number_key("bc - test - 15") == "bc-test-15"
+    assert analyze_terms("BC-TEST-15").empty
+    assert query_document_number_key("lương tối thiểu") is None
+    assert not analyze_terms("lương tối thiểu").empty
+
+
+async def test_stored_symbol_number_ranks_first_even_when_absent_from_the_body(
+    database: tuple[Any, Any],
+) -> None:
+    """A số hiệu typed at upload is metadata, not necessarily text inside the file."""
+
+    pool, connection = database
+    principal = uuid4()
+    outsider = uuid4()
+    category = uuid4()
+    await _insert_user(connection, principal, "reader-symbol")
+    await _insert_user(connection, outsider, "outsider-symbol")
+    await connection.execute(
+        "INSERT INTO categories (id, name, code) VALUES ($1, 'Fixture HƯ CẤU', 'hucau-sym')",
+        category,
+    )
+    await connection.execute(
+        "INSERT INTO category_acl (category_id, user_id) VALUES ($1, $2)", category, principal,
+    )
+    asked_id, _node = await _insert_document(
+        connection, category_id=category, document_number="BC-TEST-15",
+        quote="Hư cấu: Chế độ báo cáo thường kỳ của cơ quan hành chính.",
+    )
+    await _insert_document(
+        connection, category_id=category, document_number="88/2026/NĐ-CP",
+        quote="Hư cấu: ghi chú test 15 cho một mục khác hoàn toàn.",
+    )
+
+    async def documents_for(user: Any, question: str) -> list[dict[str, Any]]:
+        search = SearchService(pool, audit_enabled=False)
+        service = ComprehensiveSearch(
+            search, None, semantic_top_n=10, semantic_relative_threshold=0.8,
+            rerank_top_n=10, rerank_batch_size=5, result_set_ttl_seconds=300,
+            concept_min_terms=1,
+        )
+        app = create_app()
+        app.state.db_pool = pool
+        app.state.search_service = search
+        app.state.comprehensive_search = service
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://test",
+            headers={"X-Principal-Id": str(user), "X-Roles": "USER"},
+        ) as client:
+            response = await client.post("/api/v1/search/comprehensive", json={
+                "q": question, "page_size": 20, "view": "documents",
+                "tier": ["direct", "related", "unscored"],
+                "as_of_date": date.today().isoformat(),
+            })
+            assert response.status_code == 200, response.text
+            return response.json().get("documents") or []
+
+    found = await documents_for(principal, "BC-TEST-15")
+    assert found, "số hiệu đã lưu phải ra văn bản"
+    assert found[0]["document_number"] == "BC-TEST-15", found
+    assert found[0]["document_id"] == str(asked_id)
+    assert found[0]["clauses"][0]["match"] == "number"
+    spaced = await documents_for(principal, "bc - test - 15")
+    assert spaced and spaced[0]["document_number"] == "BC-TEST-15"
+    hidden = await documents_for(outsider, "BC-TEST-15")
+    assert all(item["document_number"] != "BC-TEST-15" for item in hidden)

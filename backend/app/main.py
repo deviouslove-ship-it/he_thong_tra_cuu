@@ -970,6 +970,20 @@ def _with_preferences(
     return request.model_copy(update={"scope": scope})
 
 
+def _citation_page_ok(
+    evidence_page: int | None, authorized_page: int | None, span_pages: tuple[int, ...]
+) -> bool:
+    """True when ``evidence_page`` is a page that actually holds a span of this clause.
+
+    A hole between the first and last span (spans on pages 1 and 3, none on 2) is
+    not part of the citation, even though it sits inside the numeric range.
+    """
+
+    if evidence_page == authorized_page:
+        return True
+    return evidence_page is not None and evidence_page in span_pages
+
+
 def _session_query(request: TurnRequest) -> AnalyzeRequest:
     return AnalyzeRequest(
         question=request.question,
@@ -1016,9 +1030,14 @@ async def _validate_replay_evidence(
                         getattr(source, field) != getattr(evidence, field)
                         for field in (
                             "document_id", "document_version_id", "node_id",
-                            "source_hash", "quote_exact", "page", "document_number", "title",
+                            "source_hash", "quote_exact", "document_number", "title",
                         )
                     ):
+                        raise ValueError("CITATION_INVALID")
+                    # ``page`` is the page the viewer opens. It may be a later page of
+                    # the same clause (the figure sits past the first source span) and
+                    # is still this citation. A page outside the clause is not.
+                    if not _citation_page_ok(evidence.page, source.page, current.span_pages):
                         raise ValueError("CITATION_INVALID")
                     if current.source_hash not in checked_files:
                         store_root = app.state.settings.document_store_root

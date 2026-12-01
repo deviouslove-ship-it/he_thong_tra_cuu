@@ -211,6 +211,12 @@ def _split_segment(tokens: list[str]) -> list[list[str]]:
 def analyze_terms(question: str) -> QueryTerms:
     """Phrase segments and bigram units of the question (references removed)."""
 
+    # A query that is only a số hiệu has no words to score. Leaving "bc"/"test"/"15"
+    # in would turn an exact number lookup into a partial-word search.
+    from .authorized_search import symbol_number_key
+
+    if symbol_number_key(question):
+        return QueryTerms(original=normalize_text(question), segments=(), units=(), accented=False)
     text = normalize_text(question)
     text = strip_document_numbers(_REFERENCE_RE.sub(" | ", text))
     # Figures are masked before the phrase split: the split treats "." and "," as

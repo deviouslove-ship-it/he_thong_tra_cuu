@@ -158,6 +158,26 @@ def _or_tsquery(tokens: list[str]) -> str:
     return " | ".join(f"'{token}'" for token in tokens if token)
 
 
+_SYMBOL_NUMBER_RE = re.compile(r"[0-9A-Za-zÀ-ỹĐđ]+(?:[/\-.][0-9A-Za-zÀ-ỹĐđ]+)+")
+
+
+def symbol_number_key(raw: str) -> str | None:
+    """Canonical key when ``raw`` is itself one số hiệu, of any shape.
+
+    Legal numbers (``47/2024/QH15``) and curator-typed ones (``BC-TEST-15``) both
+    qualify. A question with leftover words does not: those keep the keyword path.
+    A pure figure (``5.700.000``) is not a số hiệu.
+    """
+
+    compact = re.sub(r"\s*([/\-.])\s*", r"\1", (raw or "").strip())
+    compact = re.sub(r"(?i)^s[ốo]\s*:\s*", "", compact).strip()
+    if not compact or len(compact) > 80 or not _SYMBOL_NUMBER_RE.fullmatch(compact):
+        return None
+    if not any(ch.isalpha() for ch in compact) or not any(ch.isdigit() for ch in compact):
+        return None
+    return canonical_document_number(compact) or None
+
+
 def query_document_number_key(raw: str) -> str | None:
     """Canonical key of the single document number cited in ``raw`` (if any)."""
 
@@ -181,7 +201,10 @@ def query_document_number_key(raw: str) -> str | None:
             r"\b\d{1,6}/[A-Za-zÀ-ỹĐđ][0-9A-Za-zÀ-ỹĐđ]*(?:-[0-9A-Za-zÀ-ỹĐđ]+)*\b",
             normalized,
         )
-    return canonical_document_number(bare.group(0)) if bare else None
+    if bare is not None:
+        return canonical_document_number(bare.group(0))
+    # A số hiệu the curator typed at upload need not match NN/YYYY/XX ("BC-TEST-15").
+    return symbol_number_key(normalized)
 
 
 # Selects, per authorized document, the newest approved version valid on the
