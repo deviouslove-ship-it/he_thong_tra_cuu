@@ -973,13 +973,15 @@ def _with_preferences(
 def _citation_page_ok(
     evidence_page: int | None, authorized_page: int | None, span_pages: tuple[int, ...]
 ) -> bool:
-    """True when ``evidence_page`` is the authorized page or another page of that clause."""
+    """True when ``evidence_page`` is a page that actually holds a span of this clause.
+
+    A hole between the first and last span (spans on pages 1 and 3, none on 2) is
+    not part of the citation, even though it sits inside the numeric range.
+    """
 
     if evidence_page == authorized_page:
         return True
-    if evidence_page is None or not span_pages:
-        return False
-    return min(span_pages) <= evidence_page <= max(span_pages)
+    return evidence_page is not None and evidence_page in span_pages
 
 
 def _session_query(request: TurnRequest) -> AnalyzeRequest:

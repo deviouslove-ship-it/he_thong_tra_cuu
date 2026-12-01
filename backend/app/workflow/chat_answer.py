@@ -590,6 +590,7 @@ def compose(
             base_page_start = item.get("page_start") or clause_page
             page_end = item.get("page_end")
             first_span_len = item.get("first_span_len")
+            span_pages = item.get("span_pages") or ()
             full_text = item["quote_exact"]
             if (
                 base_page_start is not None
@@ -609,16 +610,16 @@ def compose(
                         focus_off = int(excerpt["start"]) + int(hls[0]["start"])
                     elif int(excerpt["start"]) > 0:
                         focus_off = int(excerpt["start"])
-                if focus_off is not None and focus_off > first_span_len:
-                    if page_end == base_page_start + 1:
-                        clause_page = page_end
-                    else:
-                        rem = max(1, len(full_text) - first_span_len)
-                        frac = min(0.999, max(0.0, (focus_off - first_span_len) / rem))
-                        clause_page = min(
-                            page_end,
-                            base_page_start + 1 + int(frac * (page_end - base_page_start)),
-                        )
+                if focus_off is not None:
+                    # Local import: comprehensive already imports this module.
+                    from ..storage.comprehensive import resolve_focus_page
+
+                    resolved = resolve_focus_page(
+                        base_page_start, page_end, len(full_text), first_span_len,
+                        focus_off, span_pages,
+                    )
+                    if resolved is not None:
+                        clause_page = resolved
             tier: Literal["direct", "related", "reference"] = (
                 "reference" if document_role == "reference" or item.get("listing")
                 else "related" if document_role == "related"

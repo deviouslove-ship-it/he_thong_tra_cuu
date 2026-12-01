@@ -186,6 +186,20 @@ async def test_later_page_of_the_same_clause_stays_valid(
     events = [StoredEvent("evidence_verified", {"evidence": [evidence.model_dump(mode="json")]})]
     await _validate_replay_evidence(app, str(uuid4()), events)
 
+    gap = evidence.model_copy(update={"page": 2})
+    gapped = _citation_for(evidence, page=1, span_pages=(1, 3))
+
+    async def gapped_citation(*_args: object, **_kwargs: object) -> dict[str, AuthorizedCitation]:
+        return {evidence.evidence_id: gapped}
+
+    monkeypatch.setattr("app.main.get_authorized_citations", gapped_citation)
+    with pytest.raises(HTTPException) as raised:
+        await _validate_replay_evidence(app, str(uuid4()), [StoredEvent(
+            "evidence_verified", {"evidence": [gap.model_dump(mode="json")]},
+        )])
+    assert raised.value.detail == "CITATION_INVALID"
+    monkeypatch.setattr("app.main.get_authorized_citations", authorized)
+
     outside = evidence.model_copy(update={"page": 9})
     with pytest.raises(HTTPException) as raised:
         await _validate_replay_evidence(app, str(uuid4()), [StoredEvent(

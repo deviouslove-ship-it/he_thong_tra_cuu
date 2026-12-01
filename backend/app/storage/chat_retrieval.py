@@ -24,6 +24,7 @@ from .comprehensive import (
     _HYDRATE_SQL,
     ComprehensiveRequest,
     ComprehensiveSearch,
+    _span_page_list,
     heading_of,
     resolve_focus_page,
 )
@@ -170,10 +171,14 @@ class ChatRetrieval:
             if not (0 <= start < end <= len(text)):
                 start, end = 0, min(len(text), 520)
             first_span_len = row.get("first_span_len") if hasattr(row, "get") else None
+            span_pages = _span_page_list(
+                row.get("span_pages") if hasattr(row, "get") else None
+            )
             in_excerpt_hl = [s for s, e in found.highlights if start <= s and e <= end]
             focus_offset = in_excerpt_hl[0] if in_excerpt_hl else (start if start > 0 else None)
             focus_page = resolve_focus_page(
-                row["page_number"], row["page_end"], len(text), first_span_len, focus_offset
+                row["page_number"], row["page_end"], len(text), first_span_len, focus_offset,
+                span_pages,
             )
             items.append({
                 "rank": position, "node_id": str(ref.node_id),
@@ -191,6 +196,7 @@ class ChatRetrieval:
                 "node_type": row["node_type"], "path": row["path"],
                 "page": focus_page, "page_start": row["page_number"],
                 "page_end": row["page_end"], "first_span_len": first_span_len,
+                "span_pages": span_pages,
                 "quote_exact": text, "source_hash": row["source_hash"],
                 "viewer_url": ref.viewer_url,
                 "original_url": (f"/api/v1/citations/{ref.evidence_id}/original"
