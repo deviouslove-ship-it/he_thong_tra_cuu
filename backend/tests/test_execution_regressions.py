@@ -1,5 +1,6 @@
 import asyncio
 from datetime import date
+from tempfile import gettempdir
 from types import SimpleNamespace
 from uuid import uuid4
 
@@ -166,7 +167,8 @@ async def test_later_page_of_the_same_clause_stays_valid(
     app = create_app()
     app.state.db_pool = object()
     app.state.settings = SimpleNamespace(
-        dev_allow_in_memory_store=False, document_store_root="/tmp", max_upload_bytes=8_000_000,
+        dev_allow_in_memory_store=False, document_store_root=gettempdir(),
+        max_upload_bytes=8_000_000,
     )
     node_id = uuid4()
     evidence = EvidenceRef(

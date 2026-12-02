@@ -122,7 +122,9 @@ The provisional p95 target of 300 ms is fixed only after a measurement on the ta
 ## 6. Tests
 
 ```powershell
-$env:PYTHONPATH = "E:\Source\Evidence_RAG_Handoff\backend"
+# Repository root (adjust for the machine you are on)
+$repo = "D:\RAG\Evidence_RAG_Handoff"
+$env:PYTHONPATH = "$repo\backend"
 $env:EVIDENCE_TEST_DATABASE_URL = "postgresql://evidence_dev_admin:<password>@127.0.0.1:55432/postgres"
 E:\Programs\EvidenceRAG\backend-venv\Scripts\python.exe -m pytest backend/tests -q
 

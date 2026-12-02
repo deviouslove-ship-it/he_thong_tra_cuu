@@ -482,4 +482,4 @@ Source đã bổ sung đầy đủ hai phân hệ **So sánh 2 văn bản & phi�
 - **Kiểm chứng (28/11/2026)**:
   - Frontend: `eslint src --max-warnings=0`, Vitest **24 tệp / 126 passed**, `tsc --noEmit` và `vite build` đều đạt.
   - Backend: `ruff check` sạch; `pytest` đạt **368 passed, 76 skipped** (76 kiểm thử tích hợp PostgreSQL được skip do chưa cấu hình `EVIDENCE_TEST_DATABASE_URL`, migration `0019` chưa chạy trực tiếp trên PostgreSQL thật trong phiên kiểm thử này).
-  - Sao lưu gốc: giữ nguyên bản sao lưu `E:\Source\Evidence_RAG_Handoff_backup_2026-11-28` trước khi sửa đổi.
+  - Sao lưu gốc: giữ nguyên bản sao lưu `Evidence_RAG_Handoff_backup_2026-11-28` trước khi sửa đổi (đường dẫn trên máy lúc kiểm chứng: `E:\Source\Evidence_RAG_Handoff_backup_2026-11-28`).

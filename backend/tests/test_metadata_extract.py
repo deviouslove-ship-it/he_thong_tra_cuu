@@ -296,9 +296,12 @@ def _report_pdf(lines: list[str]) -> bytes:
 
     pdf = FPDF()
     pdf.set_auto_page_break(auto=True, margin=15)
-    pdf.add_font("DejaVu", "", "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf")
+    # The project ships its own Unicode font; a system font path would only work on
+    # the machine it was written on and breaks both the source-policy check and Windows.
+    font = Path(__file__).resolve().parents[1] / "app" / "documents" / "fonts" / "Tinos-Regular.ttf"
+    pdf.add_font("Report", "", str(font))
     pdf.add_page()
-    pdf.set_font("DejaVu", size=11)
+    pdf.set_font("Report", size=11)
     for line in lines:
         pdf.set_x(pdf.l_margin)
         pdf.multi_cell(pdf.epw, 7, line)
@@ -525,7 +528,6 @@ def test_real_summary_reports_when_the_fixtures_are_present() -> None:
     """The attached text-layer reports, skipped when those binaries are not checked in."""
 
     roots = [
-        Path("/home/ubuntu/.cursor/projects/agent-repos-he-thong-tra-cuu/uploads"),
         Path(__file__).resolve().parents[2] / "test-data" / "bao-cao",
     ]
     root = next((item for item in roots if item.is_dir() and any(item.glob("bc-07*.pdf"))), None)

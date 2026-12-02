@@ -141,7 +141,9 @@ Mục tiêu tạm p95 300 ms chỉ chốt sau khi đo trên máy Windows đích.
 ## 6. Kiểm thử
 
 ```powershell
-$env:PYTHONPATH = "E:\Source\Evidence_RAG_Handoff\backend"
+# Thư mục gốc của repo (sửa cho đúng máy đang chạy)
+$repo = "D:\RAG\Evidence_RAG_Handoff"
+$env:PYTHONPATH = "$repo\backend"
 $env:EVIDENCE_TEST_DATABASE_URL = "postgresql://evidence_dev_admin:<password>@127.0.0.1:55432/postgres"
 E:\Programs\EvidenceRAG\backend-venv\Scripts\python.exe -m pytest backend/tests -q
 

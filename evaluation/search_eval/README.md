@@ -69,22 +69,24 @@ Dùng Python backend venv (stdlib, không cài thêm gì):
 
 ```powershell
 $py = 'E:\Programs\EvidenceRAG\backend-venv\Scripts\python.exe'
+# Thư mục gốc của repo (sửa cho đúng máy đang chạy)
+$repo = 'D:\RAG\Evidence_RAG_Handoff'
 
 # 1) Test công thức/schema/mock HTTP (không cần API, không cần token)
-& $py E:\Source\Evidence_RAG_Handoff\evaluation\search_eval\self_test.py
+& $py "$repo\evaluation\search_eval\self_test.py"
 
 # 2) Tự kiểm tra công thức ngay trong harness (cùng fixture)
-& $py E:\Source\Evidence_RAG_Handoff\evaluation\scripts\evaluate_search.py --self-test
+& $py "$repo\evaluation\scripts\evaluate_search.py" --self-test
 
 # 3) Xem trợ giúp
-& $py E:\Source\Evidence_RAG_Handoff\evaluation\scripts\evaluate_search.py --help
+& $py "$repo\evaluation\scripts\evaluate_search.py" --help
 
 # 4) Chạy với API (khi backend đã có GET /api/v1/search và có token USER)
 $env:EVIDENCE_ACCESS_TOKEN = '<token>'
-& $py E:\Source\Evidence_RAG_Handoff\evaluation\scripts\evaluate_search.py `
+& $py "$repo\evaluation\scripts\evaluate_search.py" `
     --base-url http://127.0.0.1:8000 `
-    --queries E:\Source\Evidence_RAG_Handoff\evaluation\search_eval\queries_hucau.json `
-    --output E:\Source\Evidence_RAG_Handoff\evaluation\search_eval\reports
+    --queries "$repo\evaluation\search_eval\queries_hucau.json" `
+    --output "$repo\evaluation\search_eval\reports"
 ```
 
 Tham số chính: `--base-url` (mặc định `http://127.0.0.1:8000`), `--token` hoặc `--token-env` (mặc định `EVIDENCE_ACCESS_TOKEN`), `--queries`, `--k` (10), `--page-size` (50, tối đa theo contract), `--output` (thư mục), `--timeout` (giây), `--self-test`, `--fixtures`.

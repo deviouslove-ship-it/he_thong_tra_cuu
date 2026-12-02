@@ -478,4 +478,4 @@ The source now includes both **Document & Version Comparison** (Phase 1) and **C
 - **Verification (2026-11-28)**:
   - Frontend: `eslint src --max-warnings=0`, Vitest **24 files / 126 passed**, `tsc --noEmit`, and `vite build` all passed.
   - Backend: `ruff check` passed cleanly; `pytest` passed **368 passed, 76 skipped** (76 PostgreSQL integration tests skipped because `EVIDENCE_TEST_DATABASE_URL` was unset; migration `0019` has not yet been executed against a live PostgreSQL instance in that run).
-  - Pre-change backup `E:\Source\Evidence_RAG_Handoff_backup_2026-11-28` preserved intact.
+  - Pre-change backup `Evidence_RAG_Handoff_backup_2026-11-28` preserved intact (path on the machine used for that check: `E:\Source\Evidence_RAG_Handoff_backup_2026-11-28`).

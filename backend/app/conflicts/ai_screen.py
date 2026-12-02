@@ -29,12 +29,6 @@ from ..model_registry.runtime import RegistryRuntime, _unwrap_model_text
 from ..synthesis.checks import check_point, has_valid_vietnamese_diacritics
 from .detector import ConflictCandidateFinding, ScopedLogicalNode
 
-AiClassification = Literal[
-    "contradiction",
-    "overlap",
-    "exception_refinement",
-    "unrelated",
-]
 _VALID_CLASSIFICATIONS = frozenset(
     {"contradiction", "overlap", "exception_refinement", "unrelated"}
 )
