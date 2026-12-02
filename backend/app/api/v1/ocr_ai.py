@@ -116,9 +116,14 @@ async def cancel_ocr_ai_proposal_route(
 ) -> dict[str, Any]:
     pool = database_pool(request)
     try:
-        return await cancel_proposal(pool, principal, proposal_id)
+        result = await cancel_proposal(pool, principal, proposal_id)
     except ReviewError as exc:
         raise api_error(exc.status_code, exc.code) from exc
+    # The worker polls the DB once every 2 s while inference runs (deliberately slow to
+    # spare the database). Wake it so a running job is aborted immediately instead of
+    # after the next poll.
+    _wake_worker(request)
+    return result
 
 
 @router.post("/ocr-ai/{proposal_id}/reject", dependencies=[Depends(no_store)])

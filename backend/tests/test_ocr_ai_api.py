@@ -235,7 +235,9 @@ async def test_ocr_ai_request_is_idempotent_and_retry_is_explicit(
         assert retry.status_code == 202
         assert retry.json()["proposal_id"] != first_data["proposal_id"]
         assert retry.json()["status"] == "queued"
-        assert worker.wake_calls == 2
+        # First create, the cancel, and the retry create: the cancel wakes the worker so
+        # a running job aborts without waiting for the next 2 s poll.
+        assert worker.wake_calls == 3
 
 
 async def test_ocr_ai_requires_document_scope(

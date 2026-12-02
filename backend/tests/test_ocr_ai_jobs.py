@@ -327,6 +327,8 @@ async def test_second_worker_does_not_interrupt_live_job_and_cancel_stops_infere
         assert await other.recover_interrupted_jobs() == 0
         assert await other.run_once() is False
         await cancel_proposal(ocr_worker_pool, principal, UUID(proposal["proposal_id"]))
+        # Same as the cancel route: wake so the abort does not wait for the next poll.
+        worker.wake()
         assert await asyncio.wait_for(task, 2) is True
         assert cancelled.is_set()
     finally:
@@ -365,6 +367,9 @@ async def test_cancelled_job_aborts_inference_without_waiting_for_model(
     try:
         await asyncio.wait_for(entered.wait(), 5)
         await cancel_proposal(ocr_worker_pool, principal, UUID(proposal["proposal_id"]))
+        # The cancel route wakes the worker, which is what keeps the abort immediate now
+        # that the checkpoint poll is 2 s.
+        worker.wake()
         assert await asyncio.wait_for(task, 2) is True
         assert cancelled.is_set()
     finally:

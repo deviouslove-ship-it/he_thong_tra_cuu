@@ -37,6 +37,9 @@ from ..storage.security_context import (
 _LOG = logging.getLogger(__name__)
 _JOB_CLAIM_LOCK_KEY = 7_302_026_102
 _WORKER_LOCK_KEY = 7_302_026_103
+# How often a running inference re-checks ACL/source/task state in the database.
+# 2 s keeps a long OCR run from hammering the DB; ``wake()`` still aborts immediately.
+_INFERENCE_POLL = 2.0
 _DEFAULT_MAX_PDF_BYTES = 32 * 1024 * 1024
 _Result = TypeVar("_Result")
 
@@ -132,6 +135,7 @@ class OcrAiWorker:
         self.max_ai_classification_rank = max_ai_classification_rank
         self._task: asyncio.Task[None] | None = None
         self._wake = asyncio.Event()
+        self._inference_wake = asyncio.Event()
         self._stopping = False
         self.worker_id = uuid4().hex
         self.current_proposal_id: str | None = None
@@ -160,6 +164,9 @@ class OcrAiWorker:
 
     def wake(self) -> None:
         self._wake.set()
+        # A running inference waits on its own event so that clearing it cannot swallow
+        # the signal this call just raised for the outer ``_run`` loop.
+        self._inference_wake.set()
 
     async def recover_interrupted_jobs(self) -> int:
         """Mark leftover ``running`` jobs as failed without re-queuing after restart."""
@@ -438,11 +445,32 @@ class OcrAiWorker:
         job: dict[str, Any],
         awaitable: Awaitable[_Result],
     ) -> _Result | None:
-        """Cancel the HTTP request promptly when ACL/source/task state changes."""
+        """Cancel the HTTP request promptly when ACL/source/task state changes.
+
+        The checkpoint query is deliberately infrequent (one every ``_INFERENCE_POLL``)
+        so a long OCR run does not hammer the database.  ``wake()`` shortens the wait
+        without raising that rate: a cancel/reject request sets the event, and the loop
+        re-checks immediately instead of waiting for the next poll.
+        """
+
         task = asyncio.ensure_future(awaitable)
         try:
             while True:
-                done, _ = await asyncio.wait({task}, timeout=2.0)
+                # A dedicated event, cleared at the top of every iteration, so a wake that
+                # arrived during the previous checkpoint is consumed once instead of
+                # spinning the loop and hammering the database.
+                self._inference_wake.clear()
+                waiter = asyncio.ensure_future(self._inference_wake.wait())
+                try:
+                    done, _ = await asyncio.wait(
+                        {task, waiter}, timeout=_INFERENCE_POLL,
+                        return_when=asyncio.FIRST_COMPLETED,
+                    )
+                finally:
+                    if not waiter.done():
+                        waiter.cancel()
+                        with contextlib.suppress(asyncio.CancelledError):
+                            await waiter
                 if task in done:
                     return task.result()
                 proceed, _ = await self._checkpoint(job)
