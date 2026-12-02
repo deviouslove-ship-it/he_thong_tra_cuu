@@ -350,7 +350,8 @@ def test_summary_report_pdf_reads_own_header_not_the_next_section() -> None:
     assert meta["publication_date"] == "2026-07-02"
     assert meta["issuing_body"]
     assert "UBND" in meta["issuing_body"]
-    assert "Đắk Lắk" in meta["issuing_body"]
+    # No place-name word list: after the acronyms, only the first word is capitalised.
+    assert "đắk lắk" in meta["issuing_body"].casefold()
     assert meta["doc_type"] == "other"
     assert meta["title"]
     assert meta["title"].startswith("Báo cáo kết quả thực hiện")
@@ -567,6 +568,59 @@ def test_real_summary_reports_when_the_fixtures_are_present() -> None:
     assert "tingia" not in (bc15["title"] or "").lower()
     assert bc15["issuing_body"] == "Bộ Công an"
     assert bc15["doc_type"] != "law"
+
+
+def test_two_header_lines_are_not_glued_into_one_agency() -> None:
+    """The parent body and the issuing unit are separate lines, so they stay separate.
+
+    Gluing them produced "UBND Xã Cường Lợi Phòng Kinh Tế"; the issuer is the line
+    nearest "Số:", with the parent body after a comma.
+    """
+
+    text = (
+        "UBND XÃ CƯỜNG LỢI\n"
+        "PHÒNG KINH TẾ\n"
+        "CỘNG HÒA XÃ HỘI CHỦ NGHĨA VIỆT NAM\n"
+        "Độc lập - Tự do - Hạnh phúc\n"
+        "Số: 12/BC-UBND\n"
+        "Cường Lợi, ngày 15 tháng 3 năm 2026\n"
+    )
+    meta = extract_upload_metadata("bao-cao.txt", text.encode("utf-8"))
+    assert meta["issuing_body"] == "Phòng kinh tế, UBND xã cường lợi"
+
+
+def test_unaccented_words_are_not_treated_as_acronyms() -> None:
+    """"KINH" and "KHOA" only lost their diacritics; they are ordinary words.
+
+    Keeping them uppercase produced "Phòng KINH Tế" and "Sở KHOA Học". A real acronym
+    cannot be read as a Vietnamese syllable, which is what the check now tests.
+    There is no place-name word list, so only the first word keeps a capital.
+    """
+
+    cases = {
+        "PHÒNG KINH TẾ\n": "Phòng kinh tế",
+        "SỞ KHOA HỌC VÀ CÔNG NGHỆ\n": "Sở khoa học và công nghệ",
+        "VĂN PHÒNG UBND TỈNH ĐẮK LẮK\n": "Văn phòng UBND tỉnh đắk lắk",
+    }
+    for header, expected in cases.items():
+        text = header + (
+            "CỘNG HÒA XÃ HỘI CHỦ NGHĨA VIỆT NAM\n"
+            "Độc lập - Tự do - Hạnh phúc\n"
+            "Số: 07/QĐ-STP\n"
+        )
+        meta = extract_upload_metadata("quyet-dinh.txt", text.encode("utf-8"))
+        assert meta["issuing_body"] == expected, header
+
+
+def test_single_header_line_still_presents_as_one_agency() -> None:
+    text = (
+        "SỞ TƯ PHÁP\n"
+        "CỘNG HÒA XÃ HỘI CHỦ NGHĨA VIỆT NAM\n"
+        "Độc lập - Tự do - Hạnh phúc\n"
+        "Số: 05/QĐ-STP\n"
+    )
+    meta = extract_upload_metadata("qd.txt", text.encode("utf-8"))
+    assert meta["issuing_body"] == "Sở tư pháp"
 
 
 

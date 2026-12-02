@@ -282,40 +282,86 @@ def _split_admin_header(text: str) -> str:
     return "\n".join(out)
 
 
+_VIETNAMESE_VOWELS = frozenset("aăâeêioôơuưy")
+# Vietnamese onsets, longest first so "ngh"/"ng" win over "n".
+_ONSET_CLUSTERS = (
+    "ngh", "ng", "nh", "ch", "gh", "gi", "kh", "ph", "th", "tr", "qu",
+    "b", "c", "d", "đ", "g", "h", "k", "l", "m", "n", "p", "q", "r", "s", "t", "v", "x",
+)
+# A Vietnamese syllable may end in at most one of these. "k" is included because it
+# closes a syllable in loanwords and in ethnic-minority place names (Đắk Lắk, Sóc).
+# This is a phonotactic inventory, not a word list: it says which sounds may end a
+# syllable, never which words exist.
+_CODA_CLUSTERS = ("ch", "ng", "nh", "c", "m", "n", "p", "t", "k")
+
+
+def _syllable_parts(folded: str) -> tuple[str, str, str] | None:
+    """Split an unaccented token into onset / vowel / coda when it reads as a syllable.
+
+    ``None`` means the consonant sequence cannot be a Vietnamese syllable, which is
+    exactly what an acronym is (UBND, BCA).  It is phonotactics, not a word list.
+    """
+
+    rest = folded
+    onset = ""
+    for candidate in _ONSET_CLUSTERS:
+        if rest.startswith(candidate):
+            onset = candidate
+            rest = rest[len(candidate):]
+            break
+    at = 0
+    while at < len(rest) and rest[at] in _VIETNAMESE_VOWELS:
+        at += 1
+    if at == 0:
+        return None
+    vowel, coda = rest[:at], rest[at:]
+    if coda and coda not in _CODA_CLUSTERS:
+        return None
+    return onset, vowel, coda
+
+
 def _is_abbreviation_token(word: str) -> bool:
-    """Short token with no Vietnamese vowel mark (UBND, HĐND, BCA), kept uppercase."""
+    """True only for a real acronym (UBND, HĐND, BCA), which stays uppercase.
 
-    import unicodedata
+    A token is an acronym when it cannot be read as one Vietnamese syllable.  Length
+    and missing diacritics are not evidence: "KINH" and "KHOA" are ordinary words that
+    merely lost their marks, and uppercasing them produced "Phòng KINH Tế".
+    """
 
-    letters = [char for char in word if char.isalpha()]
+    letters = "".join(char for char in word if char.isalpha())
     if not letters or len(letters) > 6:
         return False
-    for char in letters:
-        decomposed = unicodedata.normalize("NFD", char)
-        if any(unicodedata.combining(part) for part in decomposed):
-            return False
-        if char.casefold() in "đăâêôơư":
-            return False
-    return True
+    folded = fold_text(letters).casefold()
+    return _syllable_parts(folded) is None
 
 
 def _present_agency(block: str) -> str | None:
+    """Present an all-caps agency name in normal Vietnamese administrative casing.
+
+    Only two rules, neither of which needs a word list: a real acronym keeps its
+    capitals, every other word is lowercase, and the name opens with a capital
+    ("PHÒNG KINH TẾ" -> "Phòng kinh tế", "UBND XÃ CƯỜNG LỢI" -> "UBND xã cường lợi").
+    """
+
     words = block.split()
     if not words:
         return None
-    shown: list[str] = []
-    for word in words:
-        if _is_abbreviation_token(word):
-            shown.append(word.upper())
-            continue
-        lower = word.casefold()
-        shown.append(lower[:1].upper() + lower[1:])
+    shown = [
+        word.upper() if _is_abbreviation_token(word) else word.casefold()
+        for word in words
+    ]
+    shown[0] = shown[0][:1].upper() + shown[0][1:]
     text = " ".join(shown).strip()
     return text or None
 
 
-def _issuer_block_above_number(first_page: str) -> str | None:
-    """Uppercase issuer lines sitting above the document's own "Số:" line."""
+def _issuer_header_lines(first_page: str) -> list[str]:
+    """Uppercase issuer lines above the document's own "Số:", in reading order.
+
+    The header usually carries two stacked lines: the parent body ("UBND XÃ CƯỜNG LỢI")
+    and the issuing unit ("PHÒNG KINH TẾ").  They are separate lines, so they are
+    returned separately instead of being glued into one run of words.
+    """
 
     lines = [
         _collapse_spaced_caps(re.sub(r"\s+", " ", raw).strip())
@@ -328,7 +374,7 @@ def _issuer_block_above_number(first_page: str) -> str | None:
             number_at = index
             break
     if number_at is None:
-        return None
+        return []
     block: list[str] = []
     for line in reversed(lines[max(0, number_at - 8):number_at]):
         cleaned = _strip_ocr_edge_noise(line)
@@ -351,9 +397,23 @@ def _issuer_block_above_number(first_page: str) -> str | None:
                 break
             continue
         block.append(cleaned)
+    return list(reversed(block))
+
+
+def _issuer_block_above_number(first_page: str) -> tuple[str, str] | None:
+    """Return ``(issuing_unit, parent_body)`` read from the header above "Số:".
+
+    The line nearest "Số:" is the unit that actually issued the document; anything
+    above it is its parent body.  They stay separate so the result can read
+    "Phòng Kinh tế, UBND xã Cường Lợi" instead of one glued run of words.
+    """
+
+    block = _issuer_header_lines(first_page)
     if not block:
         return None
-    return " ".join(reversed(block))
+    # Each header line is one body; joining them with a space would glue two names
+    # together, so the parents keep their own separator.
+    return block[-1], ", ".join(block[:-1]).strip()
 
 
 def _soften_caps(line: str) -> str:
@@ -982,13 +1042,21 @@ def _extract_header_issuing_body(first_page: str) -> str | None:
     for pattern, canonical in _TOP_LEVEL_UPPER_AGENCIES:
         if pattern.search(top_upper):
             return canonical
-    # Unknown agency (for example "VĂN PHÒNG UBND TỈNH ..."): the uppercase block
-    # above "Số:" is the issuer. Abbreviations stay uppercase; no agency list.
-    block = _issuer_block_above_number(first_page)
-    if block:
-        presented = _present_agency(_TRAILING_TYPE_WORD_RE.sub("", block).strip())
-        if presented:
-            return presented
+    # Unknown agency (for example "VĂN PHÒNG UBND TỈNH ..."): the uppercase header
+    # above "Số:" names the issuer. The line nearest "Số:" is the issuing unit and
+    # anything above it is its parent body, so they join as
+    # "Phòng Kinh tế, UBND xã Cường Lợi" instead of one glued run of words.
+    header = _issuer_block_above_number(first_page)
+    if header:
+        unit_raw, parent_raw = header
+        unit = _present_agency(_TRAILING_TYPE_WORD_RE.sub("", unit_raw).strip())
+        parent = _present_agency(_TRAILING_TYPE_WORD_RE.sub("", parent_raw).strip())
+        if unit and parent and parent.casefold() not in unit.casefold():
+            return f"{unit}, {parent}"
+        if unit:
+            return unit
+        if parent:
+            return parent
     if upper_header_lines:
         body = _issuing_body_from_page(first_page)
         if body:
