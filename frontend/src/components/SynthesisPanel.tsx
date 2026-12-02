@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import {
   ApiRequestError, runSynthesis, type SynthesisPoint, type SynthesisResult,
@@ -20,22 +20,34 @@ export function SynthesisPanel({ accessToken, resultSetId, onlyRelevant = false,
   const [result, setResult] = useState<SynthesisResult>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
+  const abortRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    return () => {
+      abortRef.current?.abort();
+    };
+  }, []);
 
   async function run(options: { restart?: boolean; expand?: boolean }) {
+    abortRef.current?.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
     setBusy(true);
     setError(undefined);
     try {
-      setResult(await runSynthesis(accessToken, {
+      const next = await runSynthesis(accessToken, {
         result_set_id: resultSetId, ...options, ...(onlyRelevant ? { only_relevant: true } : {}),
-      }));
+      }, { signal: controller.signal });
+      if (!controller.signal.aborted) setResult(next);
     } catch (caught) {
+      if (controller.signal.aborted) return;
       if (caught instanceof ApiRequestError && caught.code === "RESULT_SET_EXPIRED") {
         onExpired(resultSetId);
       } else {
         setError(caught instanceof Error ? caught.message : "Không tổng hợp được.");
       }
     } finally {
-      setBusy(false);
+      if (abortRef.current === controller) setBusy(false);
     }
   }
 

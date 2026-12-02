@@ -69,7 +69,7 @@ it("renders the updated system branding, login subtitle, and 2-line versioned fo
   expect(footer).toHaveTextContent("Phiên bản 1.6.0 (28/11/2026)");
 
   fireEvent.click(screen.getByRole("button", { name: "Đăng nhập" }));
-  const loginDialog = await screen.findByRole("region", { name: "Đăng nhập hệ thống" });
+  const loginDialog = await screen.findByRole("dialog", { name: "Đăng nhập hệ thống" });
   expect(
     within(loginDialog).getByRole("heading", {
       name: "Đăng nhập Hệ thống tra cứu, tổng hợp và phân tích",
@@ -197,7 +197,7 @@ it("does not restore a session that still requires a password change (L19)", asy
   render(<App />);
 
   expect(
-    await screen.findByRole("region", { name: "Đăng nhập hệ thống" }),
+    await screen.findByRole("dialog", { name: "Đăng nhập hệ thống" }),
   ).toBeInTheDocument();
   expect(screen.queryByRole("button", { name: /Chuyên viên/ })).not.toBeInTheDocument();
   expect(
@@ -230,7 +230,7 @@ it("clears the screen and returns to login on a global 401 (L18)", async () => {
   fireEvent.click(screen.getByRole("button", { name: /Tìm kiếm văn bản/ }));
 
   expect(
-    await screen.findByRole("region", { name: "Đăng nhập hệ thống" }),
+    await screen.findByRole("dialog", { name: "Đăng nhập hệ thống" }),
   ).toBeInTheDocument();
   expect(screen.queryByRole("button", { name: /Chuyên viên/ })).not.toBeInTheDocument();
   expect(
@@ -275,7 +275,7 @@ it("header shows the forced password change state instead of a login button (L33
   fireEvent.click(screen.getByRole("button", { name: "Đăng nhập" }));
 
   expect(
-    await screen.findByRole("region", { name: "Đổi mật khẩu lần đầu" }),
+    await screen.findByRole("dialog", { name: "Đổi mật khẩu lần đầu" }),
   ).toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "Đăng nhập" })).not.toBeInTheDocument();
   expect(screen.getByText(/Đang đổi mật khẩu bắt buộc/)).toBeInTheDocument();
@@ -294,7 +294,7 @@ it("theme controls carry a readable text label (L34)", async () => {
   render(<App />);
   await waitFor(() => expect(fetch).toHaveBeenCalled());
   expect(screen.getByText("Công vụ")).toBeInTheDocument();
-  expect(screen.getByText("Ngọc")).toBeInTheDocument();
+  expect(screen.getByText("Xanh ngọc")).toBeInTheDocument();
 });
 
 

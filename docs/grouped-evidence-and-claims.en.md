@@ -6,7 +6,7 @@ English counterpart of `docs/grouped-evidence-and-claims.md`. The Vietnamese fil
 
 An evidence group organizes sources by role: principal provision, subject, condition, exception, transitional provision, and authority. Auto-merge is only a UI organization. It does not drop the identity of each source.
 
-Every claim must have valid evidence IDs. The validator checks numbers, dates, time limits, negation, modality, and exceptions. The validator returns `supported` or `conditional`. It does not claim absolute semantic proof.
+Every claim must have valid evidence IDs. The validator checks numbers, dates, time limits, negation, modality, and exceptions. The validator returns `blocked`, `conditional`, or `supported` (`evidence/validators.py`; `synthesis/checks.py` uses `verified`/`unverified`/`needs_review`). It does not claim absolute semantic proof.
 
 Memory, suggestions, analysis, and follow-up questions are not evidence.
 

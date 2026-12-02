@@ -171,7 +171,7 @@ it("sends the publication-date range filter (L31)", async () => {
   fireEvent.change(screen.getByLabelText("Ban hành từ ngày"), {
     target: { value: "2020-01-01" },
   });
-  fireEvent.change(screen.getByLabelText("Đến ngày ban hành"), {
+  fireEvent.change(screen.getByLabelText("Ban hành đến ngày"), {
     target: { value: "2021-12-31" },
   });
   await searchFor("báo cáo định kỳ");

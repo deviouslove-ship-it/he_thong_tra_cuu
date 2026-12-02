@@ -13,9 +13,9 @@ English counterpart of `docs/threat-model.md`. The Vietnamese file is the origin
 ## Documents and permissions
 
 - 4-level security classification (`0 = THUONG`, `1 = MAT`, `2 = TOI_MAT`, `3 = TUYET_MAT`) and ACL must be enforced directly in SQL + PostgreSQL Row-Level Security (`ENABLE/FORCE ROW LEVEL SECURITY`, `app_current_user_id()`, `app_document_readable()`) before lexical search, vector search, rerank, cache, and citation (preventing leaks via Oracle probes, deduplication, document-number lookup, or amendment links).
-- Accounts default to `all_categories = true` so lookup follows clearance rank; per-document exceptions use `explicit_acl_only` + `document_acl`. Downgrading `clearance_rank` immediately revokes active sessions and `ResultSetStore` entries.
+- New accounts default to `all_categories = false` (lookup scoped to granted `category_acl` entries, except seeded `chuyenvien` at bootstrap); administrators may enable `all_categories = true` so the `authorized_categories` view expands access by clearance rank; per-document exceptions use `explicit_acl_only` + `document_acl`. Downgrading `clearance_rank` immediately revokes active sessions and `ResultSetStore` entries.
 - `ALL_AUTHORIZED` is resolved again by the server against the current permissions and security clearance. The client does not send a permission wildcard.
-- `SYS_ADMIN` does not implicitly have `rag.query`, or permission to read content or conversations; conflict admin triage is restricted to `REVIEWER`.
+- `SYS_ADMIN` does not implicitly have `rag.query`, or permission to read content or conversations; the **Thẩm định mâu thuẫn** Admin tab is shown only to `REVIEWER` (note: backend triage API routes use `require_document_reviewer` which also accepts `CURATOR`, and any created amendment remains a `draft` requiring `REVIEWER` approval under **Hiệu lực**).
 - Newly stored PDF/original files use `AES-256-GCM` Envelope Encryption (`enc_version = 0` backwards-compatible); sessions touching `>= MAT` documents are forced `ephemeral` (not persisted to DB) and sensitive evidence/prompts are redacted from logs.
 
 ## External sources and PDF active-content control

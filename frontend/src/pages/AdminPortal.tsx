@@ -253,7 +253,7 @@ function draftOutcome(created: Awaited<ReturnType<typeof uploadAdminDraft>>): st
       [item.document_number, item.title].filter(Boolean).join(" · ")).join("; ")}. Hãy đối chiếu nguồn và phiên bản.`
     : created.content_check_available
       ? "Chưa phát hiện nội dung trùng trong các tài liệu đã lập dấu vân tay."
-      : "Chưa thể so sánh nội dung văn bản; cần kiểm tra bản scan hoặc lớp chữ. Trùng file vẫn được kiểm tra.";
+      : "Chưa thể so sánh nội dung văn bản; cần kiểm tra bản scan hoặc lớp chữ. Trùng tệp vẫn được kiểm tra.";
   return `Đã lưu nháp (${created.page_count} trang, ${created.node_count} đoạn). Mã băm: ${created.sha256.slice(0, 12)}… ${notice}`;
 }
 
@@ -1134,7 +1134,7 @@ export function AdminPortal({
               type="button"
             >
               <AlertTriangle aria-hidden="true" className="ui-icon" size={15} strokeWidth={1.75} />
-              Rà soát mâu thuẫn
+              Thẩm định mâu thuẫn
             </button>
           )}
           {isSysAdmin && (
@@ -1306,7 +1306,6 @@ export function AdminPortal({
                     value={officialUrl}
                   />
                 </label>
-                </>}
                 <div className="compact-form-grid">
                   <label className="field-label">
                     Độ mật văn bản
@@ -1341,6 +1340,7 @@ export function AdminPortal({
                     />
                   </label>
                 </div>
+                </>}
                 <label className="checkbox-row">
                   <input
                     checked={docExplicitAclOnly}
@@ -1534,7 +1534,7 @@ export function AdminPortal({
                       </>
                     )}
                     {canReview && item.status === "pending_review" && (
-                      <div className="action-group">
+                      <div className="form-stack">
                         {/* N13/N14: note and categories are bound to this draft's id. */}
                         <label className="field-label">
                           Ghi chú thẩm định nguồn
@@ -1712,7 +1712,7 @@ export function AdminPortal({
                 }}
                 type="button"
               >
-                Mẫu: Thủ tục hành chính
+                Mẫu: Thủ tục hành chính công
               </button>
             </div>
             <form className="form-stack" noValidate onSubmit={(event) => { event.preventDefault(); void runMutation(() => handleCreateCategory(event)); }}>
@@ -1752,7 +1752,7 @@ export function AdminPortal({
                   id={`admin-category-${cat.id}`}
                   key={cat.id}
                   style={cat.id === lastEditedCategoryId
-                    ? { outline: "2px solid var(--accent, #2563eb)", outlineOffset: "2px" }
+                    ? { outline: "2px solid var(--color-action)", outlineOffset: "2px" }
                     : undefined}
                 >
                   <div className="compact-admin-main">
@@ -1800,7 +1800,7 @@ export function AdminPortal({
                     id={`admin-category-${cat.id}`}
                     key={cat.id}
                     style={cat.id === lastEditedCategoryId
-                      ? { outline: "2px solid var(--accent, #2563eb)", outlineOffset: "2px" }
+                      ? { outline: "2px solid var(--color-action)", outlineOffset: "2px" }
                       : undefined}
                   >
                     <div className="compact-admin-main">
@@ -2156,7 +2156,7 @@ export function AdminPortal({
               </div>
               {editingSelf && (
                 <p className="evidence-meta">
-                  Không thể tự thay đổi vai trò hoặc cấp độ mật của chính mình; backend sẽ từ chối
+                  Không thể tự thay đổi vai trò hoặc cấp độ mật của chính mình; hệ thống sẽ từ chối
                   thao tác tự nâng quyền.
                 </p>
               )}
@@ -2241,7 +2241,7 @@ export function AdminPortal({
                 type="button"
               >
                 <ShieldCheck aria-hidden="true" className="ui-icon" size={15} strokeWidth={1.75} />
-                3. Nhật ký Kiểm toán ({audit?.total ?? audit?.events.length ?? 0})
+                Nhật ký Kiểm toán ({audit?.total ?? audit?.events.length ?? 0})
               </button>
             )}
           </div>

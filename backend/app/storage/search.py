@@ -156,11 +156,6 @@ class SearchHit:
     classification_rank: int = 0
 
 
-@dataclass(frozen=True)
-class SearchPage:
-    response: SearchResponse
-
-
 def _tokens(text: str) -> list[str]:
     # A grouped/decimal figure is one lexeme ("5.700.000", "12,5"), matching what
     # to_tsvector stores; splitting it on "." made the term list "5","700","000" and
@@ -171,11 +166,11 @@ def _tokens(text: str) -> list[str]:
 def _normalize_content(text: str) -> str:
     """Normalize content/phrase for substring verification (tone + NFC + case)."""
 
-    return " ".join(_TOKEN_RE.findall(normalize_text(text).casefold()))
+    return " ".join(_FIGURE_RE.findall(normalize_text(text).casefold()))
 
 
 def _fold_content(text: str) -> str:
-    return " ".join(_TOKEN_RE.findall(fold_text(text).casefold()))
+    return " ".join(_FIGURE_RE.findall(fold_text(text).casefold()))
 
 
 def _verify_phrase(content: str, phrase: str) -> bool:
@@ -1262,6 +1257,13 @@ class SlidingWindowRateLimiter:
         now = time.monotonic()
         key = str(principal_id)
         async with self._lock:
+            if len(self._events) > 256:
+                cutoff = now - self._window
+                expired = [
+                    k for k, q in self._events.items() if not q or q[-1] <= cutoff
+                ]
+                for k in expired:
+                    self._events.pop(k, None)
             bucket = self._events.setdefault(key, deque())
             while bucket and bucket[0] <= now - self._window:
                 bucket.popleft()

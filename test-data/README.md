@@ -1,10 +1,10 @@
 # Dữ liệu thử
 
-## `van-ban/`
+## `van-ban/` *(không đính kèm sẵn trong repo; nạp từ nguồn tài liệu thử)*
 
-Văn bản chính thức dùng để thử ứng dụng, sao chép từ thư mục nguồn do owner cung cấp. Mỗi thư mục con là
-một danh mục; tệp nằm đúng thư mục gốc của nó. Văn bản công khai trên Internet, nên danh mục được tạo với
-`remote_processing_allowed` bật (tắt bằng `--no-remote` khi nạp).
+Văn bản chính thức dùng để thử ứng dụng, sao chép từ thư mục nguồn do owner cung cấp. Mỗi thư mục con là một danh mục; tệp nằm đúng thư mục gốc của nó.
+
+> **Lưu ý từ v1.6.0 (`0019_local_only_cleanup.sql`):** Cột `categories.remote_processing_allowed` và chế độ xử lý từ xa đã bị loại bỏ hoàn toàn. Hiện `scripts/import_official_corpus.py` vẫn giữ tham số `--no-remote` và truyền `remote_processing_allowed` vào `create_category()` (sẽ lỗi khi tạo danh mục mới nếu chưa bỏ tham số này).
 
 | Thư mục | Danh mục (mã) | Tệp |
 |---|---|---|
@@ -30,7 +30,7 @@ $env:DATABASE_URL = '<chuỗi kết nối PostgreSQL>'
 $env:EVIDENCE_DOCUMENT_STORE_ROOT = '<đường dẫn tuyệt đối kho tài liệu>'
 
 python scripts/import_official_corpus.py                      # chạy thử: chỉ đọc và chuyển đổi, không ghi
-python scripts/import_official_corpus.py --apply              # tạo danh mục, cấp quyền, nạp bản nháp
+python scripts/import_official_corpus.py --apply              # tạo danh mục, cấp quyền, nạp bản nháp (lưu ý mục van-ban/ về remote_processing_allowed ở trên)
 python scripts/import_official_corpus.py --apply --approve    # (chỉ dữ liệu thử) gửi duyệt và duyệt
 ```
 

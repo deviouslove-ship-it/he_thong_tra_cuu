@@ -4,9 +4,9 @@ English counterpart of `docs/amendments-and-effective-snapshots.md`. The Vietnam
 
 # Amendments and effective snapshots
 
-An amendment (sửa đổi) relation is reviewed as a change of its own on the node. The CURATOR creates the draft. A REVIEWER approves before the edge joins a snapshot. A document that amends (sửa đổi) one Clause (Khoản) does not remove effectivity (hiệu lực) from the other Clauses.
+An amendment (sửa đổi) relation is reviewed as a change of its own on the node. Draft relations (`draft`) may be created by a CURATOR, rule extraction, AI `relation` suggestions, or conflict triage (`REVIEWER` in UI; `require_document_reviewer` in API). A `REVIEWER` approves before the edge joins a snapshot. A document that amends (sửa đổi) one Clause (Khoản) does not remove effectivity (hiệu lực) from the other Clauses.
 
-A registered snapshot is staged and then published atomically. Each run has a `snapshot_revision`. From the moment evidence is pinned, every source in the run must use the same snapshot. If the snapshot is stale or the graph is indeterminate, the system returns temporal unknown and blocks a legal conclusion.
+Each registered snapshot is published atomically in-transaction (`publish_snapshot()`, setting `is_active = TRUE`). Once evidence is pinned for `as_of_date`, every source uses that active snapshot; unverified effectivity (`unverified`) never blocks a response (D12 — it is stated with a warning), while `_exclude_blocked_evidence` excludes only `repealed`/`replaced`/`suspended`/`not_yet_effective` evidence per option C.
 
 ## Update according to the current source (`backend/app/effectivity/`)
 

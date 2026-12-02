@@ -59,7 +59,6 @@ _NAMED_DOC_REF = re.compile(
     rf"(?:\s+(?P<ngay>ngày\s+)?(?:{_DATE_WORDS}))?",
     re.IGNORECASE,
 )
-_DATE = re.compile(_DATE_WORDS, re.IGNORECASE)
 _EFFECTIVE = re.compile(
     rf"(?P<subj>{_TYPE_ALT}|quy chế|quy định|nội quy)\s+này\s+có\s+hiệu\s+lực"
     r"(?:\s+thi\s+hành)?(?:\s+(?:kể\s+)?từ\s+ngày\s+(?:(?P<sign>ký)|"
@@ -165,7 +164,6 @@ TRUNCATED_NUMBER_RE = re.compile(
     r"^\d{1,5}[a-z]?/\d{4}/(?:TTLT|TT|QĐ|NĐ|NQ|CT|VBHN)$",
     re.IGNORECASE,
 )
-_TRUNCATED_NUMBER_RE = TRUNCATED_NUMBER_RE
 _AGENCY_STOPWORDS = frozenset({
     "CỦA", "NGÀY", "THÁNG", "NĂM", "SỐ", "VỀ", "TẠI", "THEO", "VÀ", "CÁC",
     "BAN", "HÀNH", "QUY", "ĐỊNH", "ĐIỀU", "KHOẢN", "ĐIỂM", "CHƯƠNG", "MỤC",

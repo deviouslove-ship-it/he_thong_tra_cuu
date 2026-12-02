@@ -40,7 +40,7 @@ export function LabelReviewPanel({ accessToken }: { accessToken: string }) {
   return (
     <section className="admin-panel" aria-label="Rà soát nhóm nội dung">
       <h2>Nhóm nội dung do AI đề xuất ({items.length})</h2>
-      {message && <p role="status">{message}</p>}
+      {message && <p className="admin-banner status" role="status">{message}</p>}
       <div className="effectivity-review-actions">
         <button className="secondary-button" onClick={() =>
           setSelected(new Set(items.map(key)))} type="button">Chọn tất cả</button>
@@ -51,23 +51,27 @@ export function LabelReviewPanel({ accessToken }: { accessToken: string }) {
           Từ chối đã chọn
         </button>
       </div>
-      <ul>
+      <ul className="admin-list label-review-list">
         {items.map((item) => (
-          <li key={key(item)}>
-            <label>
-              <input
-                checked={selected.has(key(item))}
-                onChange={() => setSelected((current) => {
-                  const next = new Set(current);
-                  if (next.has(key(item))) next.delete(key(item));
-                  else next.add(key(item));
-                  return next;
-                })}
-                type="checkbox"
-              />
-              <strong>{item.name}</strong> — {item.document_number} · {item.label}
-            </label>
-            <blockquote className="quote">“{item.text}”</blockquote>
+          <li className="compact-admin-item" key={key(item)}>
+            <div className="compact-admin-main">
+              <label className="checkbox-row">
+                <input
+                  checked={selected.has(key(item))}
+                  onChange={() => setSelected((current) => {
+                    const next = new Set(current);
+                    if (next.has(key(item))) next.delete(key(item));
+                    else next.add(key(item));
+                    return next;
+                  })}
+                  type="checkbox"
+                />
+                <span>
+                  <strong>{item.name}</strong> — {item.document_number} · {item.label}
+                </span>
+              </label>
+              <blockquote className="quote">“{item.text}”</blockquote>
+            </div>
           </li>
         ))}
       </ul>

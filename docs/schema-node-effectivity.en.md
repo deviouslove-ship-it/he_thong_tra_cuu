@@ -9,10 +9,10 @@ Each node has its own review status and validity. An amendment (sửa đổi) re
 Output states:
 
 - `active`: there is no effectivity (hiệu lực) edge;
-- `modified`/`repeal`/`suspend`: according to an approved edge;
-- `unknown`: a cycle, a conflict, a missing edge, an unverified relation, or the resource guard.
+- `modified` (`partially_modified` at document level) / `repealed` / `replaced` / `suspended` / `not_yet_effective`: according to an approved edge;
+- `unknown`: a cycle, a conflict, a missing edge, an unverified relation, or an indeterminate condition.
 
-A snapshot is staged and then published atomically under `snapshot_revision`. The cache must recheck the revision and the ACL. A worker error makes the snapshot stale and the system is fail-closed.
+Each snapshot is published synchronously in-transaction (`publish_snapshot()`) under its `revision`; there is no separate background snapshot worker whose failure fails closed as `stale`.
 
 ## Update according to the current source (migration `0011_effectivity.sql`, `backend/app/effectivity/`)
 

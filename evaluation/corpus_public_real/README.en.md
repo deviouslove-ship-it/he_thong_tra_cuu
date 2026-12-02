@@ -6,7 +6,7 @@ English counterpart of `evaluation/corpus_public_real/README.md`. The Vietnamese
 
 `manifest.json` records the official source, the file URL, the download time, the size, and the SHA-256 of 12 decrees (Nghị định) from the Government Electronic Information Portal (Cổng Thông tin điện tử Chính phủ). The PDFs in `files/` are used only to try extraction, segmentation, and retrieval. `*.pdf` is ignored by Git and is not part of the app install package.
 
-The status `test_only_unreviewed` means no person has yet verified authenticity, effectivity (hiệu lực), or fitness for the business domain. Do not put these administrative documents (văn bản) into an approved source or into the Gold set. Business documents will be imported separately when the user provides them.
+The status `test_only_unreviewed` means no person has yet verified authenticity, effectivity (hiệu lực), or fitness for the business domain. Do not put these administrative documents (văn bản) into an approved source or into the Gold set ([ADR-010](../../docs/architecture-decisions/ADR-010-khong-trien-khai-bo-cau-hoi-gold.en.md): Gold QA is not implemented). Business documents will be imported separately when the user provides them.
 
 Run `evaluation/scripts/audit_public_pdf_corpus.py` with the backend's Python to recheck the hash, the pages, the text layer, and the segmentation result.
 

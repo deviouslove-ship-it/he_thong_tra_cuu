@@ -358,7 +358,7 @@ const CODE_TEXT: Record<string, string> = {
   CHAT_ENDPOINT_NOT_FOUND: "Dịch vụ không có điểm gọi chat (/chat/completions). Kiểm tra địa chỉ.",
   EMPTY_ANSWER: "Model trả lời rỗng, thường do model suy luận dùng hết số token. Tăng giới hạn token hoặc giảm mức suy luận (Nâng cao).",
   JSON_NOT_RETURNED: "Lần thử này model chưa trả JSON hợp lệ; các chức năng cần JSON có thể chập chờn.",
-  PROVIDER_UNAPPROVED: "Hồ sơ chưa được cho phép sử dụng. Lưu lại hồ sơ bằng form để cho phép.",
+  PROVIDER_UNAPPROVED: "Hồ sơ chưa được cho phép sử dụng. Lưu lại hồ sơ qua biểu mẫu để kích hoạt.",
   MODEL_STAGE_UNSUPPORTED: "Chức năng gắn cho model không hợp lệ (embedding và ocr không đi chung với chức năng khác).",
 };
 

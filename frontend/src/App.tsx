@@ -32,6 +32,7 @@ import {
   registerUnauthorizedHandler,
 } from "./api/client";
 import { ClassificationBadge } from "./components/ClassificationBadge";
+import { ErrorBoundary } from "./components/ErrorBoundary";
 import { LoginPanel } from "./components/LoginPanel";
 import { formatRoleList } from "./components/roleLabels";
 import { installVietnameseValidation } from "./components/viValidation";
@@ -53,7 +54,18 @@ const ADMIN_ROLES = new Set(["CURATOR", "REVIEWER", "SYS_ADMIN", "AUDITOR"]);
 // L19: the access token survives a page reload; the session is re-validated with
 // /auth/me before any protected screen renders.
 const SESSION_TOKEN_KEY = "evidence_access_token";
-const THEME_TEXT: Record<string, string> = { civic: "Công vụ", archival: "Ngọc" };
+const THEME_TEXT: Record<string, string> = { civic: "Công vụ", archival: "Xanh ngọc" };
+
+function clearUrlSearchParams(): void {
+  if (typeof window === "undefined") return;
+  try {
+    if (window.location.search) {
+      window.history.replaceState(null, "", window.location.pathname + window.location.hash);
+    }
+  } catch {
+    // Ignore history API restrictions.
+  }
+}
 
 function readStoredToken(): string | undefined {
   try {
@@ -350,6 +362,7 @@ export default function App() {
   }, []);
 
   const openCompare = useCallback((preset?: ComparePreset) => {
+    clearUrlSearchParams();
     setComparePreset(preset);
     setSurface("user");
     setUserView("compare");
@@ -358,6 +371,9 @@ export default function App() {
 
   const openUserView = useCallback((nextView: "chat" | "search" | "compare" | "conflicts") => {
     setSurface("user");
+    if (nextView !== "search") {
+      clearUrlSearchParams();
+    }
     if (nextView === "search") {
       setSearchQuery(undefined);
     }
@@ -369,6 +385,7 @@ export default function App() {
   }, []);
 
   const openAdminSection = useCallback((nextTab: AdminTab) => {
+    clearUrlSearchParams();
     setSurface("admin");
     setAdminTab(nextTab);
     setMobileNavOpen(false);
@@ -561,7 +578,7 @@ export default function App() {
                   type="button"
                 >
                   <Clock3 aria-hidden="true" className="ui-icon" size={17} strokeWidth={1.75} />
-                  <span className="sidebar-item-label">Hiệu lực</span>
+                  <span className="sidebar-item-label">Hiệu lực văn bản</span>
                 </button>
               )}
               {canReview && (
@@ -680,7 +697,10 @@ export default function App() {
             </button>
             <div className="brand-text">
               <div className="topbar-title-row">
-                <strong className="topbar-system-name">
+                <strong
+                  className="topbar-system-name"
+                  title="Hệ thống tra cứu, tổng hợp và phân tích"
+                >
                   Hệ thống tra cứu, tổng hợp và phân tích
                 </strong>
                 <span aria-hidden="true" className="topbar-divider">
@@ -703,7 +723,7 @@ export default function App() {
                     aria-haspopup="menu"
                     className="user-menu-trigger"
                     onClick={() => setUserMenuOpen((prev) => !prev)}
-                    title={formatRoleList(session.user.roles)}
+                    title={`${session.user.display_name} — ${formatRoleList(session.user.roles)}`}
                     type="button"
                   >
                     <span aria-hidden="true" className="user-avatar">
@@ -869,7 +889,12 @@ export default function App() {
                 }
               }}
             >
-              <section className="login-dialog" aria-label="Đổi mật khẩu tài khoản">
+              <section
+                aria-label="Đổi mật khẩu tài khoản"
+                aria-modal="true"
+                className="login-dialog"
+                role="dialog"
+              >
                 <h2>Đổi mật khẩu tài khoản ({session.user.username})</h2>
                 {cpMessage && <div className="admin-banner status">{cpMessage}</div>}
                 {cpError && <div className="admin-banner error">{cpError}</div>}
@@ -917,6 +942,7 @@ export default function App() {
               </section>
             </div>
           )}
+          <ErrorBoundary resetKey={`${sessionEpoch}:${surface}:${userView}:${adminTab}`}>
           <Fragment key={sessionEpoch}>
             {session && surface === "admin" && canOpenAdmin ? (
             <AdminPortal
@@ -971,6 +997,7 @@ export default function App() {
             </>
           )}
           </Fragment>
+          </ErrorBoundary>
         </main>
 
         <footer className="app-footer">

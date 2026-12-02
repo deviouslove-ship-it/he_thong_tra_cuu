@@ -63,14 +63,6 @@ _FN_LEADING_PREFIX_RE = re.compile(
     r"(?=[A-Za-zÀ-ỹĐđ0-9])",
     re.IGNORECASE,
 )
-_DATE_SLASH_RE = re.compile(
-    r"ngày\s*(\d{1,2})\s*[/.\-]\s*(\d{1,2})\s*[/.\-]\s*(\d{4})",
-    re.IGNORECASE,
-)
-_DATE_VI_RE = re.compile(
-    r"ngày\s*(\d{1,2})\s+tháng\s*(\d{1,2})\s+năm\s*(\d{4})",
-    re.IGNORECASE,
-)
 _HEADING_STOP_RE = re.compile(
     r"^(?:căn\s+cứ|theo\s+đề\s+nghị|xét\s+đề\s+nghị|thực\s+hiện|thi\s+hành|"
     r"điều\s+1\b|chương\s+i\b|mục\s+1\b|phần\s+(?:i|thứ\s+nhất)\b|i\.\s+|kính\s+gửi)\b",
@@ -799,9 +791,14 @@ def _splice_header_widgets(content: bytes, text: str) -> str:
     dates = [value for x, value in fills if x >= split_at]
     head, rest = text[:4000], text[4000:]
     if numbers:
+        first_number = numbers[0]
+
+        def _insert_number(match: re.Match[str]) -> str:
+            return f"{match.group(1)}{first_number} "
+
         head = re.sub(
             r"(?i)(s[ốôo]\s*:\s*)(?=/)",
-            lambda match, number=numbers[0]: f"{match.group(1)}{number} ",
+            _insert_number,
             head,
             count=1,
         )

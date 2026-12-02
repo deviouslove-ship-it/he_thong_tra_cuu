@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { fetchAdminDraftPdf, listAdminContentDuplicates, listAdminReviewTasks, reextractAdminDraft, resolveAdminReviewTask, type PotentialDuplicate, type ReviewTask } from "../api/client";
 import type { PdfDraftListItem } from "../types";
 import { ClassificationBadge } from "./ClassificationBadge";
+import { formatVnDate } from "./documentDisplay";
 
 const REVIEW_REASON_LABELS: Record<string, string> = {
   possible_duplicate_content: "Có thể trùng nội dung với tài liệu đã có; đối chiếu nguồn và phiên bản",
@@ -214,8 +215,8 @@ export function DraftReviewPanel({ draft, accessToken, canResolve, canReextract,
       : <p>Đang mở PDF nguồn đã kiểm tra mã băm…</p>}
     <p>Đối chiếu bản gốc và nội dung tác vụ trước khi ghi nhận xử lý. Đóng tác vụ chưa thay thế kiểm tra vị trí trích dẫn khi phê duyệt.</p>
     <p className="draft-dates">
-      Ngày ban hành đọc được: {draft.detected_issue_date ?? "chưa đọc được"} · Ngày hiệu lực
-      đọc được: {draft.detected_effective_from ?? "chưa đọc được"}. Phê duyệt nguồn đồng thời
+      Ngày ban hành đọc được: {formatVnDate(draft.detected_issue_date) ?? "chưa đọc được"} · Ngày hiệu lực
+      đọc được: {formatVnDate(draft.detected_effective_from) ?? "chưa đọc được"}. Phê duyệt nguồn đồng thời
       xác nhận hai ngày này.
       {draft.detected_effective_quote && <q> {draft.detected_effective_quote}</q>}
     </p>

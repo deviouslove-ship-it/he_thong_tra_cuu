@@ -47,10 +47,10 @@ Machine requirements
   the Admin Portal.
 
 5a. Change or upgrade the embedding model (search by meaning) - no command and no code edit required
-  - Admin Portal > Mô hình AI (AI models) > 1. Hồ sơ Mô hình (1. Model profiles): select the role "Tạo vector (embedding)" (Create vectors (embedding)),
+  - Admin Portal > Mô hình AI & Kiểm toán (AI models & audit) > 1. Mô hình AI (1. AI models): select the role "Tạo vector (embedding) cho tìm theo nghĩa" (Create vectors (embedding) for semantic search),
     enter the service address (an OpenAI-compatible API, for example a model server running on this machine),
     the model name, then approve and save.
-  - Section "Embedding (tìm theo nghĩa)" (Embedding (search by meaning)): select the profile > Kiểm tra model (Check model) (connection, model, number of dimensions,
+  - Section "Embedding (tìm theo nghĩa)" (Embedding (search by meaning)): select the profile > Kiểm tra kết nối (Test connection) (connection, model, number of dimensions,
     data policy, number of nodes to create) > confirm. Vector creation runs in the background on the server,
     with progress, pause / resume / retry, and continues by itself after a restart (about 1
     minute after the server is up).
@@ -86,4 +86,4 @@ OCR FOR SCANNED PDF (optional, not included)
 - Copy Tesseract 5 (tesseract.exe, its DLLs and tessdata with vie, eng, osd) to
   runtime\tesseract\ and restart; or set EVIDENCE_OCR_EXECUTABLE in config\evidence.env.
 - It runs offline. OCR text becomes evidence only after a reviewer confirms each page
-  against the scan in Admin Portal > Duyệt nguồn (Review source). The scan itself stays the original.
+  against the scan in Admin Portal > Tài liệu & Duyệt nguồn (Documents & source review). The scan itself stays the original.

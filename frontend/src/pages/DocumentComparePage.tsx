@@ -59,10 +59,10 @@ const MODE_ORDER: CompareMode[] = ["versions", "amendment_pair", "cross_document
 
 const FALLBACK_REASON_LABELS: Record<SummarizeFallbackReason, string> = {
   no_changes: "Không có thay đổi nội dung để tóm tắt.",
-  ai_not_configured: "Máy chủ chưa cấu hình model AI cho tác vụ tóm tắt.",
-  ai_timeout: "Model AI phản hồi quá lâu; đã dùng kết quả xác định.",
-  ai_unavailable: "Không gọi được model AI; đã dùng kết quả xác định.",
-  ai_error: "Model AI trả lỗi; đã dùng kết quả xác định.",
+  ai_not_configured: "Máy chủ chưa cấu hình mô hình AI cho tác vụ tóm tắt.",
+  ai_timeout: "Mô hình AI phản hồi quá lâu; đã dùng kết quả xác định.",
+  ai_unavailable: "Không gọi được mô hình AI; đã dùng kết quả xác định.",
+  ai_error: "Mô hình AI trả lỗi; đã dùng kết quả xác định.",
   ai_output_rejected: "Kết quả AI không đạt kiểm tra căn cứ; đã dùng kết quả xác định.",
   ai_disabled_by_classification: "Tóm tắt AI cục bộ đang tắt theo giới hạn độ mật (chỉ hiển thị đối chiếu xác định).",
 };

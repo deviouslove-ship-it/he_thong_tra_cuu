@@ -11,6 +11,7 @@ import re
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date
+from functools import lru_cache
 from typing import Any, Literal
 
 from app.schemas import AmendmentStatus
@@ -267,6 +268,14 @@ def _fold_pattern_non_ascii(pattern: str) -> str:
     return "".join(fold_text(ch) if ord(ch) > 127 else ch for ch in pattern)
 
 
+@lru_cache(maxsize=256)
+def _compile_folded_pattern(folded_pattern: str) -> re.Pattern[str] | None:
+    try:
+        return re.compile(folded_pattern, re.IGNORECASE)
+    except re.error:
+        return None
+
+
 def _pattern_matches(
     pattern: str, normalized_issuer: str, raw_folded_issuer: str = ""
 ) -> bool:
@@ -274,12 +283,11 @@ def _pattern_matches(
     if not candidates:
         return False
     folded_pattern = _fold_pattern_non_ascii(pattern)
-    try:
-        compiled = re.compile(folded_pattern, re.IGNORECASE)
+    compiled = _compile_folded_pattern(folded_pattern)
+    if compiled is not None:
         return any(compiled.search(candidate) is not None for candidate in candidates)
-    except re.error:
-        folded_literal = fold_text(pattern)
-        return any(folded_literal in candidate for candidate in candidates)
+    folded_literal = fold_text(pattern)
+    return any(folded_literal in candidate for candidate in candidates)
 
 
 def resolve_authority_tier(

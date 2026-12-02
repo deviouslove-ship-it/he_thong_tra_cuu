@@ -1,7 +1,7 @@
 # ADR-011 — Chỉ sử dụng AI cục bộ / LAN (v1.6.0), đổi định danh hệ thống và dọn sạch cấu hình AI API ngoài
 
 - Ngày: 28/11/2026
-- Trạng thái: Đã triển khai (phiên bản `1.6.0`)
+- Trạng thái: Đã triển khai (phiên bản `1.6.0`) — **phần vỏ desktop Tauri/Orb ở mục 5 đã được thay thế bởi [ADR-012](ADR-012-mandatory-lan-https-pdf-safety-and-web-only.md) (29/11/2026)**
 - Thay thế một phần: các quy định về chế độ `API`, Hybrid Auto, hồ sơ `public`, nâng cấp `escalation_profile_id`, `deep_analysis`, trần chi phí, cờ `remote_ai_allowed` / `remote_processing_allowed` / `remote_embedding_allowed` và kho khóa API (`secret_store.py`, DPAPI `secret_ref`) trong ADR-000, ADR-002, ADR-004 và ADR-007.
 
 ## 1. Bối cảnh
@@ -29,7 +29,7 @@ Hệ thống được chuẩn hóa để vận hành hoàn toàn bằng mô hìn
    - Giao diện Admin quản trị mô hình hợp nhất về nút **Thêm mô hình AI** và biểu mẫu **Cấu hình mô hình AI nội bộ**, bỏ phân tách Local/API và bỏ cấu hình nâng cấp API.
    - Ẩn hoàn toàn `.mode-badge` ở thanh đầu trang.
 
-5. **Định danh hệ thống và chân trang phiên bản (v1.6.0)**:
+5. **Định danh hệ thống và chân trang phiên bản (v1.6.0 — mục cửa sổ desktop Tauri & Orb bên dưới là lịch sử 28/11, đã gỡ hoàn toàn từ 29/11 theo [ADR-012](ADR-012-mandatory-lan-https-pdf-safety-and-web-only.md))**:
    - Tên hệ thống (Header, tab trình duyệt, cửa sổ chính Tauri): **Hệ thống tra cứu, tổng hợp và phân tích**.
    - Phụ đề (Header và màn hình đăng nhập): **Nền tảng tổng hợp dữ liệu, đối chiếu quy định, rà soát mâu thuẫn và kiểm chứng tính thống nhất của văn bản**.
    - Tiêu đề đăng nhập: **Đăng nhập Hệ thống tra cứu, tổng hợp và phân tích**.

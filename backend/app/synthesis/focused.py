@@ -492,8 +492,10 @@ def response(state: FocusState, *, result_set_id: str, disclaimer: str) -> dict[
         else:
             reason = state.model_error
             reason_text = {
-                "ai_not_configured": "Chưa gán mô hình AI cho công đoạn Diễn giải AI "
-                                     "(vào Mô hình AI → Phân công AI để gán model).",
+                "ai_not_configured": (
+                    "Chưa gán mô hình AI cho công đoạn Diễn giải AI "
+                    "(vào Mô hình AI & Kiểm toán → 2. Phân công AI để gán mô hình)."
+                ),
                 "ai_timeout": "Mô hình AI không phản hồi trong thời gian cho phép.",
                 "ai_output_invalid": "Mô hình AI trả kết quả không đúng định dạng JSON yêu cầu.",
                 "ai_output_rejected": "Mô hình AI có trả lời nhưng không vượt qua bước kiểm tra "

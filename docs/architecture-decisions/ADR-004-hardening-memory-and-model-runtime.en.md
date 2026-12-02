@@ -9,9 +9,9 @@ English counterpart of `docs/architecture-decisions/ADR-004-hardening-memory-and
 The notes below describe the changes of the previous round. They do not prove that the application has stopped hanging, that dead code is gone, or that every feature is complete. Memory is currently temporary only; long-term storage has not been implemented. New tests and the limits on document-citation position, a real model, and desktop testing are recorded in the [review report](../evidence/2026-10-27-audit/REPORT.md).
 
 **Decision date:** 2026-10-26  
-**Status:** Accepted and implemented — **partially superseded by [ADR-011](ADR-011-local-only-ai-runtime.en.md) (2026-11-28, v1.6.0)**
+**Status:** Accepted and implemented — **partially superseded by [ADR-006](ADR-006-retrieval-accuracy-bounds-and-ai-resilience.en.md), [ADR-011](ADR-011-local-only-ai-runtime.en.md) (2026-11-28), and [ADR-012](ADR-012-mandatory-lan-https-pdf-safety-and-web-only.en.md) (2026-11-29)**
 
-> **v1.6.0 Update (ADR-011):** External Cloud API support, `public` privacy zone, `secret_ref`, and remote egress flags have been completely removed. The system operates solely with local/LAN AI models.
+> **Post-2026-10 Update (ADR-006, ADR-011, ADR-012):** External Cloud API support, `public` privacy zone, `secret_ref`, and remote egress flags were removed (`ADR-011`); the `Tauri 2` desktop shell was removed in favor of 100% Web LAN HTTPS (`ADR-012`); `CROSS JOIN LATERAL` in section 2.5 was superseded by per-channel candidate retrieval (`ADR-006`); and `EVIDENCE_AI_TIMEOUT_SECONDS` ceiling was later raised to `120` s.
 
 ---
 

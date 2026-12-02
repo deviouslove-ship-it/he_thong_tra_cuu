@@ -30,7 +30,7 @@ import {
   type PageTextCandidateDoc,
   type PageTextEntryState,
 } from "../components/pageTextIntent";
-import { fromAnswerDocument, fromEvidence, type DocView } from "../components/documentDisplay";
+import { formatVnDate, fromAnswerDocument, fromEvidence, type DocView } from "../components/documentDisplay";
 import { FactChips } from "../components/FactChips";
 import { localDateISO } from "../localDate";
 import { SAMPLE_PROMPTS } from "../samplePrompts";
@@ -321,11 +321,11 @@ function ChatTurn({ entry, selected, onSelect, onCite }: ChatTurnProps) {
                   : (entry.pageText.response.warning ?? "AI đọc từ ảnh trang — chưa đối chiếu thủ công")
               }`
               : entry.pageText.kind === "loading"
-                ? `Đang đọc Trang PDF ${entry.pageText.pageNumber}…`
+                ? `Đang đọc trang PDF ${entry.pageText.pageNumber}…`
                 : entry.pageText.kind === "choose_doc"
                   ? `Cần chọn văn bản để đọc trang ${entry.pageText.pageNumber} ở khung bên phải.`
                   : entry.pageText.kind === "confirm_pdf_page"
-                    ? `Cần xác nhận số Trang PDF cho trang in ${entry.pageText.pageNumber}.`
+                    ? `Cần xác nhận số trang PDF cho trang in ${entry.pageText.pageNumber}.`
                     : entry.pageText.kind === "error"
                       ? entry.pageText.message
                       : "Xem hướng dẫn đọc trang ở khung kết quả bên phải."}
@@ -522,6 +522,11 @@ export function EvidenceChat({
   const factsDirty = useMemo(() => facts.some((fact) => fact.dirty), [facts]);
   const answer = result?.answer ?? undefined;
 
+  const docPageSizeRef = useRef(docPageSize);
+  docPageSizeRef.current = docPageSize;
+  const docPageRef = useRef(docPage);
+  docPageRef.current = docPage;
+
   const recalculateDocPageSize = useCallback((allowGrow = true) => {
     const scrollEl = resultsScrollRef.current;
     if (!scrollEl || scrollEl.clientHeight <= 0) {
@@ -541,7 +546,9 @@ export function EvidenceChat({
     const cards = listEl
       ? Array.from(listEl.querySelectorAll<HTMLElement>(":scope > .doc-card-slot"))
       : [];
-    let nextSize = docPageSize;
+    const currentSize = docPageSizeRef.current;
+    const currentPage = docPageRef.current;
+    let nextSize = currentSize;
     if (cards.length === 0) {
       const estimatedCardHeight = leftPct >= 52 ? 235 : 195;
       nextSize = Math.max(1, Math.floor(budget / estimatedCardHeight));
@@ -565,50 +572,59 @@ export function EvidenceChat({
         const extraFit = remaining > avgHeight + 20 ? Math.floor(remaining / (avgHeight + 12)) : 0;
         if (extraFit > 0 && cards.length < mainDocuments.length) {
           nextSize = Math.min(mainDocuments.length, cards.length + extraFit);
-        } else if (cards.length >= mainDocuments.length && docPageSize < mainDocuments.length) {
+        } else if (cards.length >= mainDocuments.length && currentSize < mainDocuments.length) {
           nextSize = Math.max(1, cards.length);
         }
       }
     }
-    if (nextSize !== docPageSize) {
+    if (nextSize !== currentSize) {
       const anchorOneBased =
         cited && cited.entryId === selectedEntry?.id
           ? cited.n
-          : (Math.max(1, docPage) - 1) * Math.max(1, docPageSize) + 1;
+          : (Math.max(1, currentPage) - 1) * Math.max(1, currentSize) + 1;
       const maxPages = Math.max(1, Math.ceil(mainDocuments.length / nextSize));
       const nextTargetPage = Math.min(
         maxPages,
         Math.max(1, Math.floor((anchorOneBased - 1) / nextSize) + 1),
       );
       setDocPageSize(nextSize);
-      if (nextTargetPage !== docPage) {
+      if (nextTargetPage !== currentPage) {
         setDocPage(nextTargetPage);
       }
     }
-  }, [cited, docPage, docPageSize, leftPct, mainDocuments.length, selectedEntry?.id]);
+  }, [cited, leftPct, mainDocuments.length, selectedEntry?.id]);
 
   useEffect(() => {
     setDocPage(1);
   }, [selectedEntry?.id]);
 
   useEffect(() => {
-    recalculateDocPageSize(docPage === 1);
+    recalculateDocPageSize(docPageRef.current === 1);
     const scrollEl = resultsScrollRef.current;
-    const onResize = () => recalculateDocPageSize(true);
-    const onToggle = () => recalculateDocPageSize(docPage === 1);
+    let rafId: number | undefined;
+    const scheduleRecalc = (allowGrow: boolean) => {
+      if (rafId !== undefined) cancelAnimationFrame(rafId);
+      rafId = requestAnimationFrame(() => {
+        rafId = undefined;
+        recalculateDocPageSize(allowGrow);
+      });
+    };
+    const onResize = () => scheduleRecalc(true);
+    const onToggle = () => scheduleRecalc(docPageRef.current === 1);
     window.addEventListener("resize", onResize);
     scrollEl?.addEventListener("toggle", onToggle, true);
     let observer: ResizeObserver | undefined;
     if (typeof ResizeObserver !== "undefined" && scrollEl) {
-      observer = new ResizeObserver(() => recalculateDocPageSize(true));
+      observer = new ResizeObserver(() => scheduleRecalc(true));
       observer.observe(scrollEl);
     }
     return () => {
+      if (rafId !== undefined) cancelAnimationFrame(rafId);
       window.removeEventListener("resize", onResize);
       scrollEl?.removeEventListener("toggle", onToggle, true);
       observer?.disconnect();
     };
-  }, [recalculateDocPageSize, leftPct, mainDocuments.length, docPage, narrow, tab]);
+  }, [recalculateDocPageSize, mainDocuments.length, narrow, tab]);
 
   const safeDocPageSize = Math.max(1, docPageSize);
   const totalDocPages = Math.max(1, Math.ceil(mainDocuments.length / safeDocPageSize));
@@ -1208,7 +1224,7 @@ export function EvidenceChat({
       await refreshMemory();
     } catch (caught) {
       if (sessionEpoch.current === epoch) {
-        setError(caught instanceof Error ? caught.message : "Không thể lưu sở thích tra cứu.");
+        setError(caught instanceof Error ? caught.message : "Không thể lưu tùy chọn tra cứu.");
       }
     } finally {
       if (sessionEpoch.current === epoch) {
@@ -1408,7 +1424,7 @@ export function EvidenceChat({
             </div>
             <div className="composer-actions">
               <span className="scope-line">
-                Phạm vi: {scopeLabel} · {asOfDate}
+                Phạm vi: {scopeLabel} · {formatVnDate(asOfDate) ?? asOfDate}
               </span>
               <div className="action-group">
                 {busy && (
@@ -1718,7 +1734,7 @@ export function EvidenceChat({
                         {memoryItems.map((item) => (
                           <li key={item.id}>
                             <span title={item.content}>
-                              {item.kind === "preferences" ? "Sở thích: " : "Câu hỏi: "}
+                              {item.kind === "preferences" ? "Tùy chọn mặc định: " : "Câu hỏi: "}
                               {item.content.length > 80 ? `${item.content.slice(0, 78)}…` : item.content}
                             </span>
                             <button

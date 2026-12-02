@@ -9,17 +9,12 @@ không gọi mạng ngoài.
 ```powershell
 cd frontend
 # build trước (script phục vụ dist)
-node E:\Programs\EvidenceRAG\runtimes\node\node.exe `
-  E:\Programs\EvidenceRAG\tools\pnpm\node_modules\pnpm\bin\pnpm.cjs run build
-node E:\Programs\EvidenceRAG\runtimes\node\node.exe `
-  E:\Programs\EvidenceRAG\tools\pnpm\node_modules\pnpm\bin\pnpm.cjs run e2e:search
+npm.cmd run build
+npm.cmd run e2e:search
 ```
 
-- Yêu cầu: đặt `$env:CHROME_PATH` trỏ tới Chrome đã cài (không hardcode trong mã);
-  override bằng `CHROME_PATH`), Node >= 22 (global `fetch`/`WebSocket`).
+- Yêu cầu: đặt biến môi trường `CHROME_PATH` trỏ tới Chrome đã cài (không hardcode trong mã), Node >= 22 (global `fetch`/`WebSocket`).
 - Script tự mở cổng 127.0.0.1:8731 (static) và 127.0.0.1:9333 (CDP), đóng khi xong.
 - Exit code 0 = pass; 1 = có failure; output JSON gồm `steps` và `failures`.
-- Đây là test **UI/wiring** với fixture HƯ CẤU, **không** phải backend thật + văn bản approved;
-  không dùng kết quả này để tuyên bố chất lượng tìm kiếm.
-- Không chạy trong CI mặc định vì runner cần Chrome ổn định; có thể thêm job riêng khi owner
-  duyệt.
+- Đây là test **UI/wiring** với fixture HƯ CẤU, **không** phải backend thật + văn bản approved; không dùng kết quả này để tuyên bố chất lượng tìm kiếm.
+- Lưu ý đồng bộ (02/12/2026): `frontend/e2e/search.e2e.mjs` được viết cho layout topbar/selector cũ (`.topbar-controls button`, `.user-pill`, `/api/v1/search` cũ) và chưa chạy tự động vì repo không có thư mục CI workflow.

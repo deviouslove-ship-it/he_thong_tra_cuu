@@ -24,7 +24,6 @@ from datetime import date, timedelta
 STATUSES = (
     "active", "not_yet_effective", "modified", "suspended", "repealed", "replaced", "unknown",
 )
-VERIFICATIONS = ("verified", "unverified", "not_found")
 TERMINATING = {"repeal": "repealed", "replace": "replaced", "suspend": "suspended"}
 PARTIAL = {"modify", "add", "repeal_partial"}
 UNBOUNDED_START = date.min

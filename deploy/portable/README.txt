@@ -43,10 +43,10 @@ Yêu cầu máy chạy
   Sửa xong thì stop.cmd rồi start.cmd. Hồ sơ model AI cấu hình trong Admin Portal.
 
 5a. Đổi hoặc nâng cấp model embedding (tìm theo nghĩa) - không cần lệnh hay sửa mã
-  - Admin Portal > Mô hình AI > 1. Hồ sơ Mô hình: chọn vai trò "Tạo vector (embedding)",
+  - Admin Portal > Mô hình AI & Kiểm toán > 1. Mô hình AI: chọn vai trò "Tạo vector (embedding) cho tìm theo nghĩa",
     nhập địa chỉ dịch vụ (API tương thích OpenAI, ví dụ máy chủ model chạy trên máy này),
     tên model, phê duyệt, lưu.
-  - Mục "Embedding (tìm theo nghĩa)": chọn hồ sơ > Kiểm tra model (kết nối, model, số chiều,
+  - Mục "Embedding (tìm theo nghĩa)": chọn hồ sơ > Kiểm tra kết nối (kết nối, model, số chiều,
     chính sách dữ liệu, số nút cần tạo) > xác nhận. Việc tạo vector chạy nền trong máy chủ,
     có tiến độ, tạm dừng / tiếp tục / thử lại, tự chạy tiếp sau khi khởi động lại (khoảng 1
     phút sau khi máy chủ lên).
@@ -81,4 +81,4 @@ OCR FOR SCANNED PDF (optional, not included)
 - Copy Tesseract 5 (tesseract.exe, its DLLs and tessdata with vie, eng, osd) to
   runtime\tesseract\ and restart; or set EVIDENCE_OCR_EXECUTABLE in config\evidence.env.
 - It runs offline. OCR text becomes evidence only after a reviewer confirms each page
-  against the scan in Admin Portal > Duyệt nguồn. The scan itself stays the original.
+  against the scan in Admin Portal > Tài liệu & Duyệt nguồn. The scan itself stays the original.

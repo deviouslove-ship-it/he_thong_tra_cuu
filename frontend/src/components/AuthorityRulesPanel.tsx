@@ -471,7 +471,7 @@ export function AuthorityRulesPanel({ accessToken }: AuthorityRulesPanelProps) {
                   <div className="compact-admin-title">
                     <strong>{rule.authority_tier_label}</strong>
                     <span className="compact-badge">Bậc {rule.authority_rank}</span>
-                    <span className={rule.is_active ? "compact-badge local" : "compact-badge api"}>
+                    <span className={rule.is_active ? "compact-badge active" : "compact-badge locked"}>
                       {rule.is_active ? "Đang bật" : "Đã tắt"}
                     </span>
                   </div>

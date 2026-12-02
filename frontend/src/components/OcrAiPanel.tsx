@@ -9,6 +9,17 @@ import {
 import type { AdminOcrAiApplyResponse, AdminOcrAiProposal } from "../types";
 import { makeClientRequestId } from "../requestId";
 
+const OCR_AI_ERROR_LABELS: Record<string, string> = {
+  OCR_AI_TIMEOUT: "Tác vụ OCR AI quá thời gian xử lý cho phép.",
+  OCR_AI_OUTPUT_INVALID: "Kết quả OCR AI không đúng định dạng yêu cầu.",
+  OCR_AI_INTERRUPTED: "Tác vụ OCR AI bị gián đoạn khi khởi động lại hệ thống.",
+  OCR_AI_NOT_CONFIGURED: "Chưa cấu hình mô hình OCR cục bộ cho tác vụ này.",
+  OCR_AI_DISABLED: "Tính năng OCR AI hiện đang tắt trên máy chủ.",
+  OCR_AI_EXPIRED: "Tác vụ OCR AI đã hết hạn. Hãy gửi yêu cầu mới.",
+  OCR_AI_MODEL_CHANGED: "Cấu hình hoặc mô hình OCR đã thay đổi. Hãy tạo lại yêu cầu.",
+  AI_DISABLED_BY_CLASSIFICATION: "Không được phép gửi văn bản mật vượt ngưỡng sang mô hình AI.",
+};
+
 interface OcrAiPanelProps {
   accessToken: string;
   documentId: string;
@@ -255,7 +266,8 @@ export function OcrAiPanel({
 
       {proposal?.status === "failed" && (
         <p className="status-pill status-danger" role="alert">
-          Tác vụ OCR AI thất bại ({proposal.error_code ?? "OCR_AI_FAILED"}).
+          {OCR_AI_ERROR_LABELS[proposal.error_code ?? ""] ??
+            "Tác vụ OCR AI thất bại. Vui lòng thử đọc lại trang hoặc kiểm tra mô hình OCR."}
         </p>
       )}
 

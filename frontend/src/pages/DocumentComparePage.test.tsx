@@ -700,7 +700,7 @@ describe("DocumentComparePage", () => {
     fireEvent.click(screen.getByRole("button", { name: "Tóm tắt bằng AI" }));
     expect(
       await within(aiSection).findByText(
-        "Tóm tắt xác định (không dùng AI) — Không gọi được model AI; đã dùng kết quả xác định.",
+        "Tóm tắt xác định (không dùng AI) — Không gọi được mô hình AI; đã dùng kết quả xác định.",
       ),
     ).toBeInTheDocument();
     expect(within(aiSection).getByText("Khoản 2 Điều 18: sửa đổi nội dung")).toBeInTheDocument();

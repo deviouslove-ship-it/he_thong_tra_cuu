@@ -2,7 +2,7 @@
 
 Evidence group tổ chức các nguồn theo vai trò: quy định chính, đối tượng, điều kiện, ngoại lệ, chuyển tiếp, thẩm quyền. Auto-merge chỉ là tổ chức UI, không làm mất identity của từng nguồn.
 
-Mỗi claim phải có evidence IDs hợp lệ. Validator kiểm số/ngày/thời hạn, phủ định, modality và ngoại lệ. Validator trả `supported` hoặc `conditional`; không tuyên bố chứng minh ngữ nghĩa tuyệt đối.
+Mỗi claim phải có evidence IDs hợp lệ. Validator kiểm số/ngày/thời hạn, phủ định, modality và ngoại lệ. Validator trả `blocked`, `conditional` hoặc `supported` (`evidence/validators.py`; riêng tầng `synthesis/checks.py` trả `verified`/`unverified`/`needs_review`); không tuyên bố chứng minh ngữ nghĩa tuyệt đối.
 
 Bộ nhớ, gợi ý, phân tích và câu hỏi tiếp theo không phải evidence.
 

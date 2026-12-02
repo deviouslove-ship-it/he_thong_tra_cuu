@@ -9,4 +9,4 @@ Khi có manifest cài được duyệt, báo riêng:
 3. PostgreSQL và pgvector;
 4. Data Pack: PDF, source pages, vectors, logs và backup.
 
-`tools/measure-footprint` phải chạy clean install dưới root cấu hình và trả inventory real path. Chưa được dùng kích thước source tree làm bằng chứng gói cài đặt.
+`tools/measure-footprint/measure_footprint.py` nhận danh sách đường dẫn từ CLI và xuất JSON dung lượng thực tế trên đĩa (`{"components": [{"path", "exists", "bytes"}]}`); script không tự chạy clean install. Việc chứng minh kích thước cài đặt phải đo trên gói đã dựng / cài đặt sạch dưới root cấu hình, không dùng kích thước source tree làm bằng chứng gói cài đặt.

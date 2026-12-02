@@ -2,7 +2,7 @@
 
 **Ngôn ngữ / Language:** Tiếng Việt · English: `USER_GUIDE.en.md` (cùng thư mục)
 
-Tài liệu này đi kèm bản **Windows Web LAN Portable** (phiên bản nguồn `1.6.0`, đối chiếu ngày 28/11/2026) và mô tả đúng hệ thống: khởi động, đăng nhập, sử dụng USER và ADMIN, quản lý tài liệu, OCR, cấu hình mô hình AI nội bộ / LAN, sao lưu/phục hồi và xử lý lỗi. Tên nút theo giao diện tiếng Việt hiện tại. Chỉ thực hiện thao tác quản trị, thay model, phục hồi hoặc đổi cấu hình khi có quyền và sau khi hiểu ảnh hưởng tới hệ thống. Hệ thống chỉ hỗ trợ tra cứu: kết quả AI luôn cần chuyên viên kiểm tra, không thay thế văn bản gốc đã duyệt.
+Tài liệu này đi kèm bản **Windows Web LAN Portable** (phiên bản nguồn `1.6.0`, đối chiếu nguồn ngày 02/12/2026) và mô tả đúng hệ thống: khởi động, đăng nhập, sử dụng USER và ADMIN, quản lý tài liệu, OCR, cấu hình mô hình AI nội bộ / LAN, sao lưu/phục hồi và xử lý lỗi. Tên nút theo giao diện tiếng Việt hiện tại. Chỉ thực hiện thao tác quản trị, thay model, phục hồi hoặc đổi cấu hình khi có quyền và sau khi hiểu ảnh hưởng tới hệ thống. Hệ thống chỉ hỗ trợ tra cứu: kết quả AI luôn cần chuyên viên kiểm tra, không thay thế văn bản gốc đã duyệt.
 
 > Đây là mẫu hướng dẫn đối chiếu với source `1.6.0` (chỉ dùng AI cục bộ/LAN, bỏ hoàn toàn AI API ngoài). Đợt này chưa build/kiểm thử ZIP Portable mới. Thành phần và số liệu gói thực nhận phải đối chiếu `MANIFEST.json`.
 
@@ -24,7 +24,7 @@ Tài liệu này đi kèm bản **Windows Web LAN Portable** (phiên bản ngu�
 **Yêu cầu máy chủ.** Windows 10 / Windows Server 2016 trở lên, x64, PowerShell 5.1. Cần đủ chỗ cho toàn bộ gói, database sau khôi phục và bản sao lưu; kiểm dung lượng thực trong `MANIFEST.json`. RAM và thời gian xử lý phải đo với model và tải sử dụng thực tế; mốc 8 GB của cấu hình cũ chưa được xác nhận cho bản nâng cấp `qwen3.5:4b`. Không cần quyền Administrator để chạy.
 
 **Khởi động nhanh.**
-1. Giải nén TOÀN BỘ tệp nén (.rar, bằng WinRAR hoặc 7-Zip) vào một thư mục bất kỳ trên ổ bất kỳ (tên thư mục có dấu cách vẫn dùng được; không chạy trong tệp nén). Nên dùng đường dẫn ngắn.
+1. Giải nén TOÀN BỘ gói ZIP (bằng Windows Explorer hoặc 7-Zip) vào một thư mục bất kỳ trên ổ bất kỳ (tên thư mục có dấu cách vẫn dùng được; không chạy trong tệp nén). Nên dùng đường dẫn ngắn.
 2. Bấm đúp **Start-Server.bat**. Cửa sổ lần lượt kiểm tra thành phần, tạo/xác thực chứng chỉ HTTPS bắt buộc, khởi động PostgreSQL, Ollama và máy chủ web HTTPS, rồi in địa chỉ dạng `https://<IP LAN>:8800/`. Lần đầu mất thêm 1-3 phút để dựng cơ sở dữ liệu riêng từ bản dữ liệu gốc trong `seed\` và đối chiếu từng bảng; tài liệu, OCR, vector và chỉ mục giữ nguyên, không nạp lại.
 3. Gửi địa chỉ đó cho người dùng trong LAN; họ mở bằng trình duyệt và đăng nhập (khi dùng CA nội bộ tự tạo, cài một lần tệp `secrets\tls\evidence-local-ca.crt` hoặc chạy `tools\Trust-LAN-CA.bat` để trình duyệt tin cậy không hiện cảnh báo). Nếu máy khác không vào được, xem mục 7.4 (tường lửa). Gói **không tự mở cổng tường lửa**.
 4. Dừng bằng **Stop-Server.bat**; chỉ dừng các tiến trình chạy từ thư mục này, không ảnh hưởng PostgreSQL/Ollama/Python khác trên máy.
@@ -52,7 +52,7 @@ Chín danh mục: Luật, Nghị định, Thông tư, Thông tư liên tịch, Q
 
 1. Mở địa chỉ do người vận hành cung cấp trên trình duyệt, chọn **Đăng nhập**, nhập tài khoản và mật khẩu được cấp. Nếu được yêu cầu, dùng **Đổi mật khẩu** trước khi tiếp tục. Không dùng chung tài khoản.
 2. Tại **Hỏi đáp có căn cứ**, nhập câu hỏi rõ nội dung, số hiệu và Điều nếu biết; gửi câu hỏi. Có thể dừng hoặc thử lại lượt đang xử lý. Đọc câu trả lời và từng thẻ văn bản, nhãn Điều/Khoản, trích đoạn và hiệu lực. “Chưa tìm thấy” nghĩa là không tìm thấy căn cứ phù hợp trong phạm vi và kho hiện tại, không chứng minh quy định không tồn tại.
-3. Chọn **Xem tất cả kết quả** khi muốn chuyển câu hỏi sang trang tìm kiếm. Ở **Tìm kiếm văn bản**, nhập nội dung, chọn **Tìm theo nghĩa (toàn diện)**, **Tìm đủ các từ** hoặc **Tìm chính xác cụm từ**, rồi bấm **Tìm kiếm**. Mở **Bộ lọc** để chọn danh mục, loại văn bản, ngày hiệu lực và phạm vi thời gian; có thể lọc thêm trạng thái sau khi có kết quả. Xem từng nhóm và trang kết quả.
+3. Chọn **Xem tất cả kết quả tìm kiếm** khi muốn chuyển câu hỏi sang trang tìm kiếm. Ở **Tìm kiếm văn bản**, nhập nội dung, chọn **Tìm theo nghĩa (toàn diện)**, **Tìm đủ các từ** hoặc **Tìm chính xác cụm từ**, rồi bấm **Tìm kiếm**. Mở **Bộ lọc** để chọn danh mục, loại văn bản, ngày hiệu lực và phạm vi thời gian; có thể lọc thêm trạng thái sau khi có kết quả. Xem từng nhóm và trang kết quả.
 4. Trong Hỏi đáp hoặc kết quả tìm kiếm, chọn **Diễn giải AI** nếu cần một bản diễn giải từ những căn cứ phù hợp. Đọc phần thiếu căn cứ, cảnh báo và **Căn cứ hỗ trợ**; dùng **Diễn giải tiếp** nếu có. Các ý được kiểm tự động vẫn cần đối chiếu trước khi sử dụng.
 5. Chọn **Mở văn bản gốc** trên thẻ căn cứ. PDF mở riêng tại trang nguồn; Word/TXT tải đúng tệp gốc. Nếu bị từ chối, không có nghĩa tệp bị xóa: phiên, quyền, trạng thái nguồn hoặc kiểm tra toàn vẹn có thể không đạt.
 
@@ -70,20 +70,20 @@ Hệ thống trả nguyên chữ đã trích xuất/duyệt của đúng trang k
 
 ### Rà soát mâu thuẫn (trên source mới)
 
-1. Mở tab **Rà soát mâu thuẫn**, chọn phạm vi **Chọn trực tiếp 2–20 văn bản** hoặc **Quét theo 1 danh mục** được cấp quyền; có thể lọc theo loại văn bản, nhóm nội dung, **Hiệu lực tại ngày**, hoặc bật bao gồm văn bản hết hiệu lực.
+1. Mở tab **Rà soát mâu thuẫn**, chọn phạm vi **Chọn trực tiếp 2–20 văn bản**, **Tìm nhanh theo chủ đề** hoặc **Quét theo 1 danh mục** được cấp quyền; có thể lọc theo loại văn bản, nhóm nội dung, **Hiệu lực tại ngày**, hoặc bật bao gồm văn bản hết hiệu lực.
 2. Tùy chọn **Bổ sung phân tích AI** mặc định tắt; khi bật, lượt quét chạy nền qua model AI nội bộ.
 3. Theo dõi hoặc **Hủy lượt quét**, lọc phát hiện (*Trái ngược tiềm ẩn*, *Chồng chéo*, *Ngoại lệ / chi tiết hóa*, *Đã có quan hệ sửa đổi*), xem trích dẫn gốc và **Đánh giá thứ bậc hiệu lực tham khảo** (luôn là gợi ý tham khảo, cần chuyên viên thẩm định).
 
 ## 2. Nhập, OCR và duyệt nguồn
 
-Các mục hiện theo quyền CURATOR/REVIEWER được cấp.
+Các mục hiện theo quyền `CURATOR`/`REVIEWER` được cấp (riêng tab **Thẩm định mâu thuẫn** trong Admin Portal chỉ hiển thị với `REVIEWER`).
 
-1. Vào Admin Portal → **Tài liệu & Duyệt nguồn**. Trong **Nhập PDF nguồn (Biên tập viên)** chọn tệp PDF, DOC, DOCX hoặc TXT; nhập tiêu đề, loại văn bản, số hiệu và đường dẫn chính thức HTTPS nếu có. Với nhiều tệp, kiểm từng thông tin trước khi tạo các nháp; hệ thống xử lý lần lượt, cho phép dừng và thử lại các tệp chưa thành công. Nếu kết quả không rõ sau mất kết nối, kiểm hàng đợi trước khi gửi lại.
+1. Vào Admin Portal → **Tài liệu & Duyệt nguồn**. Trong **Nhập văn bản nguồn** chọn tệp PDF, DOC, DOCX hoặc TXT; nhập tiêu đề, loại văn bản, số hiệu và đường dẫn chính thức HTTPS nếu có. Với nhiều tệp, kiểm từng thông tin trước khi tạo các nháp; hệ thống xử lý lần lượt, cho phép dừng và thử lại các tệp chưa thành công. Nếu kết quả không rõ sau mất kết nối, kiểm hàng đợi trước khi gửi lại.
 2. Chọn **Tạo bản nháp**, rồi **Mở PDF & rà soát** để xem nội dung và tác vụ. Sửa/kiểm metadata, bản gốc, trang và cảnh báo. Nếu cần, bấm **Trích xuất lại PDF gốc** khi có quyền và OCR đã được cấu hình; không tự coi chữ OCR là đúng.
 3. Với PDF scan, reviewer mở từng trang trong màn hình rà soát, so chữ OCR và các cảnh báo với ảnh trang rồi xác nhận. Không xác nhận trang không đọc được hoặc sai; cấu hình OCR và trích xuất lại, hoặc từ chối nháp theo tình huống. Chữ OCR đã duyệt vẫn cần đối chiếu ảnh khi dùng.
 4. Biên tập viên chọn **Gửi duyệt**. Reviewer khác mở nháp đang chờ, xử lý tác vụ còn mở, chọn danh mục áp dụng và nhập ghi chú thẩm định. Bấm **Phê duyệt & Phát hành** khi đủ điều kiện, hoặc **Từ chối**. Trùng byte bị chặn; cảnh báo nội dung trùng cần được xem xét.
 5. Vào **Hiệu lực** để rà soát đề xuất hiệu lực, quan hệ và nhãn khi có quyền. Một đề xuất chưa được xác minh không phải kết luận về hiệu lực pháp lý.
-6. Vào **Rà soát mâu thuẫn** (CURATOR/REVIEWER có quyền duyệt trên danh mục nguồn) để **Xác nhận** hoặc **Bỏ qua** phát hiện và có thể đánh dấu **Tạo đề xuất sửa đổi (bản nháp)**; bản ghi sinh ra luôn ở trạng thái **draft** và phải duyệt lại trong **Hiệu lực**.
+6. Vào **Thẩm định mâu thuẫn** (trên giao diện Admin chỉ hiển thị cho vai trò **Thẩm định nguồn** / `REVIEWER`; backend `require_document_reviewer` cho phép `CURATOR` hoặc `REVIEWER`) để **Xác nhận** hoặc **Bỏ qua** phát hiện và có thể đánh dấu **Tạo đề xuất sửa đổi (bản nháp)**; bản ghi sinh ra luôn ở trạng thái **draft** và phải duyệt lại trong **Hiệu lực**.
 7. Với **SYS_ADMIN**, vào **Thứ bậc văn bản** để xem, thêm mới hoặc **Sửa** quy tắc thứ bậc hiệu lực theo loại văn bản và mẫu regex cơ quan ban hành (`authority_rank` nhỏ hơn có thẩm quyền cao hơn).
 
 ### Quản lý văn bản
@@ -121,8 +121,8 @@ nút đích. Quyền xem nội dung được cấp riêng cho từng phạm vi, 
 
 - **Danh mục**: SYS_ADMIN tạo/sửa/xóa mềm danh mục (mã, tên). Xóa mềm danh mục ảnh hưởng quyền truy cập tương ứng.
 - **Tài khoản & Phân quyền**: tạo hoặc sửa tài khoản, vai trò, trạng thái và danh mục được phép (xem mục "Quyền theo danh mục" ngay dưới); kiểm tra nhu cầu thực trước khi cấp. Vai trò quản trị không tự cấp quyền đọc mọi tài liệu. Tài khoản mới/đặt lại có thể phải đổi mật khẩu.
-- **Quyền theo danh mục**: admin cấp quyền cho từng tài khoản trong **Tài khoản & Phân quyền**, ở hai ô **Danh mục được phép tra cứu (ABAC)** (danh mục tài khoản được tra cứu và mở tài liệu) và **Danh mục được xác nhận hiệu lực (người duyệt)** (ô này chỉ hiện khi tài khoản có vai trò REVIEWER), rồi bấm **Lưu tài khoản**. Tài khoản chưa được cấp danh mục nào thì không thấy văn bản nào. Khi khởi tạo, `chuyenvien` đã được sẵn quyền tra cứu các danh mục thử; `curator` và `reviewer` thấy danh sách trống cho đến khi admin cấp. Vai trò (RBAC) quyết định được làm gì, danh mục (ABAC) quyết định thấy văn bản nào; người dùng không thể tự duyệt bản do chính mình gửi duyệt. Riêng gói Portable này đã cấp sẵn cả 9 danh mục cho `chuyenvien`, `curator` và `reviewer` (và `reviewer` có thêm quyền xác nhận hiệu lực), xem mục 0.
-- **Mô hình AI & Kiểm toán** → **3. Nhật ký Kiểm toán**: người có quyền xem hoạt động quản trị và kiểm tra chuỗi audit. Không đưa mật khẩu hay token vào ghi chú hoặc trao đổi thông thường.
+- **Quyền theo danh mục**: admin cấp quyền cho từng tài khoản trong **Tài khoản & Phân quyền**, ở hai ô **Danh mục được tra cứu** (mặc định tài khoản mới không bật **Truy cập tất cả danh mục** `all_categories = false`, chỉ tra cứu danh mục được gán trừ khi bật `all_categories = true` theo bậc độ mật) và **Danh mục được xác nhận hiệu lực (người duyệt)** (ô này chỉ hiện khi tài khoản có vai trò **Thẩm định nguồn** / `REVIEWER`), rồi bấm **Lưu tài khoản**. Tài khoản chưa được cấp danh mục nào thì không thấy văn bản nào. Khi khởi tạo, `chuyenvien` đã được sẵn quyền tra cứu các danh mục thử; `curator` và `reviewer` thấy danh sách trống cho đến khi admin cấp. Vai trò (RBAC) quyết định được làm gì, danh mục (ABAC) quyết định thấy văn bản nào; người dùng không thể tự duyệt bản do chính mình gửi duyệt. Riêng gói Portable này đã cấp sẵn cả 9 danh mục cho `chuyenvien`, `curator` và `reviewer` (và `reviewer` có thêm quyền xác nhận hiệu lực), xem mục 0.
+- **Mô hình AI & Kiểm toán** → **Nhật ký Kiểm toán**: người có quyền xem hoạt động quản trị và kiểm tra chuỗi audit. Không đưa mật khẩu hay token vào ghi chú hoặc trao đổi thông thường.
 
 ## 4. Cấu hình mô hình AI nội bộ / LAN
 
@@ -145,7 +145,7 @@ LAN Portable đi kèm Ollama sử dụng cổng riêng và launcher có thể đ
 | Model cho **Diễn giải AI** / **OCR AI** | Trong **2. Phân công AI**, chọn dòng Diễn giải AI hoặc chức năng `ocr` (chỉ dùng hồ sơ Ollama cục bộ có projector vision), kiểm tra và áp dụng | Không tự tạo lại vector/index. |
 | Model tìm theo nghĩa | Tạo hồ sơ vai trò embedding; mở **Embedding (tìm theo nghĩa)** | Preflight và xác nhận tác vụ tạo/bổ sung vector, kiểm chỉ mục mới rồi chuyển; giữ chỉ mục cũ trong thời gian xây dựng và sau khi chuyển. |
 
-Để đổi embedding: tại **Chọn / đổi model embedding**, chọn hồ sơ, quy mô lô và chỉ chọn **Tạo chỉ mục mới từ đầu** khi thực sự cần; bấm **Kiểm tra model**. Xem số chiều, số nút cần tạo, ước tính và các kiểm tra. Nếu đạt, xác nhận tạo tác vụ. Theo dõi tiến độ, lỗi và dùng tạm dừng/tiếp tục/thử lại/hủy theo trạng thái. Worker phải bật; nếu thất bại, chỉ mục đang phục vụ được giữ. Các nút duyệt mới có thể cần **Kiểm tra và bổ sung vector còn thiếu**. Không xóa thủ công chỉ mục cũ để “sửa” lỗi.
+Để đổi embedding: tại **Chọn / đổi model embedding**, chọn hồ sơ, quy mô lô và chỉ chọn **Tạo chỉ mục mới từ đầu** khi thực sự cần; bấm **Kiểm tra kết nối**. Xem số chiều, số nút cần tạo, ước tính và các kiểm tra. Nếu đạt, xác nhận tạo tác vụ. Theo dõi tiến độ, lỗi và dùng tạm dừng/tiếp tục/thử lại/hủy theo trạng thái. Worker phải bật; nếu thất bại, chỉ mục đang phục vụ được giữ. Các nút duyệt mới có thể cần **Kiểm tra và bổ sung vector còn thiếu**. Không xóa thủ công chỉ mục cũ để “sửa” lỗi.
 
 **Bật OCR AI có chủ đích.** Worker mặc định tắt. Sau khi kiểm tra hồ sơ Ollama vision và phân công chức năng `ocr`, người vận hành đặt `EVIDENCE_OCR_AI_ENABLED=true` trong cấu hình máy chủ rồi khởi động lại. Với Portable, bỏ dấu `#` ở dòng tương ứng trong `config/evidence.env`. Khi tắt, chữ trang đã duyệt và Tesseract vẫn dùng được; yêu cầu đọc ảnh mới trả lỗi `OCR_AI_DISABLED`, không bị treo trong hàng đợi. Đổi cấu hình/model hoặc phiên bản prompt khiến đề xuất cũ không còn hợp lệ để áp dụng; tạo yêu cầu mới. Không cần tạo lại embedding khi chỉ đổi model sinh chữ/OCR.
 
@@ -184,6 +184,8 @@ Trước khi chuyển, kiểm `MANIFEST.json` của **gói thực tế**: gói L
 | Không đăng nhập | Kiểm tài khoản, trạng thái khóa, mật khẩu và yêu cầu đổi mật khẩu; liên hệ quản trị viên. |
 | Không thấy căn cứ | Kiểm quyền danh mục, nguồn đã duyệt, bộ lọc, cách tìm và ngày hiệu lực; không tự cấp quyền chỉ để có kết quả. |
 | Bản gốc không mở | Kiểm phiên và ACL, tình trạng phiên bản, nguồn và hash; đối chiếu log server với người vận hành. |
+| PDF bị từ chối `PDF_ACTIVE_CONTENT_FORBIDDEN` | Tệp PDF chứa thành phần thực thi/chủ động (`/JavaScript`, `/JS`, `/Launch`, `/XFA`, `/RichMedia`, `/SubmitForm`, `/ImportData` hoặc `/OpenAction`/`/AA` nguy hiểm). Hãy xuất lại bản PDF tĩnh sạch trước khi nạp (không sửa byte gốc trên server để bảo toàn SHA-256). |
+| Trình duyệt báo cảnh báo chứng chỉ hoặc lỗi `HTTPS_REQUIRED` | Dùng đúng giao thức `https://` (hệ thống không hỗ trợ HTTP trong LAN). Với CA nội bộ tự tạo, cài `secrets\tls\evidence-local-ca.crt` (hoặc chạy `tools\Trust-LAN-CA.bat`) trên máy trạm; hoặc nạp PEM cơ quan trong `config\evidence.env`. |
 | Scan không có chữ / không duyệt được | Kiểm Tesseract và dữ liệu ngôn ngữ của gói, tác vụ và xác nhận OCR từng trang. |
 | AI kết nối lỗi / `MODEL_NOT_FOUND` | Kiểm dịch vụ, địa chỉ nhìn từ backend, Model ID, adapter, cổng, `EVIDENCE_LOCAL_AI_TOKEN` và danh sách model; chạy lại **Kiểm tra kết nối**. |
 | `AI_LOCAL_ENDPOINT_DENIED` / `AI_ENDPOINT_INVALID` | Kiểm tra endpoint kết thúc bằng `/v1`, dùng loopback hoặc IP LAN đã khai báo trong `EVIDENCE_AI_ALLOWED_LAN_ENDPOINTS`. |

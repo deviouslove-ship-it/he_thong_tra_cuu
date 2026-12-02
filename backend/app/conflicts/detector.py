@@ -600,7 +600,7 @@ async def fetch_pgvector_candidate_similarities(
     except EmbeddingIndexError:
         return {}
     index_id = UUID(str(index["id"]))
-    rows = await connection.fetch(
+    sql = (
         f"""SELECT LEAST(e1.document_node_id, e2.document_node_id) AS node_a_id,
                    GREATEST(e1.document_node_id, e2.document_node_id) AS node_b_id,
                    1 - (e1.embedding::{cast} <=> e2.embedding::{cast}) AS similarity
@@ -620,12 +620,23 @@ async def fetch_pgvector_candidate_similarities(
               AND n1.document_id <> n2.document_id
               AND 1 - (e1.embedding::{cast} <=> e2.embedding::{cast}) >= $3
             ORDER BY similarity DESC
-            LIMIT $4""",
-        index_id,
-        unique_ids,
-        min_similarity,
-        max(1, limit),
+            LIMIT $4"""
     )
+    try:
+        if hasattr(connection, "transaction") and hasattr(connection, "execute"):
+            async with connection.transaction():
+                await connection.execute("SET LOCAL statement_timeout = 8000")
+                rows = await connection.fetch(
+                    sql, index_id, unique_ids, min_similarity, max(1, limit)
+                )
+        else:
+            rows = await connection.fetch(
+                sql, index_id, unique_ids, min_similarity, max(1, limit)
+            )
+    except Exception as exc:
+        if isinstance(exc, TimeoutError) or exc.__class__.__name__ == "QueryCanceledError":
+            return {}
+        raise
     similarities: dict[tuple[UUID, UUID], float] = {}
     for row in rows:
         key = _canonical_pair_key(row["node_a_id"], row["node_b_id"])
@@ -670,22 +681,24 @@ def generate_candidate_pairs(
     if max_pairs <= 0 or max_pairs_per_node <= 0 or len(scoped_nodes) < 2:
         return []
 
-    tokens_by_id: dict[UUID, frozenset[str]] = {}
+    tokens_by_id: dict[UUID, set[str]] = {}
     tf_by_id: dict[UUID, Counter[str]] = {}
     bigrams_by_id: dict[UUID, set[tuple[str, str]]] = {}
     labels_by_id: dict[UUID, set[str]] = {}
-    signals_by_id: dict[UUID, NormativeSignals] = {}
+    signal_families_by_id: dict[UUID, set[tuple[str, str]]] = {}
     for item in scoped_nodes:
         nid = item.node.primary_node_id
         content_words = _domain_content_words(item.node.text_original)
         if item.node.parent_heading:
             # L17: the Điều/Chương heading is part of the clause's subject.
             content_words = content_words + _domain_content_words(item.node.parent_heading)
-        tokens_by_id[nid] = frozenset(content_words)
+        tokens_by_id[nid] = set(content_words)
         tf_by_id[nid] = Counter(content_words)
         bigrams_by_id[nid] = _bigrams(content_words)
         labels_by_id[nid] = set(item.node.taxonomy_codes)
-        signals_by_id[nid] = extract_normative_signals(item.node.text_original)
+        signal_families_by_id[nid] = _signal_families(
+            extract_normative_signals(item.node.text_original)
+        )
 
     # L17: IDF weights computed from the scoped set itself (no hardcoded keywords).
     document_frequency: dict[str, int] = {}
@@ -719,18 +732,14 @@ def generate_candidate_pairs(
 
             shared_labels = tuple(sorted(labels_by_id[key[0]] & labels_by_id[key[1]]))
             subject_overlap = round(
-                _idf_weighted_overlap(
-                    set(tokens_by_id[key[0]]), set(tokens_by_id[key[1]]), idf_map
-                ),
+                _idf_weighted_overlap(tokens_by_id[key[0]], tokens_by_id[key[1]], idf_map),
                 4,
             )
             lexical_bigram = round(_jaccard(bigrams_by_id[key[0]], bigrams_by_id[key[1]]), 4)
             tfidf_cosine = round(
                 _tfidf_cosine(tf_by_id[key[0]], tf_by_id[key[1]], idf_map), 4
             )
-            shared_families = _signal_families(signals_by_id[key[0]]) & _signal_families(
-                signals_by_id[key[1]]
-            )
+            shared_families = signal_families_by_id[key[0]] & signal_families_by_id[key[1]]
             similarity = _pair_similarity(node_a.node, node_b.node, vector_similarities)
 
             # L17 Stage 1: four generic channels (legacy names are kept as aliases so

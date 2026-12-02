@@ -121,7 +121,6 @@ async function request<T>(path: string, init: RequestInit): Promise<T> {
     : ((path === "/api/v1/admin/documents/drafts" || path.endsWith("/reextract") ||
         path.endsWith("/reprocess")) && init.method === "POST") ||
         (path.startsWith("/api/v1/admin/documents/") && init.method === "PATCH") ? pdfWorkTimeoutMs
-      : path.endsWith("/probe") ? 35000
         // A model check lists models and sends one request; a cold local model may load first.
         : path.endsWith("/model-registry/test") || /\/model-registry\/[^/]+\/test$/.test(path) ? 100000
         // Synthesis waits for a (possibly CPU-only) model; comprehensive search may embed.
@@ -506,10 +505,12 @@ async function streamingRequest(
       const body = (await response.json().catch(() => ({}))) as {
         message?: string; code?: string; trace_id?: string;
       };
-      throw new ApiRequestError(
+      const err = new ApiRequestError(
         typeof body.message === "string" ? body.message : "Không thể hoàn tất yêu cầu.",
         response.status, body.code ?? "REQUEST_FAILED", body.trace_id,
       );
+      if (err.status === 401) unauthorizedHandler?.(err.code);
+      throw err;
     }
     const turnId = response.headers.get("X-Turn-Id");
     if (turnId) onTurnId?.(turnId);
@@ -583,6 +584,7 @@ export function logoutSession(accessToken: string): Promise<void> {
   return request<void>("/api/v1/auth/logout", {
     method: "POST",
     headers: bearerHeader(accessToken),
+    keepalive: true,
   });
 }
 
@@ -634,12 +636,14 @@ async function fetchSourcePdf(
         code?: string;
         trace_id?: string;
       };
-      throw new ApiRequestError(
+      const err = new ApiRequestError(
         typeof body.message === "string" ? body.message : "Không thể mở PDF gốc.",
         response.status,
         body.code ?? "REQUEST_FAILED",
         body.trace_id,
       );
+      if (err.status === 401) unauthorizedHandler?.(err.code);
+      throw err;
     }
     if (!(response.headers.get("Content-Type") ?? "").startsWith("application/pdf")) {
       throw new ApiRequestError("Máy chủ không trả về PDF.", 502, "VIEWER_CONTENT_INVALID");
@@ -704,10 +708,12 @@ async function fetchSourceFile(
       const body = (await response.json().catch(() => ({}))) as {
         message?: string; code?: string; trace_id?: string;
       };
-      throw new ApiRequestError(
+      const err = new ApiRequestError(
         typeof body.message === "string" ? body.message : "Không thể mở tệp gốc.",
         response.status, body.code ?? "REQUEST_FAILED", body.trace_id,
       );
+      if (err.status === 401) unauthorizedHandler?.(err.code);
+      throw err;
     }
     const format = (response.headers.get("X-Source-Format") ?? "").toLowerCase() ||
       ((response.headers.get("Content-Type") ?? "").startsWith("application/pdf") ? "pdf" : "");
@@ -1344,9 +1350,11 @@ export function runComprehensiveSearch(
     page_size?: number; mode?: "auto" | "phrase" | "keywords";
     view?: "clauses" | "documents"; clauses_per_document?: number; tier?: string[];
   },
+  options: { signal?: AbortSignal } = {},
 ): Promise<ComprehensiveResult> {
   return request("/api/v1/search/comprehensive", {
     method: "POST", headers: bearerHeader(accessToken), body: JSON.stringify(payload),
+    signal: options.signal,
   });
 }
 
@@ -1356,6 +1364,7 @@ export function getComprehensivePage(
     status?: string; verification?: string; tier?: string[];
     view?: "clauses" | "documents"; pageSize?: number; clausesPerDocument?: number;
   } = {},
+  options: { signal?: AbortSignal } = {},
 ): Promise<ComprehensiveResult> {
   const params = new URLSearchParams({
     page: String(page), page_size: String(filters.pageSize ?? 20),
@@ -1369,7 +1378,7 @@ export function getComprehensivePage(
   }
   return request(
     `/api/v1/search/comprehensive/${encodeURIComponent(resultSetId)}?${params.toString()}`,
-    { method: "GET", headers: bearerHeader(accessToken) },
+    { method: "GET", headers: bearerHeader(accessToken), signal: options.signal },
   );
 }
 
@@ -1377,6 +1386,7 @@ export function getComprehensivePage(
 export function getComprehensiveDocumentClauses(
   accessToken: string, resultSetId: string, documentId: string,
   filters: { status?: string; verification?: string; tier?: string[] } = {},
+  options: { signal?: AbortSignal } = {},
 ): Promise<{ result_set_id: string; document_id: string; clauses: ComprehensiveItem[] }> {
   const params = new URLSearchParams();
   if (filters.status) params.append("status", filters.status);
@@ -1386,7 +1396,7 @@ export function getComprehensiveDocumentClauses(
   return request(
     `/api/v1/search/comprehensive/${encodeURIComponent(resultSetId)}/documents/` +
       `${encodeURIComponent(documentId)}${query ? `?${query}` : ""}`,
-    { method: "GET", headers: bearerHeader(accessToken) },
+    { method: "GET", headers: bearerHeader(accessToken), signal: options.signal },
   );
 }
 
@@ -1464,9 +1474,11 @@ export function runSynthesis(
   accessToken: string,
   payload: { result_set_id: string; restart?: boolean;
              expand?: boolean; only_relevant?: boolean },
+  options: { signal?: AbortSignal } = {},
 ): Promise<SynthesisResult> {
   return request("/api/v1/synthesis", {
     method: "POST", headers: bearerHeader(accessToken), body: JSON.stringify(payload),
+    signal: options.signal,
   });
 }
 
@@ -1559,9 +1571,12 @@ export function upsertAdminStagePolicy(
   });
 }
 
-export function getAdminEmbeddings(accessToken: string): Promise<EmbeddingOverview> {
+export function getAdminEmbeddings(
+  accessToken: string,
+  options: { signal?: AbortSignal } = {},
+): Promise<EmbeddingOverview> {
   return request("/api/v1/admin/embeddings", {
-    method: "GET", headers: bearerHeader(accessToken),
+    method: "GET", headers: bearerHeader(accessToken), signal: options.signal,
   });
 }
 
@@ -1626,7 +1641,7 @@ export interface SearchParams {
   clausePageSize?: number;
 }
 
-export function buildSearchQueryString(params: SearchParams): string {
+function buildSearchQueryString(params: SearchParams): string {
   const search = new URLSearchParams();
   const query = params.q.trim();
   if (query) search.set("q", query);

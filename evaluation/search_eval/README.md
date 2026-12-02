@@ -19,7 +19,7 @@ Bối cảnh dữ liệu (mục 10 kế hoạch): hiện **0 văn bản approved
 | `queries_hucau.json` | 12 case HƯ CẤU: cụm từ chính xác có/không, từ khóa đủ từ, gõ không dấu, biến thể kì/kỳ, hòa/hoà, số hiệu văn bản, ca âm (`expected_no_result`), nhiều văn bản, bộ lọc. |
 | `schema.json` | JSON Schema (draft 2020-12) cho file queries. |
 | `fixtures/sample_responses.json` | Response giả lập + giá trị metric kỳ vọng cho `--self-test` và `self_test.py`. Không phải response API thật. |
-| `self_test.py` | 21 test stdlib `unittest`: công thức metric, schema/queries, percentile, URL, mock HTTP server end-to-end, exit code. |
+| `self_test.py` | 27 test stdlib `unittest`: công thức metric, schema/queries, percentile, URL, mock HTTP server end-to-end, exit code. |
 | `reports/` | Nơi ghi `report.json` + `report.md` mặc định của `evaluate_search.py` (file sinh ra, có thể xoá/tạo lại). |
 | `../scripts/evaluate_search.py` | Harness gọi API, đo latency, tính metric, xuất report. |
 
@@ -68,9 +68,8 @@ Với `k` = `--k` (mặc định 10) văn bản đầu trong `results`:
 Dùng Python backend venv (stdlib, không cài thêm gì):
 
 ```powershell
-$py = 'E:\Programs\EvidenceRAG\backend-venv\Scripts\python.exe'
-# Thư mục gốc của repo (sửa cho đúng máy đang chạy)
-$repo = 'D:\RAG\Evidence_RAG_Handoff'
+$py = 'backend\.venv\Scripts\python.exe'
+$repo = '<REPO_ROOT>'
 
 # 1) Test công thức/schema/mock HTTP (không cần API, không cần token)
 & $py "$repo\evaluation\search_eval\self_test.py"
@@ -113,7 +112,7 @@ Exit code:
 
 ## Giới hạn / chưa làm
 
-- **Chưa chạy end-to-end với API thật tại thời điểm viết README này**: khi khởi tạo bộ đánh giá này, backend chưa có route `GET /api/v1/search` nên `self_test.py` dùng response giả lập (route `GET /api/v1/search` đã được triển khai sau đó trong `backend/app/api/v1/search.py` theo [ADR-005](../../docs/architecture-decisions/ADR-005-search-v1.md)).
+- **Chưa chạy end-to-end với API thật tại thời điểm viết README này**: khi khởi tạo bộ đánh giá này, backend chưa có route `GET /api/v1/search` nên `self_test.py` dùng response giả lập (route `GET /api/v1/search` đã được triển khai sau đó trong `backend/app/api/v1/user.py` theo [ADR-005](../../docs/architecture-decisions/ADR-005-search-v1.md)).
 - **Không triển khai Gold thật ([ADR-010](../../docs/architecture-decisions/ADR-010-khong-trien-khai-bo-cau-hoi-gold.md))**: 0 case `approved_by != null`; mọi report sẽ là `quality_status = "not_evaluated"`, `official_metrics = null`.
 - Chưa kiểm tra các "kiểm tra cứng" mục 9-A (ACL, nhãn hiệu lực, highlight offset, giới hạn phân trang, ký tự đặc biệt, lỗi chuẩn) — các mục này cần test backend/API riêng.
 - Chưa đo tải/p95 trên máy Windows đích với ~100k node; p95 hiện chỉ là latency của request trong lần chạy thực tế.

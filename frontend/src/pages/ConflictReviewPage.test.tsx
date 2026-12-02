@@ -877,7 +877,7 @@ describe("ConflictReviewPage & Phase 2 UI", () => {
       />,
     );
 
-    fireEvent.click(screen.getByRole("button", { name: "Rà soát mâu thuẫn" }));
+    fireEvent.click(screen.getByRole("button", { name: "Thẩm định mâu thuẫn" }));
 
     expect(await screen.findByText(/Hàng đợi thẩm định phát hiện mâu thuẫn/)).toBeInTheDocument();
     fireEvent.change(screen.getByLabelText("Ghi chú thẩm định"), {

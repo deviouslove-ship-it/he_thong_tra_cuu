@@ -680,7 +680,7 @@ def test_empty_scan_reason_explains_zero_pairs() -> None:
         pairs_evaluated=0,
     )
     assert inactive and "hiệu lực" in inactive
-    assert "Bao gồm hết hiệu lực" in inactive
+    assert "Bao gồm văn bản đã hết hiệu lực / bị thay thế" in inactive
     # Nodes exist but nothing cleared the pairing thresholds: must not claim a clean bill.
     no_pairs = _empty_scan_reason(
         {

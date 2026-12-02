@@ -118,7 +118,8 @@ def _empty_scan_reason(
             return (
                 "Toàn bộ văn bản trong phạm vi chưa có hiệu lực, đã hết hiệu lực hoặc bị "
                 "thay thế tại ngày rà soát, nên không có điều khoản nào được đem đối chiếu. "
-                'Bật "Bao gồm hết hiệu lực" nếu muốn rà soát cả các văn bản này.'
+                'Bật "Bao gồm văn bản đã hết hiệu lực / bị thay thế" nếu muốn rà soát cả '
+                "các văn bản này."
             )
         topic_query = diagnostics.get("topic_query")
         if topic_query:
@@ -516,7 +517,7 @@ class ConflictScanWorker:
                 "rules": [],
             }
 
-        # Enforce approved + verified-provenance version on every scoped document.
+        # Enforce approved + verified-provenance version valid at as_of_date on every document.
         doc_rows = await conn.fetch(
             """SELECT d.id, d.doc_type, d.title, d.document_number, d.issuing_body,
                       d.classification_rank,
@@ -530,6 +531,8 @@ class ConflictScanWorker:
                      AND v.review_status = 'approved'
                      AND v.retired_at IS NULL
                      AND sp.verified_at IS NOT NULL
+                     AND (v.valid_from IS NULL OR v.valid_from <= $2::date)
+                     AND (v.valid_to IS NULL OR v.valid_to > $2::date)
                    ORDER BY v.version_number DESC
                    LIMIT 1
                ) dv ON TRUE
@@ -538,6 +541,7 @@ class ConflictScanWorker:
                  AND d.suspended_at IS NULL
                ORDER BY d.id ASC""",
             live_doc_ids,
+            as_of_date,
         )
         valid_doc_ids = [row["id"] for row in doc_rows]
         valid_version_ids = [row["version_id"] for row in doc_rows]
@@ -590,9 +594,10 @@ class ConflictScanWorker:
             try:
                 from ..synthesis.labels import ensure_labels
 
-                label_counts = await ensure_labels(
-                    conn, [str(node_id) for node_id in all_node_ids]
-                )
+                async with conn.transaction():
+                    label_counts = await ensure_labels(
+                        conn, [str(node_id) for node_id in all_node_ids]
+                    )
                 labels_backfilled = sum(label_counts.values()) if label_counts else 0
             except Exception:
                 _LOG.warning("conflict scan label backfill failed", exc_info=True)
@@ -666,11 +671,16 @@ class ConflictScanWorker:
 
         # Ruling P7: read stored pgvector similarities only; never call embedding model.
         include_expired = bool(scope.get("include_expired", False))
-        scoped_nodes = filter_normative_nodes(doc_inputs, include_expired=include_expired)
-        nodes_before_topic = len(scoped_nodes)
         topic_query = str(scope.get("topic_query") or "").strip()
-        if topic_query:
-            scoped_nodes = filter_nodes_by_topic(scoped_nodes, topic_query)
+
+        def _filter_nodes() -> tuple[list[Any], int]:
+            normative = filter_normative_nodes(doc_inputs, include_expired=include_expired)
+            before = len(normative)
+            if topic_query:
+                normative = filter_nodes_by_topic(normative, topic_query)
+            return normative, before
+
+        scoped_nodes, nodes_before_topic = await asyncio.to_thread(_filter_nodes)
         taxonomy_filter = {
             str(code).strip()
             for code in scope.get("taxonomy_codes") or ()
@@ -830,8 +840,11 @@ class ConflictScanWorker:
             await self._commit_completion(run, progress_total=0, findings=[], summary=summary)
             return True
 
+        run_started = time.monotonic()
+        ai_deadline_seconds = max(30.0, float(self.job_timeout_seconds) - 30.0)
         scoped_nodes = inputs["scoped_nodes"]
-        pairs = generate_candidate_pairs(
+        pairs = await asyncio.to_thread(
+            generate_candidate_pairs,
             scoped_nodes,
             vector_similarities=inputs["vector_sims"],
             max_pairs=max_pairs,
@@ -857,27 +870,37 @@ class ConflictScanWorker:
         ai_filtered_count = 0
         ai_fallback_count = 0
 
-        for idx, pair in enumerate(pairs):
-            ai_called_this_pair = False
-            candidate = classify_candidate_pair(
+        def _evaluate_pair(pair: Any) -> tuple[Any, Any]:
+            cand = classify_candidate_pair(
                 pair,
                 approved_amendments=inputs["approved_amendments"],
                 approved_references=inputs["approved_refs"],
                 as_of_date=as_of_date,
             )
-            if candidate is not None:
-                pair_doc_key = (
-                    min(candidate.document_a_id, candidate.document_b_id),
-                    max(candidate.document_a_id, candidate.document_b_id),
-                )
-                assessment = evaluate_precedence(
-                    inputs["doc_meta_map"][candidate.document_a_id],
-                    inputs["doc_meta_map"][candidate.document_b_id],
-                    inputs["rules"],
-                    inputs["pair_amendments"].get(pair_doc_key, ()),
-                    as_of_date=as_of_date,
-                )
+            if cand is None:
+                return None, None
+            pair_doc_key = (
+                min(cand.document_a_id, cand.document_b_id),
+                max(cand.document_a_id, cand.document_b_id),
+            )
+            assess = evaluate_precedence(
+                inputs["doc_meta_map"][cand.document_a_id],
+                inputs["doc_meta_map"][cand.document_b_id],
+                inputs["rules"],
+                inputs["pair_amendments"].get(pair_doc_key, ()),
+                as_of_date=as_of_date,
+            )
+            return cand, assess
 
+        evaluated_pairs = await asyncio.to_thread(
+            lambda: [_evaluate_pair(p) for p in pairs]
+        )
+
+        for idx, (pair, (candidate, assessment)) in enumerate(
+            zip(pairs, evaluated_pairs, strict=True)
+        ):
+            ai_called_this_pair = False
+            if candidate is not None and assessment is not None:
                 signals_json = dict(candidate.signals_json)
                 detection_method = "rule"
                 ai_confidence: float | None = None
@@ -893,6 +916,7 @@ class ConflictScanWorker:
                     and pair_rank <= max_ai_rank
                     and candidate.finding_type != "superseded_already"
                     and ai_calls_used < max_ai_pairs
+                    and (time.monotonic() - run_started) < ai_deadline_seconds
                 ):
                     ai_calls_used += 1
                     ai_called_this_pair = True

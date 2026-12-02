@@ -161,8 +161,8 @@ _MESSAGES = {
     "CATEGORY_REQUIRED": "Vui lòng chọn ít nhất một danh mục trong phạm vi đã chọn.",
     "USER_NOT_FOUND": "Không tìm thấy tài khoản người dùng.",
     "CATEGORY_NOT_FOUND": "Không tìm thấy danh mục.",
-    "PROVIDER_NOT_FOUND": "Không tìm thấy provider.",
-    "PROFILE_NOT_FOUND": "Không tìm thấy hồ sơ model.",
+    "PROVIDER_NOT_FOUND": "Không tìm thấy nhà cung cấp mô hình AI.",
+    "PROFILE_NOT_FOUND": "Không tìm thấy hồ sơ mô hình.",
     "DUPLICATE_RESOURCE": "Bản ghi đã tồn tại.",
     "CANNOT_DISABLE_SELF": "Bạn không thể khóa hoặc vô hiệu hóa chính tài khoản đang dùng.",
     "CANNOT_DELETE_SELF": "Bạn không thể vô hiệu hóa chính tài khoản đang dùng.",
@@ -198,7 +198,7 @@ _MESSAGES = {
         "rồi so sánh lại."
     ),
     "COMPARE_MODE_MISMATCH": (
-        "Chế độ so sánh không khớp lựa chọn: chế độ 'versions' cần cùng một văn bản "
+        "Chế độ so sánh không khớp lựa chọn: chế độ 'So sánh phiên bản' cần cùng một văn bản "
         "và hai phiên bản khác nhau."
     ),
     "INVALID_REQUEST": "Dữ liệu gửi lên không hợp lệ.",
@@ -240,12 +240,23 @@ _MESSAGES = {
     "CONFLICT_SCAN_TIMEOUT": "Lượt rà soát mâu thuẫn vượt quá thời gian xử lý cho phép.",
     "CONFLICT_SCAN_FAILED": "Không thể hoàn tất lượt rà soát mâu thuẫn do lỗi xử lý.",
     "CONFLICT_AMENDMENT_ACTION_REQUIRED": (
-        "Cần chọn hành động sửa đổi (amendment_action) khi tạo đề xuất sửa đổi."
+        "Cần chọn loại hành động sửa đổi khi tạo đề xuất sửa đổi."
     ),
     "CONFLICT_SCAN_HAS_LINKED_AMENDMENTS": (
         "Lượt rà soát có phát hiện đã liên kết đề xuất sửa đổi nên không thể xóa."
     ),
     "HTTPS_REQUIRED": "Hệ thống bắt buộc truy cập qua kết nối HTTPS (TLS 1.2 trở lên).",
+    "AI_DISABLED_BY_CLASSIFICATION": (
+        "Không được phép gửi văn bản có cấp độ mật vượt ngưỡng cho phép sang mô hình AI."
+    ),
+    "CLASSIFICATION_EXCEEDS_CLEARANCE": (
+        "Cấp độ mật của văn bản vượt quá mức được cấp phép của tài khoản."
+    ),
+    "INVALID_CLASSIFICATION_LEVEL": "Cấp độ mật không hợp lệ.",
+    "INVALID_SOURCE_URL": (
+        "Đường dẫn nguồn chính thức không hợp lệ (chỉ chấp nhận địa chỉ HTTP/HTTPS công khai)."
+    ),
+    "TURN_INVALIDATED": "Lượt tra cứu không còn hợp lệ do phiên hoặc phạm vi đã thay đổi.",
 }
 
 

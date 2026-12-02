@@ -755,7 +755,7 @@ export function AdminDocumentDetailPanel({
             {detail.embedding.index_ready
               && detail.embedding.indexed_nodes === 0
               && detail.embedding.total_nodes > 0
-              && " (Quản trị viên có thể bổ sung vector tại mục AI & Kiểm toán → Embedding)"}</p>
+              && " (Quản trị viên có thể bổ sung vector tại mục Mô hình AI & Kiểm toán → Embedding)"}</p>
         </div>
       </> : <p className="evidence-meta">Tài khoản này chỉ có quyền xem thông tin quản lý của văn bản.</p>}
       {(detail.can_review || detail.can_submit) && <div className="document-detail-section">

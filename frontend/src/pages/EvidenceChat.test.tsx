@@ -855,7 +855,7 @@ it("test_ambiguous_document_and_invalid_page_do_not_infer", async () => {
   await screen.findByText("Xác nhận số trang PDF");
   expect(pageTextRequested).toBe(false);
 
-  fireEvent.click(screen.getByRole("button", { name: "Đọc Trang PDF 999" }));
+  fireEvent.click(screen.getByRole("button", { name: "Đọc trang PDF 999" }));
   const alert = await screen.findByRole("alert");
   expect(alert).toHaveTextContent(/Số trang PDF không hợp lệ/);
   expect(pageTextRequested).toBe(true);

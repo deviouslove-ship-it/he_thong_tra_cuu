@@ -9,6 +9,7 @@ import {
   formProblem,
   runtimeChoices,
   slugName,
+  STATUS_TEXT,
   type AdvancedForm,
   type ModelCheckResult,
   type ProfileForm,
@@ -23,8 +24,8 @@ interface ProfileEditorProps {
 }
 
 const EFFORTS: Array<[string, string]> = [
-  ["", "Mặc định của model"], ["none", "none: tắt suy luận"], ["minimal", "minimal"],
-  ["low", "low"], ["medium", "medium"], ["high", "high"],
+  ["", "Mặc định của mô hình"], ["none", "Tắt suy luận"], ["minimal", "Tối thiểu"],
+  ["low", "Thấp"], ["medium", "Trung bình"], ["high", "Cao"],
 ];
 
 /**
@@ -92,9 +93,17 @@ export function ProfileEditor({
       await upsertAdminModelProfile(accessToken, payload);
       // The runtime uses a profile only once its health is recorded as ready.
       const saved = await testAdminModelProfile(accessToken, payload.profile_id);
+      const statusDisplay =
+        saved.status && saved.status in STATUS_TEXT
+          ? STATUS_TEXT[saved.status as keyof typeof STATUS_TEXT]
+          : saved.status === "unhealthy"
+            ? "Lỗi kết nối"
+            : saved.status === "degraded"
+              ? "Hoạt động hạn chế"
+              : "Chưa kiểm tra";
       const message = saved.usable && saved.health === "ready"
         ? `Đã lưu hồ sơ ${payload.profile_id}: sẵn sàng. Gán cho chức năng ở mục “Phân công AI”.`
-        : `Đã lưu hồ sơ ${payload.profile_id} nhưng chưa dùng được (${saved.status ?? "chưa kiểm tra"}). Sửa cấu hình rồi kiểm tra lại.`;
+        : `Đã lưu hồ sơ ${payload.profile_id} nhưng chưa dùng được (${statusDisplay}). Sửa cấu hình rồi kiểm tra lại.`;
       await onSaved(message);
     } catch (caught) {
       const text = caught instanceof Error ? caught.message : "Không lưu được hồ sơ.";
@@ -115,7 +124,7 @@ export function ProfileEditor({
         <input
           disabled={form.editing}
           onChange={(e) => edit({ name: slugName(e.target.value) })}
-          placeholder="vd: ollama-qwen3"
+          placeholder="Ví dụ: ollama-qwen3"
           required
           value={form.name}
         />
@@ -141,7 +150,7 @@ export function ProfileEditor({
       <label className="field-label">
         Model ID
         <input onChange={(e) => update((current) => chooseModel(current, e.target.value))}
-               placeholder="vd: qwen3:1.7b"
+               placeholder="Ví dụ: qwen3:1.7b"
                required value={form.modelId} />
       </label>
 
@@ -192,7 +201,7 @@ export function ProfileEditor({
                     value={adv.temperature} />
                 </label>
                 <label className="field-label">
-                  Ngữ cảnh num_ctx (1024–32768)
+                  Độ dài ngữ cảnh (1024–32768)
                   <input max={32768} min={1024} onChange={(e) => editAdvanced({
                     numCtx: e.target.value })} placeholder="8192" type="number"
                     value={adv.numCtx} />

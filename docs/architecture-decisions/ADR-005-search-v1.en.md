@@ -9,8 +9,8 @@ English counterpart of `docs/architecture-decisions/ADR-005-search-v1.md`. The V
 - Scope: `GET /api/v1/search` + `/api/v1/search/approximate`, `SearchService`, migration `0006`, the Search page (`Tìm kiếm`, "Search") in the User Portal
 - Source documents: the Search v1 plan finalized by the owner on 2026-10-30 (that plan file was removed from the
   repository during the obsolete-documentation cleanup; what is still in force lives in this ADR and in
-  [ADR-006](ADR-006-retrieval-accuracy-bounds-and-ai-resilience.md))
-- Update: pagination and totals are computed in PostgreSQL from 2026-11-01 (the cap of 5,000 is dropped); from 2026-11-05, [ADR-006](ADR-006-retrieval-accuracy-bounds-and-ai-resilience.md) applies — the count limit `EVIDENCE_SEARCH_COUNT_CAP` (the owner finalized it at 8,000), version selection in a separate statement, chat without double quotes has a bounded candidate channel and `statement_timeout`. The items in section 4.3 about the cap of 5,000 and about legacy chat having no timeout are no longer correct.
+  [ADR-006](ADR-006-retrieval-accuracy-bounds-and-ai-resilience.en.md))
+- Update: pagination and totals are computed in PostgreSQL from 2026-11-01 (the cap of 5,000 is dropped); from 2026-11-05, [ADR-006](ADR-006-retrieval-accuracy-bounds-and-ai-resilience.en.md) applies — the count limit `EVIDENCE_SEARCH_COUNT_CAP` (the owner finalized it at 8,000), version selection in a separate statement, chat without double quotes has a bounded candidate channel and `statement_timeout`. The items in section 4.3 about the cap of 5,000 and about legacy chat having no timeout are no longer correct.
 
 ## 1. Context
 
@@ -96,7 +96,7 @@ CREATE INDEX document_nodes_search_folded_gin
 
 - `GET /api/v1/search` and `GET /api/v1/search/approximate`; parameters follow plan section 6.
 - Limits: q ≤ 500 characters, ≤ 20 words, `page_size` ≤ 50, `page*page_size` ≤ 1000 (defaults configured through `EVIDENCE_SEARCH_*`).
-- `statement_timeout` is set inside the search transaction (`EVIDENCE_SEARCH_STATEMENT_TIMEOUT_MS`, default 5000 ms); a timeout error maps to `SEARCH_TIMEOUT` (504).
+- `statement_timeout` is set inside the search transaction (`EVIDENCE_SEARCH_STATEMENT_TIMEOUT_MS`, default 5000 ms on 2026-10-31; later raised in `config.py` to `25000 ms`, while `deploy/portable` keeps `5000 ms`); a timeout error maps to `SEARCH_TIMEOUT` (504).
 - Rate limit: an in-memory sliding window per principal (`EVIDENCE_SEARCH_RATE_PER_MINUTE`, default 30/minute). This limit is **per process** and is not shared among multiple workers; it is accepted for single-process Local Mode, and it needs to be replaced by Redis/DB if the system runs multiple workers.
 - Audit: after a search, append `audit_events` with the **SHA-256 hash of the query**, the length, the mode, page/page_size, the result count, and the duration; do not store the raw content. An audit failure does not break the search request.
 - Do not log or return the names of documents the caller is not allowed to see; `NO_AUTHORIZED_DOCUMENTS` uses a single sentence.
@@ -105,7 +105,7 @@ CREATE INDEX document_nodes_search_folded_gin
 
 - The Search page is a separate surface in the User Portal; chat stays mounted when the user changes pages.
 - Query state lives in the URL query string (`history.replaceState`), with a fallback to internal state when the shell does not support history.
-- The `doc_type` filter uses the codes `decree` (Decree (Nghị định)) / `circular` (Circular (Thông tư)) / `decision` (Decision (Quyết định)) / `other`; current data stores doc_type as free text, so the vocabulary needs to be normalized at data entry (see “Consequences”).
+- The `doc_type` filter as of 2026-10-31 used 4 codes (`decree` / `circular` / `decision` / `other`; later expanded to 12 `DOC_TYPE_LABELS` in the UI); current data stores doc_type as free text, so the vocabulary needs to be normalized at data entry (see “Consequences”).
 - `viewer_url` accepts only the citation regex `/api/v1/citations/ev_<uuid>/pdf...`; the backend returns exactly this form.
 - No dependency is added; colors use the existing tokens.
 
@@ -120,7 +120,7 @@ CREATE INDEX document_nodes_search_folded_gin
 
 ### 4.2. Not yet evidenced / still owed
 
-- There is not yet a Gold [Not implemented — see ADR-010] search set approved by the person who owns the business domain; recall/precision/`wrong_doc_rate`/`wrong_node_rate`/no-result have not been measured on real administrative documents. The new eval harness has only a FICTIONAL (`HƯ CẤU`) self-test (22 tests), `quality_status=not_evaluated`.
+- There is not yet a Gold [Not implemented — see ADR-010] search set approved by the person who owns the business domain; recall/precision/`wrong_doc_rate`/`wrong_node_rate`/no-result have not been measured on real administrative documents. The new eval harness has only a FICTIONAL (`HƯ CẤU`) self-test (27 tests), `quality_status=not_evaluated`.
 - p50/p95 have not been measured on the target Windows machine / at a scale of ~100k nodes; a load test has not been run.
 - A real HTTP server plus browser E2E has not been run; so far there is only ASGI E2E (TestClient/ASGITransport) and a UI test with mock fetch.
 - There is no highlight inside the PDF (only a snippet/HTML plus opening the correct page); there is no OCR.
@@ -175,7 +175,7 @@ CREATE INDEX document_nodes_search_folded_gin
 
 - Backend: 187 passed with PostgreSQL; 171 passed + 16 skipped when there is no DSN.
 - Frontend: 65 tests/14 files; a11y was added (role/aria-live/aria-expanded), WCAG contrast is read from tokens (lowest 5.21:1; `<mark>` 14.26:1), Local Mode (every fetch is `/api/v1`, and `dist` has no external resource), and browser E2E on headless Chrome through CDP with a same-origin API fixture (12 requests, 0 external http(s) origins) — this is not yet a real backend or approved data.
-- CI: the workflow sets `EVIDENCE_TEST_DATABASE_URL` from the secret and `CI=true`; `verify.ps1` + `backend/tests/conftest.py` stop if CI is missing a DSN, so that the PG tests are not skipped.
+- CI (as of 2026-10-31; CI workflows are no longer present in the repo): that workflow set `EVIDENCE_TEST_DATABASE_URL` from a secret and `CI=true`; `verify.ps1` + `backend/tests/conftest.py` stop if CI is missing a DSN, so that the PG tests are not skipped.
 
 ### 7.5. Defaults waiting for the owner to finalize
 

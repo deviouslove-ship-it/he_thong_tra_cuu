@@ -137,7 +137,7 @@ CREATE INDEX document_nodes_search_folded_gin
 - Giới hạn: q ≤ 500 ký tự, ≤ 20 từ, `page_size` ≤ 50, `page*page_size` ≤ 1000
   (mặc định cấu hình qua `EVIDENCE_SEARCH_*`).
 - `statement_timeout` đặt trong transaction search (`EVIDENCE_SEARCH_STATEMENT_TIMEOUT_MS`,
-  mặc định 5000 ms); lỗi timeout map `SEARCH_TIMEOUT` (504).
+  mặc định 5000 ms tại 31/10; bản hiện hành đặt mặc định code `25000 ms` trong `config.py` và gói `deploy/portable` vẫn đặt `5000 ms`); lỗi timeout map `SEARCH_TIMEOUT` (504).
 - Rate limit: sliding window trong bộ nhớ theo principal (`EVIDENCE_SEARCH_RATE_PER_MINUTE`,
   mặc định 30/phút). Đây là giới hạn **mỗi process**, không chia sẻ giữa nhiều worker;
   chấp nhận cho Local Mode một process, cần thay bằng Redis/DB nếu chạy đa worker.
@@ -151,8 +151,7 @@ CREATE INDEX document_nodes_search_folded_gin
 - Trang Search là surface riêng trong User Portal; chat giữ mounted khi chuyển trang.
 - State truy vấn nằm trong URL query string (`history.replaceState`), fallback state nội bộ
   khi shell không hỗ trợ history.
-- Bộ lọc `doc_type` dùng mã `decree/circular/decision/other`; dữ liệu hiện lưu doc_type dạng
-  text tự do nên cần chuẩn hóa vocabulary khi nhập liệu (xem “Hệ quả”).
+- Bộ lọc `doc_type` tại thời điểm 31/10 dùng 4 mã `decree/circular/decision/other` (từ bản sau đã mở rộng 12 `DOC_TYPE_LABELS` trên UI); dữ liệu hiện lưu doc_type dạng text tự do nên cần chuẩn hóa vocabulary khi nhập liệu (xem “Hệ quả”).
 - `viewer_url` chỉ chấp nhận regex citation `/api/v1/citations/ev_<uuid>/pdf...`; backend
   trả đúng dạng này.
 - Không thêm dependency; màu dùng token hiện có.
@@ -175,7 +174,7 @@ CREATE INDEX document_nodes_search_folded_gin
 
 - Chưa có Gold [Không triển khai – xem ADR-010] search được người nắm nghiệp vụ duyệt; chưa đo recall/precision/
   `wrong_doc_rate`/`wrong_node_rate`/no-result trên văn bản thật. Eval harness mới có
-  self-test HƯ CẤU (22 test), `quality_status=not_evaluated`.
+  self-test HƯ CẤU (27 test), `quality_status=not_evaluated`.
 - Chưa đo p50/p95 trên máy Windows đích/quy mô ~100k node; chưa chạy load test.
 - Chưa chạy HTTP server thật + browser E2E; mới có ASGI E2E (TestClient/ASGITransport)
   và UI test với mock fetch.
@@ -266,7 +265,7 @@ CREATE INDEX document_nodes_search_folded_gin
   token (thấp nhất 5,21:1; `<mark>` 14,26:1), Local Mode (mọi fetch `/api/v1`, `dist` không
   tài nguyên ngoài), browser E2E Chrome headless qua CDP với fixture API cùng origin
   (12 request, 0 external http(s) origin) — chưa phải backend thật/approved data.
-- CI: workflow đặt `EVIDENCE_TEST_DATABASE_URL` từ secret và `CI=true`; `verify.ps1` +
+- CI (tại 31/10; hiện repo không dùng thư mục CI workflow): cấu hình cũ đặt `EVIDENCE_TEST_DATABASE_URL` từ secret và `CI=true`; `verify.ps1` +
   `backend/tests/conftest.py` dừng nếu CI thiếu DSN, để test PG không bị skip.
 
 ### 7.5. Mặc định chờ owner chốt

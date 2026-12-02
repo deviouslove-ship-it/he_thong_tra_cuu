@@ -316,7 +316,6 @@ OCR_PROBE_SCHEMA: dict[str, Any] = {
     "properties": {"text": {"type": "string"}},
     "required": ["text"],
 }
-OCR_PROBE_TEXT = "OCR-PROBE-17"
 
 
 def valid_ocr_probe(content: str) -> bool:

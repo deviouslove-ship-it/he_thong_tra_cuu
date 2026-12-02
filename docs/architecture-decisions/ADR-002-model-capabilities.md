@@ -2,7 +2,7 @@
 
 **Trạng thái:** Đã cập nhật và củng cố kỹ thuật (26/10/2026) — **đã được thay thế một phần bởi [ADR-011](ADR-011-local-only-ai-runtime.md) (28/11/2026, v1.6.0)**.
 
-> **Cập nhật v1.6.0 (ADR-011):** Chế độ `API`, nhà cung cấp ngoài, vùng `public`, `secret_ref`, `remote_allowed` và mã `REMOTE_AI_DENIED` đã bị loại bỏ. Mọi giai đoạn chỉ chạy trên mô hình Local/LAN (`LOCAL`) với xác thực tùy chọn qua `EVIDENCE_LOCAL_AI_TOKEN`.
+> **Cập nhật v1.6.0 (ADR-011):** Chế độ `API`, nhà cung cấp ngoài, vùng `public`, `secret_ref`, `remote_allowed` và mã `REMOTE_AI_DENIED` đã bị loại bỏ. Mọi giai đoạn chỉ chạy trên mô hình Local/LAN (`LOCAL`) với xác thực tùy chọn qua `EVIDENCE_LOCAL_AI_TOKEN`; giao diện Admin AI hiện gồm 4 tab con (**1. Mô hình AI**, **2. Phân công AI**, **Embedding (tìm theo nghĩa)**, **Nhật ký Kiểm toán**).
 
 ## Quyết định
 

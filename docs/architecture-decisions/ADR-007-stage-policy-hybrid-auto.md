@@ -20,7 +20,7 @@ tuyệt đối không gọi API.
 ## 2. Quyết định
 
 1. **Chính sách theo giai đoạn** (`stage_policies`, migration `0010`): số lần gửi tối đa mỗi yêu cầu
-   (1–10), token ra, thời gian chờ (≤ 30 s, không vượt `EVIDENCE_AI_TIMEOUT_SECONDS`), số yêu cầu đồng
+   (1–10), token ra, thời gian chờ (≤ 30 s tại 07/11; bản hiện hành nâng trần lên 120 s / 300 s cho `ocr` trong `stages.py`, không vượt `EVIDENCE_AI_TIMEOUT_SECONDS`), số yêu cầu đồng
    thời, cho từng cặp (chế độ, giai đoạn). Thiếu dòng thì dùng `LLM_ATTEMPT_BUDGET` (nay 1–10, mặc
    định 2). Mỗi lần gửi HTTP, kể cả lỗi, hết giờ, dự phòng, vẫn trừ một lượt. Không có vòng lặp tự chủ.
 2. **Giai đoạn trong Registry:** `answer`, `summarize`, `expand`, `relation`, `label`, `embedding`,
@@ -64,4 +64,4 @@ tuyệt đối không gọi API.
 lần khi local trả id ngoài tập; giữ kết quả local tốt; phân tích sâu gọi API trước; từ chối khi người
 dùng/danh mục không cho phép; không nâng cấp khi local không chạy được; trần chi phí; nhật ký token/chi
 phí không chứa nội dung; chính sách thay 2 lượt; không căn cứ thì 0 lần gọi) và
-`test_ai_registry_postgres.py::test_hybrid_auto_route_stage_policy_and_cost_cap` trên PostgreSQL thật.
+`test_ai_registry_postgres.py::test_hybrid_auto_route_stage_policy_and_cost_cap` (tại 07/11; đã gỡ sau ADR-011 và thay bằng `test_local_route_and_stage_policy_roundtrip`) trên PostgreSQL thật.

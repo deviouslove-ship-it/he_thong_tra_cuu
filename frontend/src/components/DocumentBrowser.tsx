@@ -81,7 +81,7 @@ export function DocumentBrowser({
   mode,
   searchLabel,
   docTypeLabel = "Loại văn bản",
-  placeholder = "Số hiệu, tiêu đề hoặc từ khóa (vd: trục xuất, 55/2021/TT-BCA)",
+  placeholder = "Số hiệu, tiêu đề hoặc từ khóa (ví dụ: trục xuất, 55/2021/TT-BCA)",
   categories,
   initialCategoryId = "",
   docType: controlledDocType,
@@ -266,7 +266,7 @@ export function DocumentBrowser({
   return (
     <div className="doc-browser">
       <form
-        className="compare-picker-form"
+        className="doc-browser-controls"
         onSubmit={(event) => {
           void handleSearchSubmit(event);
         }}

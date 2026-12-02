@@ -9,9 +9,9 @@
 ## Tài liệu và quyền
 
 - Phân cấp độ mật 4 bậc (`0 = Thường`, `1 = Mật`, `2 = Tối mật`, `3 = Tuyệt mật`) và ACL phải được áp dụng ngay trong SQL + PostgreSQL Row-Level Security (`ENABLE/FORCE ROW LEVEL SECURITY`, `app_current_user_id()`, `app_document_readable()`) trước lexical/vector/rerank/cache/citation (chống lộ thông tin qua Oracle/deduplication/tìm kiếm số hiệu/quan hệ sửa đổi).
-- Tài khoản mặc định `all_categories = true` để tra cứu theo bậc độ mật; mọi ngoại lệ hạn chế riêng dùng `explicit_acl_only` + `document_acl`. Hạ `clearance_rank` thu hồi ngay phiên hoạt động và `ResultSetStore`.
+- Tài khoản mới mặc định `all_categories = false` (chỉ tra cứu danh mục được gán trong `category_acl`, ngoại trừ `chuyenvien` khi seed khởi tạo); quản trị viên có thể bật `all_categories = true` để mở rộng view `authorized_categories` theo bậc độ mật; mọi ngoại lệ hạn chế riêng dùng `explicit_acl_only` + `document_acl`. Hạ `clearance_rank` thu hồi ngay phiên hoạt động và `ResultSetStore`.
 - `ALL_AUTHORIZED` được server giải lại theo quyền và bậc độ mật hiện tại; client không gửi wildcard quyền.
-- `SYS_ADMIN` không mặc nhiên có `rag.query` hoặc quyền đọc nội dung/hội thoại; thẩm định phát hiện mâu thuẫn (`admin triage`) chỉ mở cho `REVIEWER`.
+- `SYS_ADMIN` không mặc nhiên có `rag.query` hoặc quyền đọc nội dung/hội thoại; tab **Thẩm định mâu thuẫn** trong Admin Portal chỉ mở cho `REVIEWER` (lưu ý API backend vẫn dùng `require_document_reviewer` cho phép `CURATOR` hoặc `REVIEWER`, và đề xuất sửa đổi sinh ra luôn ở trạng thái `draft` chờ `REVIEWER` duyệt ở **Hiệu lực**).
 - Tệp nguồn và PDF mới lưu dùng Envelope Encryption (`AES-256-GCM`, tương thích ngược `enc_version = 0`); phiên chạm tài liệu `>= Mật` tự động ép `ephemeral` (không lưu hội thoại vào CSDL) và che nội dung nhạy cảm khỏi log.
 
 ## Nguồn ngoài & Kiểm soát tệp PDF

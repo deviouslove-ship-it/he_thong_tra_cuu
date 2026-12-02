@@ -22,9 +22,9 @@ import json
 import logging
 import re
 import time
-from collections import defaultdict
+from collections import OrderedDict, defaultdict
 from collections.abc import AsyncIterator, Sequence
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from dataclasses import dataclass, field, replace
 from datetime import date
 from typing import Any
@@ -276,7 +276,8 @@ class ComprehensiveSearch:
         self.concept_min_terms = concept_min_terms
         self.store = ResultSetStore(result_set_ttl_seconds)
         self._timeout_ms = statement_timeout_ms
-        self._slots = asyncio.Semaphore(2)
+        self._slots = asyncio.Semaphore(4)
+        self._ai_concept_cache: OrderedDict[str, tuple[float, list[str]]] = OrderedDict()
 
     # ---------------------------------------------------------------- run
     async def run(self, principal_id: UUID, request: ComprehensiveRequest) -> ResultSet:
@@ -302,16 +303,19 @@ class ComprehensiveSearch:
         # L15: a bare document number is answered by the exact channel; embedding it
         # only adds noise and latency.
         bare_number = bool(parsed.document_number and terms.empty)
-        if "semantic" in channels and self.runtime is not None and not bare_number:
-            query_vector, semantic_note = await self._query_vector(
-                (request.semantic_query or request.query)[:2000], principal_id)
-        # N23: a bare document number is an exact metadata lookup; semantic,
-        # concept and relation expansions only add noise and latency.
         if bare_number:
             channels = tuple(channel for channel in channels if channel == "exact") or ("exact",)
-        concepts = [] if bare_number else await self._concepts(
-            parsed, request, channels, principal_id
-        )
+            concepts: list[dict[str, Any]] = []
+        else:
+            need_semantic = "semantic" in channels and self.runtime is not None
+            if need_semantic:
+                sem_text = (request.semantic_query or request.query)[:2000]
+                (query_vector, semantic_note), concepts = await asyncio.gather(
+                    self._query_vector(sem_text, principal_id),
+                    self._concepts(parsed, request, channels, principal_id),
+                )
+            else:
+                concepts = await self._concepts(parsed, request, channels, principal_id)
         async with self._connection(
             principal_id, clearance_rank=request.clearance_rank
         ) as connection:
@@ -393,9 +397,10 @@ class ComprehensiveSearch:
                         else:
                             raise
                     finally:
-                        await connection.execute(
-                            f"SET LOCAL statement_timeout = {self._timeout_ms}"
-                        )
+                        with suppress(Exception):
+                            await connection.execute(
+                                f"SET LOCAL statement_timeout = {self._timeout_ms}"
+                            )
                     top = hits[0][2] if hits else 0.0
                     # L12: relative threshold alone let an out-of-corpus question
                     # surface arbitrary top hits; require the shared absolute floor too.
@@ -441,12 +446,19 @@ class ComprehensiveSearch:
             )
             groups = await self._groups(connection, {item.document_id for item in fused},
                                         set(map(str, allowed)))
-            assessed = await self._assess(connection, terms, fused, versions, concepts,
-                                          number_key=parsed.document_number,
-                                          query_text=parsed.original)
+            assess_inputs = await self._fetch_assess_inputs(
+                connection, terms, fused, versions, number_key=parsed.document_number
+            )
+        assessed = await self._score_assess_inputs(
+            assess_inputs, terms, fused, concepts,
+            number_key=parsed.document_number, query_text=parsed.original,
+        )
         await self._check_revision(self.search._pool, revision)
         rerank_started = time.perf_counter()
-        ranking = await self._rerank(parsed.original, fused, principal_id, request.rerank)
+        ranking = await self._rerank(
+            parsed.original, fused, principal_id, request.rerank,
+            clearance_rank=max(0, eff_clearance),
+        )
         ranking["backend"] = "cross_encoder" if self.cross_encoder is not None else "llm"
         ranking["duration_ms"] = round((time.perf_counter() - rerank_started) * 1000, 1)
         display = request.display if request.display in {"default", "all", "history"} \
@@ -522,27 +534,48 @@ class ComprehensiveSearch:
         versions: list[UUID], concepts: list[dict[str, Any]], number_key: str | None = None,
         query_text: str = "",
     ) -> int:
-        """Relevance tier of the first ``RELEVANCE_LIMIT`` candidates (relevance.py).
+        inputs = await ComprehensiveSearch._fetch_assess_inputs(
+            connection, terms, fused, versions, number_key=number_key
+        )
+        return await ComprehensiveSearch._score_assess_inputs(
+            inputs, terms, fused, concepts, number_key=number_key, query_text=query_text
+        )
 
-        Candidates beyond the limit keep the tier "unscored" and their fused order.
-        A bare document number still runs the number-match pass (L15).
-        """
-
+    @staticmethod
+    async def _fetch_assess_inputs(
+        connection: Any, terms: QueryTerms, fused: list[Candidate],
+        versions: list[UUID], *, number_key: str | None = None,
+    ) -> tuple[list[Candidate], dict[str, Any], Any] | None:
         if not fused or not versions:
-            return 0
+            return None
         if terms.empty and number_key is None:
-            return 0
+            return None
         head = fused[:RELEVANCE_LIMIT]
         rows = {row["node_id"]: row for row in await connection.fetch(
             _RELEVANCE_SQL, [UUID(item.node_id) for item in head])}
-        selected = [item for item in concepts if item.get("selected")]
-        approved = bool(selected) and all(item.get("status") == "approved" for item in selected)
         plan = None
         if not terms.empty:
             weights = await unit_weights(connection, versions, terms)
             plan = word_plan(terms, weights)
             if plan.total <= 0:
                 plan = None
+        return head, rows, plan
+
+    @staticmethod
+    async def _score_assess_inputs(
+        inputs: tuple[list[Candidate], dict[str, Any], Any] | None,
+        terms: QueryTerms,
+        fused: list[Candidate],
+        concepts: list[dict[str, Any]],
+        *,
+        number_key: str | None = None,
+        query_text: str = "",
+    ) -> int:
+        if inputs is None:
+            return 0
+        head, rows, plan = inputs
+        selected = [item for item in concepts if item.get("selected")]
+        approved = bool(selected) and all(item.get("status") == "approved" for item in selected)
         query_folded = " ".join(re.findall(r"[0-9a-z]+", fold_text(query_text)))
         query_tokens = {tok for tok in query_folded.split() if len(tok) >= 2}
 
@@ -636,7 +669,9 @@ class ComprehensiveSearch:
     ) -> dict[str, Any]:
         """Rows of ``window`` the principal may still read (ACL and source re-checked)."""
 
-        async with self._connection(principal_id) as connection:
+        async with self._connection(
+            principal_id, clearance_rank=result_set.clearance_rank
+        ) as connection:
             allowed = await self._check_current(connection, result_set)
             versions = (
                 await self.search._selected_version_ids(
@@ -657,7 +692,9 @@ class ComprehensiveSearch:
     async def assert_current(self, principal_id: UUID, result_set: ResultSet) -> None:
         """Reject stale counts, effectivity and synthesis plans, including on other workers."""
 
-        async with self._connection(principal_id) as connection:
+        async with self._connection(
+            principal_id, clearance_rank=result_set.clearance_rank
+        ) as connection:
             await self._check_current(connection, result_set)
             await self._check_revision(connection, result_set.lookup_revision)
 
@@ -835,7 +872,7 @@ class ComprehensiveSearch:
         self, principal_id: UUID, *, clearance_rank: int | None = None
     ) -> AsyncIterator[Any]:
         try:
-            await asyncio.wait_for(self._slots.acquire(), timeout=0.5)
+            await asyncio.wait_for(self._slots.acquire(), timeout=2.0)
         except TimeoutError as exc:
             raise SearchQueryError("SEARCH_BUSY", 429) from exc
         try:
@@ -949,6 +986,15 @@ class ComprehensiveSearch:
     ) -> list[dict[str, Any]]:
         """Stage ``expand``: a few related Vietnamese legal terms, shown and deselectable."""
 
+        cache_key = " ".join(fold_text(parsed.original).split())[:200]
+        cached = self._ai_concept_cache.get(cache_key)
+        now = time.monotonic()
+        if cached is not None and now - cached[0] < 600.0:
+            self._ai_concept_cache.move_to_end(cache_key)
+            return [{"term": parsed.original, "expansion": term, "source": "ai",
+                     "status": "proposed", "selected": fold_text(term) not in excluded}
+                    for term in cached[1]]
+
         def parse(raw: str) -> str | None:
             try:
                 value = json.loads(_strip(raw))
@@ -961,18 +1007,26 @@ class ComprehensiveSearch:
                      and 1 < len(item.strip()) <= 80][:5]
             return json.dumps(clean, ensure_ascii=False) if clean else None
 
-        outcome = await self.runtime.generate(
-            "expand",
-            [{"role": "system", "content": (
-                "Bạn hỗ trợ mở rộng truy vấn tra cứu văn bản pháp luật tiếng Việt. Trả JSON "
-                "{\"terms\": [...]} gồm tối đa 5 cụm từ đồng nghĩa hoặc khái niệm pháp lý "
-                "gần nghĩa, mỗi cụm 1-6 từ. Không giải thích.")},
-             {"role": "user", "content": parsed.original[:500]}],
-            principal_id=principal_id, document_ids=[], parse=parse,
-        )
+        try:
+            async with asyncio.timeout(8.0):
+                outcome = await self.runtime.generate(
+                    "expand",
+                    [{"role": "system", "content": (
+                        "Bạn hỗ trợ mở rộng truy vấn tra cứu văn bản pháp luật tiếng Việt. "
+                        "Trả JSON {\"terms\": [...]} gồm tối đa 5 cụm từ đồng nghĩa hoặc "
+                        "khái niệm pháp lý gần nghĩa, mỗi cụm 1-6 từ. Không giải thích.")},
+                     {"role": "user", "content": parsed.original[:500]}],
+                    principal_id=principal_id, document_ids=[], parse=parse,
+                )
+        except TimeoutError:
+            return []
         if outcome.content is None:
             return []
         terms = json.loads(outcome.content)
+        self._ai_concept_cache[cache_key] = (now, list(terms))
+        self._ai_concept_cache.move_to_end(cache_key)
+        while len(self._ai_concept_cache) > 256:
+            self._ai_concept_cache.popitem(last=False)
         async with self.search._pool.acquire() as connection:
             for term in terms:
                 await connection.execute(
@@ -980,8 +1034,7 @@ class ComprehensiveSearch:
                          model_version, created_by)
                        VALUES ($1, $2, $3, 'proposed', 'ai', 'expand', NULL)
                        ON CONFLICT (term_folded, expansion) DO NOTHING""",
-                    parsed.original[:200], " ".join(fold_text(parsed.original).split())[:200],
-                    term,
+                    parsed.original[:200], cache_key, term,
                 )
         return [{"term": parsed.original, "expansion": term, "source": "ai",
                  "status": "proposed", "selected": fold_text(term) not in excluded}
@@ -1033,7 +1086,8 @@ class ComprehensiveSearch:
                 return []
             raise
         finally:
-            await connection.execute(f"SET LOCAL statement_timeout = {self._timeout_ms}")
+            with suppress(Exception):
+                await connection.execute(f"SET LOCAL statement_timeout = {self._timeout_ms}")
         return [(str(row["node_id"]), str(row["document_id"])) for row in rows]
 
     async def _relation_hits(
@@ -1155,6 +1209,7 @@ class ComprehensiveSearch:
 
     async def _rerank(
         self, question: str, fused: list[Candidate], principal_id: UUID, enabled: bool,
+        *, clearance_rank: int | None = None,
     ) -> dict[str, Any]:
         """D6: batches over the first N candidates; the rest keep their RRF order."""
 
@@ -1164,8 +1219,10 @@ class ComprehensiveSearch:
             return {"reranked": False, "reranked_count": 0, "total": total}
         head = fused[: self.rerank_top_n]
         if self.cross_encoder is not None:
-            return await self._rerank_cross_encoder(question, fused, head)
-        texts = await self._head_texts(principal_id, head)
+            return await self._rerank_cross_encoder(
+                question, fused, head, principal_id=principal_id, clearance_rank=clearance_rank
+            )
+        texts = await self._head_texts(principal_id, head, clearance_rank=clearance_rank)
         scored = 0
         for start in range(0, len(head), self.rerank_batch_size):
             batch = head[start: start + self.rerank_batch_size]
@@ -1217,8 +1274,10 @@ class ComprehensiveSearch:
         return {"reranked": True, "reranked_count": scored, "total": total,
                 "batch_size": self.rerank_batch_size}
 
-    async def _head_texts(self, principal_id: UUID, head: list[Candidate]) -> dict[str, Any]:
-        async with self._connection(principal_id) as connection:
+    async def _head_texts(
+        self, principal_id: UUID, head: list[Candidate], *, clearance_rank: int | None = None
+    ) -> dict[str, Any]:
+        async with self._connection(principal_id, clearance_rank=clearance_rank) as connection:
             return {
                 str(row["id"]): row for row in await connection.fetch(
                     """SELECT n.id, COALESCE(n.citation_label, n.label_original) AS label,
@@ -1233,27 +1292,14 @@ class ComprehensiveSearch:
             }
 
     async def _rerank_cross_encoder(
-        self, question: str, fused: list[Candidate], head: list[Candidate],
+        self, question: str, fused: list[Candidate], head: list[Candidate], *,
+        principal_id: UUID, clearance_rank: int | None = None,
     ) -> dict[str, Any]:
         """Experimental: score the head with the local Qwen3-Reranker, keep the rest as is."""
 
         assert self.cross_encoder is not None
         total = len(fused)
-        async with self.search._pool.acquire() as connection, connection.transaction():
-            from .security_context import set_system_security_context
-            await set_system_security_context(connection)
-            texts = {
-                str(row["id"]): row for row in await connection.fetch(
-                    """SELECT n.id, COALESCE(n.citation_label, n.label_original) AS label,
-                              d.document_number, n.text_original
-                       FROM document_nodes n JOIN documents d ON d.id = n.document_id
-                       JOIN document_versions v ON v.id = n.document_version_id
-                       WHERE n.id = ANY($1::uuid[]) AND n.review_status = 'approved'
-                         AND d.deleted_at IS NULL AND d.suspended_at IS NULL
-                         AND v.review_status = 'approved' AND v.retired_at IS NULL""",
-                    [UUID(item.node_id) for item in head],
-                )
-            }
+        texts = await self._head_texts(principal_id, head, clearance_rank=clearance_rank)
 
         def document(item: Candidate) -> str:
             row = texts.get(item.node_id)

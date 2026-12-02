@@ -8,7 +8,7 @@ Every evidence item must have a stable identity and be traceable back to:
 
 1. an immutable `document_version_id`;
 2. `document_nodes.id`;
-3. `source_spans.id`, page, original offset/length, and quads;
+3. `source_spans.id`, page, original offset/length (`quads` column defaults to `'[]'` and per-word PDF bbox highlighting is not implemented — see [pdf-anchor-coordinate-contract.en.md](pdf-anchor-coordinate-contract.en.md));
 4. the SHA-256 of the original PDF file;
 5. `as_of_date` and the reviewed effectivity (hiệu lực) status;
 6. the principal's permissions at the time the citation is opened.

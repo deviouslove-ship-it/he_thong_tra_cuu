@@ -10,6 +10,7 @@ this layer has already authorized — it performs no ACL of its own.
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import AsyncIterator, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
@@ -411,17 +412,20 @@ def _highlight(item: dict[str, Any]) -> str:
     signals = item["signals"]
     parts: list[str] = []
     if signals["deadlines_changed"]:
-        parts.append("thời hạn: " + ", ".join(
-            span["raw_text"] for span in signals["deadlines_changed"]))
+        deadlines = list(dict.fromkeys(span["raw_text"] for span in signals["deadlines_changed"]))
+        parts.append("thời hạn: " + ", ".join(deadlines))
     if signals["amounts_changed"]:
-        parts.append("mức tiền/số lượng: " + ", ".join(
-            span["raw_text"] for span in signals["amounts_changed"]))
+        amounts = list(dict.fromkeys(span["raw_text"] for span in signals["amounts_changed"]))
+        parts.append("mức tiền/số lượng: " + ", ".join(amounts))
     if signals["dates_changed"]:
-        parts.append("ngày: " + ", ".join(
-            f"{day:02d}/{month:02d}/{year}" for day, month, year in signals["dates_changed"]))
+        dates = list(dict.fromkeys(
+            f"{day:02d}/{month:02d}/{year}" for day, month, year in signals["dates_changed"]
+        ))
+        parts.append("ngày: " + ", ".join(dates))
     if signals["numbers_changed"]:
         # L13: table/speed/quantity numbers that are not amounts or dates.
-        parts.append("số liệu: " + ", ".join(signals["numbers_changed"]))
+        numbers = list(dict.fromkeys(signals["numbers_changed"]))
+        parts.append("số liệu: " + ", ".join(numbers))
     if signals["modality_shifted"]:
         parts.append("thay đổi mức độ bắt buộc/cho phép/cấm")
     if signals["exception_changed"]:
@@ -487,19 +491,31 @@ async def compare_documents(
             selection.left_document_id,
             selection.right_document_id,
         )
-        pairs = align_nodes(left_nodes, right_nodes, links, selection.mode)
-        items = [_item_view(index, pair, diff_pair(pair)) for index, pair in enumerate(pairs)]
-        ordered = changed_sorted(items)
-        counts = {kind: 0 for kind in
-                  ("added", "removed", "modified", "moved_or_renumbered", "unchanged")}
-        for item in items:
-            counts[item["change_kind"]] += 1
         doc_views, _, _ = await load_effectivity(
             connection,
             document_ids=[selection.left_document_id, selection.right_document_id],
             as_of=selection.as_of_date,
         )
-        comparison_id = uuid4()
+        left_meta = await _document_meta(connection, selection.left_document_id)
+        right_meta = await _document_meta(connection, selection.right_document_id)
+
+    def _compute_compare() -> tuple[list[dict[str, Any]], list[dict[str, Any]], dict[str, int]]:
+        pairs = align_nodes(left_nodes, right_nodes, links, selection.mode)
+        computed_items = [
+            _item_view(index, pair, diff_pair(pair)) for index, pair in enumerate(pairs)
+        ]
+        computed_ordered = changed_sorted(computed_items)
+        computed_counts = {
+            kind: 0
+            for kind in ("added", "removed", "modified", "moved_or_renumbered", "unchanged")
+        }
+        for item in computed_items:
+            computed_counts[item["change_kind"]] += 1
+        return computed_items, computed_ordered, computed_counts
+
+    items, ordered, counts = await asyncio.to_thread(_compute_compare)
+    comparison_id = uuid4()
+    async with _scoped(pool, principal_id) as connection:
         await append_audit(
             connection, principal_id=principal_id, action="document.compare",
             target_type="document", target_id=str(selection.left_document_id),
@@ -513,38 +529,38 @@ async def compare_documents(
                 "include_embeddings": selection.include_embeddings,
             },
         )
-        return {
-            "comparison_id": comparison_id,
-            "mode": selection.mode,
-            "as_of_date": selection.as_of_date,
-            "left_doc": {
-                **await _document_meta(connection, selection.left_document_id),
-                "version_id": left_version["id"],
-                "version_number": left_version["version_number"],
-                "effectivity": doc_views[str(selection.left_document_id)].model_dump(mode="json"),
-                "has_ocr": any(node.ocr for node in left_nodes),
-            },
-            "right_doc": {
-                **await _document_meta(connection, selection.right_document_id),
-                "version_id": right_version["id"],
-                "version_number": right_version["version_number"],
-                "effectivity": doc_views[str(selection.right_document_id)].model_dump(mode="json"),
-                "has_ocr": any(node.ocr for node in right_nodes),
-            },
-            "summary": {
-                "total_items": len(items),
-                **counts,
-                "high_impact_changes": sum(
-                    1 for item in ordered if item["impact_level"] == "high"),
-                "explicit_amendment_links": sum(
-                    1 for item in items if item["alignment_method"] == "explicit_amendment"),
-                "deterministic_highlights": [
-                    _highlight(item) for item in ordered[:MAX_HIGHLIGHTS]
-                ],
-            },
-            "items": ordered if selection.only_changes else items,
-            "disclaimer": DISCLAIMER,
-        }
+    return {
+        "comparison_id": comparison_id,
+        "mode": selection.mode,
+        "as_of_date": selection.as_of_date,
+        "left_doc": {
+            **left_meta,
+            "version_id": left_version["id"],
+            "version_number": left_version["version_number"],
+            "effectivity": doc_views[str(selection.left_document_id)].model_dump(mode="json"),
+            "has_ocr": any(node.ocr for node in left_nodes),
+        },
+        "right_doc": {
+            **right_meta,
+            "version_id": right_version["id"],
+            "version_number": right_version["version_number"],
+            "effectivity": doc_views[str(selection.right_document_id)].model_dump(mode="json"),
+            "has_ocr": any(node.ocr for node in right_nodes),
+        },
+        "summary": {
+            "total_items": len(items),
+            **counts,
+            "high_impact_changes": sum(
+                1 for item in ordered if item["impact_level"] == "high"),
+            "explicit_amendment_links": sum(
+                1 for item in items if item["alignment_method"] == "explicit_amendment"),
+            "deterministic_highlights": [
+                _highlight(item) for item in ordered[:MAX_HIGHLIGHTS]
+            ],
+        },
+        "items": ordered if selection.only_changes else items,
+        "disclaimer": DISCLAIMER,
+    }
 
 
 async def list_document_versions(
@@ -677,7 +693,9 @@ async def node_timeline_diff(
                 previous_nodes = await _load_side(
                     connection, prev_row["id"], side="previous", include_embeddings=True
                 )
-                pairs = align_nodes(previous_nodes, current_nodes, (), "versions")
+                pairs = await asyncio.to_thread(
+                    align_nodes, previous_nodes, current_nodes, (), "versions"
+                )
                 pair = next(
                     (item for item in pairs
                      if item.right is not None and node_id in item.right.member_node_ids),
@@ -687,7 +705,7 @@ async def node_timeline_diff(
                     previous = _side_view(pair.left)
                 else:
                     message = "Không tìm thấy Điều/Khoản tương ứng trong phiên bản trước."
-        node_diff = diff_pair(pair) if pair is not None else None
+        node_diff = await asyncio.to_thread(diff_pair, pair) if pair is not None else None
         amendments = await _node_amendments(
             connection,
             list(current.member_node_ids),

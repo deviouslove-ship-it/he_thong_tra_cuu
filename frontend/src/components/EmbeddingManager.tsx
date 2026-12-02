@@ -128,27 +128,54 @@ export function EmbeddingManager({ accessToken, onRegistryChanged }: EmbeddingMa
   const [statusMsg, setStatusMsg] = useState<string>();
   const [errorMsg, setErrorMsg] = useState<string>();
   const pending = useRef(false);
+  const loadInFlight = useRef(false);
+  const loadAbortRef = useRef<AbortController | null>(null);
 
   const load = useCallback(async () => {
+    if (loadInFlight.current) return;
+    loadInFlight.current = true;
+    const controller = new AbortController();
+    loadAbortRef.current = controller;
     try {
-      const data = await getAdminEmbeddings(accessToken);
+      const data = await getAdminEmbeddings(accessToken, { signal: controller.signal });
+      if (controller.signal.aborted) return;
       setOverview(data);
       setProfileId((current) => current || data.change.profile_id || data.route_profile_id
         || data.active_index?.profile_id || data.profiles[0]?.profile_id || "");
     } catch (caught) {
+      if (controller.signal.aborted) return;
       setErrorMsg(caught instanceof Error ? caught.message : "Không tải được trạng thái embedding.");
+    } finally {
+      if (loadAbortRef.current === controller) {
+        loadAbortRef.current = null;
+      }
+      loadInFlight.current = false;
     }
   }, [accessToken]);
 
   useEffect(() => {
     void load();
+    return () => {
+      loadAbortRef.current?.abort();
+    };
   }, [load]);
 
   const hasActiveJob = Boolean(overview?.jobs.some((job) => ACTIVE_JOB.has(job.status)));
   useEffect(() => {
     if (!hasActiveJob) return undefined;
-    const timer = setInterval(() => void load(), 3000);
-    return () => clearInterval(timer);
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const tick = async () => {
+      await load();
+      if (!cancelled) {
+        timer = setTimeout(() => void tick(), 3000);
+      }
+    };
+    timer = setTimeout(() => void tick(), 3000);
+    return () => {
+      cancelled = true;
+      if (timer !== undefined) clearTimeout(timer);
+    };
   }, [hasActiveJob, load]);
 
   async function run(action: () => Promise<void>) {
@@ -295,7 +322,7 @@ export function EmbeddingManager({ accessToken, onRegistryChanged }: EmbeddingMa
         <h2>Chọn / đổi model embedding</h2>
         {overview.profiles.length === 0 ? (
           <p className="evidence-meta">
-            Chưa có hồ sơ model vai trò embedding. Vào “1. Hồ sơ Mô hình”, chọn vai trò “Tạo vector
+            Chưa có hồ sơ mô hình vai trò embedding. Vào “1. Mô hình AI”, chọn vai trò “Tạo vector
             (embedding)”, lưu, phê duyệt rồi quay lại đây.
           </p>
         ) : (

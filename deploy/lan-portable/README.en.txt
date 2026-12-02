@@ -4,7 +4,7 @@ EVIDENCE RAG - PORTABLE LAN PACKAGE (WINDOWS, OFFLINE)
 Language / Ngon ngu: this is the English counterpart of README.txt (the Vietnamese original).
 Complete user guides: USER_GUIDE.en.md (English) and HUONG_DAN_SU_DUNG.vi.md (Vietnamese), same folder.
 
-This is a template for packaging the upgraded source (reviewed 2026-11-17).
+This is a template for packaging the upgraded source v1.6.0 (synced against source 2026-12-02).
 A new Portable package has not been verified. Check the delivered MANIFEST.json.
 
 Everything is in this folder: the web interface, the FastAPI server, PostgreSQL + pgvector (database,
@@ -85,7 +85,7 @@ MACHINE REQUIREMENTS
 7. CONFIGURATION  (config\evidence.env)
   Bind address, web port, PostgreSQL/Ollama ports, local AI settings, limits. After editing, run Stop-Server.bat
   then Start-Server.bat. Change a port if another program occupies it (the error message names the program).
-  Model profiles, AI assignment and embedding are edited in Admin Portal > AI Models. The local model
+  Model profiles, AI assignment and embedding are edited in Admin Portal > Mô hình AI & Kiểm toán (AI Models & Audit). The local model
   address in the Registry is synchronised by the launcher with the bundled Ollama port (21434),
   independent of any Ollama already installed on the machine.
   Bundled Local models: see MANIFEST.json (qwen3.5:4b for AI interpretation, search expansion, ranking,

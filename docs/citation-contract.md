@@ -4,7 +4,7 @@ Mỗi evidence phải có identity ổn định và truy ngược được tới
 
 1. `document_version_id` bất biến;
 2. `document_nodes.id`;
-3. `source_spans.id`, page, original offset/length, quads;
+3. `source_spans.id`, page, original offset/length (cột `quads` JSONB giữ mặc định `'[]'` và chưa vẽ highlight bbox trên PDF — xem [pdf-anchor-coordinate-contract.md](pdf-anchor-coordinate-contract.md));
 4. SHA-256 của file PDF gốc;
 5. `as_of_date` và trạng thái hiệu lực đã review;
 6. quyền của principal tại thời điểm mở citation.

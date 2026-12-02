@@ -2,7 +2,7 @@
 
 **Language / Ngôn ngữ:** [Tiếng Việt](cau-hoi-kiem-thu-vong-1.md) · English
 
-> **Note:** This English translation exists only so that you can understand the test questions and expected answers. The application does NOT support English queries — the interface and the 105-document corpus are Vietnamese. Always type the original Vietnamese question (the italic Vietnamese text kept below each translation) into the app.
+> **Note:** This English translation exists only so that you can understand the test questions and expected answers. The application does NOT support English queries — the interface and the test corpus are Vietnamese. Always type the original Vietnamese question (the italic Vietnamese text kept below each translation) into the app.
 
 Built from the content of the 30 round-1 files (20 text files, 10 scanned files). The reference answers were drafted by AI from the automatically extracted text of those very files, without outside knowledge. **A subject-matter officer must confirm them before they are used as the standard.**
 
@@ -93,6 +93,6 @@ Fifteen files (1–10, 15, 17, 21, 22, 23) are the sources of the answers; the o
 ## 4. Limitations
 
 - There are no TXT files among the 30 files (the two .txt files in the dataset are only accompanying information records).
-- Q9 and Q12 depend on the system distinguishing original, amending, and consolidated documents. Effect and amendments are not yet read automatically by the app.
-- Q2, Q11, Q14 can only be answered once there is a way to browse and cite scanned files (page-level citation without highlighting has been accepted).
+- Q9 and Q12 depend on the system distinguishing original, amending, and consolidated documents. (Note from source v1.6.0: automatic effectivity/amendment extraction and AI relation proposals are now implemented in `backend/app/effectivity/`, while final legal verification still requires human approval.)
+- Q2, Q11, Q14 require browsing and citing scanned files with page-level citation without highlighting. (Note from source v1.6.0: scanned-PDF OCR + page-by-page review and single-page Ollama vision OCR are now implemented via `0015_ocr_page_review.sql` and `backend/app/documents/ocr.py`.)
 - The reference answers may need adjustment if a subject-matter officer reads the application differently, especially Q12, Q13, Q15.

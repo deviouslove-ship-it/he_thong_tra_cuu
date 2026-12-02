@@ -49,10 +49,10 @@ Evidence with `repealed`/`suspended`/`not_yet_effective`:
 - blocks the whole conclusion when it is the top-ranked evidence, or when it matches the Article (Điều) plus the document number the user asked for by name;
 - in every other case it is only removed from the conclusion and the suggestions, and it still appears as an evidence card with an effectivity (hiệu lực) label; the result is at most “có điều kiện” (“conditional”); the “Lưu ý khi áp dụng thực tế” (“Notes for practical application”) section names the evidence that was removed.
 
-### 2.6. The AI chooses evidence (căn cứ) (API and Local)
+### 2.6. The AI chooses evidence (căn cứ) (historical 2026-11-05: API and Local; Local/LAN-only since v1.6.0 / ADR-011)
 
 - The connection to the model is at most 5 s (`connect`); the read still follows `EVIDENCE_AI_TIMEOUT_SECONDS`.
-- A model profile that cannot connect, that times out, or that is cancelled because it exceeded the evidence-selection budget is skipped for 60 s on later turns (stored in the process RAM). A successful “Kiểm tra kết nối” (Check connection) in the Admin Portal clears this state immediately.
+- A model profile that cannot connect (`AdapterError.unreachable`) enters a 60 s cooldown on later turns (`UNREACHABLE_COOLDOWN_SECONDS`, stored in process RAM; in current `runtime.py`, plain read timeouts return `ai_timeout` without triggering the 60 s cooldown). A successful “Kiểm tra kết nối” (Check connection) in the Admin Portal clears this state immediately.
 - The prompt sends only the first 8 evidence items (the same number that may be used for the conclusion), each cut to at most 1,200 characters, so a model running on CPU still fits the budget.
 
 ### 2.7. Re-check evidence (căn cứ) after every turn

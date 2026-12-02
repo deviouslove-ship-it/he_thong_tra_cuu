@@ -509,22 +509,3 @@ async def semantic_candidates(
         *params,
     )
     return [(row["node_id"], row["document_id"], float(row["similarity"])) for row in rows]
-
-
-async def missing_vectors(connection: Any, index_id: UUID | None,
-                          version_ids: Sequence[UUID]) -> int:
-    """Approved nodes in scope without a vector in the active index (reported in scope)."""
-
-    if index_id is None:
-        return int(await connection.fetchval(
-            "SELECT count(*) FROM document_nodes WHERE document_version_id = ANY($1::uuid[])"
-            " AND review_status = 'approved'",
-            list(version_ids),
-        ))
-    return int(await connection.fetchval(
-        """SELECT count(*) FROM document_nodes n
-           WHERE n.document_version_id = ANY($1::uuid[]) AND n.review_status = 'approved'
-             AND NOT EXISTS (SELECT 1 FROM node_embeddings e
-                             WHERE e.embedding_index_id = $2 AND e.document_node_id = n.id)""",
-        list(version_ids), index_id,
-    ))

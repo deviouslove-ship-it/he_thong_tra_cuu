@@ -53,15 +53,9 @@ tài khoản dùng mật khẩu `EVIDENCE_BOOTSTRAP_PASSWORD`, bắt buộc đ�
 | `reviewer` | `REVIEWER` | Thẩm định, phê duyệt/từ chối bản nháp |
 | `chuyenvien` | `USER` | Hỏi đáp và tìm kiếm văn bản |
 
-Quy trình nghiệp vụ mẫu: `chuyenvien` tra cứu được ngay khi đã có văn bản được duyệt;
-`curator` nạp tệp và gửi bản nháp; `reviewer` (phải là người khác) thẩm định rồi phê duyệt —
-người gửi không thể tự duyệt bản của chính mình; `admin` cấp danh mục tra cứu cho `curator`,
-và cấp cho `reviewer` cả danh mục tra cứu lẫn **Danh mục được xác nhận hiệu lực (người duyệt)**
-trong **Tài khoản & Phân quyền**.
+Quy trình nghiệp vụ mẫu: mặc định tài khoản mới có `all_categories = false` (khi seed lần đầu, chỉ `chuyenvien` được cấp danh mục khởi tạo); `curator` nạp tệp và gửi bản nháp; `reviewer` (phải là người khác) thẩm định rồi phê duyệt — người gửi không thể tự duyệt bản của chính mình. Trong **Tài khoản & Phân quyền**, `admin` cấp cho `curator` và `reviewer` quyền **Truy cập tất cả danh mục** hoặc từng **Danh mục được tra cứu**, và cấp riêng cho `reviewer` **Danh mục được xác nhận hiệu lực (người duyệt)**.
 
-Với gói Portable phát hành sẵn, mật khẩu demo của từng tài khoản nằm trong `Acount_Demo.md` ở
-thư mục gốc của gói ZIP. Đó là mật khẩu demo, không phải mật khẩu vận hành: đổi ngay sau khi
-nhận, hoặc đặt lại trong Admin Portal → **Tài khoản & Phân quyền** trước khi dùng thật.
+Với gói LAN Portable bàn giao thử kèm `Acount_Demo.md` ở thư mục gốc của gói ZIP, đó là mật khẩu demo, không phải mật khẩu vận hành: đổi ngay sau khi nhận, hoặc đặt lại trong Admin Portal → **Tài khoản & Phân quyền** trước khi dùng thật. Gói sạch từ `deploy/portable/` tự sinh mật khẩu ngẫu nhiên vào `secrets\first-login.txt`.
 
 ### Gói chạy sẵn để chép sang máy khác (không cần cài đặt)
 
@@ -111,8 +105,9 @@ quyền hay trạng thái duyệt.
   Kết quả AI được đánh dấu chưa đối chiếu thủ công, có thể sao chép hoặc mở trang gốc; không
   tự sửa nguồn, tạo vector hay trở thành trích dẫn đã xác minh. OCR AI mặc định tắt và cần
   người vận hành bật rõ ràng.
-- **Tìm kiếm văn bản** (một trang, trên tìm toàn diện G2): theo nghĩa, đủ các từ, chính xác
-  cụm từ; lọc danh mục, loại văn bản, hiệu lực, thời gian; gộp theo văn bản, phân trang; kết
+- **Tìm kiếm văn bản** (một trang, trên tìm toàn diện G2): **Tìm theo nghĩa (toàn diện)**,
+  **Tìm đủ các từ**, **Tìm chính xác cụm từ**; lọc danh mục, loại văn bản, cấp độ mật (trong
+  giới hạn thẩm quyền), hiệu lực tại ngày, phạm vi thời gian; gộp theo văn bản, phân trang; kết
   quả chỉ khớp một phần ở nhóm riêng. Hỗ trợ mở nhanh đối chiếu từ thẻ kết quả (**So sánh**).
 - **So sánh 2 văn bản & phiên bản**: 3 chế độ — so sánh hai phiên bản đã duyệt của cùng văn
   bản (gồm cả bản đã rút về lịch sử), so sánh văn bản gốc – sửa đổi/bổ sung hai chiều qua
@@ -129,9 +124,11 @@ quyền hay trạng thái duyệt.
 - **Admin Portal**: [Quản lý văn bản](docs/HUONG_DAN_SU_DUNG_VA_CAU_HINH_AI.md#quản-lý-văn-bản)
   hỗ trợ tìm/lọc, chi tiết, lịch sử phiên bản, sửa OCR, tạm ngừng và xóa mềm theo quyền.
   Cổng quản trị còn có tài liệu & duyệt nguồn, danh mục,
-  tài khoản RBAC/ABAC, **Thẩm định mâu thuẫn** (CURATOR/REVIEWER xác nhận/bỏ qua và tạo đề xuất
-  sửa đổi luôn ở trạng thái `draft` trước khi qua quy trình **Hiệu lực**), **Thứ bậc văn bản**
-  (SYS_ADMIN quản lý `legal_authority_rules`), **Mô hình AI & Kiểm toán** (hồ sơ Local/LAN, định tuyến theo giai đoạn,
+  tài khoản RBAC/ABAC, **Thẩm định mâu thuẫn** (hiển thị trong Admin Portal cho `REVIEWER` —
+  Kiểm duyệt viên; endpoint hậu kiểm của backend cũng nhận `CURATOR`/`REVIEWER` qua
+  `require_document_reviewer` — để xác nhận/bỏ qua và tạo đề xuất sửa đổi luôn ở trạng thái
+  `draft` trước khi qua quy trình **Hiệu lực văn bản**), **Thứ bậc văn bản** (SYS_ADMIN quản lý
+  `legal_authority_rules`), **Mô hình AI & Kiểm toán** (hồ sơ Local/LAN, định tuyến theo giai đoạn,
   kiểm tra kết nối, Embedding, nhật ký kiểm toán chuỗi băm).
 - **Nạp tài liệu & bảo vệ PDF**: PDF, Word (`.docx`, `.doc`) và TXT. Word/TXT được vẽ thành một PDF có
   lớp chữ (cùng nội dung, cùng kết quả mỗi lần) để dùng chung một đường trích dẫn; tệp gốc
@@ -140,7 +137,8 @@ quyền hay trạng thái duyệt.
   `/RichMedia`, `/SubmitForm`, `/ImportData`, `/XFA`, hành động `/OpenAction`/`/AA` nguy hiểm)
   mà không sửa byte gốc (bảo toàn `SHA-256`, chữ ký số và lớp chữ OCR `Tr=3`); mọi endpoint trả
   PDF đều gắn `Content-Security-Policy` cấm script. PDF scan cần OCR (Tesseract). Nạp hàng loạt
-  theo cây thư mục: `scripts/import_official_corpus.py` (xem [`test-data/README.md`](test-data/README.md)).
+  theo cây thư mục: `scripts/import_official_corpus.py` (xem [`test-data/README.md`](test-data/README.md);
+  lưu ý cờ `--no-remote` cũ tham chiếu cột `remote_processing_allowed` đã bị gỡ ở migration `0019`).
 - **AI (chỉ Local / LAN)**: hệ thống chạy duy nhất ở chế độ `LOCAL` (Ollama, vLLM, llama.cpp hoặc endpoint tương thích OpenAI `/v1` trên loopback hoặc IP LAN được phép qua `EVIDENCE_AI_ALLOWED_LAN_ENDPOINTS`, kèm biến tùy chọn `EVIDENCE_LOCAL_AI_TOKEN` nếu máy chủ LAN yêu cầu Bearer token), định tuyến theo giai đoạn (`answer`, `summarize`, `expand`, `relation`, `label`, `embedding`, `rerank`, `ocr`). Đã loại bỏ hoàn toàn AI API đám mây và kho khóa API. Stage `ocr` chỉ dùng hồ sơ Ollama vision cục bộ (loopback) và worker mặc định tắt. Trong hỏi đáp, model chỉ chọn tối đa 3 căn cứ trong số căn cứ đã kiểm nguồn; ở "Diễn giải AI" (`summarize`), mỗi ý được kiểm bằng mã trên căn cứ đính kèm; model không bao giờ sinh trích dẫn nguyên văn. Source đã thử `qwen3.5:4b` cho text/vision và `qwen3-embedding:0.6b` (1.024 chiều) cho embedding; model thực tế vẫn do Registry cấu hình. Model lỗi/chậm thì hệ thống vẫn trả căn cứ gốc. Mô hình đề xuất và cấu hình máy: [`docs/ai-model-recommendations.md`](docs/ai-model-recommendations.md).
 - **Quan hệ hiệu lực cấp Điều/Khoản/Điểm**: hỗ trợ đề xuất thay thế, sửa đổi, bổ sung và bãi bỏ;
   người có quyền duyệt xác nhận quan hệ và ngày áp dụng riêng của từng mục. Quan hệ thay thế có

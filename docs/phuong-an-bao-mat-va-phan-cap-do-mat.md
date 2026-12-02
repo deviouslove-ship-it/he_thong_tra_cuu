@@ -1,7 +1,7 @@
 # Phương án đảm bảo an ninh, an toàn dữ liệu, phân cấp độ mật văn bản và phân quyền tra cứu
 
-> **Trạng thái:** Đã triển khai và kiểm thử hoàn chỉnh (28/11/2026).  
-> **Ngày lập:** 2026-11-28  
+> **Trạng thái:** Đã triển khai và kiểm thử (28/11/2026); bổ sung `0023`–`0024` và đồng bộ tài liệu 02/12/2026.  
+> **Ngày lập:** 2026-11-28 · **Đồng bộ:** 2026-12-02  
 > **Tài liệu liên quan:** [threat-model.md](threat-model.md)
 
 ---
@@ -46,7 +46,7 @@ Mọi phép so sánh quyền trong CSDL và ứng dụng đều dùng cột số
 - **Chống trùng lặp & Toàn vẹn nguồn:** Chặn trùng SHA-256 file PDF (`409 DUPLICATE_PDF_HASH`) tại `backend/app/api/v1/admin.py`; phát hiện trùng toàn bộ nội dung văn bản gốc qua `native_text_fingerprint_v1` tại `backend/app/documents/deduplication.py`; kiểm tra SHA-256 trước khi trả tệp tại `backend/app/documents/provenance.py` và `backend/app/api/v1/original_response.py`.
 - **Nhật ký kiểm toán nối chuỗi băm:** Bảng `audit_events` nối chuỗi SHA-256 có `pg_advisory_xact_lock` và hàm kiểm tra toàn vẹn `verify_audit_chain()` tại `backend/app/audit.py`.
 
-### 3.2. Các khoảng trống bảo mật tầng code cần xử lý
+### 3.2. Các khoảng trống bảo mật tầng code trước khi triển khai (đã xử lý trong mục 4)
 
 1. **Cột độ mật chưa được thực thi:** `documents.classification_level` đã tồn tại trong `0001_core.sql` nhưng chưa được kiểm tra ở bất kỳ truy vấn tìm kiếm, API hay giao diện nào.
 2. **Thiếu bậc độ mật của tài khoản (`clearance_rank`) & phạm vi toàn kho (`all_categories`):** Tài khoản `USER`, `CURATOR`, `REVIEWER` chưa phân biệt 4 bậc độ mật (`0..3`).
@@ -107,7 +107,7 @@ Giữ nguyên 5 vai trò hiện tại trong `backend/app/auth_acl/policy.py`: `U
 - **Helper ngữ cảnh giao dịch tập trung `set_security_context(connection, principal)`:** Thiết lập đồng bộ `app.user_id` và `app.clearance_rank` trong transaction thay cho các lời gọi rời rạc.
 - **PostgreSQL Row-Level Security (RLS):**
   - Tạo vai trò DB ứng dụng không có `SUPERUSER` và `NOBYPASSRLS`.
-  - Bật `ENABLE ROW LEVEL SECURITY` và `FORCE ROW LEVEL SECURITY` trên các bảng: `documents`, `document_versions`, `document_nodes`, `source_pages`, `source_spans`, `node_embeddings`, `node_amendments`, `document_ocr_edits`, `conflict_runs`, `conflict_findings`.
+  - Bật `ENABLE ROW LEVEL SECURITY` và `FORCE ROW LEVEL SECURITY` trên các bảng: `documents`, `document_versions`, `document_nodes`, `source_pages`, `source_spans`, `node_embeddings`, `node_amendments`, `document_ocr_edits`, `conflict_review_runs`, `conflict_findings`.
   - Hàm SQL chuẩn `app_document_readable(doc_id UUID)` kiểm tra đồng thời:
     1. Tài khoản còn hoạt động (`disabled_at IS NULL`), `clearance_rank >= d.classification_rank`, chưa hết `clearance_expires_at`.
     2. Văn bản còn hiệu lực hiển thị (`deleted_at IS NULL`, `suspended_at IS NULL`, `classification_state <> 'recalled'`).
@@ -160,14 +160,14 @@ Giữ nguyên 5 vai trò hiện tại trong `backend/app/auth_acl/policy.py`: `U
 
 Sau khi hoàn thiện mã nguồn bảo mật 4 cấp (`0020`–`0021`), hệ thống đã được tinh chỉnh và hoàn thiện thêm các hạng mục sau:
 
-1. **Đơn giản hóa phân quyền danh mục tra cứu (`0022_authorized_categories_all_categories.sql`):**
-   - Loại bỏ khối **Danh mục được phép tra cứu (ABAC)** dư thừa trong màn hình quản lý tài khoản của `SYS_ADMIN` do phạm vi tra cứu tài liệu đã đi theo phân cấp độ mật (`0 = Thường`, `1 = Mật`, `2 = Tối mật`, `3 = Tuyệt mật`).
-   - Tài khoản mặc định có `all_categories = true`; khi gắn vai trò `REVIEWER`, quản trị viên chỉ cần chỉ định **Danh mục được xác nhận hiệu lực** (tự động chọn sẵn các danh mục đang hoạt động nếu quản trị chưa tích chọn), và vẫn giữ cơ chế ngoại lệ `explicit_acl_only` (`document_acl`) trên từng tài liệu khi cần khoanh vùng riêng.
+1. **Mở rộng view tra cứu theo cấp độ mật (`0022_authorized_categories_all_categories.sql`) & giữ ABAC theo danh mục:**
+   - Cập nhật view `authorized_categories` để tài khoản bật `all_categories = TRUE` tự động truy cập mọi danh mục đang hoạt động đạt ngưỡng `clearance_rank`; đồng thời **giữ nguyên** mặc định `users.all_categories BOOLEAN NOT NULL DEFAULT FALSE` (`0020_classification_and_clearance.sql`) và khối **Danh mục được tra cứu** (`Truy cập tất cả danh mục` + danh sách danh mục) trên form tài khoản để `SYS_ADMIN` vẫn phân quyền chi tiết từng danh mục khi cần.
+   - Khi gắn vai trò `REVIEWER`, form tự chọn sẵn các danh mục đang hoạt động ở ô **Danh mục được xác nhận hiệu lực (người duyệt)** nếu quản trị viên chưa tích chọn, và vẫn giữ cơ chế ngoại lệ `explicit_acl_only` (`document_acl`) trên từng tài liệu khi cần khoanh vùng riêng.
 2. **Chuẩn hóa tiếng Việt 100%, rà soát luồng nghiệp vụ và nâng cấp bộ biểu tượng (Phương án A):**
-   - Việt hóa toàn bộ tên vai trò (`USER` → `Chuyên viên tra cứu`, `CURATOR` → `Biên tập dữ liệu`, `REVIEWER` → `Kiểm duyệt viên`, `SYS_ADMIN` → `Quản trị hệ thống`, `AUDITOR` → `Kiểm toán viên`), nhãn nhật ký kiểm toán, nhãn cơ quan ban hành trong quy tắc thứ bậc (`AuthorityRulesPanel`, xóa mã regex thô và mã quy tắc tiếng Anh) và xóa toàn bộ ghi chú giải thích nội bộ dư thừa trên các trang người dùng/kiểm duyệt.
-   - Vá logic luồng: giới hạn tab thẩm định mâu thuẫn (`admin triage`) cho đúng quyền `REVIEWER`, bổ sung bộ chọn tài liệu trực tiếp trên màn hình hiệu lực (`EffectivityReviewPanel`).
+   - Việt hóa toàn bộ tên vai trò đúng theo `roleLabels.ts` (`USER` → `Người tra cứu`, `CURATOR` → `Biên tập nguồn`, `REVIEWER` → `Thẩm định nguồn`, `SYS_ADMIN` → `Quản trị hệ thống`, `AUDITOR` → `Kiểm toán`), nhãn nhật ký kiểm toán, nhãn cơ quan ban hành trong quy tắc thứ bậc (`AuthorityRulesPanel`, xóa mã regex thô và mã quy tắc tiếng Anh) và xóa toàn bộ ghi chú giải thích nội bộ dư thừa trên các trang người dùng/kiểm duyệt.
+   - Vá logic luồng: ẩn tab **Thẩm định mâu thuẫn** (`admin triage`) khỏi giao diện quản trị với tài khoản không có vai trò `REVIEWER` (`canReview`; lưu ý API backend dùng `require_document_reviewer` nên vẫn chấp nhận `CURATOR`/`REVIEWER`), bổ sung bộ chọn tài liệu trực tiếp trên màn hình hiệu lực (`EffectivityReviewPanel`).
    - Nâng cấp toàn diện giao diện bằng bộ icon offline `lucide-react` (`^1.83.0`) đóng gói nội bộ qua Vite (không gọi CDN ngoài).
-3. **Kết quả kiểm thử sau cùng:**
-   - Backend trên PostgreSQL 18.6 + `pgvector`: `pytest tests -q` đạt `451 passed, 1 warning`, `ruff check app tests` và `mypy app` (`121` file nguồn) sạch lỗi.
+3. **Kết quả kiểm thử & mở rộng migration (`0023`–`0024`):**
+   - Tại mốc `28/11/2026` (`22` cặp migration `0001`–`0022`): Backend trên PostgreSQL 18.6 + `pgvector` đạt `451 passed, 1 warning`, `ruff check app tests` và `mypy app` (`121` file nguồn) sạch lỗi.
    - Frontend: `npm run lint` (0 lỗi), `npm run build` (`vite build` thành công), `npm test` (`25` file test / `132` test case pass).
-   - Bộ kiểm định repo (`validate_migrations.py` xác nhận `22` cặp migration, `validate_no_literal_runtime_paths.py`, `export_openapi.py --check`) đạt 100%.
+   - Hiện tại repo có **24** cặp migration (`0001`–`0024`, bổ sung `0023_admin_safeguards` và `0024_rls_search_performance`); xem số liệu kiểm thử mới nhất tại [implementation-status.md](implementation-status.md).

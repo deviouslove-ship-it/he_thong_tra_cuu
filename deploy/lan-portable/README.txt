@@ -4,7 +4,7 @@ EVIDENCE RAG - BẢN CHẠY DI ĐỘNG CHO MẠNG LAN (WINDOWS, OFFLINE)
 Ngôn ngữ / Language: Tiếng Việt (bản gốc) · English: README.en.txt cùng thư mục.
 Hướng dẫn sử dụng đầy đủ: HUONG_DAN_SU_DUNG.vi.md (tiếng Việt) và USER_GUIDE.en.md (English), cùng thư mục.
 
-Đây là mẫu hướng dẫn cho lần đóng gói từ source nâng cấp (rà soát 17/11/2026).
+Đây là mẫu hướng dẫn cho lần đóng gói từ source nâng cấp v1.6.0 (đối chiếu source 02/12/2026).
 Chưa xác nhận một gói Portable mới; đối chiếu MANIFEST.json của gói thực nhận.
 
 Mọi thứ nằm trong thư mục này: giao diện web, máy chủ FastAPI, PostgreSQL + pgvector (cơ sở dữ
@@ -41,7 +41,7 @@ YÊU CẦU MÁY CHẠY
   (hoặc chạy tools\Trust-LAN-CA.bat với quyền Administrator trên máy trạm / triển khai qua GPO)
   để trình duyệt tin cậy hoàn toàn không hiện cảnh báo chứng chỉ.
   Tài khoản, vai trò, quyền theo danh mục (ACL) và nhật ký kiểm toán được giữ trong cơ sở dữ liệu của gói.
-  Tài khoản demo: xem file tài khoản ở thư mục gốc nếu gói thử nghiệm có kèm; không sao chép mật khẩu vào tài liệu công khai.
+  Tài khoản demo: xem file Acount_Demo.md ở thư mục gốc nếu gói thử nghiệm có kèm; không sao chép mật khẩu vào tài liệu công khai.
   Đổi mật khẩu sau khi nhận (xem HUONG_DAN_SU_DUNG.vi.md, mục 0).
   Phiên đăng nhập cũ không được mang theo, mọi người đăng nhập lại.
 
@@ -85,7 +85,7 @@ YÊU CẦU MÁY CHẠY
 7. CẤU HÌNH  (config\evidence.env)
   Địa chỉ nghe, cổng web, cổng PostgreSQL/Ollama, chế độ AI, giới hạn. Sửa xong chạy Stop-Server.bat
   rồi Start-Server.bat. Đổi cổng nếu bị chương trình khác chiếm (thông báo lỗi nêu rõ chương trình).
-  Hồ sơ model, phân công AI và embedding chỉnh trong Admin Portal > Mô hình AI. Địa chỉ model cục bộ
+  Hồ sơ model, phân công AI và embedding chỉnh trong Admin Portal > Mô hình AI & Kiểm toán. Địa chỉ model cục bộ
   trong Registry được bộ khởi động đồng bộ với cổng Ollama đi kèm (cổng 21434), không phụ thuộc
   Ollama đã cài sẵn trên máy (nếu có).
   Model Local đi kèm: xem MANIFEST.json (qwen3.5:4b cho Diễn giải AI, mở rộng tìm kiếm, xếp hạng,

@@ -5,7 +5,7 @@ English counterpart of `docs/architecture-decisions/ADR-011-local-only-ai-runtim
 # ADR-011 — Local/LAN-Only AI Runtime (v1.6.0), System Rebranding, and Removal of External AI APIs
 
 - Date: 2026-11-28
-- Status: Implemented (version `1.6.0`)
+- Status: Implemented (version `1.6.0`) — **Tauri/Orb desktop items in section 5 were superseded on 2026-11-29 by [ADR-012](ADR-012-mandatory-lan-https-pdf-safety-and-web-only.en.md)**
 - Partially supersedes: external `API` mode, Hybrid Auto, `public` zone profiles, `escalation_profile_id`, `deep_analysis`, cost caps, `remote_ai_allowed` / `remote_processing_allowed` / `remote_embedding_allowed` flags, and DPAPI key storage (`secret_store.py`, `secret_ref`) in ADR-000, ADR-002, ADR-004, and ADR-007.
 
 ## 1. Context
@@ -33,11 +33,12 @@ The system has been standardized to run strictly on local or allowlisted private
    - Admin Portal model setup uses a single **Thêm mô hình AI** action and **Cấu hình mô hình AI nội bộ** form.
    - Removes `.mode-badge` from the top bar.
 
-5. **System identity and footer (v1.6.0)**:
-   - System title (header, browser tab, Tauri main window): **Hệ thống tra cứu, tổng hợp và phân tích**.
+5. **System identity and footer (v1.6.0 — Tauri/Orb desktop items below reflect 2026-11-28 before removal on 2026-11-29 per [ADR-012](ADR-012-mandatory-lan-https-pdf-safety-and-web-only.en.md))**:
+   - System title (header, browser tab, historical Tauri main window): **Hệ thống tra cứu, tổng hợp và phân tích**.
    - Subtitle (header & login): **Nền tảng tổng hợp dữ liệu, đối chiếu quy định, rà soát mâu thuẫn và kiểm chứng tính thống nhất của văn bản**.
-   - Desktop Orb window (`src-tauri/tauri.conf.json`): **Hệ thống tra cứu, tổng hợp và phân tích — Trợ lý** (`84x84` logical px).
-   - Chat assistant label (`ChatAgentDock`): **Trợ lý phân tích văn bản**.
+   - Login heading: **Đăng nhập Hệ thống tra cứu, tổng hợp và phân tích**.
+   - Historical Desktop Orb window (`src-tauri/tauri.conf.json`, removed in ADR-012): **Hệ thống tra cứu, tổng hợp và phân tích — Trợ lý** (`84x84` logical px).
+   - Historical Chat assistant label (`ChatAgentDock`, removed in ADR-012): **Trợ lý phân tích văn bản**.
    - Two-line footer: `© 2026 Tuấn Anh. Phát hành theo giấy phép Apache-2.0.` and `Phiên bản 1.6.0 (28/11/2026)`.
 
 ## 3. Consequences and verification

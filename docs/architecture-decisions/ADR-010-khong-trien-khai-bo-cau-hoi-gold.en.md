@@ -7,7 +7,7 @@ English counterpart of `docs/architecture-decisions/ADR-010-khong-trien-khai-bo-
 - Date: 2026-11-09
 - Status: Accepted
 - Decided by: the project owner
-- Partially supersedes: the material on Gold, the trap set, held-out, and the condition “without Gold, do not yet report correct/complete” (“đúng/đủ”) in [ADR-000](ADR-000.md) (ADR-000.07), [ADR-003](ADR-003-rag-anything-selective-adoption.md) and [ADR-005](ADR-005-search-v1.md).
+- Partially supersedes: the material on Gold, the trap set, held-out, and the condition “without Gold, do not yet report correct/complete” (“đúng/đủ”) in [ADR-000](ADR-000.en.md) (ADR-000.07), [ADR-003](ADR-003-rag-anything-selective-adoption.en.md) and [ADR-005](ADR-005-search-v1.en.md).
 
 ## 1. Context
 

@@ -4,9 +4,11 @@ English counterpart of `test-data/README.md`. The Vietnamese file is the origina
 
 # Trial data
 
-## `van-ban/`
+## `van-ban/` *(not tracked in Git; staged from trial corpus)*
 
-Official administrative documents (văn bản) used to try the application, copied from the source directory supplied by the owner. Each subdirectory is one category (danh mục). Each file sits in the correct root folder of that category. The administrative documents are public on the Internet, so the categories are created with `remote_processing_allowed` turned on (turn it off with `--no-remote` when loading).
+Official administrative documents (văn bản) used to try the application, copied from the source directory supplied by the owner. Each subdirectory is one category (danh mục). Each file sits in the correct root folder of that category.
+
+> **Note since v1.6.0 (`0019_local_only_cleanup.sql`):** `categories.remote_processing_allowed` and remote AI processing were removed completely. `scripts/import_official_corpus.py` currently still defines `--no-remote` and passes `remote_processing_allowed` to `create_category()`, which will fail category creation on the `0019+` schema unless updated.
 
 | Directory | Category (danh mục) (code) | Files |
 |---|---|---|

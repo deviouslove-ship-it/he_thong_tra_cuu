@@ -2,7 +2,7 @@
 
 **Language / Ngôn ngữ:** [Tiếng Việt](../vi/ARCHITECTURE_OVERVIEW.md) · English
 
-A short architecture overview updated on 2026-11-29 (version `1.6.0` — local/LAN-only AI standardization per [ADR-011](../architecture-decisions/ADR-011-local-only-ai-runtime.en.md); mandatory LAN HTTPS, PDF active-content blocking, and removal of the Tauri desktop shell per [ADR-012](../architecture-decisions/ADR-012-mandatory-lan-https-pdf-safety-and-web-only.en.md)) from the repository code and documents; includes one-page OCR AI, Document Comparison, and Conflict & Authority Review. Details: [System description](SYSTEM_DESCRIPTION.md) and the ADRs in `docs/architecture-decisions/` (English siblings `ADR-*.en.md`).
+A short architecture overview updated on 2026-12-02 (version `1.6.0` — local/LAN-only AI standardization per [ADR-011](../architecture-decisions/ADR-011-local-only-ai-runtime.en.md); mandatory LAN HTTPS, PDF active-content blocking, and removal of the Tauri desktop shell per [ADR-012](../architecture-decisions/ADR-012-mandatory-lan-https-pdf-safety-and-web-only.en.md)) from the repository code and documents; includes one-page OCR AI, Document Comparison, Conflict & Authority Review, and migrations `0001`–`0024`. Details: [System description](SYSTEM_DESCRIPTION.md) and the ADRs in `docs/architecture-decisions/` (English siblings `ADR-*.en.md`).
 
 ## Components
 
@@ -66,7 +66,7 @@ flowchart TB
 5. **Read one scanned page in chat**: USER selects a document/page → API checks ACL and revision → prefers stored text; if image reading is needed, it renders only that page → local Ollama vision profile → temporary unverified output, without changing sources or vectors. The worker is disabled by default.
 6. **Admin OCR correction**: CURATOR selects a page → AI creates a proposal → user compares/edits → apply as a new draft → a different REVIEWER checks and approves.
 7. **Document comparison**: USER picks one of 3 modes (versions, base vs. amending/supplementing, cross-document) → API checks ACL → aligns clauses and extracts deterministic normative signals → per-page original view or optional citation-checked AI summary.
-8. **Conflict & authority review**: USER selects 2–20 documents or 1 category → API/worker runs deterministic clause matching and evaluates `legal_authority_rules` → optional AI screening runs on configured local/LAN models → CURATOR/REVIEWER triages in Admin, creating `draft` amendment proposals only.
+8. **Conflict & authority review**: USER selects 2–20 documents or 1 category → API/worker runs deterministic clause matching and evaluates `legal_authority_rules` → optional AI screening runs on configured local/LAN models → `REVIEWER` triages in Admin Portal (**Thẩm định mâu thuẫn**; backend `api/v1/conflicts.py` accepts `require_document_reviewer`), creating `draft` amendment proposals only.
 
 ## Principles and where they live
 
@@ -81,7 +81,7 @@ flowchart TB
 | Local/LAN-only AI (loopback or allowlisted LAN `/v1`); external APIs removed | `model_registry/runtime.py`, `stages.py`, ADR-011 |
 | Tamper-evident audit | `audit.py` |
 | Only the requested page image uses a local profile; output does not become approved evidence automatically | `documents/page_text.py`, `documents/ocr_ai_jobs.py`, `model_registry/runtime.py` |
-| Deterministic diff with quote verification; per-page original check enforces ACL/SHA-256 | `analysis/signals.py`, `comparison/`, `api/v1/compare.py` |
+| Deterministic diff with quote verification; per-page original check enforces ACL/SHA-256 | `analysis/signals.py`, `comparison/`, `api/v1/comparison.py` |
 | Conflict findings & hierarchy are advisory; triage writes `draft` proposals only | `conflicts/precedence.py`, `conflicts/detector.py`, `conflicts/worker.py`, `api/v1/conflicts.py` |
 
 ## Deployment shapes
@@ -90,4 +90,4 @@ flowchart TB
 - Clean portable package (mandatory HTTPS): `deploy/portable/`.
 - Offline LAN package with local models (mandatory HTTPS): `deploy/lan-portable/`.
 
-The source includes a one-page OCR AI flow (tested with `qwen3.5:4b`), Document & Version Comparison, Conflict & Authority Review, the v1.6.0 local/LAN-only overhaul (2026-11-28), and mandatory LAN HTTPS / PDF active-content blocking / 100% Web hardening (2026-11-29); the active model remains a Model Registry setting. See the [2026-11-17 review report](../evidence/qwen35-upgrade/REVIEW_FIXES_2026-11-17.md), [ADR-011](../architecture-decisions/ADR-011-local-only-ai-runtime.en.md), [ADR-012](../architecture-decisions/ADR-012-mandatory-lan-https-pdf-safety-and-web-only.en.md) and [implementation status](../implementation-status.en.md).
+The source includes a one-page OCR AI flow (tested with `qwen3.5:4b`), Document & Version Comparison, Conflict & Authority Review, the v1.6.0 local/LAN-only overhaul (2026-11-28), mandatory LAN HTTPS / PDF active-content blocking / 100% Web hardening (2026-11-29), and `0023`–`0024` admin/RLS/search optimizations (2026-12-01–02); the active model remains a Model Registry setting. See the [2026-11-17 review report](../evidence/qwen35-upgrade/REVIEW_FIXES_2026-11-17.md), [ADR-011](../architecture-decisions/ADR-011-local-only-ai-runtime.en.md), [ADR-012](../architecture-decisions/ADR-012-mandatory-lan-https-pdf-safety-and-web-only.en.md) and [implementation status](../implementation-status.en.md).

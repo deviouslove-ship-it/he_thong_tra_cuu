@@ -348,7 +348,7 @@ export function ConflictTriagePanel({ accessToken }: ConflictTriagePanelProps) {
   }, [load]);
 
   return (
-    <section className="admin-panel conflict-triage-panel" aria-label="Rà soát mâu thuẫn">
+    <section className="admin-panel conflict-triage-panel" aria-label="Thẩm định mâu thuẫn">
       <div className="compact-card-header">
         <div>
           <h2>Hàng đợi thẩm định phát hiện mâu thuẫn ({total})</h2>

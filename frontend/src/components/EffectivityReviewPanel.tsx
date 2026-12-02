@@ -17,7 +17,7 @@ const ACTION_LABELS: Record<string, string> = {
   replace: "Thay thế",
   repeal: "Bãi bỏ toàn bộ",
   repeal_partial: "Bãi bỏ một phần",
-  suspend: "Ngưng hiệu lực",
+  suspend: "Tạm ngưng hiệu lực",
   commence: "Ngày hiệu lực riêng",
 };
 const PROPOSER_LABELS: Record<string, string> = {
@@ -130,7 +130,7 @@ export function EffectivityReviewPanel({ accessToken }: { accessToken: string })
 
   const attest = async () => {
     if (!attestDoc.trim() || !attestFrom || !attestTo || !attestSource.trim()) {
-      setMessage("Bản xác nhận cần mã văn bản, khoảng thời gian và nguồn đối chiếu.");
+      setMessage("Bản xác nhận cần chọn văn bản, khoảng thời gian và nguồn đối chiếu.");
       return;
     }
     setBusy(true);

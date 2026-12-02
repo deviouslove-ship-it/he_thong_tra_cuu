@@ -21,29 +21,38 @@ export function AiInterpretation({ accessToken, resultSetId, onExpired }:
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
   const active = useRef(false);
+  const abortRef = useRef<AbortController | null>(null);
   useEffect(() => {
     active.current = true;
-    return () => { active.current = false; };
+    return () => {
+      active.current = false;
+      abortRef.current?.abort();
+    };
   }, []);
   if (!resultSetId || !accessToken) return null;
 
   async function run(next: boolean) {
     if (!resultSetId || !accessToken) return;
+    abortRef.current?.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
     setBusy(true);
     setError(undefined);
     try {
-      setResult(await runSynthesis(accessToken, {
+      const response = await runSynthesis(accessToken, {
         result_set_id: resultSetId, only_relevant: true, restart: !next,
-      }));
+      }, { signal: controller.signal });
+      if (!controller.signal.aborted && active.current) setResult(response);
     } catch (caught) {
-      if (active.current && caught instanceof ApiRequestError &&
+      if (controller.signal.aborted || !active.current) return;
+      if (caught instanceof ApiRequestError &&
           caught.code === "RESULT_SET_EXPIRED") {
         onExpired();
       } else {
         setError(caught instanceof Error ? caught.message : "Không diễn giải được lúc này.");
       }
     } finally {
-      setBusy(false);
+      if (abortRef.current === controller) setBusy(false);
     }
   }
 

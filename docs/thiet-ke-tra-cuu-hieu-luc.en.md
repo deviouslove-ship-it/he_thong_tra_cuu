@@ -6,7 +6,7 @@ English counterpart of `docs/thiet-ke-tra-cuu-hieu-luc.md`. The Vietnamese file 
 
 Updated 2026-11-06. This version replaces the v1 and v2 proposals from the discussion and is the basis for implementing G0 → G5. The owner’s decisions are recorded in section 1; the rest is the technical design after a consistency review.
 
-Progress (2026-11-07): G0, G1.0, G1, G2, G3, G4, and G5 are implemented (ADR-007, ADR-008, ADR-009); the detailed status and the parts not yet verified are in [implementation-status.md](implementation-status.md).
+Progress (2026-11-07): G0, G1.0, G1, G2, G3, G4, and G5 are implemented (ADR-007, ADR-008, ADR-009); the detailed status and the parts not yet verified are in [implementation-status.en.md](implementation-status.en.md).
 
 > **v1.6.0 update (2026-11-28):** The `Local → API` / `Hybrid Auto` / `Phân tích sâu` (`Deep analysis`) escalation design (D8, section 8) in this historical document has been superseded by [ADR-011](architecture-decisions/ADR-011-local-only-ai-runtime.en.md): the application now runs strictly in `LOCAL` (Loopback/LAN-only) mode with external cloud AI APIs removed.
 
@@ -135,7 +135,9 @@ Three layers, kept apart in the interface: **“Nguyên văn”** (Verbatim) (fr
 
 **Condition for running:** at least one evidence item that has passed the source check (D12). If there is no evidence, the result is “không tìm thấy trong kho” (“not found in the corpus”), and no model is called.
 
-## 8. Model policy and Hybrid Auto (D5, D8)
+## 8. Model policy and Hybrid Auto (D5, D8) — **historical design, superseded by ADR-011**
+
+> **v1.6.0 Note (ADR-011):** All mentions of `LOCAL`/`API`, `public` escalation profiles, `Phân tích sâu` (`Deep analysis`), and daily/monthly cost caps in section 8 describe the **pre-v1.6.0** design. The runtime now operates exclusively in `LOCAL` mode (loopback or allowlisted LAN).
 
 | Task | Handling |
 |---|---|
@@ -145,7 +147,7 @@ Three layers, kept apart in the interface: **“Nguyên văn”** (Verbatim) (fr
 | A relation proposal, and labeling | A background task, local first |
 | Summary, explanation, analysis, and suggestions | Local first; API escalation under D8 |
 
-**Modes.** Keep the two configuration values `LOCAL` and `API` (do not break configuration that is already deployed):
+**Modes (historical pre-v1.6.0 design).** Kept the two configuration values `LOCAL` and `API`:
 - `LOCAL` = **Local Only**: only an approved loopback or LAN endpoint; there is no path out to an API.
 - `API` = **Hybrid Auto**: the primary route of each stage may be a local profile; an **escalation profile** (`public`) is added for the summary and explanation stages. Escalate when: (a) the local result does not pass the checks in section 7, or (b) the user presses “Phân tích sâu” (Deep analysis). Do not escalate because evidence (căn cứ) is missing, nothing was found, or effectivity has not been verified. Apply the existing egress conditions in full (an allowed domain, a user who is allowed external AI, and every source category allowing external processing) and the cost cap. The interface records “đã dùng API ngoài” (“an external API was used”); the log records it as well.
 

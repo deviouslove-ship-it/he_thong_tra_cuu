@@ -52,6 +52,6 @@ mạng nội bộ dùng web qua **HTTPS bắt buộc** `https://<IP máy chủ>:
 - Giới hạn hiện có: một process, tối đa 64 phiên bộ nhớ (8 mỗi người), 8 lượt hỏi đồng thời,
   4 lượt tìm kiếm DB đồng thời; thừa thì chờ hoặc nhận mã `*_BUSY`.
 
-Chưa có service wrapper hoặc bằng chứng cài sạch trên máy đích; không coi tài liệu này là bằng chứng WP 0.2/4.3.
+Chưa có service wrapper hoặc bằng chứng cài sạch trên máy đích; không coi tài liệu này là bằng chứng WP 0.2/4.3. Đối với gói Web LAN offline xem `deploy/lan-portable/README.txt`.
 
 Để kiểm tra POC trên môi trường dev đã cấp, đặt `EVIDENCE_PROGRAMS_ROOT` hoặc truyền `-ProgramsRoot` rồi chạy `scripts/verify.ps1` từ root repo. Log và giới hạn lần chạy 22/10/2026 ở `docs/evidence/2026-10-22-takeover/REPORT.md`. Script này không triển khai database/service.

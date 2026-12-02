@@ -9,8 +9,8 @@ English counterpart of `docs/architecture-decisions/ADR-007-stage-policy-hybrid-
 
 > **v1.6.0 Update (ADR-011):** External `API` mode, Hybrid Auto escalation (`escalation_profile_id`), `deep_analysis`, daily/monthly cost caps, `external_ai_used`, and `ai_limited` have been **completely removed**. Only `LOCAL` mode (loopback or allowlisted LAN), per-stage policies (`stage_policies`), and non-content `ai_usage_events` logging remain active.
 
-- Supersedes: the invariant “at most 2 LLM calls per turn” in the handoff record (B.3/C.9, WP 3.3), SRS §25 (`llm_attempt_budget=2`), and ADR-004 section 4 (number of attempts).
-- Basis (căn cứ): the finalized design `docs/thiet-ke-tra-cuu-hieu-luc.md`, decisions D5 and D8; consistency points 2, 3, and 4.
+- Supersedes: the invariant “at most 2 LLM calls per turn” in the handoff record (B.3/C.9, WP 3.3 — that handoff file was later removed from the repo; see [ADR-000](ADR-000.en.md)), SRS §25 (`llm_attempt_budget=2`), and ADR-004 section 4 (number of attempts).
+- Basis (căn cứ): the finalized design `docs/thiet-ke-tra-cuu-hieu-luc.en.md`, decisions D5 and D8; consistency points 2, 3, and 4.
 
 ## 1. Context
 
@@ -18,7 +18,7 @@ The number of model calls was fixed at 2, and `API` mode forced every route to u
 
 ## 2. Decision
 
-1. **Per-stage policy** (`stage_policies`, migration `0010`): the maximum number of sends per request (1–10), output tokens, timeout (≤ 30 s, and not above `EVIDENCE_AI_TIMEOUT_SECONDS`), and concurrent requests, for each pair of (mode, stage). If the row is missing, use `LLM_ATTEMPT_BUDGET` (now 1–10, default 2). Every HTTP send, including an error, a timeout, and a fallback, still consumes one attempt. There is no autonomous loop.
+1. **Per-stage policy** (`stage_policies`, migration `0010`): the maximum number of sends per request (1–10), output tokens, timeout (≤ 30 s on 2026-11-07; current code raises the cap to 120 s / 300 s for `ocr` in `stages.py`, bounded by `EVIDENCE_AI_TIMEOUT_SECONDS`), and concurrent requests, for each pair of (mode, stage). If the row is missing, use `LLM_ATTEMPT_BUDGET` (now 1–10, default 2). Every HTTP send, including an error, a timeout, and a fallback, still consumes one attempt. There is no autonomous loop.
 2. **Stages in the Registry:** `answer`, `summarize`, `expand`, `relation`, `label`, `embedding`, `rerank`. When the ADR was written (2026-11-07) the application called only `answer` (update of 2026-11-09: G1–G4 are fully wired; see `ACTIVE_STAGES` in `model_registry/stages.py`); the other stages can be configured but are not yet used.
 3. **The two modes keep their names:**
    - `LOCAL` = Local Only. A `public` profile is rejected when a route is saved and at runtime; a LOCAL route must not have an escalation profile; the runtime in this mode does not read an escalation profile.
@@ -37,4 +37,4 @@ The number of model calls was fixed at 2, and `API` mode forced every route to u
 
 ## 4. Verification
 
-`backend/tests/test_ai_policy.py` (Local Only does not call the API even when deep analysis (“Phân tích sâu”) is on; escalate once when local returns an id outside the set; keep a good local result; deep analysis calls the API first; reject when the user or the category does not allow it; do not escalate when local cannot run; the cost cap; the token and cost log contains no content; the policy replaces the 2 attempts; with no evidence (căn cứ), 0 calls) and `test_ai_registry_postgres.py::test_hybrid_auto_route_stage_policy_and_cost_cap` on real PostgreSQL.
+`backend/tests/test_ai_policy.py` (Local Only does not call the API even when deep analysis (“Phân tích sâu”) is on; escalate once when local returns an id outside the set; keep a good local result; deep analysis calls the API first; reject when the user or the category does not allow it; do not escalate when local cannot run; the cost cap; the token and cost log contains no content; the policy replaces the 2 attempts; with no evidence (căn cứ), 0 calls) and `test_ai_registry_postgres.py::test_hybrid_auto_route_stage_policy_and_cost_cap` (as of 2026-11-07; later removed under ADR-011 and replaced by `test_local_route_and_stage_policy_roundtrip`) on real PostgreSQL.

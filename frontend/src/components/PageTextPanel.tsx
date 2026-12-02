@@ -168,7 +168,7 @@ export function PageTextPanel({
             onClick={() => onConfirmPdfPage(state.candidate, parsed)}
             type="button"
           >
-            Đọc Trang PDF {valid ? parsed : state.pageNumber}
+            Đọc trang PDF {valid ? parsed : state.pageNumber}
           </button>
         </div>
       </section>
@@ -233,7 +233,7 @@ export function PageTextPanel({
       <pre className="page-text-content">{pageText || "(Trang không có chữ)"}</pre>
 
       {Boolean(response.warnings?.length || response.unreadable?.length) && (
-        <div className="status-pill status-warning">
+        <div className="notice-box page-text-warnings">
           <strong>Phần cần đối chiếu với trang gốc</strong>
           <ul>{[...(response.warnings ?? []), ...(response.unreadable ?? [])].map((note, index) => (
             <li key={index}>{note}</li>

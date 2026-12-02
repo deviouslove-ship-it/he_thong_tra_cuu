@@ -8,18 +8,8 @@ from __future__ import annotations
 
 import re
 import unicodedata
-from dataclasses import dataclass
 
 NORMALIZER_REVISION = "vietnamese-tone-v3"
-
-
-@dataclass(frozen=True)
-class NormalizedText:
-    original: str
-    unicode_nfc: str
-    normalized: str
-    folded: str
-    offsets: tuple[int, ...]
 
 
 # Deliberately small, reviewable table.  Extend it only with a tested pair.
@@ -78,18 +68,3 @@ def canonical_document_number(value: str) -> str:
     raw = re.sub(r"\s+", "", raw)
     raw = re.sub(r"-{2,}", "-", raw)
     return raw.strip(".-/")
-
-
-def normalize_with_offsets(text: str) -> NormalizedText:
-    """Return a conservative offset map for derived text.
-
-    The map currently maps each derived character to the nearest original index;
-    it is deliberately explicit so a future syllable/word tokenizer cannot
-    silently claim an invalid highlight.
-    """
-
-    original = text
-    normalized = normalize_text(text)
-    folded = fold_text(text)
-    offsets = tuple(min(i, len(original)) for i in range(len(normalized)))
-    return NormalizedText(original, unicode_nfc(text), normalized, folded, offsets)

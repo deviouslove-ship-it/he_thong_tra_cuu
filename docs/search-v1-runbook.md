@@ -1,6 +1,6 @@
 # Runbook — Tìm kiếm văn bản và truy xuất căn cứ cho chat
 
-Cập nhật 05/11/2026. Áp dụng cho `GET /api/v1/search`, `GET /api/v1/search/approximate`,
+Cập nhật 02/12/2026 (baseline Search v1 ngày 05/11/2026, đồng bộ cấu hình & schema `0001`–`0024`). Áp dụng cho `GET /api/v1/search`, `GET /api/v1/search/approximate`,
 trang “Tìm kiếm văn bản” và bước truy xuất căn cứ của chat. Quyết định kiến trúc:
 `docs/architecture-decisions/ADR-005-search-v1.md` và
 `docs/architecture-decisions/ADR-006-retrieval-accuracy-bounds-and-ai-resilience.md`.
@@ -10,7 +10,7 @@ trang “Tìm kiếm văn bản” và bước truy xuất căn cứ của chat.
 - PostgreSQL chạy, migration tự áp dụng khi backend khởi động (`apply_migrations`). Kiểm:
 
 ```sql
-SELECT name FROM schema_migrations ORDER BY name;      -- 0001 … 0019 (Search v1: 0006, 0007)
+SELECT name FROM schema_migrations ORDER BY name;      -- 0001 … 0024 (Search v1: 0006, 0007; RLS & perf: 0024)
 SELECT indexname FROM pg_indexes WHERE tablename = 'document_nodes';
 -- phải có document_nodes_search_word_gin, document_nodes_search_folded_gin
 ```
@@ -27,7 +27,7 @@ SELECT indexname FROM pg_indexes WHERE tablename = 'document_nodes';
 
 | Biến môi trường | Mặc định | Phạm vi | Ý nghĩa |
 |---|---|---|---|
-| `EVIDENCE_SEARCH_STATEMENT_TIMEOUT_MS` | `5000` | 100–60000 | Ngân sách DB của một lượt tìm kiếm và của truy xuất chat |
+| `EVIDENCE_SEARCH_STATEMENT_TIMEOUT_MS` | `25000` (gói `deploy/portable` đặt `5000`) | 100–60000 | Ngân sách DB của một lượt tìm kiếm và của truy xuất chat |
 | `EVIDENCE_SEARCH_COUNT_CAP` | `8000` | 500–100000 | Số khoản tối đa được kiểm nguồn, chấm điểm, đếm (owner chốt 05/11) |
 | `EVIDENCE_SEARCH_RATE_PER_MINUTE` | `30` | 1–600 | Lượt tìm kiếm/phút/người dùng, theo process |
 | `EVIDENCE_SEARCH_MAX_PAGE_DEPTH` | `1000` | 50–10000 | `page × page_size` tối đa |
@@ -72,7 +72,8 @@ Giới hạn cố định trong mã:
 ### Khởi động
 
 ```powershell
-.\scripts\start-local-stack.ps1 -ProgramsRoot E:\Programs
+# Chạy dev non-LAN (chú ý triển khai LAN / portable dùng HTTPS theo ADR-012)
+.\scripts\start-local-stack.ps1 -ProgramsRoot <PROGRAMS_ROOT>
 Invoke-RestMethod http://127.0.0.1:8000/health
 ```
 
@@ -141,16 +142,14 @@ Mục tiêu tạm p95 300 ms chỉ chốt sau khi đo trên máy Windows đích.
 ## 6. Kiểm thử
 
 ```powershell
-# Thư mục gốc của repo (sửa cho đúng máy đang chạy)
-$repo = "D:\RAG\Evidence_RAG_Handoff"
+# Thư mục gốc của repo và runtime trên máy đang chạy
+$repo = "<REPO_ROOT>"
 $env:PYTHONPATH = "$repo\backend"
 $env:EVIDENCE_TEST_DATABASE_URL = "postgresql://evidence_dev_admin:<password>@127.0.0.1:55432/postgres"
-E:\Programs\EvidenceRAG\backend-venv\Scripts\python.exe -m pytest backend/tests -q
+backend\.venv\Scripts\python.exe -m pytest backend/tests -q
 
-$node = "E:\Programs\EvidenceRAG\runtimes\node\node.exe"
-$pnpm = "E:\Programs\EvidenceRAG\tools\pnpm\node_modules\pnpm\bin\pnpm.cjs"
-& $node $pnpm --dir frontend test
-& $node $pnpm --dir frontend build
+npm.cmd --prefix frontend test
+npm.cmd --prefix frontend run build
 & $node $pnpm --dir frontend lint
 ```
 
@@ -163,9 +162,10 @@ API): `$env:CHROME_PATH="<chrome.exe>"` rồi `pnpm --dir frontend run e2e:searc
 Chỉ chạy khi có Gold [Không triển khai – xem ADR-010] đã được người nắm nghiệp vụ duyệt và văn bản đã duyệt:
 
 ```powershell
+# Đánh giá kỹ thuật trên bộ HƯ CẤU (không triển khai Gold QA — xem ADR-010)
 python evaluation/scripts/evaluate_search.py `
-  --base-url http://127.0.0.1:8000 --token-env EVIDENCE_ACCESS_TOKEN `
-  --queries evaluation/search_eval/queries_gold.json --output evaluation/search_eval/reports
+  --base-url https://<HOST>:<PORT> --token-env EVIDENCE_ACCESS_TOKEN `
+  --queries evaluation/search_eval/queries_hucau.json --output evaluation/search_eval/reports
 ```
 
 Case `approved_by=null` bị tách vào `hucau_metrics`; không có case duyệt thì
@@ -183,7 +183,6 @@ Case `approved_by=null` bị tách vào `hucau_metrics`; không có case duyệt
 
 - Duyệt Gold [Không triển khai – xem ADR-010], chốt p95 trên máy đích; định nghĩa `exact_phrase_precision` (tử số: khoản
   gắn `exact_phrase` có đúng cụm từ; mẫu số: tổng khoản gắn `exact_phrase`; ca âm = 0).
-- Chuẩn hóa `doc_type` free-text cũ (giao diện nạp mới đã chọn từ
-  `decree/circular/decision/other`).
+- Chuẩn hóa `doc_type` free-text cũ (giao diện hiện hỗ trợ 12 `DOC_TYPE_LABELS` từ `law`/`code`/…/`decree`/`circular`/`decision`/`official_letter`/`other`; lưu ý bộ lọc rà soát mâu thuẫn hiện kiểm tra 11 loại, chưa gồm `official_letter`).
 - OCR cho PDF scan (đã nối Tesseract OCR kèm rà soát từng trang ở migration `0015_ocr_page_review.sql` và `documents/ocr.py` từ 08/11/2026); highlight bbox trong PDF (**[Không triển khai]** — trình xem mở đúng trang PDF kèm trích đoạn nguyên văn).
 - Rate limit/giới hạn đồng thời dùng store chung trước khi chạy nhiều worker.

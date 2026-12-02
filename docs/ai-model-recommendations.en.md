@@ -30,7 +30,7 @@ This runs through Ollama (`ollama_local`), vLLM (`vllm_local`), or llama.cpp (`l
 
 | Machine tier | Minimum configuration | Suggested model | Download size* | Notes |
 |---|---|---|---|---|
-| A. An office machine, no discrete GPU | A CPU with 8 cores or more, 16 GB of RAM (32 GB recommended), an SSD | `gemma4:e2b` or `gemma4:e4b` | 4.6 to 7.5 GB (e2b); 6.6 to 9.5 GB (e4b) | For a trial only. Reading 4,000 tokens on a CPU can exceed 15 seconds (section 5) |
+| A. An office machine, no discrete GPU | A CPU with 8 cores or more, 16 GB of RAM (32 GB recommended), an SSD | `gemma4:e2b` or `gemma4:e4b` | 4.6 to 7.5 GB (e2b); 6.6 to 9.5 GB (e4b) | For a trial only. Reading 4,000 tokens on a CPU can exceed 15 seconds (section 4) |
 | B. A GPU with 8 to 12 GB of VRAM | An NVIDIA GPU of 8 GB or more, 16 GB of RAM | `gemma4:e4b` or `gemma4:12b` | 6.6 to 9.5 GB; 7.7 to 8.0 GB | The smallest configuration that should be used by someone trying the system |
 | C. A GPU with 24 GB of VRAM | A 24 GB GPU (RTX 4090/3090 or equivalent), 32 GB of RAM | `gemma4:26b` (MoE, 3.8B active parameters) or `qwen3.6:27b` | 16 to 19 GB; 18 to 19 GB | A balance of quality and speed |
 | D. A GPU of 32 GB or more, or 2 GPUs | 32 GB of VRAM, or 2×24 GB, and 64 GB of RAM | `gemma4:31b`, `qwen3.6:35b` (23 GB) | 19 to 20 GB; 23 GB | Use vLLM if many people ask at the same time |
@@ -45,7 +45,7 @@ Reasons for the choice:
 
 **Make the final choice by measuring on a real set of questions** (20 questions in Vietnamese, each with an evidence (căn cứ) answer chosen by the person who holds the business knowledge): compare the rate of choosing the correct evidence and the time taken. Do not choose from a general score table alone.
 
-Suggested parameters in the Admin Portal: `temperature` from 0 to 0.2; `max_tokens` 512; turn on “Ép đầu ra JSON” (Force JSON output); reasoning level `none` if the server accepts this parameter. Ollama and vLLM can turn thinking mode off; if it cannot be turned off, raise `max_tokens` to 1,024 so the thinking portion does not cut the JSON short. The app strips a `<think>` block when the model emits one on its own.
+Suggested parameters in the Admin Portal: `temperature` from 0 to 0.2; `max_tokens` 512; turn on “Yêu cầu đầu ra JSON (chỉ bật nếu dịch vụ hỗ trợ)” (Require JSON output — enable only if the service supports it); reasoning level `none` if the server accepts this parameter. Ollama and vLLM can turn thinking mode off; if it cannot be turned off, raise `max_tokens` to 1,024 so the thinking portion does not cut the JSON short. The app strips a `<think>` block when the model emits one on its own.
 
 ## 3. OCR of a scanned page
 
@@ -62,9 +62,9 @@ Intake OCR continues using Tesseract. On-demand OCR AI reads one page on request
 One evidence-selection (căn cứ) turn is about 4,000 input tokens and under 100 output tokens.
 
 - Time ≈ 4,000 ÷ prompt-read speed (tokens/second) + 100 ÷ generation speed (tokens/second).
-- It has to stay under 15 seconds. The prompt-read speed needs to be about 400 tokens/second or higher.
+- The recommended interactive target is under 15 seconds (code default/max for `EVIDENCE_AI_TIMEOUT_SECONDS` is 120 seconds; portable configs often set `15` or `30`). That interactive budget requires a prompt-read speed of about 400 tokens/second or higher.
 - Measure with `ollama run <mô hình> --verbose`. Paste a prompt of about 12,000 Vietnamese characters and read `prompt eval rate` and `eval rate`.
-- When a model times out or fails, the app cools it down for 60 seconds and falls back cleanly to deterministic search/diff output.
+- When a model host is unreachable (`AdapterError.unreachable`), the app applies a 60-second cooldown (`UNREACHABLE_COOLDOWN_SECONDS`); a plain read timeout (`ai_timeout`) falls back cleanly to deterministic search/diff output without hanging or triggering the 60-second cooldown.
 
 ## 5. Embedding, rerank (Local-only), and unwired stages
 

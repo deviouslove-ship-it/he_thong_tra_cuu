@@ -228,9 +228,29 @@ export function SearchPage({
     }
   }, []);
 
+  const searchAbortRef = useRef<AbortController | null>(null);
+  const pageAbortRef = useRef<AbortController | null>(null);
+  const weakAbortRef = useRef<AbortController | null>(null);
+  const searchSeqRef = useRef(0);
+  const pageSeqRef = useRef(0);
+
+  useEffect(() => {
+    return () => {
+      searchAbortRef.current?.abort();
+      pageAbortRef.current?.abort();
+      weakAbortRef.current?.abort();
+    };
+  }, []);
+
   const search = useCallback(async (next: SearchForm = form, nextExcluded = excluded) => {
     const q = next.q.trim();
     if (!accessToken || !q) return;
+    searchAbortRef.current?.abort();
+    pageAbortRef.current?.abort();
+    weakAbortRef.current?.abort();
+    const controller = new AbortController();
+    searchAbortRef.current = controller;
+    const seq = ++searchSeqRef.current;
     setBusy(true);
     setError(undefined);
     setWeak(undefined);
@@ -252,16 +272,18 @@ export function SearchPage({
         ...(next.publicationTo ? { publication_date_to: next.publicationTo } : {}),
         view: "documents", page_size: pageSize, clauses_per_document: 3,
         tier: RELEVANT_TIERS,
-      });
+      }, { signal: controller.signal });
+      if (controller.signal.aborted || seq !== searchSeqRef.current) return;
       setStatusFilter("");
       setVerificationFilter("");
       currentResultId.current = response.result_set_id;
       setResult(response);
       setDocuments((response.documents ?? []).map(fromSearchDocument));
     } catch (caught) {
+      if (controller.signal.aborted || seq !== searchSeqRef.current) return;
       reportError(caught);
     } finally {
-      setBusy(false);
+      if (seq === searchSeqRef.current) setBusy(false);
     }
   }, [accessToken, excluded, form, pageSize, reportError]);
 
@@ -290,31 +312,44 @@ export function SearchPage({
   async function goTo(page: number, status = statusFilter, verification = verificationFilter) {
     if (!accessToken || !result) return;
     const resultSetId = result.result_set_id;
+    pageAbortRef.current?.abort();
+    const controller = new AbortController();
+    pageAbortRef.current = controller;
+    const seq = ++pageSeqRef.current;
     setBusy(true);
     setError(undefined);
     try {
-      const response = await getComprehensivePage(accessToken, resultSetId, page,
-                                                   pageFilters(RELEVANT_TIERS, status, verification));
-      if (resultSetId !== currentResultId.current) return;
+      const response = await getComprehensivePage(
+        accessToken, resultSetId, page,
+        pageFilters(RELEVANT_TIERS, status, verification),
+        { signal: controller.signal },
+      );
+      if (controller.signal.aborted || seq !== pageSeqRef.current || resultSetId !== currentResultId.current) return;
       setResult(response);
       setDocuments((response.documents ?? []).map(fromSearchDocument));
       if (weakOpen) await loadWeak(1, status, verification);
     } catch (caught) {
+      if (controller.signal.aborted || seq !== pageSeqRef.current) return;
       reportError(caught, resultSetId);
     } finally {
-      setBusy(false);
+      if (seq === pageSeqRef.current) setBusy(false);
     }
   }
 
   async function loadWeak(page = 1, status = statusFilter, verification = verificationFilter) {
     if (!accessToken || !result) return;
     const resultSetId = result.result_set_id;
+    weakAbortRef.current?.abort();
+    const controller = new AbortController();
+    weakAbortRef.current = controller;
     try {
       const response = await getComprehensivePage(
         accessToken, resultSetId, page, pageFilters(["weak"], status, verification),
+        { signal: controller.signal },
       );
-      if (resultSetId === currentResultId.current) setWeak(response);
+      if (!controller.signal.aborted && resultSetId === currentResultId.current) setWeak(response);
     } catch (caught) {
+      if (controller.signal.aborted) return;
       reportError(caught, resultSetId);
     }
   }
@@ -457,7 +492,7 @@ export function SearchPage({
                 />
               </label>
               <label className="field-label">
-                Đến ngày ban hành
+                Ban hành đến ngày
                 <input
                   onChange={(event) => update({ publicationTo: event.target.value })}
                   type="date"
@@ -616,7 +651,7 @@ export function SearchPage({
                 </div>
                 <div className="search-mode-card">
                   <strong>Tìm đủ các từ</strong>
-                  <p>Chỉ lấy các khoản có chứa đầy đủ mọi từ khóa đã nhập trong ô tìm kiếm.</p>
+                  <p>Chỉ lấy các điều khoản có chứa đầy đủ mọi từ khóa đã nhập trong ô tìm kiếm.</p>
                 </div>
                 <div className="search-mode-card">
                   <strong>Tìm chính xác cụm từ / Số hiệu</strong>
@@ -787,7 +822,7 @@ export function SearchPage({
               <li>
                 Xếp hạng: hợp kênh RRF{result.ranking.reranked
                   ? `, xếp lại ${result.ranking.reranked_count}/${result.ranking.total} kết quả đầu`
-                  : ", không xếp lại bằng model"}; trong mỗi nhóm hiệu lực, điều khoản khớp trực
+                  : ", không xếp lại bằng mô hình"}; trong mỗi nhóm hiệu lực, điều khoản khớp trực
                 tiếp đứng trước.
               </li>
               <li>{result.scope.statement}</li>

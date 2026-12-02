@@ -442,7 +442,7 @@ class OcrAiWorker:
         task = asyncio.ensure_future(awaitable)
         try:
             while True:
-                done, _ = await asyncio.wait({task}, timeout=0.25)
+                done, _ = await asyncio.wait({task}, timeout=2.0)
                 if task in done:
                     return task.result()
                 proceed, _ = await self._checkpoint(job)

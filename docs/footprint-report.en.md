@@ -13,4 +13,4 @@ When an approved install manifest exists, report these separately:
 3. PostgreSQL and pgvector;
 4. Data Pack: PDFs, source pages, vectors, logs, and backups.
 
-`tools/measure-footprint` must run a clean install under the configured root and return an inventory of real paths. Do not use the size of the source tree as evidence of the install package.
+`tools/measure-footprint/measure_footprint.py` accepts CLI paths and prints on-disk byte totals (`{"components": [{"path", "exists", "bytes"}]}`); it does not run a clean install itself. Final installer/footprint proof must be measured on an actual packaged build or clean install under the configured root rather than from the source tree size.

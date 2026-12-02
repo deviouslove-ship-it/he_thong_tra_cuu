@@ -21,7 +21,7 @@ Cập nhật 28/11/2026 (phiên bản `1.6.0` — chỉ dùng mô hình AI cục
 Giai đoạn `answer` làm một việc: nhận tối đa 8 căn cứ (mỗi căn cứ cắt 1.200 ký tự, khoảng 3.000 đến
 4.000 token) và trả JSON `{"evidence_ids":[...]}` chọn tối đa 3 căn cứ. Mô hình không viết câu trả lời, không
 viết trích dẫn. Vì vậy không cần mô hình lớn; cần hiểu tiếng Việt của văn bản hành chính, nghiệp vụ, tuân thủ
-định dạng JSON và phản hồi trong 15 giây (cấu hình `EVIDENCE_AI_TIMEOUT_SECONDS`, tối đa 120).
+định dạng JSON và phản hồi trong ngân sách 15 giây khuyến nghị (mặc định & trần trong code `EVIDENCE_AI_TIMEOUT_SECONDS` là 120 giây; OCR tối đa 300 giây).
 
 ## 2. Cấu hình Local / LAN cho sinh văn bản và chọn căn cứ (`answer`, `summarize`, …)
 
@@ -30,7 +30,7 @@ Chạy qua Ollama (`ollama_local`), vLLM (`vllm_local`) hoặc llama.cpp (`llama
 
 | Bậc máy | Cấu hình tối thiểu | Mô hình đề xuất | Dung lượng tải về* | Ghi chú |
 |---|---|---|---|---|
-| A. Máy văn phòng, không GPU rời | CPU 8 nhân trở lên, RAM 16 GB (khuyến nghị 32 GB), SSD | `gemma4:e2b` hoặc `gemma4:e4b` | 4,6 đến 7,5 GB (e2b); 6,6 đến 9,5 GB (e4b) | Chỉ để thử. Đọc 4.000 token trên CPU có thể vượt 15 giây (mục 5) |
+| A. Máy văn phòng, không GPU rời | CPU 8 nhân trở lên, RAM 16 GB (khuyến nghị 32 GB), SSD | `gemma4:e2b` hoặc `gemma4:e4b` | 4,6 đến 7,5 GB (e2b); 6,6 đến 9,5 GB (e4b) | Chỉ để thử. Đọc 4.000 token trên CPU có thể vượt 15 giây (mục 4) |
 | B. GPU 8 đến 12 GB VRAM | GPU NVIDIA 8 GB trở lên, RAM 16 GB | `gemma4:e4b` hoặc `gemma4:12b` | 6,6 đến 9,5 GB; 7,7 đến 8,0 GB | Cấu hình nhỏ nhất nên dùng cho người thử |
 | C. GPU 24 GB VRAM | GPU 24 GB (RTX 4090/3090 hoặc tương đương), RAM 32 GB | `gemma4:26b` (MoE, 3,8B tham số hoạt động) hoặc `qwen3.6:27b` | 16 đến 19 GB; 18 đến 19 GB | Cân bằng chất lượng và tốc độ |
 | D. GPU 32 GB trở lên hoặc 2 GPU | 32 GB VRAM hoặc 2×24 GB, RAM 64 GB | `gemma4:31b`, `qwen3.6:35b` (23 GB) | 19 đến 20 GB; 23 GB | Dùng vLLM nếu nhiều người hỏi đồng thời |
@@ -53,7 +53,7 @@ Lý do chọn:
 **Chọn cuối cùng bằng phép đo trên bộ câu hỏi thật** (20 câu tiếng Việt, mỗi câu có đáp án căn cứ do người nắm
 nghiệp vụ chọn): so tỷ lệ chọn đúng căn cứ và thời gian. Không chọn chỉ bằng bảng điểm chung.
 
-Tham số đề xuất trong Admin Portal: `temperature` 0 đến 0,2; `max_tokens` 512; bật "Ép đầu ra JSON"; mức suy
+Tham số đề xuất trong Admin Portal: `temperature` 0 đến 0,2; `max_tokens` 512; bật "Yêu cầu đầu ra JSON (chỉ bật nếu dịch vụ hỗ trợ)"; mức suy
 luận `none` nếu máy chủ nhận tham số này. Ollama và vLLM cho phép tắt chế độ suy nghĩ; nếu không tắt được, tăng
 `max_tokens` lên 1.024 để phần suy nghĩ không làm cụt JSON. App có bóc tách khối `<think>` khi mô hình tự sinh.
 
@@ -72,11 +72,10 @@ Tesseract tiếp tục dùng trong luồng nạp/trích xuất tài liệu. OCR 
 Một lượt chọn căn cứ gồm khoảng 4.000 token đầu vào và dưới 100 token đầu ra.
 
 - Thời gian ≈ 4.000 ÷ tốc độ đọc prompt (token/giây) + 100 ÷ tốc độ sinh (token/giây).
-- Phải dưới 15 giây. Cần tốc độ đọc prompt từ khoảng 400 token/giây trở lên.
+- Mục tiêu khuyến nghị cho luồng tương tác là dưới 15 giây (mặc định code `EVIDENCE_AI_TIMEOUT_SECONDS=120`; các gói triển khai có thể đặt `15` hoặc `30`). Cần tốc độ đọc prompt từ khoảng 400 token/giây trở lên để đạt dưới 15 giây.
 - Đo bằng `ollama run <mô hình> --verbose`, dán một prompt khoảng 12.000 ký tự tiếng Việt, đọc dòng
   `prompt eval rate` và `eval rate`.
-- CPU thường đọc prompt ở mức vài chục đến vài trăm token/giây, nên bậc A có nguy cơ vượt giới hạn. Khi vượt,
-  app bỏ qua mô hình trong 60 giây và vẫn trả căn cứ theo xếp hạng tìm kiếm, không treo.
+- CPU thường đọc prompt ở mức vài chục đến vài trăm token/giây, nên bậc A có nguy cơ vượt giới hạn. Khi model **không thể kết nối** (`unreachable`), app tạm bỏ qua hồ sơ đó trong 60 giây (`UNREACHABLE_COOLDOWN_SECONDS`); nếu chỉ quá thời gian đọc (`ai_timeout`), lượt đó vẫn trả căn cứ theo xếp hạng tìm kiếm mà không treo và không khóa 60 giây.
 
 ## 5. Tham khảo embedding, rerank (Local-only) và giai đoạn chưa nối mã
 

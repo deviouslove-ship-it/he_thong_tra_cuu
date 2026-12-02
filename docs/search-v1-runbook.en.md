@@ -4,14 +4,14 @@ English counterpart of `docs/search-v1-runbook.md`. The Vietnamese file is the o
 
 # Runbook — Search for administrative documents (văn bản) and evidence (căn cứ) retrieval for chat
 
-Updated 2026-11-05. Applies to `GET /api/v1/search`, `GET /api/v1/search/approximate`, the “Tìm kiếm văn bản” (“Search administrative documents”) page, and the evidence-retrieval step of chat. Architecture decisions: `docs/architecture-decisions/ADR-005-search-v1.md` and `docs/architecture-decisions/ADR-006-retrieval-accuracy-bounds-and-ai-resilience.md`.
+Updated 2026-12-02 (Search v1 baseline 2026-11-05, synced to current configuration & migrations `0001`–`0024`). Applies to `GET /api/v1/search`, `GET /api/v1/search/approximate`, the “Tìm kiếm văn bản” (“Search administrative documents”) page, and the evidence-retrieval step of chat. Architecture decisions: `docs/architecture-decisions/ADR-005-search-v1.en.md` and `docs/architecture-decisions/ADR-006-retrieval-accuracy-bounds-and-ai-resilience.en.md`.
 
 ## 1. Prerequisites
 
 - PostgreSQL is running, and migrations apply themselves when the backend starts (`apply_migrations`). Check:
 
 ```sql
-SELECT name FROM schema_migrations ORDER BY name;      -- 0001 … 0019 (Search v1: 0006, 0007)
+SELECT name FROM schema_migrations ORDER BY name;      -- 0001 … 0024 (Search v1: 0006, 0007; RLS & perf: 0024)
 SELECT indexname FROM pg_indexes WHERE tablename = 'document_nodes';
 -- phải có document_nodes_search_word_gin, document_nodes_search_folded_gin
 ```
@@ -23,7 +23,7 @@ SELECT indexname FROM pg_indexes WHERE tablename = 'document_nodes';
 
 | Environment variable | Default | Range | Meaning |
 |---|---|---|---|
-| `EVIDENCE_SEARCH_STATEMENT_TIMEOUT_MS` | `5000` | 100–60000 | The database budget of one search, and of chat retrieval |
+| `EVIDENCE_SEARCH_STATEMENT_TIMEOUT_MS` | `25000` (`deploy/portable` overrides to `5000`) | 100–60000 | The database budget of one search, and of chat retrieval |
 | `EVIDENCE_SEARCH_COUNT_CAP` | `8000` | 500–100000 | The maximum number of clauses (Khoản) that are source-checked, scored, and counted (the owner set this on 2026-11-05) |
 | `EVIDENCE_SEARCH_RATE_PER_MINUTE` | `30` | 1–600 | Searches per minute per user, per process |
 | `EVIDENCE_SEARCH_MAX_PAGE_DEPTH` | `1000` | 50–10000 | The maximum of `page × page_size` |
@@ -58,7 +58,8 @@ Limits fixed in code:
 ### Starting
 
 ```powershell
-.\scripts\start-local-stack.ps1 -ProgramsRoot E:\Programs
+# Non-LAN dev startup (note: LAN / portable packages enforce HTTPS per ADR-012)
+.\scripts\start-local-stack.ps1 -ProgramsRoot <PROGRAMS_ROOT>
 Invoke-RestMethod http://127.0.0.1:8000/health
 ```
 
@@ -122,16 +123,14 @@ The provisional p95 target of 300 ms is fixed only after a measurement on the ta
 ## 6. Tests
 
 ```powershell
-# Repository root (adjust for the machine you are on)
-$repo = "D:\RAG\Evidence_RAG_Handoff"
+# Repository root on the machine you are on
+$repo = "<REPO_ROOT>"
 $env:PYTHONPATH = "$repo\backend"
 $env:EVIDENCE_TEST_DATABASE_URL = "postgresql://evidence_dev_admin:<password>@127.0.0.1:55432/postgres"
-E:\Programs\EvidenceRAG\backend-venv\Scripts\python.exe -m pytest backend/tests -q
+backend\.venv\Scripts\python.exe -m pytest backend/tests -q
 
-$node = "E:\Programs\EvidenceRAG\runtimes\node\node.exe"
-$pnpm = "E:\Programs\EvidenceRAG\tools\pnpm\node_modules\pnpm\bin\pnpm.cjs"
-& $node $pnpm --dir frontend test
-& $node $pnpm --dir frontend build
+npm.cmd --prefix frontend test
+npm.cmd --prefix frontend run build
 & $node $pnpm --dir frontend lint
 ```
 
@@ -142,9 +141,10 @@ The PostgreSQL tests create a temporary schema and then drop it; they do not wri
 Run this only when there is Gold [Not implemented — see ADR-010] that the person who holds the business knowledge has approved, and the administrative documents (văn bản) have been approved:
 
 ```powershell
+# Technical check on the FICTIONAL (`HƯ CẤU`) set (Gold QA is not implemented — see ADR-010)
 python evaluation/scripts/evaluate_search.py `
-  --base-url http://127.0.0.1:8000 --token-env EVIDENCE_ACCESS_TOKEN `
-  --queries evaluation/search_eval/queries_gold.json --output evaluation/search_eval/reports
+  --base-url https://<HOST>:<PORT> --token-env EVIDENCE_ACCESS_TOKEN `
+  --queries evaluation/search_eval/queries_hucau.json --output evaluation/search_eval/reports
 ```
 
 A case with `approved_by=null` is split into `hucau_metrics`. If no case has been approved, `quality_status=not_evaluated`. Do not report “đúng/đủ” (“correct/complete”) before there is a Gold [Not implemented — see ADR-010] report.
@@ -158,6 +158,6 @@ A case with `approved_by=null` is split into `hucau_metrics`. If no case has bee
 ## 9. Still waiting on the owner
 
 - Approve Gold [Not implemented — see ADR-010], and fix p95 on the target machine. Define `exact_phrase_precision` (the numerator: clauses (Khoản) tagged `exact_phrase` that contain the exact phrase; the denominator: every clause tagged `exact_phrase`; a negative case = 0).
-- Normalize the old free-text `doc_type` values (the new intake screen already chooses from `decree/circular/decision/other`).
+- Normalize the old free-text `doc_type` values (the current intake & search UI supports 12 controlled `DOC_TYPE_LABELS` from `law`/`code`/…/`decree`/`circular`/`decision`/`official_letter`/`other`; note conflict screening currently validates 11 types without `official_letter`).
 - OCR for a scanned PDF (Tesseract OCR is wired, with a review of each page, in migration `0015_ocr_page_review.sql` and `documents/ocr.py` as of 2026-11-08). Highlighting a bbox inside the PDF is **[Not implemented]** — the viewer opens the correct PDF page together with the verbatim excerpt.
 - Put the rate limit and the concurrency limit in a shared store before running more than one worker.

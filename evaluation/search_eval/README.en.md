@@ -23,7 +23,7 @@ Data context (section 10 of the plan): there are currently **0 approved administ
 | `queries_hucau.json` | 12 FICTIONAL (HƯ CẤU) cases: an exact phrase present or absent, keywords that include every word, typing without diacritics, the spelling variants kì/kỳ and hòa/hoà, administrative-document (văn bản) numbers, negative cases (`expected_no_result`), multiple administrative documents, and filters. |
 | `schema.json` | JSON Schema (draft 2020-12) for the queries file. |
 | `fixtures/sample_responses.json` | Simulated responses plus the expected metric values for `--self-test` and `self_test.py`. Not a real API response. |
-| `self_test.py` | 21 stdlib `unittest` tests: metric formulas, schema/queries, percentile, URL, an end-to-end mock HTTP server, and exit codes. |
+| `self_test.py` | 27 stdlib `unittest` tests: metric formulas, schema/queries, percentile, URL, an end-to-end mock HTTP server, and exit codes. |
 | `reports/` | Where `evaluate_search.py` writes `report.json` and `report.md` by default (generated files; they may be deleted and created again). |
 | `../scripts/evaluate_search.py` | The harness that calls the API, measures latency, computes the metrics, and exports the report. |
 
@@ -72,9 +72,8 @@ With `k` = `--k` (default 10), the first k administrative documents (văn bản)
 Use the backend venv's Python (the standard library only; install nothing extra):
 
 ```powershell
-$py = 'E:\Programs\EvidenceRAG\backend-venv\Scripts\python.exe'
-# Repository root (adjust for the machine you are on)
-$repo = 'D:\RAG\Evidence_RAG_Handoff'
+$py = 'backend\.venv\Scripts\python.exe'
+$repo = '<REPO_ROOT>'
 
 # 1) Test công thức/schema/mock HTTP (không cần API, không cần token)
 & $py "$repo\evaluation\search_eval\self_test.py"
@@ -117,7 +116,7 @@ Exit codes:
 
 ## Limits / not yet done
 
-- **Not yet run end-to-end against the real API at the time this README was written:** when this evaluation set was created, the backend did not yet have the route `GET /api/v1/search`, so `self_test.py` uses simulated responses (the route `GET /api/v1/search` was implemented later in `backend/app/api/v1/search.py` per [ADR-005](../../docs/architecture-decisions/ADR-005-search-v1.md)).
+- **Not yet run end-to-end against the real API at the time this README was written:** when this evaluation set was created, the backend did not yet have the route `GET /api/v1/search`, so `self_test.py` uses simulated responses (the route `GET /api/v1/search` was implemented later in `backend/app/api/v1/user.py` per [ADR-005](../../docs/architecture-decisions/ADR-005-search-v1.md)).
 - **Real Gold is not implemented ([ADR-010](../../docs/architecture-decisions/ADR-010-khong-trien-khai-bo-cau-hoi-gold.md)):** 0 cases have `approved_by != null`. Every report will have `quality_status = "not_evaluated"` and `official_metrics = null`.
 - The "hard checks" ("kiểm tra cứng") of section 9-A have not been checked (ACL, the effectivity (hiệu lực) label, highlight offset, the pagination limit, special characters, and standard errors). Those items need separate backend/API tests.
 - Load and p95 have not been measured on the target Windows machine with ~100k nodes. The current p95 is only the latency of the requests in an actual run.

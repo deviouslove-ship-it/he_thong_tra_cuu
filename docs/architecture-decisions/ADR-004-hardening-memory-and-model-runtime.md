@@ -8,9 +8,9 @@ dead code hoặc toàn bộ tính năng đã hoàn thành. Bộ nhớ hiện ch�
 thử desktop được ghi tại [báo cáo rà soát](../evidence/2026-10-27-audit/REPORT.md).
 
 **Ngày quyết định:** 26/10/2026  
-**Trạng thái:** Đã chấp thuận và triển khai (Accepted) — **đã được thay thế một phần bởi [ADR-011](ADR-011-local-only-ai-runtime.md) (28/11/2026, v1.6.0)**
+**Trạng thái:** Đã chấp thuận và triển khai (Accepted) — **đã được thay thế một phần bởi [ADR-006](ADR-006-retrieval-accuracy-bounds-and-ai-resilience.md), [ADR-011](ADR-011-local-only-ai-runtime.md) (28/11/2026) và [ADR-012](ADR-012-mandatory-lan-https-pdf-safety-and-web-only.md) (29/11/2026)**
 
-> **Cập nhật v1.6.0 (ADR-011):** Hỗ trợ Cloud API ngoài, vùng `public`, `secret_ref` (`env:...` / kho khóa) và các cờ egress từ xa đã được loại bỏ hoàn toàn khỏi hệ thống. Hệ thống chỉ vận hành AI cục bộ / LAN nội bộ.
+> **Cập nhật sau 26/10 (ADR-006, ADR-011, ADR-012):** Hỗ trợ Cloud API ngoài, vùng `public`, `secret_ref` và các cờ egress từ xa đã bị loại bỏ hoàn toàn (`ADR-011`); vỏ desktop `Tauri 2` đã bị loại bỏ hoàn toàn chuyển sang 100% Web LAN HTTPS (`ADR-012`); `CROSS JOIN LATERAL` ở mục 2.5 đã được thay bởi kênh ứng viên tách biệt và bảng phiên bản được phép trong `ADR-006`; giới hạn `EVIDENCE_AI_TIMEOUT_SECONDS` sau được nâng lên tối đa `120` giây.
 
 ---
 

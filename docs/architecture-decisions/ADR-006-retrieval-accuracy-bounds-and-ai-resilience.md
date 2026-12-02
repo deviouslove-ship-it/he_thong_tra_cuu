@@ -68,11 +68,10 @@ Căn cứ `repealed`/`suspended`/`not_yet_effective`:
 - trường hợp khác chỉ bị loại khỏi kết luận và gợi ý, vẫn hiện thẻ căn cứ kèm nhãn hiệu
   lực; kết quả tối đa “có điều kiện”; mục “Lưu ý khi áp dụng thực tế” nêu căn cứ bị loại.
 
-### 2.6. AI chọn căn cứ (API và Local)
+### 2.6. AI chọn căn cứ (lịch sử 05/11: API và Local; từ v1.6.0 / ADR-011 chỉ còn Local/LAN)
 
 - Kết nối tới model tối đa 5 s (`connect`), phần đọc vẫn theo `EVIDENCE_AI_TIMEOUT_SECONDS`.
-- Hồ sơ model không kết nối được, hết thời gian hoặc bị hủy do vượt ngân sách chọn căn cứ
-  bị bỏ qua 60 s ở các lượt sau (lưu trong RAM của process). “Kiểm tra kết nối” thành
+- Hồ sơ model không kết nối được (`unreachable`) bị bỏ qua 60 s ở các lượt sau (`UNREACHABLE_COOLDOWN_SECONDS`, lưu trong RAM của process; riêng lỗi hết thời gian đọc trả `ai_timeout` mà không khóa cooldown 60 s theo runtime hiện hành). “Kiểm tra kết nối” thành
   công trong Admin Portal xóa trạng thái này ngay.
 - Prompt chỉ gửi 8 căn cứ đầu (đúng số căn cứ được dùng làm kết luận), mỗi căn cứ tối đa
   1.200 ký tự, để model chạy CPU vẫn kịp ngân sách.

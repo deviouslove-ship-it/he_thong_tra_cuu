@@ -6,7 +6,7 @@ English counterpart of `docs/architecture-decisions/ADR-002-model-capabilities.m
 
 **Status:** Updated and technically hardened (2026-10-26) — **partially superseded by [ADR-011](ADR-011-local-only-ai-runtime.en.md) (2026-11-28, v1.6.0)**.
 
-> **v1.6.0 Update (ADR-011):** External `API` mode, external providers, `public` zone, `secret_ref`, `remote_allowed`, and `REMOTE_AI_DENIED` have been removed. All stages run exclusively in `LOCAL` mode (loopback or allowlisted LAN) with optional Bearer auth via `EVIDENCE_LOCAL_AI_TOKEN`.
+> **v1.6.0 Update (ADR-011):** External `API` mode, external providers, `public` zone, `secret_ref`, `remote_allowed`, and `REMOTE_AI_DENIED` have been removed. All stages run exclusively in `LOCAL` mode (loopback or allowlisted LAN) with optional Bearer auth via `EVIDENCE_LOCAL_AI_TOKEN`; Admin Portal AI & Audit now shows 4 sub-tabs (**1. Mô hình AI**, **2. Phân công AI**, **Embedding (tìm theo nghĩa)**, **Nhật ký Kiểm toán**).
 
 ## Decision
 

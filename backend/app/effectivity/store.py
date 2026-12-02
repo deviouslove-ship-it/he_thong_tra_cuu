@@ -36,11 +36,6 @@ NOTE_PARTIAL_UNMAPPED = (
 )
 NOTE_SOURCE_UNAVAILABLE = "Một căn cứ xác định hiệu lực hiện không mở được trong kho."
 _TERMINAL = {"repealed", "replaced", "suspended"}
-# SQL twin of ``extract.number_key`` (accents folded, spaces removed, lower case).
-NUMBER_KEY_SQL = (
-    "btrim(lower(translate(regexp_replace({col}, '\\s+', '', 'g'), "
-    "'đĐÐ–—', 'ddd--')), '.-/')"
-)
 _BASE_NUMBER = re.compile(r"\([^)]*\)$")
 # Axis A of node ``n`` at ``{as_of}`` for the search SQL: a terminating document
 # status wins, otherwise a node exception, otherwise the document interval.

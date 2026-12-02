@@ -87,6 +87,6 @@ Mười lăm tệp (1–10, 15, 17, 21, 22, 23) là nguồn của đáp án; mư
 ## 4. Hạn chế
 
 - Không có tệp TXT nào trong 30 tệp (hai tệp .txt trong bộ dữ liệu chỉ là bản ghi thông tin đi kèm).
-- Q9, Q12 phụ thuộc vào việc hệ thống phân biệt văn bản gốc, văn bản sửa đổi và văn bản hợp nhất. Hiệu lực và sửa đổi hiện chưa được app đọc tự động.
-- Q2, Q11, Q14 chỉ trả lời được sau khi có cách duyệt và trích dẫn cho tệp scan (đã chấp nhận trích dẫn theo trang, không tô sáng).
+- Q9, Q12 phụ thuộc vào việc hệ thống phân biệt văn bản gốc, văn bản sửa đổi và văn bản hợp nhất. *(Cập nhật từ source v1.6.0: app đã triển khai đọc đề xuất hiệu lực/sửa đổi và quan hệ văn bản tại `backend/app/effectivity/`, vẫn yêu cầu người duyệt xác nhận hiệu lực pháp lý.)*
+- Q2, Q11, Q14 phụ thuộc duyệt và trích dẫn cho tệp scan (trích dẫn theo trang, không tô sáng). *(Cập nhật từ source v1.6.0: đã triển khai OCR Tesseract và OCR AI từng trang bằng Ollama vision kèm rà soát từng trang qua `0015_ocr_page_review.sql` và `backend/app/documents/ocr.py`.)*
 - Đáp án chuẩn có thể cần chỉnh nếu cán bộ chuyên môn đọc khác về cách áp dụng, nhất là Q12, Q13, Q15.

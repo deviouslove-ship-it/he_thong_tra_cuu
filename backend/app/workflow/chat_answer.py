@@ -288,7 +288,6 @@ _DURATION_FIGURE = re.compile(
     r"\d+\s*(?:ngày|tháng|năm|giờ|tuần|lần|km|m2|ha|kg)\b",
     re.IGNORECASE,
 )
-_FIGURE = _STRONG_FIGURE
 _QUESTION_STOP_TOKENS = frozenset({
     "bao", "nhieu", "may", "la", "gi", "nao", "co", "cua", "trong", "theo", "ve", "va",
     "cac", "nhung", "mot", "tai", "tu", "den", "cho", "voi", "khi", "duoc", "phai", "khong",

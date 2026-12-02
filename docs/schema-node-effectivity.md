@@ -5,10 +5,10 @@ Mỗi node có review status và validity riêng. Quan hệ sửa đổi là đ�
 Trạng thái đầu ra:
 
 - `active`: không có cạnh hiệu lực;
-- `modified`/`repeal`/`suspend`: theo cạnh đã duyệt;
-- `unknown`: cycle, conflict, missing edge, unverified relation hoặc resource guard.
+- `modified` (`partially_modified` ở cấp văn bản) / `repealed` / `replaced` / `suspended` / `not_yet_effective`: theo cạnh đã duyệt;
+- `unknown`: cycle, conflict, missing edge, unverified relation hoặc điều kiện chưa xác định.
 
-Snapshot được stage rồi publish nguyên tử theo `snapshot_revision`; cache phải recheck revision và ACL. Worker lỗi khiến snapshot stale và hệ thống fail-closed.
+Snapshot được stage rồi publish đồng bộ trong transaction (`publish_snapshot()`) theo số `revision`; không dùng async worker nền riêng tạo trạng thái `stale` fail-closed.
 
 ## Cập nhật theo mã nguồn hiện hành (migration `0011_effectivity.sql`, `backend/app/effectivity/`)
 

@@ -1,12 +1,5 @@
 import type { ClassificationLevel } from "../types";
 
-export const CLASSIFICATION_RANK: Record<ClassificationLevel, number> = {
-  THUONG: 0,
-  MAT: 1,
-  TOI_MAT: 2,
-  TUYET_MAT: 3,
-};
-
 export const CLASSIFICATION_OPTIONS: Array<{
   level: ClassificationLevel;
   rank: number;

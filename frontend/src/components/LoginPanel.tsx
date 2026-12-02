@@ -72,7 +72,12 @@ export function LoginPanel({
 
   if (pendingSession) {
     return (
-      <section className="login-dialog" aria-label="Đổi mật khẩu lần đầu">
+      <section
+        aria-label="Đổi mật khẩu lần đầu"
+        aria-modal="true"
+        className="login-dialog"
+        role="dialog"
+      >
         <h2>Đổi mật khẩu bắt buộc</h2>
         <p>
           Tài khoản <strong>{pendingSession.user.username}</strong> cần đổi mật khẩu (tối thiểu 12 ký
@@ -117,7 +122,12 @@ export function LoginPanel({
   }
 
   return (
-    <section className="login-dialog" aria-label="Đăng nhập hệ thống">
+    <section
+      aria-label="Đăng nhập hệ thống"
+      aria-modal="true"
+      className="login-dialog"
+      role="dialog"
+    >
       <h2>Đăng nhập Hệ thống tra cứu, tổng hợp và phân tích</h2>
       <p className="login-subtitle">
         Nền tảng tổng hợp dữ liệu, đối chiếu quy định, rà soát mâu thuẫn và kiểm chứng tính thống nhất của văn bản

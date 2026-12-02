@@ -1,8 +1,7 @@
-# Reference only; not loaded by the application. Active AI egress policy uses
-# the environment variables in ai-runtime.env.example plus DB user/source grants.
+# Reference only; not loaded by the application. Active Local/LAN AI endpoint
+# policy uses environment variables in ai-runtime.env.example (v1.6.0 / ADR-011
+# removed external API / remote_processing_allowed / per-user remote grants).
 version: 1
-remote_processing_allowed: false
-allowed_remote_domains: []
 allowed_lan_endpoints: []
 retention:
   approved: false

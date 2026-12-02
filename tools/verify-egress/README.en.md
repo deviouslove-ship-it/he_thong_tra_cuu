@@ -4,11 +4,10 @@ English counterpart of `tools/verify-egress/README.md`. The Vietnamese file is t
 
 # verify-egress
 
-The egress-check tool has not been packaged in the current round. It needs to be run on the target Windows machine after the firewall allowlist is applied.
+`tools/verify-egress/verify_egress.py` (`--allow-host`, `--timeout`) provides the fail-closed egress preflight probe; run it on the target Windows machine after applying the firewall allowlist:
 
-- It must try both DNS and HTTP/HTTPS to the Internet.
-- Only approved loopback/LAN is permitted.
-- Do not relax the firewall or change the route on your own.
-- The output must record the time, the profile, the policy revision, and the result of each probe.
+- Checks both DNS resolution (port 443) and HTTP `HEAD` probes to approved `--allow-host` targets.
+- Only approved loopback/LAN endpoints are permitted; do not relax the firewall or change routes on your own.
+- Prints JSON `{"dns": [...], "http": [...], "ok": ...}` (the script does not emit timestamp, profile, or policy revision fields itself, so record the run timestamp, active profile, and OS firewall/network isolation evidence alongside its output).
 
 The Local Mode gate is met only when there is a real probe log on the target machine, not only a unit test.

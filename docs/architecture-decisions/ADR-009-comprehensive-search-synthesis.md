@@ -13,7 +13,7 @@
    (`POST /embeddings`); thử nghiệm với Ollama chạy độc lập và `qwen3-embedding:0.6b` (1024 chiều).
    Endpoint, model, đường dẫn cài đặt chỉ nằm trong Registry và biến môi trường; mã không biết
    tên model. Giai đoạn `embedding` và `rerank` **không bao giờ** gửi tới hồ sơ `public`, ở cả hai
-   chế độ (`LOCAL_ONLY_STAGES`).
+   chế độ (`LOCAL_ONLY_STAGES` — từ v1.6.0 / ADR-011, toàn bộ 8 giai đoạn đều chạy Local/LAN và chế độ `API`/`public` đã bị loại bỏ).
 2. **Chỉ mục vector theo chiều model** (migration `0012`): cột `node_embeddings.embedding` không cố
    định số chiều; mỗi `embedding_indices` ghi model, phiên bản, số chiều và có chỉ mục HNSW riêng
    `((embedding::vector(D)) vector_cosine_ops) WHERE embedding_index_id = …`. Đổi model = mở phiên

@@ -6,7 +6,7 @@ English counterpart of `docs/architecture-decisions/ADR-012-mandatory-lan-https-
 
 - Date: 2026-11-29
 - Status: Implemented
-- Partially supersedes: the Windows Tauri 2 desktop shell / floating Orb provisions in ADR-000, ADR-004, ADR-011, and the handoff file (C.12 / D.5 S14); completely replaces unencrypted HTTP operation in LAN Portable packages.
+- Partially supersedes: the Windows Tauri 2 desktop shell / floating Orb provisions in ADR-000, ADR-004, ADR-011, and the handoff file (C.12 / D.5 S14 — later removed from repo; see [ADR-000](ADR-000.en.md)); completely replaces unencrypted HTTP operation in LAN Portable packages.
 
 ## 1. Context
 

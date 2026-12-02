@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { ChevronDown, ChevronUp, Eye, Scale, Trash2, XCircle } from "lucide-react";
 
 import {
+  ApiRequestError,
   browseDocuments,
   cancelConflictScan,
   cleanupConflictScans,
@@ -176,6 +177,7 @@ export function ConflictReviewPage({
   const actionControllerRef = useRef<AbortController | null>(null);
   const pollControllerRef = useRef<AbortController | null>(null);
   const recentControllerRef = useRef<AbortController | null>(null);
+  const topicAbortRef = useRef<AbortController | null>(null);
   const pollTimerRef = useRef<number | null>(null);
   const lifecycleEpochRef = useRef(0);
   const mountedRef = useRef(true);
@@ -192,6 +194,8 @@ export function ConflictReviewPage({
     pollControllerRef.current = null;
     recentControllerRef.current?.abort();
     recentControllerRef.current = null;
+    topicAbortRef.current?.abort();
+    topicAbortRef.current = null;
     if (mountedRef.current) {
       setSubmitting(false);
       setCancelling(false);
@@ -289,7 +293,12 @@ export function ConflictReviewPage({
           if (controller.signal.aborted || isAbortError(caught) || lifecycleEpochRef.current !== epoch) {
             return;
           }
-          setError(errorMessage(caught, "Không thể cập nhật tiến độ lượt quét."));
+          setError(errorMessage(caught, "Không thể cập nhật tiến độ lượt quét; sẽ thử lại."));
+          if (
+            !(caught instanceof ApiRequestError && (caught.status === 401 || caught.status === 403 || caught.status === 404))
+          ) {
+            setPollTick((prev) => prev + 1);
+          }
         });
     }, POLL_INTERVAL_MS);
     pollTimerRef.current = timer;
@@ -392,6 +401,9 @@ function focusTopicDocuments<
     event.preventDefault();
     const trimmed = topicQuery.trim();
     if (!accessToken || !trimmed) return;
+    topicAbortRef.current?.abort();
+    const controller = new AbortController();
+    topicAbortRef.current = controller;
     setTopicSearching(true);
     setTopicSearchError(undefined);
     const searchDocuments = async (
@@ -408,7 +420,7 @@ function focusTopicDocuments<
         view: "documents",
         page_size: 12,
         clauses_per_document: 1,
-      });
+      }, { signal: controller.signal });
       return response.documents ?? [];
     };
     try {
@@ -416,17 +428,20 @@ function focusTopicDocuments<
         await searchDocuments("phrase", ["exact"], ["direct"]),
         trimmed,
       );
+      if (controller.signal.aborted) return;
       if (matched.length < MIN_PICKED_DOCUMENTS) {
         const directAuto = focusTopicDocuments(
           await searchDocuments("auto", ["exact", "semantic"], ["direct"]),
           trimmed,
         );
+        if (controller.signal.aborted) return;
         if (directAuto.length > matched.length) {
           matched = directAuto;
         }
       }
       if (matched.length < MIN_PICKED_DOCUMENTS) {
         const widened = await searchDocuments("auto", ["exact", "semantic"], ["direct", "related"]);
+        if (controller.signal.aborted) return;
         if (widened.length > matched.length) {
           matched = widened;
         }
@@ -440,7 +455,10 @@ function focusTopicDocuments<
       if (docs.length > 0) {
         setPickedDocs(docs);
       } else {
-        const browsed = await browseDocuments(accessToken, { q: trimmed, limit: 12, offset: 0 });
+        const browsed = await browseDocuments(accessToken, {
+          q: trimmed, limit: 12, offset: 0, signal: controller.signal,
+        });
+        if (controller.signal.aborted) return;
         const fallbackDocs = Array.isArray(browsed?.items)
           ? browsed.items.slice(0, MAX_PICKED_DOCUMENTS).map((item) => ({
               id: item.id,
@@ -455,9 +473,10 @@ function focusTopicDocuments<
         }
       }
     } catch (caught) {
+      if (controller.signal.aborted || isAbortError(caught)) return;
       setTopicSearchError(errorMessage(caught, "Không tìm kiếm được văn bản theo chủ đề."));
     } finally {
-      setTopicSearching(false);
+      if (topicAbortRef.current === controller) setTopicSearching(false);
     }
   }
 
@@ -756,7 +775,7 @@ function focusTopicDocuments<
               maxSelection={MAX_PICKED_DOCUMENTS}
               mode="multi"
               onSelect={addPickedDocument}
-              placeholder="Số hiệu, tiêu đề hoặc từ khóa (vd: 10/2024/NĐ-CP, trục xuất)"
+              placeholder="Số hiệu, tiêu đề hoặc từ khóa (ví dụ: 10/2024/NĐ-CP, trục xuất)"
               relatedSourceId={pickedDocs[0]?.id}
               relatedSourceLabel={pickedDocs[0]?.document_number ?? pickedDocs[0]?.title}
               searchLabel="Tìm văn bản để thêm vào phạm vi"
