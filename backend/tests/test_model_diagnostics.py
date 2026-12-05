@@ -19,17 +19,17 @@ KEY = "local-token-invented-1234567890"
 
 
 def _profile(**changes: Any) -> ModelProfile:
-    values: dict[str, Any] = dict(
-        profile_id="p",
-        adapter="ollama_local",
-        endpoint="http://127.0.0.1:11434/v1",
-        model_id="model-a",
-        capabilities=frozenset({"answer", "summarize"}),
-        privacy_zone=PrivacyZone.INTERNAL,
-        revision="v1",
-        params={"max_tokens": 256},
-        provider_approved=True,
-    )
+    values: dict[str, Any] = {
+        "profile_id": "p",
+        "adapter": "ollama_local",
+        "endpoint": "http://127.0.0.1:11434/v1",
+        "model_id": "model-a",
+        "capabilities": frozenset({"answer", "summarize"}),
+        "privacy_zone": PrivacyZone.INTERNAL,
+        "revision": "v1",
+        "params": {"max_tokens": 256},
+        "provider_approved": True,
+    }
     values.update(changes)
     return ModelProfile(**values)
 

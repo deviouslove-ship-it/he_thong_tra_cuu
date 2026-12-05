@@ -605,7 +605,7 @@ export function SearchPage({
                       type="checkbox"
                     />
                     <span className="evidence-meta">
-                      Gợi ý thêm khái niệm mở rộng bằng AI (chậm hơn, chỉ bật khi cần)
+                      Mở rộng thêm khái niệm bằng AI (chậm hơn)
                     </span>
                   </label>
                 )}
@@ -657,20 +657,6 @@ export function SearchPage({
                       {sample}
                     </button>
                   ))}
-                </div>
-              </div>
-              <div className="search-mode-cards">
-                <div className="search-mode-card">
-                  <strong>Tìm theo nghĩa (toàn diện)</strong>
-                  <p>Kết hợp từ khóa, cụm từ, diễn đạt tương đương và văn bản liên quan.</p>
-                </div>
-                <div className="search-mode-card">
-                  <strong>Tìm đủ các từ</strong>
-                  <p>Chỉ lấy các điều khoản có chứa đầy đủ mọi từ khóa đã nhập trong ô tìm kiếm.</p>
-                </div>
-                <div className="search-mode-card">
-                  <strong>Tìm chính xác cụm từ / Số hiệu</strong>
-                  <p>Khớp nguyên văn cụm từ hoặc nhập trực tiếp số hiệu văn bản (ví dụ: 55/2021/TT-BCA).</p>
                 </div>
               </div>
             </section>

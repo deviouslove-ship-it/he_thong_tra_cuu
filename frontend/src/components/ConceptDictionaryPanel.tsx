@@ -130,8 +130,7 @@ export function ConceptDictionaryPanel({
       <section className="admin-card" aria-label="Đề xuất từ điển khái niệm">
         <h2>Đề xuất viết tắt / từ đồng nghĩa</h2>
         <p className="evidence-meta">
-          Các cặp đã được duyệt sẽ tự động hỗ trợ tìm kiếm tức thì (không tốn GPU). Người đề xuất không
-          được tự duyệt mục do mình tạo.
+          Các cặp đã duyệt sẽ tự động hỗ trợ tìm kiếm. Người đề xuất không được tự duyệt mục do mình tạo.
         </p>
         <form className="form-stack" onSubmit={(e) => void handlePropose(e)}>
           <label className="field-label">

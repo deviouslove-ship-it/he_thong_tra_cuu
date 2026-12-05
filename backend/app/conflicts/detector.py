@@ -137,7 +137,6 @@ _LEGAL_GENERIC_STOPWORDS: frozenset[str] = frozenset(
         "dung",
         "huong",
         "dan",
-        "truong",
         "hop",
         "khac",
         "lien",
@@ -1057,7 +1056,7 @@ def _format_local_authority_vi(matched_folded: str) -> str:
     if cleaned.startswith("chu tich "):
         prefix = "Chủ tịch "
         cleaned = cleaned[len("chu tich ") :].strip()
-    if cleaned.startswith("uy ban nhan dan") or cleaned.startswith("ubnd"):
+    if cleaned.startswith(("uy ban nhan dan", "ubnd")):
         body = "Ủy ban nhân dân"
         rest = re.sub(r"^(?:uy ban nhan dan|ubnd)\b", "", cleaned).strip()
     else:

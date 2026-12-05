@@ -393,7 +393,7 @@ Chưa kiểm qua hai lần nhập: kênh theo nghĩa (HNSW xấp xỉ) và kênh
 - Tô sáng tọa độ hộp ký tự (PDF bbox highlight) trên trình xem PDF và cổng WP 0.3/1.5: **[Không triển khai]** (trình xem mở đúng trang PDF kèm trích đoạn nguyên văn `quote_exact`, xem [pdf-anchor-coordinate-contract.md](pdf-anchor-coordinate-contract.md)).
 - `qwen3:1.7b` trên CPU trả lời chậm (tóm tắt có lượt quá 30 s, bị tính "unreachable" và tạm bỏ qua 60 s);
   chất lượng diễn giải local còn thấp. Chưa đo trên máy Windows đích, chưa có GPU.
-- Bộ kết quả cố định, phiên chat, rate limit và trạng thái tổng hợp mặc định chạy trong RAM một tiến trình (`MemoryStateStore`), và **đã hỗ trợ chia sẻ nhiều worker** qua `EVIDENCE_STATE_STORE_URL` (Valkey/Redis RAM-only tắt RDB/AOF, xem `deploy/r760-production/README.md`).
+- Rate limit mặc định chạy trong RAM một tiến trình (`MemoryStateStore`) và **đã hỗ trợ chia sẻ toàn cụm** qua `EVIDENCE_STATE_STORE_URL` (Valkey/Redis RAM-only tắt RDB/AOF); bộ kết quả cố định (`ResultSetStore`), phiên chat và trạng thái tổng hợp nằm trong RAM từng worker (mở rộng dung lượng cấu hình `2000`/`2000`/`1000`) và dùng sticky cookie (`lb_policy cookie` trong `deploy/r760-production/Caddyfile.example`) khi chạy nhiều worker.
 - Giao diện chính (Tìm kiếm, Hỏi đáp, So sánh, Rà soát mâu thuẫn, Quản trị gồm Từ điển khái niệm và Nhật ký Kiểm toán) đã được kiểm thử thực tế trên trình duyệt ở `1280×800` và `1440×900` ngày 05/12/2026; chưa chạy soak test tải cao nhiều giờ trên máy chủ Dell R760 thật.
 - Danh mục hết hiệu lực (dạng bảng) cho đề xuất độ tin cậy 0,5 không kèm ngày; người duyệt phải điền ngày.
 - DB dev chưa được áp migration 0011–0013 (ứng dụng tự áp khi khởi động; đã sao lưu ở
@@ -416,7 +416,7 @@ Chưa kiểm qua hai lần nhập: kênh theo nghĩa (HNSW xấp xỉ) và kênh
    `qwen3.5:4b`; DB dev vẫn chưa cấu hình model. Hỏi đáp vẫn trích dẫn nguyên văn (`answer_generated: false`).
 3. **Máy Windows đích**: đo lại hiệu năng và giới hạn đếm. Hệ thống đã bỏ vỏ desktop (ADR-012) nên không còn
    bước ký số bộ cài MSI/NSIS.
-4. Khi chạy nhiều worker, cấu hình `EVIDENCE_STATE_STORE_URL` tới Valkey/Redis RAM-only (`save ""`, `appendonly no`) để chia sẻ rate limit, phiên chat, bộ kết quả và trạng thái tổng hợp; semaphore đồng thời và cooldown 60 s của model `unreachable` vẫn tính riêng theo từng worker.
+4. Khi chạy nhiều worker, cấu hình `EVIDENCE_STATE_STORE_URL` tới Valkey/Redis RAM-only (`save ""`, `appendonly no`) để chia sẻ rate limit toàn cụm và bật sticky cookie (`lb_policy cookie`) trên Caddy để giữ phiên chat / `ResultSetStore` / trạng thái tổng hợp đúng worker; semaphore đồng thời và cooldown 60 s của model `unreachable` tính riêng theo từng worker.
 
 ## Cấu hình AI trên Admin Portal (lịch sử 08/11/2026 — cập nhật 28/11/2026)
 

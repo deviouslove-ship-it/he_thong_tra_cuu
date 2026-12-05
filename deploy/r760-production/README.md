@@ -29,7 +29,7 @@ flowchart TB
 | **API Services** | 10–12 dịch vụ độc lập (WinSW/NSSM), cổng `8001`–`8012` | `EVIDENCE_EMBEDDING_WORKER=false`, `EVIDENCE_CONFLICT_SCAN_WORKER=false`, `EVIDENCE_OCR_AI_ENABLED=false`, `EVIDENCE_DB_POOL_MIN=2`, `EVIDENCE_DB_POOL_MAX=12`, `EVIDENCE_SEARCH_SLOTS=8`, `EVIDENCE_SEARCH_QUEUE_WAIT_SECONDS=3.0`, `EVIDENCE_AUTH_SLOTS=8`, `EVIDENCE_AI_EXPAND_ON_SEARCH=false`, `EVIDENCE_STATE_STORE_URL=redis://...` |
 | **Background Worker Service** | **Chỉ 1 dịch vụ duy nhất** trên toàn cụm (Server #1) | `EVIDENCE_EMBEDDING_WORKER=true`, `EVIDENCE_CONFLICT_SCAN_WORKER=true`, `EVIDENCE_OCR_AI_ENABLED=true`, `EVIDENCE_BG_DB_POOL_MAX=6` |
 | **PostgreSQL 18.6** | Dịch vụ Windows (data trên SSD cục bộ; bản gốc & backup trên SAN) | Áp dụng `postgresql.r760.conf.example` (`shared_buffers=48GB`, `effective_cache_size=160GB`, `work_mem=32MB`, `max_connections=250`, `jit=off`) |
-| **Valkey / Memurai (Q4)** | 1 dịch vụ RAM-only (`save ""`, `appendonly no`) | Áp dụng `valkey-ram-only.conf.example` (cần cài `redis>=5` vào venv khi bật `EVIDENCE_STATE_STORE_URL`) |
+| **Valkey / Memurai (Q4)** | 1 dịch vụ RAM-only (`save ""`, `appendonly no`) | Áp dụng `valkey-ram-only.conf.example` (cần cài `redis>=5` vào venv khi bật `EVIDENCE_STATE_STORE_URL` chia sẻ rate limit toàn cụm; Caddy dùng `lb_policy cookie` để giữ `ResultSetStore`/phiên chat đúng worker) |
 | **GPU RTX 5880 Ada (48 GB)** | 3 cổng tách biệt (xem `ai-engines-r760.ps1.example`) | Cổng `11435`: `Qwen3.5-9B` (`llama-server` CUDA native, ~18–22 GB VRAM); Cổng `11436`: Embedding (~1–4 GB); Cổng `11437`: Cross-Encoder Reranker (~2 GB) |
 
 ## 3. Lưu ý vận hành bắt buộc

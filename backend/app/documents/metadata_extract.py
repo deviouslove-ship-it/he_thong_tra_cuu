@@ -426,7 +426,7 @@ def _is_header_dateline(line: str) -> bool:
 
 def _is_motto_line(line: str) -> bool:
     folded = fold_text(line)
-    return folded.startswith("cong hoa") or folded.startswith("doc lap")
+    return folded.startswith(("cong hoa", "doc lap"))
 
 
 def _extract_subject_title(first_page: str, *, issuer: str | None) -> str | None:

@@ -10,7 +10,7 @@ English counterpart of `docs/architecture-decisions/ADR-009-comprehensive-search
 
 > **v1.6.0 update (2026-11-28):** The Hybrid Auto API escalation rule and `"Phân tích sâu"` (`Deep analysis`) option in section 2 point 4 below have been removed under [ADR-011](ADR-011-local-only-ai-runtime.en.md); `summarize` runs strictly on Local/LAN profiles in `LOCAL` mode.
 >
-> **Update 2026-12-05:** Embedding input length is now `EVIDENCE_EMBED_TEXT_CHARS=2000` (with hierarchical headings, HNSW `m=16, ef_construction=128`); automatic LLM concept expansion (`expand`) is off by default (`EVIDENCE_AI_EXPAND_ON_SEARCH=false`, opt-in per search, using approved `concept_terms` managed in the **Từ điển khái niệm** tab); `ai_label_budget` defaults to `0` during synthesis; `ResultSetStore` and synthesis state now support RAM-only multi-worker sharing via `EVIDENCE_STATE_STORE_URL` (`state_store/`).
+> **Update 2026-12-05:** Embedding input length is now `EVIDENCE_EMBED_TEXT_CHARS=2000` (with hierarchical headings, HNSW `m=16, ef_construction=128`); automatic LLM concept expansion (`expand`) is off by default (`EVIDENCE_AI_EXPAND_ON_SEARCH=false`, opt-in per search, using approved `concept_terms` managed in the **Từ điển khái niệm** tab); `ai_label_budget` defaults to `0` during synthesis; per-worker RAM limits are configurable via `EVIDENCE_MAX_RESULT_SETS=2000` / `EVIDENCE_MAX_SYNTHESIS_STATES=1000` (paired with sticky cookie routing at the reverse proxy in multi-worker clusters, while `EVIDENCE_STATE_STORE_URL` shares cluster-wide rate limits).
 
 ## 1. Comprehensive search (G2)
 

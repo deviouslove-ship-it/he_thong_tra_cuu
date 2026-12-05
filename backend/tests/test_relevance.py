@@ -206,6 +206,6 @@ def test_yearless_document_numbers_strip_cleanly() -> None:
     from app.storage.relevance import strip_document_numbers
 
     for num in ("12126/VPCP-KGVX", "1583/QĐ-BCA-QLXNC"):
-        assert strip_document_numbers(num).strip(" | ") == ""
+        assert strip_document_numbers(num).strip(" |") == ""
         assert analyze_terms(num).empty
 

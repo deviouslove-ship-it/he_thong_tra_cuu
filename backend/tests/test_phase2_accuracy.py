@@ -10,6 +10,8 @@ from contextlib import asynccontextmanager
 from typing import Any
 from uuid import uuid4
 
+import pytest
+
 from app.model_registry.runtime import EmbeddingOutcome
 from app.storage.comprehensive import ComprehensiveSearch
 from app.storage.embeddings import embedding_text, format_query_for_embedding
@@ -176,3 +178,10 @@ async def test_query_embedding_single_flight_and_lru_cache() -> None:
     _, vec2, note2 = await comp._query_vector_with_index("báo cáo định kỳ", uid)
     assert embed_calls == 1
     assert vec2 == [0.1, 0.2, 0.3, 0.4] and note2 is None
+
+
+def test_embedding_text_respects_env_var(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("EVIDENCE_EMBED_TEXT_CHARS", "600")
+    long_body = "Điều khoản kiểm thử " * 100
+    txt = embedding_text("Điều 1", "Thông tư thử nghiệm", "01/2026/TT-BCA", long_body)
+    assert len(txt) == 600

@@ -7,7 +7,7 @@
 
 > **Cập nhật v1.6.0 (28/11/2026):** Quy tắc Hybrid Auto / nâng cấp API và nút `"Phân tích sâu"` ở mục 4.4 bên dưới đã bị loại bỏ theo [ADR-011](ADR-011-local-only-ai-runtime.md); giai đoạn `summarize` chỉ chạy trên hồ sơ Local/LAN trong chế độ `LOCAL`.
 >
-> **Cập nhật 05/12/2026:** Độ dài câu đưa vào embedding nâng lên `EVIDENCE_EMBED_TEXT_CHARS=2000` (kèm tiêu đề phân cấp, HNSW `m=16, ef_construction=128`); mở rộng khái niệm bằng LLM (`expand`) mặc định tắt (`EVIDENCE_AI_EXPAND_ON_SEARCH=false`, bật tùy chọn theo lượt tìm, ưu tiên dùng từ điển `concept_terms` đã duyệt kèm tab quản trị **Từ điển khái niệm**); `ai_label_budget` mặc định `0` khi tổng hợp; `ResultSetStore` và trạng thái tổng hợp hỗ trợ chia sẻ đa worker thuần RAM qua `EVIDENCE_STATE_STORE_URL` (`state_store/`).
+> **Cập nhật 05/12/2026:** Độ dài câu đưa vào embedding nâng lên `EVIDENCE_EMBED_TEXT_CHARS=2000` (kèm tiêu đề phân cấp, HNSW `m=16, ef_construction=128`); mở rộng khái niệm bằng LLM (`expand`) mặc định tắt (`EVIDENCE_AI_EXPAND_ON_SEARCH=false`, bật tùy chọn theo lượt tìm, ưu tiên dùng từ điển `concept_terms` đã duyệt kèm tab quản trị **Từ điển khái niệm**); `ai_label_budget` mặc định `0` khi tổng hợp; dung lượng RAM mỗi worker cấu hình qua `EVIDENCE_MAX_RESULT_SETS=2000` / `EVIDENCE_MAX_SYNTHESIS_STATES=1000` (kết hợp sticky cookie ở reverse proxy khi chạy đa worker, trong khi `EVIDENCE_STATE_STORE_URL` chia sẻ rate limit toàn cụm).
 
 ## 1. Tìm toàn diện (G2)
 

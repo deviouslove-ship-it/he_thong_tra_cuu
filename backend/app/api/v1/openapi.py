@@ -42,7 +42,7 @@ def configure_openapi(app: FastAPI) -> None:
                     responses["422"] = error
                 if path in {"/health", "/api/v1/system/mode", "/api/v1/auth/login"}:
                     operation["security"] = []
-                if path.endswith("/turns") or path.endswith("/events"):
+                if path.endswith(("/turns", "/events")):
                     responses["200"] = {
                         "description": "Luồng SSE có định danh query/run và event_sequence.",
                         "content": {"text/event-stream": {"schema": {"type": "string"}}},

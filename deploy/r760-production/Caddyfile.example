@@ -37,7 +37,11 @@ https://evidence.internal.lan {
 			# Uncomment when running 2 R760 servers Active-Active:
 			# to https://10.0.0.12:8001 https://10.0.0.12:8002 ...
 
-			lb_policy least_conn
+			# Sticky session cookie keeps per-worker RAM ResultSetStore / chat sessions / synthesis
+			# pinned to the same worker while StateStore (Valkey RAM-only) shares cluster-wide rate limits.
+			lb_policy cookie evidence_worker {
+				fallback least_conn
+			}
 			health_uri /health
 			health_interval 5s
 			health_timeout 2s

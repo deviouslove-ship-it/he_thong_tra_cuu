@@ -388,7 +388,7 @@ Not yet checked across two imports: the by-meaning channel (approximate HNSW) an
 - Highlighting character-box coordinates (PDF bbox highlight) on the PDF viewer and at gates WP 0.3/1.5: **[Not implemented]** (the viewer opens the correct PDF page together with the verbatim excerpt `quote_exact`; see [pdf-anchor-coordinate-contract.md](pdf-anchor-coordinate-contract.md)).
 - `qwen3:1.7b` on CPU answers slowly (some summary turns exceed 30 s, are counted as "unreachable" and are temporarily skipped for 60 s);
   local interpretation quality is still low. It has not been measured on the target Windows machine, and there is no GPU yet.
-- Fixed result sets, chat sessions, rate limits, and synthesis states default to single-process RAM (`MemoryStateStore`) and **now support multi-worker sharing** via `EVIDENCE_STATE_STORE_URL` (RAM-only Valkey/Redis with RDB/AOF disabled; see `deploy/r760-production/README.md`).
+- Rate limits default to single-process RAM (`MemoryStateStore`) and **now support cluster-wide sharing** via `EVIDENCE_STATE_STORE_URL` (RAM-only Valkey/Redis with RDB/AOF disabled); fixed result sets (`ResultSetStore`), chat sessions, and synthesis states stay in per-worker RAM (with configurable capacities `2000`/`2000`/`1000`) paired with sticky cookie routing (`lb_policy cookie` in `deploy/r760-production/Caddyfile.example`) in multi-worker clusters.
 - Main UI screens (Search, Q&A, Compare, Conflict Review, Admin Portal including Concept Dictionary and Audit Log) were verified live in a real browser at `1280×800` and `1440×900` on 2026-12-05; multi-hour soak testing on target Dell R760 hardware remains pending.
 - The expired-effectivity catalogue (table form) yields proposals at confidence 0.5 with no date attached; the reviewer must fill in the date.
 - The dev DB has not had migrations 0011–0013 applied (the application applies them itself on startup; a backup is at
@@ -412,7 +412,7 @@ Not yet checked across two imports: the by-meaning channel (approximate HNSW) an
    the dev DB still has no model configured. Q&A still quotes the verbatim text (`answer_generated: false`).
 3. **Target Windows machine**: measure performance and the count limit again. The desktop shell is gone (ADR-012), so
    there is no MSI/NSIS installer to sign.
-4. For multi-worker deployments, configure `EVIDENCE_STATE_STORE_URL` to a RAM-only Valkey/Redis instance (`save ""`, `appendonly no`) to share rate limits, chat sessions, result sets, and synthesis states; per-worker concurrency semaphores and the 60 s model-unreachable cooldown remain per process.
+4. For multi-worker deployments, configure `EVIDENCE_STATE_STORE_URL` to a RAM-only Valkey/Redis instance (`save ""`, `appendonly no`) to share cluster-wide rate limits and enable sticky cookie routing (`lb_policy cookie`) on Caddy to pin per-worker RAM chat sessions / `ResultSetStore` / synthesis state; per-worker concurrency semaphores and the 60 s model-unreachable cooldown remain per process.
 
 ## AI configuration on the Admin Portal (2026-11-08 historical — updated 2026-11-28)
 

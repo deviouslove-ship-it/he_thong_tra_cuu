@@ -36,7 +36,7 @@ SELECT indexname FROM pg_indexes WHERE tablename = 'document_nodes';
 | `EVIDENCE_AI_EXPAND_ON_SEARCH` | `false` | `true`/`false` | Mặc định tắt tự gọi LLM mở rộng truy vấn (chỉ dùng từ điển `concept_terms` đã duyệt); người dùng có thể bật theo từng lượt tìm |
 | `EVIDENCE_CHAT_RERANK_ENABLED` | `false` | `true`/`false` | Bật/tắt rerank cross-encoder cho truy xuất chat (khuyến nghị bật trên GPU sản xuất) |
 | `EVIDENCE_EMBED_TEXT_CHARS` | `2000` | ≥ 200 | Số ký tự tối đa đưa vào embedding mỗi khoản (kèm đường dẫn Chương/Mục/Điều) |
-| `EVIDENCE_STATE_STORE_URL` | rỗng (RAM) | `redis://...` | Tùy chọn Valkey/Redis **RAM-only** (`save ""`, `appendonly no`) chia sẻ rate limit, `ResultSetStore`, phiên chat và trạng thái tổng hợp giữa nhiều worker |
+| `EVIDENCE_STATE_STORE_URL` | rỗng (RAM) | `redis://...` | Tùy chọn Valkey/Redis **RAM-only** (`save ""`, `appendonly no`) chia sẻ rate limit toàn cụm giữa nhiều worker (`ResultSetStore`, phiên chat và tổng hợp giữ trong RAM từng worker kết hợp sticky cookie ở reverse proxy) |
 | `EVIDENCE_MAX_RESULT_SETS` / `EVIDENCE_MAX_CHAT_SESSIONS` / `EVIDENCE_MAX_SYNTHESIS_STATES` | `2000` / `2000` / `1000` | ≥ 1 | Giới hạn bộ nhớ trạng thái phiên/kết quả mỗi worker |
 | `EVIDENCE_DB_POOL_MIN` / `EVIDENCE_DB_POOL_MAX` / `EVIDENCE_BG_DB_POOL_MAX` | `2` / `16` / `4` | ≥ 1 | Kích thước pool DB tương tác và pool tách riêng cho worker nền |
 | `EVIDENCE_QUERY_TIMEOUT_SECONDS` | `45` | ≤ 300 | Ngân sách cả lượt chat (AI chọn căn cứ dùng 70%) |
@@ -195,4 +195,4 @@ Case `approved_by=null` bị tách vào `hucau_metrics`; không có case duyệt
   gắn `exact_phrase` có đúng cụm từ; mẫu số: tổng khoản gắn `exact_phrase`; ca âm = 0).
 - Chuẩn hóa `doc_type` free-text cũ (giao diện hiện hỗ trợ 12 `DOC_TYPE_LABELS` từ `law`/`code`/…/`decree`/`circular`/`decision`/`official_letter`/`other`; lưu ý bộ lọc rà soát mâu thuẫn hiện kiểm tra 11 loại, chưa gồm `official_letter`).
 - OCR cho PDF scan (đã nối Tesseract OCR kèm rà soát từng trang ở migration `0015_ocr_page_review.sql` và `documents/ocr.py` từ 08/11/2026); highlight bbox trong PDF (**[Không triển khai]** — trình xem mở đúng trang PDF kèm trích đoạn nguyên văn).
-- Rate limit, `ResultSetStore`, phiên chat và trạng thái tổng hợp đã hỗ trợ store dùng chung RAM-only qua `EVIDENCE_STATE_STORE_URL` (Valkey/Redis tắt RDB/AOF, xem `deploy/r760-production/README.md`) khi chạy nhiều worker; phần còn theo từng process là semaphore giới hạn đồng thời tại chỗ và bộ đếm `unreachable` 60 s của model.
+- Rate limit tìm kiếm đã hỗ trợ store dùng chung RAM-only qua `EVIDENCE_STATE_STORE_URL` (Valkey/Redis tắt RDB/AOF); `ResultSetStore`, phiên chat và trạng thái tổng hợp giữ trong RAM từng worker và được định tuyến cố định bằng sticky cookie (`lb_policy cookie` trong `deploy/r760-production/Caddyfile.example`) khi chạy nhiều worker; semaphore giới hạn đồng thời tại chỗ và cooldown 60 s của model `unreachable` vẫn tính theo từng process.

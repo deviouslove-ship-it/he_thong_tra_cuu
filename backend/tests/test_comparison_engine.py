@@ -583,7 +583,7 @@ def test_token_diff_keeps_nfc_diacritics_and_whole_words() -> None:
 
 def test_token_diff_merges_adjacent_same_op_segments() -> None:
     segments = compute_token_diff("a b c d", "a x c y")
-    assert all(prev.op != curr.op for prev, curr in zip(segments, segments[1:]))
+    assert all(prev.op != curr.op for prev, curr in zip(segments, segments[1:], strict=False))
     assert "".join(seg.text for seg in segments if seg.op in {"equal", "delete"}) == "a b c d"
     assert "".join(seg.text for seg in segments if seg.op in {"equal", "insert"}) == "a x c y"
 

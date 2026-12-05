@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import logging
 import math
+import os
 import re
 from collections.abc import Callable, Sequence
 from typing import Any
@@ -27,6 +28,17 @@ from .security_context import set_system_security_context
 
 _LOG = logging.getLogger(__name__)
 EMBED_TEXT_CHARS = 2000
+
+
+def configured_embed_text_chars() -> int:
+    """Return configured max characters per clause for embedding (env-backed)."""
+    raw = os.getenv("EVIDENCE_EMBED_TEXT_CHARS")
+    if raw:
+        try:
+            return max(400, int(raw))
+        except ValueError:
+            pass
+    return EMBED_TEXT_CHARS
 TOKENIZER_REVISION = "model-native-v2"
 PROBE_TEXT = "kiểm tra số chiều"
 DEFAULT_QWEN3_QUERY_PREFIX = (
@@ -79,10 +91,11 @@ def embedding_text(
     text: str,
     *,
     headings: Sequence[str] = (),
-    max_chars: int = EMBED_TEXT_CHARS,
+    max_chars: int | None = None,
 ) -> str:
     """Contextual clause text for vector indexing: number, short title, heading chain, body."""
 
+    limit = configured_embed_text_chars() if max_chars is None else max(400, int(max_chars))
     short_title = re.sub(r"\s+", " ", title or "").strip()[:140]
     chain = [
         re.sub(r"\s+", " ", h).strip()[:100]
@@ -92,7 +105,7 @@ def embedding_text(
     head_parts = [part for part in (number, short_title, *chain, label) if part]
     head = " · ".join(dict.fromkeys(head_parts))
     body = re.sub(r"\s+", " ", text).strip()
-    return f"{head}\n{body}"[: max(400, int(max_chars))]
+    return f"{head}\n{body}"[:limit]
 
 
 def format_query_for_embedding(
@@ -117,7 +130,7 @@ def format_query_for_embedding(
     return clean
 
 
-def node_text(row: Any, *, max_chars: int = EMBED_TEXT_CHARS) -> str:
+def node_text(row: Any, *, max_chars: int | None = None) -> str:
     headings: list[str] = []
     for key in ("parent3", "parent2", "parent1"):
         val = row.get(key) if isinstance(row, dict) else (row[key] if key in row else None)
