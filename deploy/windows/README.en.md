@@ -30,9 +30,9 @@ English counterpart of `README.md` (the Vietnamese original). The paths below ar
 - PostgreSQL still listens on `127.0.0.1` only.
 - `-OpenFirewall` (needs an administrator PowerShell) creates the rule "Evidence RAG test (TCP port)" for the Private/Domain profile, from the local subnet only. Remove with `Remove-NetFirewallRule -DisplayName "Evidence RAG test (TCP 8000)"`.
 - HTTPS (TLS 1.2+) with HSTS is mandatory; plaintext HTTP is rejected (`426 HTTPS_REQUIRED`).
-- Current limits: one process, at most 64 in-memory sessions (8 per user), 8 concurrent Q&A turns, 4 concurrent DB search turns; the excess waits or receives a `*_BUSY` code.
+- Per-process defaults (configurable via environment variables): up to `2,000` chat sessions (`EVIDENCE_MAX_CHAT_SESSIONS`), `2,000` result sets (`EVIDENCE_MAX_RESULT_SETS`), `8` concurrent DB searches (`EVIDENCE_SEARCH_SLOTS`, queued up to `3.0 s` via `EVIDENCE_SEARCH_QUEUE_WAIT_SECONDS`), `8` auth slots (`EVIDENCE_AUTH_SLOTS`), and `16` PDF serve slots (`EVIDENCE_PDF_SERVE_SLOTS`); excess traffic waits or returns `*_BUSY`. For multi-worker Windows Server production deployments (up to 10,000 sessions using RAM-only Valkey/Redis via `EVIDENCE_STATE_STORE_URL` + Caddy TLS), see `deploy/r760-production/README.md`.
 
-There is no service wrapper and no clean-install evidence on a target machine; do not treat this document as evidence for WP 0.2/4.3.
+For the offline LAN package see `deploy/lan-portable/README.en.txt`; for Dell PowerEdge R760 production templates see `deploy/r760-production/README.md`. Do not treat this dev note as target-machine acceptance evidence.
 
 To check the POC on an allocated dev environment, set `EVIDENCE_PROGRAMS_ROOT` or pass `-ProgramsRoot`, then run `scripts/verify.ps1` from the repository root. The log and limits of the 2026-10-22 run are in `docs/evidence/2026-10-22-takeover/REPORT.md`. This script does not deploy a database or Windows service.
 

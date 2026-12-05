@@ -1571,6 +1571,17 @@
       "ComprehensiveSearchRequest": {
         "additionalProperties": false,
         "properties": {
+          "ai_expand": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ai Expand"
+          },
           "as_of_date": {
             "anyOf": [
               {

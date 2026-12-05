@@ -6,7 +6,7 @@ English counterpart of `docs/threat-model.md`. The Vietnamese file is the origin
 
 ## Authentication, Mandatory HTTPS Transport, Headers, and CORS
 
-- Bearer Token authentication is required for every user session and every administrator session.
+- Bearer Token authentication is required for every user session and every administrator session; `resolve_token` checks PostgreSQL directly in a single query (never cached away from DB → 0-second revocation, with `last_activity_at` updates throttled to 30 seconds).
 - All LAN deployments enforce **mandatory HTTPS (TLS 1.2+)** (`EVIDENCE_REQUIRE_HTTPS=true`, with no plaintext HTTP fallback): launchers auto-provision/rotate a server certificate signed by a local LAN CA (`secrets\tls\evidence-local-ca.crt`) or validate a custom PEM pair; the backend rejects non-HTTPS requests with `426 HTTPS_REQUIRED` and sets `Strict-Transport-Security`, `X-Content-Type-Options: nosniff`, and `Referrer-Policy: no-referrer`.
 - The developer identity headers (`X-Principal-Id` and `X-Roles`) may be loaded into the CORS configuration only when the POC flag `DEV_ALLOW_IN_MEMORY_STORE=true` is on. In a standard or production environment, these two headers are removed entirely from the CORS allowlist, so that identity spoofing from the client is prevented absolutely. Default `tauri://` origins have been removed alongside the Tauri desktop shell (ADR-012).
 
@@ -16,7 +16,8 @@ English counterpart of `docs/threat-model.md`. The Vietnamese file is the origin
 - New accounts default to `all_categories = false` (lookup scoped to granted `category_acl` entries, except seeded `chuyenvien` at bootstrap); administrators may enable `all_categories = true` so the `authorized_categories` view expands access by clearance rank; per-document exceptions use `explicit_acl_only` + `document_acl`. Downgrading `clearance_rank` immediately revokes active sessions and `ResultSetStore` entries.
 - `ALL_AUTHORIZED` is resolved again by the server against the current permissions and security clearance. The client does not send a permission wildcard.
 - `SYS_ADMIN` does not implicitly have `rag.query`, or permission to read content or conversations; the **Thẩm định mâu thuẫn** Admin tab is shown only to `REVIEWER` (note: backend triage API routes use `require_document_reviewer` which also accepts `CURATOR`, and any created amendment remains a `draft` requiring `REVIEWER` approval under **Hiệu lực**).
-- Newly stored PDF/original files use `AES-256-GCM` Envelope Encryption (`enc_version = 0` backwards-compatible); sessions touching `>= MAT` documents are forced `ephemeral` (not persisted to DB) and sensitive evidence/prompts are redacted from logs.
+- Newly stored PDF/original files use `AES-256-GCM` Envelope Encryption (`enc_version = 0` backwards-compatible); in-RAM PDF byte caching (`_PublicPdfCache`) is strictly restricted to `classification_rank = 0` (`THUONG`) documents and never caches `>= MAT` files. Sessions touching `>= MAT` documents are forced `ephemeral` (not persisted to DB) and sensitive evidence/prompts are redacted from logs.
+- Hash-chained audit logging uses `AuditBatchWriter` (transactional group-commit preserving the SHA-256 chain); queries/access touching `classification_rank >= 1` documents enforce **fail-closed** durable auditing (`503 AUDIT_UNAVAILABLE` on commit failure).
 
 ## External sources and PDF active-content control
 
@@ -35,7 +36,7 @@ English counterpart of `docs/threat-model.md`. The Vietnamese file is the origin
 
 ## Memory and deletion
 
-- Incognito is RAM only, with a configured TTL. Content is not written to a durable database, log, or cache.
+- Incognito and session/result `StateStore` data live in RAM only with a configured TTL, never written to a durable database, log, or disk cache (multi-worker deployments using `EVIDENCE_STATE_STORE_URL` require RAM-only Valkey/Redis with `save ""` and `appendonly no`).
 - When the user logs out or navigates away, the frontend sends a session-cancel signal and clears RAM immediately.
 - Deleting one memory item invalidates the older turns, so that context integrity is preserved.
 - When the TTL expires or the session is deleted, the SSE stream sends an explicit error event (`turn_error: SESSION_EXPIRED`) instead of disconnecting silently.

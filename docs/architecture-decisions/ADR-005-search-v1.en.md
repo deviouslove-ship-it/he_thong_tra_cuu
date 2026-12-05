@@ -11,6 +11,7 @@ English counterpart of `docs/architecture-decisions/ADR-005-search-v1.md`. The V
   repository during the obsolete-documentation cleanup; what is still in force lives in this ADR and in
   [ADR-006](ADR-006-retrieval-accuracy-bounds-and-ai-resilience.en.md))
 - Update: pagination and totals are computed in PostgreSQL from 2026-11-01 (the cap of 5,000 is dropped); from 2026-11-05, [ADR-006](ADR-006-retrieval-accuracy-bounds-and-ai-resilience.en.md) applies — the count limit `EVIDENCE_SEARCH_COUNT_CAP` (the owner finalized it at 8,000), version selection in a separate statement, chat without double quotes has a bounded candidate channel and `statement_timeout`. The items in section 4.3 about the cap of 5,000 and about legacy chat having no timeout are no longer correct.
+- Update 2026-12-05: `NORMALIZER_REVISION` is now `vietnamese-tone-v4` (replacing `v3`); migration `0026_search_tsvector_and_df_cache.sql` adds stored generated `tsvector` columns + GIN indexes and the `corpus_term_df` IDF cache; rate limiting now supports multi-worker RAM-only sharing via `EVIDENCE_STATE_STORE_URL` (`state_store/`).
 
 ## 1. Context
 
@@ -96,7 +97,7 @@ CREATE INDEX document_nodes_search_folded_gin
 
 - `GET /api/v1/search` and `GET /api/v1/search/approximate`; parameters follow plan section 6.
 - Limits: q ≤ 500 characters, ≤ 20 words, `page_size` ≤ 50, `page*page_size` ≤ 1000 (defaults configured through `EVIDENCE_SEARCH_*`).
-- `statement_timeout` is set inside the search transaction (`EVIDENCE_SEARCH_STATEMENT_TIMEOUT_MS`, default 5000 ms on 2026-10-31; later raised in `config.py` to `25000 ms`, while `deploy/portable` keeps `5000 ms`); a timeout error maps to `SEARCH_TIMEOUT` (504).
+- `statement_timeout` is set inside the search transaction (`EVIDENCE_SEARCH_STATEMENT_TIMEOUT_MS`, default 5000 ms on 2026-10-31; temporarily raised to `25000 ms` and tuned to `8000 ms` in `config.py` on 2026-12-04, while `deploy/portable` keeps `5000 ms`); a timeout error maps to `SEARCH_TIMEOUT` (504).
 - Rate limit: an in-memory sliding window per principal (`EVIDENCE_SEARCH_RATE_PER_MINUTE`, default 30/minute). This limit is **per process** and is not shared among multiple workers; it is accepted for single-process Local Mode, and it needs to be replaced by Redis/DB if the system runs multiple workers.
 - Audit: after a search, append `audit_events` with the **SHA-256 hash of the query**, the length, the mode, page/page_size, the result count, and the duration; do not store the raw content. An audit failure does not break the search request.
 - Do not log or return the names of documents the caller is not allowed to see; `NO_AUTHORIZED_DOCUMENTS` uses a single sentence.

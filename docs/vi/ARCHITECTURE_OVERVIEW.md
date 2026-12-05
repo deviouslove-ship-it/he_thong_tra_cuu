@@ -2,7 +2,7 @@
 
 **Ngôn ngữ / Language:** Tiếng Việt · [English](../en/ARCHITECTURE_OVERVIEW.md)
 
-Tóm tắt kiến trúc cập nhật ngày 02/12/2026 (phiên bản `1.6.0` — chuẩn hóa chỉ dùng AI cục bộ/LAN theo [ADR-011](../architecture-decisions/ADR-011-local-only-ai-runtime.md); bắt buộc HTTPS mạng LAN, kiểm soát PDF chủ động và loại bỏ vỏ desktop Tauri theo [ADR-012](../architecture-decisions/ADR-012-mandatory-lan-https-pdf-safety-and-web-only.md)) từ mã nguồn và tài liệu trong repository; bao gồm phân hệ So sánh 2 văn bản, Rà soát mâu thuẫn & thứ bậc hiệu lực và chuỗi migration `0001`–`0024`. Chi tiết: [Mô tả hệ thống](../TAI_LIEU_MO_TA_HE_THONG.md) và các ADR trong `docs/architecture-decisions/`.
+Tóm tắt kiến trúc cập nhật ngày 05/12/2026 (phiên bản `1.6.0` — chuẩn hóa chỉ dùng AI cục bộ/LAN theo [ADR-011](../architecture-decisions/ADR-011-local-only-ai-runtime.md); bắt buộc HTTPS mạng LAN, kiểm soát PDF chủ động và loại bỏ vỏ desktop Tauri theo [ADR-012](../architecture-decisions/ADR-012-mandatory-lan-https-pdf-safety-and-web-only.md)) từ mã nguồn và tài liệu trong repository; bao gồm phân hệ So sánh 2 văn bản, Rà soát mâu thuẫn & thứ bậc hiệu lực, Từ điển khái niệm, `AuditBatchWriter` fail-closed, `StateStore` RAM-only đa worker và chuỗi migration `0001`–`0026`. Chi tiết: [Mô tả hệ thống](../TAI_LIEU_MO_TA_HE_THONG.md) và các ADR trong `docs/architecture-decisions/`.
 
 ## Thành phần
 
@@ -79,7 +79,8 @@ flowchart TB
 | Tách biệt nhiệm vụ khi duyệt | `documents/review.py`, `documents/management_access.py` |
 | Hiệu lực hai trục; "đã xác minh" chỉ do người | `effectivity/resolver.py`, ADR-008 |
 | Chỉ AI cục bộ/LAN (loopback hoặc allowlist LAN `/v1`); không có API ngoài | `model_registry/runtime.py`, `stages.py`, ADR-011 |
-| Nhật ký kiểm toán chống sửa | `audit.py` |
+| Nhật ký kiểm toán chống sửa (gom lô + fail-closed cho mức `>= Mật`) | `audit.py`, `audit_batch.py` |
+| Lưu trữ phiên/kết quả/rate-limit thuần RAM (đơn hoặc đa worker) | `state_store/`, `memory/service.py` |
 | Chỉ đọc ảnh trang được yêu cầu qua hồ sơ Local; kết quả không tự thành căn cứ | `documents/page_text.py`, `documents/ocr_ai_jobs.py`, `model_registry/runtime.py` |
 | Đối chiếu xác định kèm kiểm chứng trích dẫn; mở bản gốc kiểm ACL/SHA-256 | `analysis/signals.py`, `comparison/`, `api/v1/comparison.py` |
 | Phát hiện mâu thuẫn & thứ bậc chỉ mang tính gợi ý; triage chỉ tạo `draft` | `conflicts/precedence.py`, `conflicts/detector.py`, `conflicts/worker.py`, `api/v1/conflicts.py` |
@@ -89,5 +90,6 @@ flowchart TB
 - Stack phát triển: `scripts/start-local-stack.ps1` (chế độ `-Lan` bắt buộc HTTPS).
 - Gói portable sạch (HTTPS bắt buộc): `deploy/portable/`.
 - Gói LAN offline kèm model local (HTTPS bắt buộc): `deploy/lan-portable/`.
+- Cụm sản xuất đa worker Windows Server 2025 (1–2 × Dell PowerEdge R760 + RTX 5880 Ada, Caddy TLS, Valkey RAM-only): `deploy/r760-production/`.
 
-Source hiện có luồng OCR AI từng trang (đã kiểm thử với model `qwen3.5:4b`), phân hệ So sánh 2 văn bản, Rà soát mâu thuẫn & thứ bậc hiệu lực, bản chuẩn hóa v1.6.0 chỉ AI cục bộ/LAN (28/11/2026), bản siết bảo mật HTTPS LAN bắt buộc / chặn PDF chủ động / 100% Web (29/11/2026) và tối ưu RLS/tìm kiếm `0023`–`0024` (01–02/12/2026); cấu hình model thực tế vẫn do Model Registry quyết định. Xem [báo cáo rà soát 17/11](../evidence/qwen35-upgrade/REVIEW_FIXES_2026-11-17.md), [ADR-011](../architecture-decisions/ADR-011-local-only-ai-runtime.md), [ADR-012](../architecture-decisions/ADR-012-mandatory-lan-https-pdf-safety-and-web-only.md) và [trạng thái triển khai](../implementation-status.md).
+Source hiện có luồng OCR AI từng trang (đã kiểm thử với model `qwen3.5:4b`), phân hệ So sánh 2 văn bản, Rà soát mâu thuẫn & thứ bậc hiệu lực, bản chuẩn hóa v1.6.0 chỉ AI cục bộ/LAN (28/11/2026), bản siết bảo mật HTTPS LAN bắt buộc / chặn PDF chủ động / 100% Web (29/11/2026), tối ưu RLS/tìm kiếm `0023`–`0024` (01–02/12/2026) và đợt tối ưu hiệu năng 10.000 người dùng / độ chính xác `0025`–`0026` / Từ điển khái niệm / chuẩn hóa khung UI `100dvh` (04–05/12/2026); cấu hình model thực tế vẫn do Model Registry quyết định. Xem [báo cáo rà soát 17/11](../evidence/qwen35-upgrade/REVIEW_FIXES_2026-11-17.md), [ADR-011](../architecture-decisions/ADR-011-local-only-ai-runtime.md), [ADR-012](../architecture-decisions/ADR-012-mandatory-lan-https-pdf-safety-and-web-only.md) và [trạng thái triển khai](../implementation-status.md).

@@ -4,16 +4,16 @@ English counterpart of `docs/search-v1-runbook.md`. The Vietnamese file is the o
 
 # Runbook — Search for administrative documents (văn bản) and evidence (căn cứ) retrieval for chat
 
-Updated 2026-12-02 (Search v1 baseline 2026-11-05, synced to current configuration & migrations `0001`–`0024`). Applies to `GET /api/v1/search`, `GET /api/v1/search/approximate`, the “Tìm kiếm văn bản” (“Search administrative documents”) page, and the evidence-retrieval step of chat. Architecture decisions: `docs/architecture-decisions/ADR-005-search-v1.en.md` and `docs/architecture-decisions/ADR-006-retrieval-accuracy-bounds-and-ai-resilience.en.md`.
+Updated 2026-12-05 (Search v1 baseline 2026-11-05, synced to current configuration & migrations `0001`–`0026`). Applies to `GET /api/v1/search`, `GET /api/v1/search/approximate`, `POST /api/v1/search/comprehensive`, the “Tìm kiếm văn bản” (“Search administrative documents”) page, and the evidence-retrieval step of chat. Architecture decisions: `docs/architecture-decisions/ADR-005-search-v1.en.md`, `docs/architecture-decisions/ADR-006-retrieval-accuracy-bounds-and-ai-resilience.en.md`, and `docs/architecture-decisions/ADR-009-comprehensive-search-synthesis.en.md`.
 
 ## 1. Prerequisites
 
 - PostgreSQL is running, and migrations apply themselves when the backend starts (`apply_migrations`). Check:
 
 ```sql
-SELECT name FROM schema_migrations ORDER BY name;      -- 0001 … 0024 (Search v1: 0006, 0007; RLS & perf: 0024)
+SELECT name FROM schema_migrations ORDER BY name;      -- 0001 … 0026 (Search v1: 0006, 0007; RLS & perf: 0024–0026)
 SELECT indexname FROM pg_indexes WHERE tablename = 'document_nodes';
--- phải có document_nodes_search_word_gin, document_nodes_search_folded_gin
+-- must include document_nodes_search_word_gin, document_nodes_search_folded_gin, and 0026 stored tsvector GIN indexes
 ```
 
 - There must be an approved administrative document (văn bản): `document_versions.review_status='approved'`, `document_nodes.review_status='approved'`, `source_provenance.verified_at IS NOT NULL`, and the user has permission on the category or the administrative document. If any of that is missing, the response is `NO_AUTHORIZED_DOCUMENTS` — that is the design, not a fault.
@@ -23,21 +23,30 @@ SELECT indexname FROM pg_indexes WHERE tablename = 'document_nodes';
 
 | Environment variable | Default | Range | Meaning |
 |---|---|---|---|
-| `EVIDENCE_SEARCH_STATEMENT_TIMEOUT_MS` | `25000` (`deploy/portable` overrides to `5000`) | 100–60000 | The database budget of one search, and of chat retrieval |
+| `EVIDENCE_SEARCH_STATEMENT_TIMEOUT_MS` | `8000` (`deploy/portable` may override to `5000`) | 100–60000 | The database budget of one search, and of chat retrieval |
 | `EVIDENCE_SEARCH_COUNT_CAP` | `8000` | 500–100000 | The maximum number of clauses (Khoản) that are source-checked, scored, and counted (the owner set this on 2026-11-05) |
-| `EVIDENCE_SEARCH_RATE_PER_MINUTE` | `30` | 1–600 | Searches per minute per user, per process |
+| `EVIDENCE_SEARCH_SLOTS` | `8` | ≥ 1 | Concurrent database searches per worker process (queued up to `EVIDENCE_SEARCH_QUEUE_WAIT_SECONDS`) |
+| `EVIDENCE_SEARCH_QUEUE_WAIT_SECONDS` | `3.0` | ≥ 0 | Maximum queue wait before returning `SEARCH_BUSY` (`429`) |
+| `EVIDENCE_SEARCH_RATE_PER_MINUTE` | `30` | 1–600 | Searches per minute per user (shared cluster-wide when `EVIDENCE_STATE_STORE_URL` is configured) |
 | `EVIDENCE_SEARCH_MAX_PAGE_DEPTH` | `1000` | 50–10000 | The maximum of `page × page_size` |
+| `EVIDENCE_AI_EXPAND_ON_SEARCH` | `false` | `true`/`false` | Disables automatic LLM query expansion by default (uses approved `concept_terms` dictionary); users may opt in per search |
+| `EVIDENCE_CHAT_RERANK_ENABLED` | `false` | `true`/`false` | Enables optional cross-encoder reranking for chat retrieval (recommended on production GPUs) |
+| `EVIDENCE_EMBED_TEXT_CHARS` | `2000` | ≥ 200 | Maximum characters embedded per clause (including hierarchical Chapter/Section/Article headings) |
+| `EVIDENCE_STATE_STORE_URL` | empty (in-RAM) | `redis://...` | Optional RAM-only Valkey/Redis (`save ""`, `appendonly no`) sharing rate limits, `ResultSetStore`, chat sessions, and synthesis states across workers |
+| `EVIDENCE_MAX_RESULT_SETS` / `EVIDENCE_MAX_CHAT_SESSIONS` / `EVIDENCE_MAX_SYNTHESIS_STATES` | `2000` / `2000` / `1000` | ≥ 1 | Per-worker in-memory capacity limits for result sets, chat sessions, and synthesis states |
+| `EVIDENCE_DB_POOL_MIN` / `EVIDENCE_DB_POOL_MAX` / `EVIDENCE_BG_DB_POOL_MAX` | `2` / `16` / `4` | ≥ 1 | Interactive DB pool sizing and isolated background-worker DB pool cap |
 | `EVIDENCE_QUERY_TIMEOUT_SECONDS` | `45` | ≤ 300 | The budget of a whole chat turn (AI selection of evidence (căn cứ) uses 70%) |
 | `DATABASE_URL` | — | — | Required; in-memory is for tests only |
 
-Limits fixed in code:
+Code-level limits and runtime behavior:
 
 - A search is ≤ 500 characters and ≤ 20 words, and a phrase is ≤ 200 characters; `page_size` and `clause_page_size` are ≤ 50 (the defaults are 20 and 5).
-- At most 4 concurrent database searches per process; a wait past 100 ms returns `SEARCH_BUSY` (429).
+- Concurrent database searches per worker are governed by `EVIDENCE_SEARCH_SLOTS` (default `8`) and `EVIDENCE_SEARCH_QUEUE_WAIT_SECONDS` (default `3.0` s; waiting past that returns `SEARCH_BUSY` `429`).
 - `approximate_matches_hidden` counts at most 500, and it is computed only when a keyword search has ≤ 200 clauses.
-- Chat: 12 evidence items per turn; at most 1,500 candidates per channel; 4 concurrent database retrievals per process (a later one waits, and is not rejected).
-- The `search.query` audit has a limit of 250 ms; when that expires, only a warning is written, and the result is still returned.
+- Chat: 12 evidence items per turn; at most 1,500 candidates per channel; bidirectional legal citation parsing (both forward *Điều X khoản Y điểm Z* and reverse *điểm Z khoản Y Điều X*).
+- Search auditing (`search.comprehensive` / `search.query`) uses `AuditBatchWriter` group-commit while preserving the SHA-256 hash chain; when results include classified documents (`classification_rank >= 1`), auditing is strictly **fail-closed** and returns `503 AUDIT_UNAVAILABLE` if durable commit fails.
 - Every search and chat transaction sets `plan_cache_mode = force_custom_plan`.
+- Vietnamese normalization uses `vietnamese-tone-v4` (`oa`/`oe`/`uy` tone normalization preserving `"lí"`), HNSW builds with `m = 16, ef_construction = 128`, query embeddings use a single-flight + LRU cache, and relevance scoring reads the `corpus_term_df` IDF cache (`SELECT app_refresh_corpus_stats();`).
 
 ## 3. Behavior worth knowing
 
@@ -81,8 +90,9 @@ The search page always calls the same-origin backend API.
 | `QUERY_TOO_LONG` | 422 | Shorten it to under 500 characters (a phrase to under 200) |
 | `TOO_MANY_TERMS` | 422 | At most 20 words |
 | `PAGE_TOO_DEEP` | 422 | Narrow the search with a filter or a more specific keyword |
-| `RATE_LIMITED` | 429 | Wait a few seconds; the limit is per process |
-| `SEARCH_BUSY` | 429 | The server is already handling 4 searches; try again in a few seconds |
+| `RATE_LIMITED` | 429 | Wait a few seconds; per process or cluster-wide when `EVIDENCE_STATE_STORE_URL` is set |
+| `SEARCH_BUSY` | 429 | All `EVIDENCE_SEARCH_SLOTS` are full past `EVIDENCE_SEARCH_QUEUE_WAIT_SECONDS`; frontend performs bounded `Retry-After` retries |
+| `AUDIT_UNAVAILABLE` | 503 | Durable audit commit failed for a query returning classified (`>= MAT`) documents (fail-closed); inspect DB and `AuditBatchWriter` |
 | `SEARCH_TIMEOUT` | 504 | Narrow the keywords or the filters; check the database load and `statement_timeout` |
 | `QUERY_TIMEOUT` (chat over SSE) | — | Retrieval, or the evidence (căn cứ) re-check, went over the budget; try again |
 | `DATABASE_NOT_CONFIGURED` | 503 | The database has not been configured |
@@ -104,8 +114,10 @@ Do not add a b-tree on `document_nodes(document_version_id)`: the planner will u
 ### Normalizing the data
 
 - `GET /api/v1/system/mode` returns `search_normalization_status` (`current|stale|unavailable`), the revision, and the count of old nodes. `stale` means some nodes were normalized with the old diacritic-variant table; search can miss a variant.
-- Backfill: `python scripts/backfill_search_normalization.py --dry-run`, then run it without `--dry-run`. It only recomputes `text_normalized`/`text_folded`. It does not change the original source evidence.
-- After every large load or approval batch, run `ANALYZE document_nodes;` so the planner has the right statistics.
+- Backfill: `python scripts/backfill_search_normalization.py --dry-run`, then run it without `--dry-run`. It only recomputes `text_normalized`/`text_folded` at `vietnamese-tone-v4`. It does not change the original source evidence.
+- Seed starter legal abbreviations: `python scripts/seed_legal_abbreviations.py` (creates `proposed` rows in `concept_terms` for `REVIEWER` approval in **Từ điển khái niệm**).
+- After every large load or approval batch, run `SELECT app_refresh_corpus_stats();` and `ANALYZE document_nodes;` to refresh `corpus_term_df` and planner statistics.
+- Multi-concurrency load harness: `python scripts/load_test_baseline.py --documents 200 --nodes-per-document 50 --concurrency 24`.
 
 ## 5. Reference performance
 
@@ -160,4 +172,4 @@ A case with `approved_by=null` is split into `hucau_metrics`. If no case has bee
 - Approve Gold [Not implemented — see ADR-010], and fix p95 on the target machine. Define `exact_phrase_precision` (the numerator: clauses (Khoản) tagged `exact_phrase` that contain the exact phrase; the denominator: every clause tagged `exact_phrase`; a negative case = 0).
 - Normalize the old free-text `doc_type` values (the current intake & search UI supports 12 controlled `DOC_TYPE_LABELS` from `law`/`code`/…/`decree`/`circular`/`decision`/`official_letter`/`other`; note conflict screening currently validates 11 types without `official_letter`).
 - OCR for a scanned PDF (Tesseract OCR is wired, with a review of each page, in migration `0015_ocr_page_review.sql` and `documents/ocr.py` as of 2026-11-08). Highlighting a bbox inside the PDF is **[Not implemented]** — the viewer opens the correct PDF page together with the verbatim excerpt.
-- Put the rate limit and the concurrency limit in a shared store before running more than one worker.
+- Rate limits, `ResultSetStore`, chat sessions, and synthesis states now support a shared RAM-only store via `EVIDENCE_STATE_STORE_URL` (Valkey/Redis with RDB/AOF disabled; see `deploy/r760-production/README.md`) for multi-worker deployments; per-worker concurrency semaphores and the 60 s model-unreachable cooldown remain per process.

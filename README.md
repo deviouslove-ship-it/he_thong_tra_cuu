@@ -105,10 +105,7 @@ quyền hay trạng thái duyệt.
   Kết quả AI được đánh dấu chưa đối chiếu thủ công, có thể sao chép hoặc mở trang gốc; không
   tự sửa nguồn, tạo vector hay trở thành trích dẫn đã xác minh. OCR AI mặc định tắt và cần
   người vận hành bật rõ ràng.
-- **Tìm kiếm văn bản** (một trang, trên tìm toàn diện G2): **Tìm theo nghĩa (toàn diện)**,
-  **Tìm đủ các từ**, **Tìm chính xác cụm từ**; lọc danh mục, loại văn bản, cấp độ mật (trong
-  giới hạn thẩm quyền), hiệu lực tại ngày, phạm vi thời gian; gộp theo văn bản, phân trang; kết
-  quả chỉ khớp một phần ở nhóm riêng. Hỗ trợ mở nhanh đối chiếu từ thẻ kết quả (**So sánh**).
+- **Tìm kiếm văn bản** (một trang, trên tìm toàn diện G2): **Tìm theo nghĩa (toàn diện)** (mặc định dùng từ điển `concept_terms` đã duyệt không tốn GPU, có tùy chọn bật mở rộng khái niệm bằng AI theo từng lượt), **Tìm đủ các từ**, **Tìm chính xác cụm từ**; lọc danh mục, loại văn bản, cấp độ mật (trong giới hạn thẩm quyền), hiệu lực tại ngày, phạm vi thời gian; gộp theo văn bản, phân trang; kết quả chỉ khớp một phần ở nhóm riêng. Hỗ trợ mở nhanh đối chiếu từ thẻ kết quả (**So sánh**).
 - **So sánh 2 văn bản & phiên bản**: 3 chế độ — so sánh hai phiên bản đã duyệt của cùng văn
   bản (gồm cả bản đã rút về lịch sử), so sánh văn bản gốc – sửa đổi/bổ sung hai chiều qua
   `node_amendments` (`GET /api/v1/nodes/{node_id}/diff`), và so sánh 2 văn bản cùng chủ đề;
@@ -127,9 +124,9 @@ quyền hay trạng thái duyệt.
   tài khoản RBAC/ABAC, **Thẩm định mâu thuẫn** (hiển thị trong Admin Portal cho `REVIEWER` —
   Kiểm duyệt viên; endpoint hậu kiểm của backend cũng nhận `CURATOR`/`REVIEWER` qua
   `require_document_reviewer` — để xác nhận/bỏ qua và tạo đề xuất sửa đổi luôn ở trạng thái
-  `draft` trước khi qua quy trình **Hiệu lực văn bản**), **Thứ bậc văn bản** (SYS_ADMIN quản lý
+  `draft` trước khi qua quy trình **Hiệu lực văn bản**), **Từ điển khái niệm** (`REVIEWER` đề xuất & duyệt cặp viết tắt/đồng nghĩa tách bạch người tạo và người duyệt), **Thứ bậc văn bản** (SYS_ADMIN quản lý
   `legal_authority_rules`), **Mô hình AI & Kiểm toán** (hồ sơ Local/LAN, định tuyến theo giai đoạn,
-  kiểm tra kết nối, Embedding, nhật ký kiểm toán chuỗi băm).
+  kiểm tra kết nối, Embedding, nhật ký kiểm toán chuỗi băm tự làm mới).
 - **Nạp tài liệu & bảo vệ PDF**: PDF, Word (`.docx`, `.doc`) và TXT. Word/TXT được vẽ thành một PDF có
   lớp chữ (cùng nội dung, cùng kết quả mỗi lần) để dùng chung một đường trích dẫn; tệp gốc
   được lưu cùng mã băm riêng (`document_versions.source_format`, `source_file_sha256`). PDF
@@ -159,7 +156,7 @@ $env:EVIDENCE_TEST_DATABASE_URL = "postgresql://evidence_dev_admin:$pw@127.0.0.1
 `verify.ps1` chạy 12 bước: kiểm phụ thuộc, lint/typing/test backend, chính sách mã nguồn
 (không đường dẫn cứng), cặp migration, OpenAPI, fixture phân cực và thời điểm, lint/test/
 build frontend. Test PostgreSQL dùng schema tạm và xóa sau khi chạy; CI không được
-skip chúng. Đo hiệu năng: `scripts/benchmark_search.py`; smoke HTTP:
+skip chúng. Đo hiệu năng & tải đồng thời: `scripts/benchmark_search.py` và `scripts/load_test_baseline.py`; smoke HTTP:
 `scripts/smoke_app_runtime.py`; smoke luồng so sánh và rà soát mâu thuẫn trên live server:
 `scripts/smoke_compare_and_conflicts.py`.
 
@@ -178,7 +175,7 @@ skip chúng. Đo hiệu năng: `scripts/benchmark_search.py`; smoke HTTP:
 | `docs/pdf-anchor-coordinate-contract.md`, `docs/citation-contract.md`, `docs/schema-node-effectivity.md`, `docs/amendments-and-effective-snapshots.md`, `docs/grouped-evidence-and-claims.md`, `docs/thiet-ke-tra-cuu-hieu-luc.md` | Hợp đồng kỹ thuật của trích dẫn, hiệu lực và tổng hợp |
 | `docs/ai-model-recommendations.md`, `docs/footprint-report.md` | Khuyến nghị model AI, dấu chân tài nguyên |
 | `docs/evidence/` | Báo cáo và bằng chứng từng đợt |
-| `deploy/lan-portable/README.txt`, `deploy/portable/README.txt`, `deploy/windows/README.md` | Triển khai Windows LAN Portable, gói portable và ghi chú Windows |
+| `deploy/lan-portable/README.txt`, `deploy/portable/README.txt`, `deploy/windows/README.md`, `deploy/r760-production/README.md` | Triển khai Windows LAN Portable, gói portable, ghi chú Windows và cụm sản xuất Dell R760 |
 | `configs/` | Mẫu cấu hình AI, triển khai, policy |
 
 ## Cấu trúc thư mục

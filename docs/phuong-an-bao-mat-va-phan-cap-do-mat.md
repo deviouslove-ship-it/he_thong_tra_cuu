@@ -1,7 +1,7 @@
 # Phương án đảm bảo an ninh, an toàn dữ liệu, phân cấp độ mật văn bản và phân quyền tra cứu
 
-> **Trạng thái:** Đã triển khai và kiểm thử (28/11/2026); bổ sung `0023`–`0024` và đồng bộ tài liệu 02/12/2026.  
-> **Ngày lập:** 2026-11-28 · **Đồng bộ:** 2026-12-02  
+> **Trạng thái:** Đã triển khai và kiểm thử (28/11/2026); bổ sung `0023`–`0026`, tối ưu hiệu năng/audit fail-closed & đồng bộ tài liệu 05/12/2026.  
+> **Ngày lập:** 2026-11-28 · **Đồng bộ:** 2026-12-05  
 > **Tài liệu liên quan:** [threat-model.md](threat-model.md)
 
 ---
@@ -167,7 +167,12 @@ Sau khi hoàn thiện mã nguồn bảo mật 4 cấp (`0020`–`0021`), hệ th
    - Việt hóa toàn bộ tên vai trò đúng theo `roleLabels.ts` (`USER` → `Người tra cứu`, `CURATOR` → `Biên tập nguồn`, `REVIEWER` → `Thẩm định nguồn`, `SYS_ADMIN` → `Quản trị hệ thống`, `AUDITOR` → `Kiểm toán`), nhãn nhật ký kiểm toán, nhãn cơ quan ban hành trong quy tắc thứ bậc (`AuthorityRulesPanel`, xóa mã regex thô và mã quy tắc tiếng Anh) và xóa toàn bộ ghi chú giải thích nội bộ dư thừa trên các trang người dùng/kiểm duyệt.
    - Vá logic luồng: ẩn tab **Thẩm định mâu thuẫn** (`admin triage`) khỏi giao diện quản trị với tài khoản không có vai trò `REVIEWER` (`canReview`; lưu ý API backend dùng `require_document_reviewer` nên vẫn chấp nhận `CURATOR`/`REVIEWER`), bổ sung bộ chọn tài liệu trực tiếp trên màn hình hiệu lực (`EffectivityReviewPanel`).
    - Nâng cấp toàn diện giao diện bằng bộ icon offline `lucide-react` (`^1.83.0`) đóng gói nội bộ qua Vite (không gọi CDN ngoài).
-3. **Kết quả kiểm thử & mở rộng migration (`0023`–`0024`):**
+3. **Kết quả kiểm thử & mở rộng migration (`0023`–`0026`) và tối ưu hiệu năng bảo mật (04–05/12/2026):**
    - Tại mốc `28/11/2026` (`22` cặp migration `0001`–`0022`): Backend trên PostgreSQL 18.6 + `pgvector` đạt `451 passed, 1 warning`, `ruff check app tests` và `mypy app` (`121` file nguồn) sạch lỗi.
-   - Frontend: `npm run lint` (0 lỗi), `npm run build` (`vite build` thành công), `npm test` (`25` file test / `132` test case pass).
-   - Hiện tại repo có **24** cặp migration (`0001`–`0024`, bổ sung `0023_admin_safeguards` và `0024_rls_search_performance`); xem số liệu kiểm thử mới nhất tại [implementation-status.md](implementation-status.md).
+   - Hiện tại repo có **26** cặp migration (`0001`–`0026`, bổ sung `0023_admin_safeguards`, `0024_rls_search_performance`, `0025_perf_auth_rls_triggers`, `0026_search_tsvector_and_df_cache`).
+   - **Bảo toàn 100% nguyên tắc an ninh ở quy mô tải lớn:**
+     - **Xác thực thu hồi 0 giây:** `resolve_token` gộp về 1 truy vấn SQL duy nhất (không cache bỏ qua DB) và giãn tần suất cập nhật `last_activity_at` mỗi 30 giây, giữ nguyên hiệu lực thu hồi phiên tức thì cho mọi cấp độ mật.
+     - **Audit gom lô Fail-Closed (`AuditBatchWriter`):** gom lô ghi `audit_events` trong một transaction (`append_audit_batch`) vẫn giữ nguyên chuỗi băm SHA-256 liên tục (`verify_audit_chain` 100% hợp lệ); mọi truy vấn trả tài liệu `classification_rank >= 1` (`Mật`/`Tối mật`/`Tuyệt mật`) buộc ghi bền audit thành công hoặc trả **`503 AUDIT_UNAVAILABLE`** (fail-closed, không bao giờ lọt dữ liệu mật khi audit lỗi).
+     - **Cache PDF chỉ cho tài liệu công khai (`_PublicPdfCache`):** chỉ cache byte PDF có `classification_rank = 0` (`Thường`); tài liệu `>= Mật` không bao giờ nằm trong cache dùng chung.
+     - **StateStore đa worker thuần RAM (`EVIDENCE_STATE_STORE_URL`):** khi triển khai cụm nhiều worker dùng Valkey/Redis, cấu hình bắt buộc tắt lưu đĩa (`save ""`, `appendonly no`) để tuân thủ nguyên tắc dữ liệu phiên chỉ nằm trên RAM.
+   - Xem số liệu kiểm thử và benchmark mới nhất tại [implementation-status.md](implementation-status.md).

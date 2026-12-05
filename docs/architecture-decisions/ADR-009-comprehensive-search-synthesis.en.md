@@ -9,6 +9,8 @@ English counterpart of `docs/architecture-decisions/ADR-009-comprehensive-search
 - Basis (căn cứ): the finalized design `docs/thiet-ke-tra-cuu-hieu-luc.en.md`, sections 6, 7, 8, and 12; decisions D3, D4, D6, D8, D9, D11, D13, and D15; consistency points 5, 6, 9, 10, 12, and 13.
 
 > **v1.6.0 update (2026-11-28):** The Hybrid Auto API escalation rule and `"Phân tích sâu"` (`Deep analysis`) option in section 2 point 4 below have been removed under [ADR-011](ADR-011-local-only-ai-runtime.en.md); `summarize` runs strictly on Local/LAN profiles in `LOCAL` mode.
+>
+> **Update 2026-12-05:** Embedding input length is now `EVIDENCE_EMBED_TEXT_CHARS=2000` (with hierarchical headings, HNSW `m=16, ef_construction=128`); automatic LLM concept expansion (`expand`) is off by default (`EVIDENCE_AI_EXPAND_ON_SEARCH=false`, opt-in per search, using approved `concept_terms` managed in the **Từ điển khái niệm** tab); `ai_label_budget` defaults to `0` during synthesis; `ResultSetStore` and synthesis state now support RAM-only multi-worker sharing via `EVIDENCE_STATE_STORE_URL` (`state_store/`).
 
 ## 1. Comprehensive search (G2)
 

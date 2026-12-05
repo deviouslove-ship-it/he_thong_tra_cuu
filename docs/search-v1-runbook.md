@@ -1,18 +1,18 @@
 # Runbook — Tìm kiếm văn bản và truy xuất căn cứ cho chat
 
-Cập nhật 02/12/2026 (baseline Search v1 ngày 05/11/2026, đồng bộ cấu hình & schema `0001`–`0024`). Áp dụng cho `GET /api/v1/search`, `GET /api/v1/search/approximate`,
-trang “Tìm kiếm văn bản” và bước truy xuất căn cứ của chat. Quyết định kiến trúc:
-`docs/architecture-decisions/ADR-005-search-v1.md` và
-`docs/architecture-decisions/ADR-006-retrieval-accuracy-bounds-and-ai-resilience.md`.
+Cập nhật 05/12/2026 (baseline Search v1 ngày 05/11/2026, đồng bộ cấu hình & schema `0001`–`0026`). Áp dụng cho `GET /api/v1/search`, `GET /api/v1/search/approximate`, `POST /api/v1/search/comprehensive`, trang “Tìm kiếm văn bản” và bước truy xuất căn cứ của chat. Quyết định kiến trúc:
+`docs/architecture-decisions/ADR-005-search-v1.md`,
+`docs/architecture-decisions/ADR-006-retrieval-accuracy-bounds-and-ai-resilience.md` và
+`docs/architecture-decisions/ADR-009-comprehensive-search-synthesis.md`.
 
 ## 1. Điều kiện tiên quyết
 
 - PostgreSQL chạy, migration tự áp dụng khi backend khởi động (`apply_migrations`). Kiểm:
 
 ```sql
-SELECT name FROM schema_migrations ORDER BY name;      -- 0001 … 0024 (Search v1: 0006, 0007; RLS & perf: 0024)
+SELECT name FROM schema_migrations ORDER BY name;      -- 0001 … 0026 (Search v1: 0006, 0007; RLS & perf: 0024–0026)
 SELECT indexname FROM pg_indexes WHERE tablename = 'document_nodes';
--- phải có document_nodes_search_word_gin, document_nodes_search_folded_gin
+-- phải có document_nodes_search_word_gin, document_nodes_search_folded_gin và các chỉ mục stored tsvector của 0026
 ```
 
 - Phải có văn bản đã duyệt: `document_versions.review_status='approved'`,
@@ -27,23 +27,30 @@ SELECT indexname FROM pg_indexes WHERE tablename = 'document_nodes';
 
 | Biến môi trường | Mặc định | Phạm vi | Ý nghĩa |
 |---|---|---|---|
-| `EVIDENCE_SEARCH_STATEMENT_TIMEOUT_MS` | `25000` (gói `deploy/portable` đặt `5000`) | 100–60000 | Ngân sách DB của một lượt tìm kiếm và của truy xuất chat |
+| `EVIDENCE_SEARCH_STATEMENT_TIMEOUT_MS` | `8000` (gói `deploy/portable` có thể đặt `5000`) | 100–60000 | Ngân sách DB của một lượt tìm kiếm và của truy xuất chat |
 | `EVIDENCE_SEARCH_COUNT_CAP` | `8000` | 500–100000 | Số khoản tối đa được kiểm nguồn, chấm điểm, đếm (owner chốt 05/11) |
-| `EVIDENCE_SEARCH_RATE_PER_MINUTE` | `30` | 1–600 | Lượt tìm kiếm/phút/người dùng, theo process |
+| `EVIDENCE_SEARCH_SLOTS` | `8` | ≥ 1 | Số lượt tìm kiếm DB đồng thời mỗi worker process (hàng đợi chờ `EVIDENCE_SEARCH_QUEUE_WAIT_SECONDS`) |
+| `EVIDENCE_SEARCH_QUEUE_WAIT_SECONDS` | `3.0` | ≥ 0 | Thời gian chờ hàng đợi tối đa trước khi trả `SEARCH_BUSY` (`429`) |
+| `EVIDENCE_SEARCH_RATE_PER_MINUTE` | `30` | 1–600 | Lượt tìm kiếm/phút/người dùng (dùng chung toàn cụm khi cấu hình `EVIDENCE_STATE_STORE_URL`) |
 | `EVIDENCE_SEARCH_MAX_PAGE_DEPTH` | `1000` | 50–10000 | `page × page_size` tối đa |
+| `EVIDENCE_AI_EXPAND_ON_SEARCH` | `false` | `true`/`false` | Mặc định tắt tự gọi LLM mở rộng truy vấn (chỉ dùng từ điển `concept_terms` đã duyệt); người dùng có thể bật theo từng lượt tìm |
+| `EVIDENCE_CHAT_RERANK_ENABLED` | `false` | `true`/`false` | Bật/tắt rerank cross-encoder cho truy xuất chat (khuyến nghị bật trên GPU sản xuất) |
+| `EVIDENCE_EMBED_TEXT_CHARS` | `2000` | ≥ 200 | Số ký tự tối đa đưa vào embedding mỗi khoản (kèm đường dẫn Chương/Mục/Điều) |
+| `EVIDENCE_STATE_STORE_URL` | rỗng (RAM) | `redis://...` | Tùy chọn Valkey/Redis **RAM-only** (`save ""`, `appendonly no`) chia sẻ rate limit, `ResultSetStore`, phiên chat và trạng thái tổng hợp giữa nhiều worker |
+| `EVIDENCE_MAX_RESULT_SETS` / `EVIDENCE_MAX_CHAT_SESSIONS` / `EVIDENCE_MAX_SYNTHESIS_STATES` | `2000` / `2000` / `1000` | ≥ 1 | Giới hạn bộ nhớ trạng thái phiên/kết quả mỗi worker |
+| `EVIDENCE_DB_POOL_MIN` / `EVIDENCE_DB_POOL_MAX` / `EVIDENCE_BG_DB_POOL_MAX` | `2` / `16` / `4` | ≥ 1 | Kích thước pool DB tương tác và pool tách riêng cho worker nền |
 | `EVIDENCE_QUERY_TIMEOUT_SECONDS` | `45` | ≤ 300 | Ngân sách cả lượt chat (AI chọn căn cứ dùng 70%) |
 | `DATABASE_URL` | — | — | Bắt buộc; in-memory chỉ cho test |
 
-Giới hạn cố định trong mã:
+Giới hạn và cơ chế trong mã:
 
-- Câu tìm ≤ 500 ký tự, ≤ 20 từ, cụm từ ≤ 200 ký tự; `page_size` và `clause_page_size` ≤ 50
-  (mặc định 20 và 5).
-- Tối đa 4 lượt tìm kiếm DB đồng thời mỗi process; quá 100 ms chờ trả `SEARCH_BUSY` (429).
+- Câu tìm ≤ 500 ký tự, ≤ 20 từ, cụm từ ≤ 200 ký tự; `page_size` và `clause_page_size` ≤ 50 (mặc định 20 và 5).
+- Số lượt tìm kiếm đồng thời mỗi process cấu hình qua `EVIDENCE_SEARCH_SLOTS` (mặc định `8`) và thời gian chờ `EVIDENCE_SEARCH_QUEUE_WAIT_SECONDS` (mặc định `3.0` giây; vượt quá trả `SEARCH_BUSY` `429`).
 - `approximate_matches_hidden` đếm tối đa 500 và chỉ tính khi tìm từ khóa có ≤ 200 khoản.
-- Chat: 12 căn cứ mỗi lượt; tối đa 1.500 ứng viên mỗi kênh; 4 lượt truy xuất DB đồng thời
-  mỗi process (lượt sau chờ, không bị từ chối).
-- Audit `search.query` có hạn 250 ms; hết hạn chỉ ghi cảnh báo, vẫn trả kết quả.
+- Chat: 12 căn cứ mỗi lượt; tối đa 1.500 ứng viên mỗi kênh; bộ phân tích trích dẫn pháp lý 2 chiều (cả dạng xuôi *Điều X khoản Y điểm Z* và dạng ngược *điểm Z khoản Y Điều X*).
+- Audit tìm kiếm (`search.comprehensive` / `search.query`): dùng `AuditBatchWriter` gom lô (giữ nguyên chuỗi băm SHA-256); với kết quả chứa văn bản độ mật `classification_rank >= 1` (`Mật`/`Tối mật`/`Tuyệt mật`), hệ thống chạy chế độ **fail-closed**: nếu không ghi bền được audit thì trả `503 AUDIT_UNAVAILABLE` thay vì trả dữ liệu mật.
 - Mọi giao dịch tìm kiếm/chat đặt `plan_cache_mode = force_custom_plan`.
+- Chuẩn hóa tiếng Việt dùng `vietnamese-tone-v4` (bảng thanh điệu `oa`/`oe`/`uy`, giữ phân biệt `"lí"`), chỉ mục HNSW cấu hình `m = 16, ef_construction = 128`, cache embedding truy vấn single-flight + LRU, và bảng IDF cache `corpus_term_df` (cập nhật bằng `SELECT app_refresh_corpus_stats();`).
 
 ## 3. Hành vi cần biết
 
@@ -95,8 +102,9 @@ Trang tìm kiếm luôn gọi API backend cùng origin.
 | `QUERY_TOO_LONG` | 422 | Rút dưới 500 ký tự (cụm từ dưới 200) |
 | `TOO_MANY_TERMS` | 422 | Tối đa 20 từ |
 | `PAGE_TOO_DEEP` | 422 | Thu hẹp bằng bộ lọc hoặc từ khóa cụ thể hơn |
-| `RATE_LIMITED` | 429 | Chờ vài giây; giới hạn theo process |
-| `SEARCH_BUSY` | 429 | Máy chủ đang xử lý 4 lượt; thử lại sau vài giây |
+| `RATE_LIMITED` | 429 | Chờ vài giây; theo process hoặc chia sẻ toàn cụm khi bật `EVIDENCE_STATE_STORE_URL` |
+| `SEARCH_BUSY` | 429 | Đã đầy `EVIDENCE_SEARCH_SLOTS` và vượt `EVIDENCE_SEARCH_QUEUE_WAIT_SECONDS`; frontend tự thử lại có giới hạn theo `Retry-After` |
+| `AUDIT_UNAVAILABLE` | 503 | Không thể ghi bền nhật ký kiểm toán cho truy vấn chứa tài liệu `>= Mật` (fail-closed); kiểm kết nối DB và `AuditBatchWriter` |
 | `SEARCH_TIMEOUT` | 504 | Thu hẹp từ khóa/bộ lọc; kiểm tải DB và `statement_timeout` |
 | `QUERY_TIMEOUT` (SSE chat) | — | Truy xuất hoặc kiểm lại căn cứ vượt ngân sách; thử lại |
 | `DATABASE_NOT_CONFIGURED` | 503 | Chưa cấu hình DB |
@@ -122,8 +130,10 @@ và làm truy vấn chậm hàng giây (ADR-006 §2.3).
   (`current|stale|unavailable`), revision và số node cũ. `stale` nghĩa là có node chuẩn
   hóa bằng bảng biến thể dấu cũ; tìm kiếm có thể bỏ sót biến thể.
 - Backfill: `python scripts/backfill_search_normalization.py --dry-run`, rồi chạy không
-  `--dry-run`; chỉ tính lại `text_normalized`/`text_folded`, không đổi chứng cứ gốc.
-- Sau mỗi đợt nạp/duyệt lớn, chạy `ANALYZE document_nodes;` để planner có thống kê đúng.
+  `--dry-run`; chỉ tính lại `text_normalized`/`text_folded` theo `vietnamese-tone-v4`, không đổi chứng cứ gốc.
+- Nạp từ điển viết tắt pháp lý khởi đầu: `python scripts/seed_legal_abbreviations.py` (tạo các mục `proposed` trong `concept_terms` để `REVIEWER` duyệt tại tab **Từ điển khái niệm**).
+- Sau mỗi đợt nạp/duyệt lớn, chạy `SELECT app_refresh_corpus_stats();` và `ANALYZE document_nodes;` để làm mới bảng IDF `corpus_term_df` và thống kê planner.
+- Kiểm tải chuẩn nhiều luồng đồng thời: `python scripts/load_test_baseline.py --documents 200 --nodes-per-document 50 --concurrency 24`.
 
 ## 5. Hiệu năng tham chiếu
 
@@ -185,4 +195,4 @@ Case `approved_by=null` bị tách vào `hucau_metrics`; không có case duyệt
   gắn `exact_phrase` có đúng cụm từ; mẫu số: tổng khoản gắn `exact_phrase`; ca âm = 0).
 - Chuẩn hóa `doc_type` free-text cũ (giao diện hiện hỗ trợ 12 `DOC_TYPE_LABELS` từ `law`/`code`/…/`decree`/`circular`/`decision`/`official_letter`/`other`; lưu ý bộ lọc rà soát mâu thuẫn hiện kiểm tra 11 loại, chưa gồm `official_letter`).
 - OCR cho PDF scan (đã nối Tesseract OCR kèm rà soát từng trang ở migration `0015_ocr_page_review.sql` và `documents/ocr.py` từ 08/11/2026); highlight bbox trong PDF (**[Không triển khai]** — trình xem mở đúng trang PDF kèm trích đoạn nguyên văn).
-- Rate limit/giới hạn đồng thời dùng store chung trước khi chạy nhiều worker.
+- Rate limit, `ResultSetStore`, phiên chat và trạng thái tổng hợp đã hỗ trợ store dùng chung RAM-only qua `EVIDENCE_STATE_STORE_URL` (Valkey/Redis tắt RDB/AOF, xem `deploy/r760-production/README.md`) khi chạy nhiều worker; phần còn theo từng process là semaphore giới hạn đồng thời tại chỗ và bộ đếm `unreachable` 60 s của model.

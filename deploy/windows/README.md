@@ -49,9 +49,8 @@ mạng nội bộ dùng web qua **HTTPS bắt buộc** `https://<IP máy chủ>:
 - `-OpenFirewall` (cần PowerShell quyền quản trị) tạo quy tắc “Evidence RAG test (TCP port)”
   cho profile Private/Domain, chỉ từ mạng con cục bộ. Gỡ: `Remove-NetFirewallRule -DisplayName "Evidence RAG test (TCP 8000)"`.
 - HTTPS (TLS 1.2+) kèm HSTS là bắt buộc; HTTP không mã hóa bị từ chối (`426 HTTPS_REQUIRED`).
-- Giới hạn hiện có: một process, tối đa 64 phiên bộ nhớ (8 mỗi người), 8 lượt hỏi đồng thời,
-  4 lượt tìm kiếm DB đồng thời; thừa thì chờ hoặc nhận mã `*_BUSY`.
+- Cấu hình mặc định mỗi process (cấu hình được qua biến môi trường): tối đa `2.000` phiên bộ nhớ (`EVIDENCE_MAX_CHAT_SESSIONS`), `2.000` bộ kết quả (`EVIDENCE_MAX_RESULT_SETS`), `8` lượt tìm kiếm DB đồng thời (`EVIDENCE_SEARCH_SLOTS`, chờ tối đa `3.0 s` qua `EVIDENCE_SEARCH_QUEUE_WAIT_SECONDS`), `8` luồng xác thực (`EVIDENCE_AUTH_SLOTS`), `16` luồng phục vụ PDF (`EVIDENCE_PDF_SERVE_SLOTS`); thừa thì chờ hoặc nhận mã `*_BUSY`. Khi mở rộng đa worker trên Windows Server sản xuất (tối đa 10.000 phiên, dùng Valkey/Redis RAM-only qua `EVIDENCE_STATE_STORE_URL` + Caddy TLS), xem bộ mẫu `deploy/r760-production/README.md`.
 
-Chưa có service wrapper hoặc bằng chứng cài sạch trên máy đích; không coi tài liệu này là bằng chứng WP 0.2/4.3. Đối với gói Web LAN offline xem `deploy/lan-portable/README.txt`.
+Đối với gói Web LAN offline xem `deploy/lan-portable/README.txt`; đối với cụm sản xuất Dell PowerEdge R760 xem `deploy/r760-production/README.md`. Không coi ghi chú dev này là bằng chứng nghiệm thu máy đích.
 
 Để kiểm tra POC trên môi trường dev đã cấp, đặt `EVIDENCE_PROGRAMS_ROOT` hoặc truyền `-ProgramsRoot` rồi chạy `scripts/verify.ps1` từ root repo. Log và giới hạn lần chạy 22/10/2026 ở `docs/evidence/2026-10-22-takeover/REPORT.md`. Script này không triển khai database/service.

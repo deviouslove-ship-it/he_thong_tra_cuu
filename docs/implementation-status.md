@@ -2,9 +2,28 @@
 
 > **[Không triển khai – xem ADR-010]** Mọi nội dung về bộ câu hỏi Gold, trap set, calibration và held-out trong tài liệu này không được triển khai theo [ADR-010](architecture-decisions/ADR-010-khong-trien-khai-bo-cau-hoi-gold.md). Phần còn lại giữ nguyên.
 
-Cập nhật 02/12/2026. Tài liệu này chỉ ghi trạng thái **hiện hành**; diễn biến từng đợt nằm
+Cập nhật 05/12/2026. Tài liệu này chỉ ghi trạng thái **hiện hành**; diễn biến từng đợt nằm
 trong các báo cáo ở mục “Lịch sử”. Không coi ứng dụng là đã nghiệm thu: chưa có văn bản
-nghiệp vụ được duyệt, chưa có Gold [Không triển khai – xem ADR-010]; model thật mới chỉ được thử trên DB tạm (G1–G5).
+nghiệp vụ được duyệt, chưa có Gold [Không triển khai – xem ADR-010]; model thật mới chỉ được thử trên DB tạm (G1–G5 & UAT 20 văn bản `chinhphu.vn`).
+
+## Tối ưu hiệu năng 10.000 người dùng, nâng độ chính xác tìm kiếm, Từ điển khái niệm & chuẩn hóa UI toàn app (04–05/12/2026)
+
+- **Pha 1 — Nút cổ chai hiệu năng & Audit Fail-Closed (`0025_perf_auth_rls_triggers.sql`):**
+  - Bổ sung `AuditBatchWriter` (`backend/app/audit_batch.py`, `append_audit_batch` trong `audit.py`): gom lô ghi audit trong 1 transaction vẫn bảo toàn chuỗi băm SHA-256 (`verify_audit_chain` 100% hợp lệ); bắt buộc **fail-closed** (`503 AUDIT_UNAVAILABLE`) nếu không ghi bền được audit cho truy vấn chạm tài liệu `classification_rank >= 1`.
+  - Tối ưu `resolve_token` về 1 truy vấn SQL duy nhất (giữ nguyên thu hồi 0 giây, giãn cập nhật `last_activity_at` mỗi 30 giây); tách pool DB tương tác (`EVIDENCE_DB_POOL_MAX=16`) và pool worker nền (`EVIDENCE_BG_DB_POOL_MAX=4`); dùng chung `httpx.AsyncClient` cho adapter AI và cross-encoder; tắt mặc định `think=False` trên `ollama_local` và đặt `ai_label_budget=0` mặc định khi tổng hợp; nâng `EVIDENCE_AI_DEFAULT_MAX_CONCURRENCY=8`.
+- **Pha 2 — Độ chính xác tìm kiếm & Từ điển khái niệm (`0026_search_tsvector_and_df_cache.sql`):**
+  - Chuẩn hóa dấu tiếng Việt `vietnamese-tone-v4` (`unicode_norm.py`, giữ `"lí"`), bộ tách dẫn chiếu pháp lý 2 chiều (`legal_citation_parser.py`), cột `tsvector` sinh sẵn kèm chỉ mục GIN + bảng IDF `corpus_term_df` (`app_refresh_corpus_stats()`), không hạ bậc kết quả ngữ nghĩa/khái niệm điểm cao (`relevance.py`), tăng `EVIDENCE_EMBED_TEXT_CHARS=2000` kèm tiêu đề phân cấp, HNSW `m=16, ef_construction=128`, cache embedding truy vấn single-flight + LRU, RRF có trọng số theo ý định truy vấn.
+  - Mặc định tắt tự gọi LLM mở rộng (`EVIDENCE_AI_EXPAND_ON_SEARCH=false`), dùng từ điển `concept_terms` đã duyệt (kèm `scripts/seed_legal_abbreviations.py` và tab quản trị **Từ điển khái niệm** `ConceptDictionaryPanel.tsx` tách bạch người đề xuất và duyệt); người dùng có thể tích chọn mở rộng AI theo từng lượt tìm trên `SearchPage`.
+- **Pha 3 & 4 — Đa worker RAM-only & gói cấu hình sản xuất R760:**
+  - Bổ sung lớp `StateStore` (`backend/app/state_store/`: `MemoryStateStore` mặc định và `RedisRamStateStore` qua `EVIDENCE_STATE_STORE_URL` cho Valkey/Redis RAM-only `save ""` / `appendonly no`), mở rộng giới hạn cấu hình (`EVIDENCE_SEARCH_SLOTS=8`, `EVIDENCE_SEARCH_QUEUE_WAIT_SECONDS=3.0`, `EVIDENCE_MAX_CHAT_SESSIONS=2000`, `EVIDENCE_MAX_RESULT_SETS=2000`, `EVIDENCE_MAX_SYNTHESIS_STATES=1000`), thêm `_PublicPdfCache` chỉ cache PDF `classification_rank = 0`, retry có giới hạn theo `Retry-After` ở frontend, và bộ mẫu triển khai 1–2 server Dell PowerEdge R760 (`deploy/r760-production/`).
+- **Hoàn thiện UI/UX toàn app & sửa trích xuất cơ quan (05/12/2026):**
+  - Vá tách cơ quan ban hành trong `conflicts/detector.py` (ghép dòng ngắt mềm trước từ thường như `ban\nhành` và lọc đuôi `ban` không thuộc `Ủy ban`).
+  - Khóa khung App Shell thống nhất `100dvh` (`styles.css`), thay `overflow-x: hidden` trên `#root` bằng vùng cuộn duy nhất `.app-main` (`overflow-y: auto; overflow-x: clip; scrollbar-gutter: stable;`) giúp `.app-sidebar`, `.app-topbar`, `.search-filter-rail`, `.search-pagination` và `.admin-user-editor-card` dính chuẩn xác khi cuộn sâu; thu gọn chân trang 1 dòng (~29px); sửa cắt lề ở `DocumentComparePage` 2 cột, bảng `Tài khoản & Phân quyền`, nút lọc `Nhật ký Kiểm toán` (tự động làm mới khi chuyển tab + nút **Làm mới nhật ký**), và bỏ bullet/thụt lề thừa ở `ul.admin-list`.
+- **Kiểm chứng (04–05/12/2026):**
+  - Backend: `ruff` sạch, `mypy` sạch (**128** file), **26** cặp migration (`0001`–`0026`), toàn bộ `pytest` trên PostgreSQL 18.6 đạt **627 passed**; `evaluate_search.py --self-test` đạt.
+  - Benchmark `scripts/load_test_baseline.py` (PG 18.6, 200 văn bản × 50 khoản, đồng thời 24): Audit durable `748 → 6.241 req/s` (p95 `53,8 → 5,24 ms`); Auth secret `2.824 → 4.511 req/s` (p95 `26,4 → 6,63 ms`); RLS `681 → 992 req/s`; Tìm kiếm đồng thời `8/80 OK (72 lỗi 429) → 80/80 OK (0 lỗi 429)`.
+  - Frontend: `vitest` **30 tệp / 177 passed**, `tsc --noEmit && vite build` thành công.
+  - Kiểm thử thực tế trên trình duyệt (`1280×800` & `1440×900`, DB clone tạm đã dọn sạch): nạp hàng loạt **20/20** PDF thật tải từ `chinhphu.vn` (tối đa `31,57 MB`, phát hiện 6 PDF scan và chặn phát hành đúng Fail-Closed HTTP 409 khi chưa OCR), kiểm đủ 6 tài khoản / 5 vai trò (`USER` thường vs `USER` mật, `CURATOR`, `REVIEWER`, `AUDITOR`, `SYS_ADMIN`), xác minh `verify_audit_chain()` hợp lệ `1.545/1.545` sự kiện, và đo DOM xác nhận 0 tràn ngang, sidebar/topbar/bộ lọc/phân trang dính chuẩn khi cuộn `+1000px`.
 
 ## Sửa 14 lỗi retest, 3 lỗi phát hiện khi thực nghiệm & dọn mã chết (01/12/2026)
 
@@ -43,7 +62,7 @@ nghiệp vụ được duyệt, chưa có Gold [Không triển khai – xem ADR-
 
 - **2 chủ đề màu sắc tùy chọn (`tokens.css`, `themeStore.ts`):** người dùng tự chuyển đổi 1 chạm giữa **Xanh Công Vụ (`civic`, mặc định)** và **Xanh Ngọc & Giấy Ngà (`archival`)** qua 2 nút biểu tượng gọn ngay trong Menu tài khoản (hoặc trước khi đăng nhập), lưu qua `localStorage` không chớp màu khi tải lại.
 - **Chữ màu đỏ nhất quán cho độ mật:** toàn bộ nhãn, badge, banner, bộ lọc và hộp chọn `Mật`, `Tối mật`, `Tuyệt mật` dùng chữ màu đỏ (`#b91c1c` / `#991b1b` / `#7f1d1d`) đạt chuẩn tương phản WCAG AA/AAA (`contrast.test.ts` kiểm tra tự động cả 2 theme).
-- **Bố cục Sidebar trái thu gọn được + Topbar tối giản:** hợp nhất điều hướng *Tra cứu & Phân tích* và *Quản trị & Kiểm duyệt* theo đúng vai trò vào Sidebar trái (`248px`/`68px`); Topbar `58px` gọn sạch kèm Menu tài khoản thả xuống (*Cấp độ mật*, *Giao diện màu sắc*, *Đổi mật khẩu cá nhân*, *Đăng xuất*); trang *Tìm kiếm văn bản* có cột lọc cố định trái `272px` + thanh chọn chế độ 1 chạm; trang *Tài khoản & Phân quyền* dạng bảng lọc nhanh bên trái + khung chỉnh sửa cố định phải (bỏ form đổi mật khẩu trùng lặp).
+- **Bố cục Sidebar trái thu gọn được + Topbar tối giản:** hợp nhất điều hướng *Tra cứu & Phân tích* và *Quản trị & Kiểm duyệt* theo đúng vai trò vào Sidebar trái thu gọn được; Topbar gọn sạch kèm Menu tài khoản thả xuống (*Cấp độ mật*, *Giao diện màu sắc*, *Đổi mật khẩu cá nhân*, *Đăng xuất*); trang *Tìm kiếm văn bản* có cột lọc cố định trái + thanh chọn chế độ 1 chạm; trang *Tài khoản & Phân quyền* dạng bảng lọc nhanh + khung chỉnh sửa (đã nâng cấp đồng bộ khung `100dvh`, Topbar `54px`, chân trang 1 dòng và bộ lọc trái `236–300px` ngày 05/12/2026).
 - **Kiểm chứng Frontend (29/11/2026):** `npm run lint` (`0` lỗi/cảnh báo), `npm test` đạt **27 file / 143 passed**, `npm run build` thành công, `validate_no_literal_runtime_paths.py` sạch.
 
 ## Bảo mật 4 cấp độ mật, RLS, chuẩn hóa tiếng Việt & nâng cấp icon (28/11/2026)
@@ -133,22 +152,22 @@ Báo cáo: [evidence/2026-11-08-user-lookup/REPORT.md](evidence/2026-11-08-user-
 
 | Hạng mục | Vị trí chính | Trạng thái |
 |---|---|---|
-| Xác thực, RBAC/ACL, phân cấp độ mật & vòng đời tài khoản | `backend/app/auth_acl/`, `admin_services.py`, `api/v1/auth.py`, `admin.py`, `0020`–`0023` | scrypt, khóa sau 5 lần sai, buộc đổi mật khẩu, clearance 4 bậc (`0..3`), mặc định `all_categories = false` (`0022` chỉ mở rộng view khi bật `all_categories = true`), thu hồi phiên khi hạ bậc mật |
-| Danh mục và ngoại lệ ACL | `admin_services.py`, Admin Portal, `0020`, `0022` | CRUD danh mục, xóa mềm thu hồi ACL; giữ **Danh mục được tra cứu** (`category_acl`) và chỉ định danh mục xác nhận hiệu lực cho **Thẩm định nguồn** (`REVIEWER`, `review_category_ids`); `explicit_acl_only` / `document_acl` khi cần giới hạn riêng |
-| Nạp PDF, chống trùng, duyệt nguồn & bảo vệ PDF | `documents/`, `documents/provenance.py`, Admin Portal | Nạp theo lô tuần tự; quét chỉ đọc chặn nội dung chủ động (`/JavaScript`, `/JS`, `/Launch`, `/XFA`, `/RichMedia`...) giữ nguyên `SHA-256` & lớp OCR `Tr=3`; trùng byte bị chặn (409), trùng nội dung cảnh báo trong phạm vi `<= clearance_rank`; tách `Biên tập nguồn` (`CURATOR`)/`Thẩm định nguồn` (`REVIEWER`); 12 loại văn bản; gắn độ mật `<= clearance_rank` |
+| Xác thực, RBAC/ACL, phân cấp độ mật & vòng đời tài khoản | `backend/app/auth_acl/`, `admin_services.py`, `api/v1/auth.py`, `admin.py`, `0020`–`0023`, `0025` | scrypt, khóa sau 5 lần sai, buộc đổi mật khẩu, `resolve_token` 1 truy vấn (thu hồi 0 giây, giãn `last_activity_at` 30 s), clearance 4 bậc (`0..3`), mặc định `all_categories = false` |
+| Danh mục và ngoại lệ ACL | `admin_services.py`, Admin Portal, `0020`, `0022`, `0023` | CRUD danh mục, xóa mềm thu hồi ACL & tái sử dụng mã; giữ **Danh mục được tra cứu** (`category_acl`) và `review_category_ids` cho `REVIEWER`; ngoại lệ `explicit_acl_only` / `document_acl` |
+| Nạp PDF, chống trùng, duyệt nguồn & bảo vệ PDF | `documents/`, `documents/provenance.py`, Admin Portal | Nạp theo lô tuần tự (tối đa 50 tệp/lô, `32 MB`/tệp); quét chỉ đọc chặn nội dung chủ động (`/JavaScript`, `/JS`, `/Launch`, `/XFA`, `/RichMedia`...) giữ nguyên `SHA-256` & lớp OCR `Tr=3`; trùng byte bị chặn (409), trùng nội dung cảnh báo trong phạm vi `<= clearance_rank`; tách `CURATOR`/`REVIEWER`; 12 loại văn bản; gắn độ mật `<= clearance_rank` |
 | Nạp Word và TXT | `documents/convert.py`, migration `0008` | `.docx`, `.doc` (Word 97–2003, đọc bảng đoạn văn), `.txt` (UTF-8/UTF-16/cp1258) được vẽ thành PDF có lớp chữ, cùng đầu vào cho cùng PDF (chống trùng vẫn đúng). Tệp gốc lưu ở `sources/` kèm `source_format`, `source_file_sha256`. Không có OCR cho Word chỉ chứa ảnh; không hỗ trợ RTF/HTML đổi đuôi `.doc` |
 | Nạp hàng loạt theo cây thư mục | `scripts/import_official_corpus.py`, `test-data/` | Mỗi thư mục là một danh mục; dry-run trước; chạy lại không nạp trùng. Xem `test-data/README.md` (lưu ý `--no-remote` cũ) |
-| Tìm kiếm văn bản (Search v1) | `storage/search.py`, `search_paging.py`, `0021`, `0024` | Cụm từ, từ khóa, không dấu, số hiệu; lọc theo `clearance_rank` + PostgreSQL RLS + `ResultSetStore` gắn bậc mật; giới hạn đếm 8.000 khoản (ADR-006) |
-| Truy xuất căn cứ cho chat | `storage/authorized_search.py`, `embeddings.py` | Kênh ứng viên có giới hạn, partial HNSW theo `classification_rank`, RLS `app_document_readable`, High-Water Mark & `EVIDENCE_MAX_AI_CLASSIFICATION_RANK`, `statement_timeout` |
+| Tìm kiếm văn bản & Tìm toàn diện | `storage/search.py`, `comprehensive.py`, `relevance.py`, `unicode_norm.py`, `0024`–`0026` | Chuẩn hóa `vietnamese-tone-v4`, stored `tsvector` + GIN, bảng IDF `corpus_term_df`, dẫn chiếu 2 chiều, RRF có trọng số theo ý định, từ điển `concept_terms` đã duyệt + tùy chọn mở rộng AI `ai_expand` (tắt mặc định), lọc `clearance_rank` + RLS, giới hạn đếm 8.000 khoản, `EVIDENCE_SEARCH_SLOTS=8` |
+| Truy xuất căn cứ cho chat | `storage/authorized_search.py`, `chat_retrieval.py`, `embeddings.py` | Kênh ứng viên có giới hạn, `EMBED_TEXT_CHARS=2000`, partial HNSW (`m=16, ef_construction=128`) theo `classification_rank`, cache embedding single-flight + LRU, RLS `app_document_readable`, High-Water Mark & `EVIDENCE_MAX_AI_CLASSIFICATION_RANK`, `statement_timeout` (`8000 ms`) |
 | Pipeline cố định | `workflow/fixed_pipeline.py` | Analyze → Retrieve → Validate → Explain; quy tắc hiệu lực phương án C (ADR-006) |
-| AI cục bộ / LAN (Local-only) | `model_registry/`, `workflow/ai_selection.py` | Chỉ chạy `LOCAL` (`ollama_local`, `vllm_local`, `llama_cpp_local`, `openai_compatible` `/v1` trên loopback hoặc `EVIDENCE_AI_ALLOWED_LAN_ENDPOINTS`); token tùy chọn `EVIDENCE_LOCAL_AI_TOKEN`; giới hạn gọi theo `stage_policies`, tạm bỏ qua model không kết nối được (`unreachable`) 60 s; đã loại bỏ hoàn toàn AI API ngoài và DPAPI key store (ADR-011) |
-| So sánh văn bản & Rà soát mâu thuẫn | `comparison/`, `conflicts/`, `effectivity/`, `DocumentComparePage.tsx`, `ConflictReviewPage.tsx` | 3 chế độ so sánh, 23 quy tắc thứ bậc mặc định (nhãn cơ quan tiếng Việt), quét nền `ConflictScanWorker` lọc theo `clearance_rank`, tab **Thẩm định mâu thuẫn** trên Admin UI cho `REVIEWER` (`canReview`; API backend dùng `require_document_reviewer`) tạo `draft`, chọn tài liệu trong rà soát hiệu lực |
+| AI cục bộ / LAN (Local-only) | `model_registry/`, `workflow/ai_selection.py` | Chỉ chạy `LOCAL` (`ollama_local` mặc định `think=False`, `vllm_local`, `llama_cpp_local`, `openai_compatible` `/v1` trên loopback hoặc `EVIDENCE_AI_ALLOWED_LAN_ENDPOINTS`); dùng chung `httpx.AsyncClient`, `EVIDENCE_AI_DEFAULT_MAX_CONCURRENCY=8`; token tùy chọn `EVIDENCE_LOCAL_AI_TOKEN`; tạm bỏ qua model không kết nối được 60 s (ADR-011) |
+| So sánh văn bản, Rà soát mâu thuẫn & Từ điển khái niệm | `comparison/`, `conflicts/`, `effectivity/`, `ConceptDictionaryPanel.tsx`, `DocumentComparePage.tsx`, `ConflictReviewPage.tsx` | 3 chế độ so sánh, 23 quy tắc thứ bậc mặc định, quét nền `ConflictScanWorker` lọc theo `clearance_rank`, tab **Thẩm định mâu thuẫn** & **Từ điển khái niệm** (`REVIEWER`, tách bạch người đề xuất/duyệt, `scripts/seed_legal_abbreviations.py`) |
 | OCR AI theo yêu cầu | `documents/page_text.py`, `documents/ocr_ai_jobs.py`, `ollama_local.py` | Đọc ảnh từng trang qua Ollama vision loopback (tắt mặc định `EVIDENCE_OCR_AI_ENABLED=false`) |
-| Bộ nhớ phiên và SSE | `memory/service.py`, `main.py`, `EvidenceChat.tsx` | Chỉ RAM, tự ép `ephemeral` & che log khi chạm bằng chứng `>= Mật`, giới hạn dung lượng, dừng/thử lại/xóa từng mục |
-| Trích dẫn và PDF gốc | `storage/citations.py`, `documents/provenance.py`, `encryption.py`, `original_response.py` | Envelope Encryption (`AES-256-GCM`, tương thích ngược `enc_version=0`), header `Content-Security-Policy` cấm script, kiểm lại `app_document_readable`, `can_export`, provenance, span và SHA-256 |
-| Nhật ký kiểm toán chuỗi băm | `audit.py`, `0021` | `pg_advisory_xact_lock`; ghi bổ sung sự kiện tra cứu/xem PDF/bản gốc/từ chối/đổi độ mật; kiểm chuỗi chạy ngoài event loop |
-| Giao diện & Biểu tượng offline (100% Web) | `frontend/src/`, `ClassificationBadge.tsx` | Chuẩn hóa 100% tiếng Việt, 2 bộ màu tùy chọn, đóng gói offline `lucide-react` (`^1.83.0`); đã gỡ bỏ hoàn toàn bản desktop Tauri (`src-tauri/`, ADR-012) |
-| Bảo mật truyền tải HTTPS bắt buộc (LAN) | `backend/app/tls.py`, `main.py`, `deploy/lan-portable/` | Tự tạo/xoay vòng Local LAN CA + cert ECDSA P-256 (hoặc PEM riêng), `tools\Trust-LAN-CA.bat`, middleware Pure ASGI trả `426 HTTPS_REQUIRED` + HSTS (ADR-012) |
+| Bộ nhớ phiên, `StateStore` & SSE | `memory/service.py`, `state_store/`, `main.py`, `EvidenceChat.tsx` | Thuần RAM (`MemoryStateStore` hoặc tùy chọn `RedisRamStateStore` qua `EVIDENCE_STATE_STORE_URL` tắt RDB/AOF cho đa worker), giới hạn cấu hình (`2000`/`2000`/`1000`), tự ép `ephemeral` & che log khi chạm bằng chứng `>= Mật` |
+| Trích dẫn và PDF gốc | `storage/citations.py`, `documents/provenance.py`, `encryption.py`, `original_response.py` | Envelope Encryption (`AES-256-GCM`, tương thích ngược `enc_version=0`), `_PublicPdfCache` chỉ cache tài liệu `rank = 0`, header `Content-Security-Policy` cấm script, kiểm lại `app_document_readable`, `can_export`, provenance, span và SHA-256 |
+| Nhật ký kiểm toán chuỗi băm | `audit.py`, `audit_batch.py`, `0021` | `AuditBatchWriter` gom lô trong 1 transaction (`pg_advisory_xact_lock`), **fail-closed `503 AUDIT_UNAVAILABLE`** cho `rank >= 1`; tự làm mới & nút **Làm mới nhật ký** trên UI; kiểm chuỗi chạy ngoài event loop |
+| Giao diện & Biểu tượng offline (100% Web) | `frontend/src/`, `styles.css`, `ClassificationBadge.tsx` | Chuẩn hóa 100% tiếng Việt, 2 bộ màu tùy chọn, khung khóa `100dvh` thống nhất (sidebar/topbar/bộ lọc dính chuẩn), đóng gói offline `lucide-react` (`^1.83.0`); đã gỡ bỏ bản desktop Tauri (ADR-012) |
+| Bảo mật truyền tải HTTPS & Triển khai sản xuất | `backend/app/tls.py`, `main.py`, `deploy/lan-portable/`, `deploy/r760-production/` | Tự tạo/xoay vòng Local LAN CA + cert ECDSA P-256 (hoặc PEM riêng), `426 HTTPS_REQUIRED` + HSTS (ADR-012); bộ mẫu sản xuất 1–2 server Dell R760 Windows Server 2025 |
 
 Quyết định kiến trúc: `docs/architecture-decisions/ADR-000` … `ADR-012`. Vận hành tìm
 kiếm và chat: `docs/search-v1-runbook.md`.
@@ -374,9 +393,8 @@ Chưa kiểm qua hai lần nhập: kênh theo nghĩa (HNSW xấp xỉ) và kênh
 - Tô sáng tọa độ hộp ký tự (PDF bbox highlight) trên trình xem PDF và cổng WP 0.3/1.5: **[Không triển khai]** (trình xem mở đúng trang PDF kèm trích đoạn nguyên văn `quote_exact`, xem [pdf-anchor-coordinate-contract.md](pdf-anchor-coordinate-contract.md)).
 - `qwen3:1.7b` trên CPU trả lời chậm (tóm tắt có lượt quá 30 s, bị tính "unreachable" và tạm bỏ qua 60 s);
   chất lượng diễn giải local còn thấp. Chưa đo trên máy Windows đích, chưa có GPU.
-- Bộ kết quả cố định và trạng thái tổng hợp chỉ ở RAM một tiến trình; nhiều worker cần store chung.
-- Giao diện mới (Tìm toàn diện, Tổng hợp, tab Hiệu lực, nhãn) chỉ kiểm bằng lint/kiểu/test hiện có và
-  build; chưa chụp màn hình, chưa có test giao diện riêng cho các phần này.
+- Bộ kết quả cố định, phiên chat, rate limit và trạng thái tổng hợp mặc định chạy trong RAM một tiến trình (`MemoryStateStore`), và **đã hỗ trợ chia sẻ nhiều worker** qua `EVIDENCE_STATE_STORE_URL` (Valkey/Redis RAM-only tắt RDB/AOF, xem `deploy/r760-production/README.md`).
+- Giao diện chính (Tìm kiếm, Hỏi đáp, So sánh, Rà soát mâu thuẫn, Quản trị gồm Từ điển khái niệm và Nhật ký Kiểm toán) đã được kiểm thử thực tế trên trình duyệt ở `1280×800` và `1440×900` ngày 05/12/2026; chưa chạy soak test tải cao nhiều giờ trên máy chủ Dell R760 thật.
 - Danh mục hết hiệu lực (dạng bảng) cho đề xuất độ tin cậy 0,5 không kèm ngày; người duyệt phải điền ngày.
 - DB dev chưa được áp migration 0011–0013 (ứng dụng tự áp khi khởi động; đã sao lưu ở
   `.agents/backup-2026-11-08-g1-g5/dev-db-public.dump`).
@@ -398,8 +416,7 @@ Chưa kiểm qua hai lần nhập: kênh theo nghĩa (HNSW xấp xỉ) và kênh
    `qwen3.5:4b`; DB dev vẫn chưa cấu hình model. Hỏi đáp vẫn trích dẫn nguyên văn (`answer_generated: false`).
 3. **Máy Windows đích**: đo lại hiệu năng và giới hạn đếm. Hệ thống đã bỏ vỏ desktop (ADR-012) nên không còn
    bước ký số bộ cài MSI/NSIS.
-4. Rate limit, giới hạn đồng thời và trạng thái tạm bỏ qua model đang theo **một process**;
-   chạy nhiều worker cần store chung.
+4. Khi chạy nhiều worker, cấu hình `EVIDENCE_STATE_STORE_URL` tới Valkey/Redis RAM-only (`save ""`, `appendonly no`) để chia sẻ rate limit, phiên chat, bộ kết quả và trạng thái tổng hợp; semaphore đồng thời và cooldown 60 s của model `unreachable` vẫn tính riêng theo từng worker.
 
 ## Cấu hình AI trên Admin Portal (lịch sử 08/11/2026 — cập nhật 28/11/2026)
 
@@ -418,9 +435,7 @@ Tham số có giá trị mặc định hoặc suy ra từ hệ thống nằm tro
 
 ## Việc đề xuất tiếp theo
 
-Lưu sẵn tsvector đã hạ chữ khi ingest; cache thứ tự kết quả theo trang; cộng điểm cụm âm
-tiết liền nhau; từ điển viết tắt pháp lý; kênh embedding khi có model và Gold [Không triển khai – xem ADR-010]. Chi tiết:
-[báo cáo 05/11](evidence/2026-11-05-retrieval-accuracy-performance/REPORT.md).
+Đo tải soak test 4 giờ (mức S2/S3) trên máy chủ Windows Server đích có GPU (Dell R760 + RTX 5880 Ada), tinh chỉnh mô hình embedding/reranker trên kho nghiệp vụ thật, và hoàn thiện quy trình OCR cho văn bản scan từ nguồn cổng thông tin. *(Các đề xuất cũ ngày 05/11 về lưu sẵn `tsvector`, từ điển viết tắt pháp lý và store dùng chung đa worker đã được triển khai hoàn chỉnh trong đợt 04–05/12/2026 — migration `0026`, `ConceptDictionaryPanel`, `StateStore`.)*
 
 ## Lịch sử
 
@@ -478,7 +493,7 @@ Source đã bổ sung đầy đủ hai phân hệ **So sánh 2 văn bản & phi�
   - Nhãn trợ lý **Trợ lý phân tích văn bản** và cửa sổ Orb desktop nêu ở giai đoạn này **đã bị gỡ bỏ hoàn toàn ngày 29/11/2026** cùng toàn bộ vỏ desktop Tauri ([ADR-012](architecture-decisions/ADR-012-mandatory-lan-https-pdf-safety-and-web-only.md)).
 - **Backend & Database (`0019_local_only_cleanup.sql`, [ADR-011](architecture-decisions/ADR-011-local-only-ai-runtime.md))**:
   - Khóa `OperatingMode.LOCAL`, thu hẹp `PrivacyZone` về `internal`/`restricted`, giữ `openai_compatible` cục bộ/LAN (`/v1` trên loopback hoặc `EVIDENCE_AI_ALLOWED_LAN_ENDPOINTS`).
-  - Migration `0019_local_only_cleanup.sql` (+ `.down.sql`): xóa dữ liệu `API`/`public`, xóa các cột API/secret/escalation/cost và cập nhật constraint. Chuỗi migration hiện tại đã tới `0024` (**24** cặp migration).
+  - Migration `0019_local_only_cleanup.sql` (+ `.down.sql`): xóa dữ liệu `API`/`public`, xóa các cột API/secret/escalation/cost và cập nhật constraint. Chuỗi migration hiện tại đã tới `0026` (**26** cặp migration).
   - Xóa `backend/app/model_registry/secret_store.py`; giữ một biến môi trường tùy chọn `EVIDENCE_LOCAL_AI_TOKEN` ở backend để gửi Bearer token tới máy chủ AI nội bộ/LAN có xác thực.
 - **Kiểm chứng (28/11/2026)**:
   - Frontend: `eslint src --max-warnings=0`, Vitest **24 tệp / 126 passed**, `tsc --noEmit` và `vite build` đều đạt.

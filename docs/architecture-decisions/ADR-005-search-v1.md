@@ -10,6 +10,7 @@
   `EVIDENCE_SEARCH_COUNT_CAP` (owner chốt 8.000), chọn phiên bản ở câu lệnh riêng, chat
   không ngoặc kép có kênh ứng viên giới hạn và `statement_timeout`. Các mục 4.3 về cap
   5.000 và legacy chat không có timeout không còn đúng.
+- Cập nhật 05/12/2026: `NORMALIZER_REVISION` đã nâng từ `vietnamese-tone-v3` lên `vietnamese-tone-v4`; migration `0026_search_tsvector_and_df_cache.sql` bổ sung cột `tsvector` sinh sẵn kèm chỉ mục GIN và bảng IDF `corpus_term_df`; rate limit hỗ trợ chia sẻ đa worker thuần RAM qua `EVIDENCE_STATE_STORE_URL` (`state_store/`).
 
 ## 1. Bối cảnh
 
@@ -137,7 +138,7 @@ CREATE INDEX document_nodes_search_folded_gin
 - Giới hạn: q ≤ 500 ký tự, ≤ 20 từ, `page_size` ≤ 50, `page*page_size` ≤ 1000
   (mặc định cấu hình qua `EVIDENCE_SEARCH_*`).
 - `statement_timeout` đặt trong transaction search (`EVIDENCE_SEARCH_STATEMENT_TIMEOUT_MS`,
-  mặc định 5000 ms tại 31/10; bản hiện hành đặt mặc định code `25000 ms` trong `config.py` và gói `deploy/portable` vẫn đặt `5000 ms`); lỗi timeout map `SEARCH_TIMEOUT` (504).
+  mặc định 5000 ms tại 31/10; sau nâng 25000 ms và từ 04/12/2026 chỉnh mặc định `8000 ms` trong `config.py`, gói `deploy/portable` vẫn đặt `5000 ms`); lỗi timeout map `SEARCH_TIMEOUT` (504).
 - Rate limit: sliding window trong bộ nhớ theo principal (`EVIDENCE_SEARCH_RATE_PER_MINUTE`,
   mặc định 30/phút). Đây là giới hạn **mỗi process**, không chia sẻ giữa nhiều worker;
   chấp nhận cho Local Mode một process, cần thay bằng Redis/DB nếu chạy đa worker.
