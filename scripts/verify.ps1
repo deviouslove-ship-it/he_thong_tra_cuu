@@ -54,6 +54,7 @@ $taskChecks = @(
     @{name='backend-typing'; exe=$taskPython; arguments=@('-m','mypy','--config-file','backend/pyproject.toml','backend/app')},
     @{name='backend-tests'; exe=$taskPython; arguments=@('-m','pytest','backend/tests','-q','--tb=short')},
     @{name='source-policy'; exe=$taskPython; arguments=@('scripts/validate_no_literal_runtime_paths.py')},
+    @{name='architecture-invariants'; exe=$taskPython; arguments=@('scripts/validate_architecture_invariants.py')},
     @{name='migration-pairs'; exe=$taskPython; arguments=@('scripts/validate_migrations.py')},
     @{name='openapi'; exe=$taskPython; arguments=@('scripts/export_openapi.py','--check')},
     @{name='polarity-fixtures'; exe=$taskPython; arguments=@('evaluation/scripts/polarity_tests.py')},
