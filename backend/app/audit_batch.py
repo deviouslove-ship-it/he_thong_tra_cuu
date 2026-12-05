@@ -48,6 +48,7 @@ class AuditBatchWriter:
         self._task: asyncio.Task[None] | None = None
         self._running = False
         self.dropped_non_durable = 0
+        self.wait_timed_out_non_durable = 0
         self.flushed_events = 0
         self.flushed_batches = 0
 
@@ -121,8 +122,12 @@ class AuditBatchWriter:
         except TimeoutError as exc:
             if durable:
                 raise AuditUnavailableError("AUDIT_TIMEOUT") from exc
-            self.dropped_non_durable += 1
-            _LOG.warning("non-durable audit event wait timed out")
+            # Item is already enqueued; background _run_loop() still flushes it to DB.
+            # Track caller wait timeouts separately from actual drops (QueueFull/write error).
+            self.wait_timed_out_non_durable += 1
+            _LOG.warning(
+                "non-durable audit event wait timed out; event remains queued for background flush"
+            )
         except Exception as exc:
             if durable:
                 raise AuditUnavailableError("AUDIT_WRITE_FAILED") from exc

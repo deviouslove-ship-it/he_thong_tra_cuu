@@ -71,6 +71,7 @@ const IMPACT_FILTER_LABELS = {
   all: "Tất cả",
   high: "Thay đổi cốt lõi (số liệu, thời hạn, nghĩa vụ)",
 };
+const COMPARE_RENDER_BATCH = 40;
 
 function metaToPick(meta: DocumentMeta): PickedDocument {
   // The versions/preset payloads carry no source_format; "pdf" is the repo default and
@@ -283,6 +284,7 @@ export function DocumentComparePage({ accessToken, preset }: DocumentComparePage
   const [aiError, setAiError] = useState<string>();
   const [copied, setCopied] = useState(false);
   const [copyMessage, setCopyMessage] = useState<string>();
+  const [renderedCount, setRenderedCount] = useState(COMPARE_RENDER_BATCH);
 
   // Stale-response guards (review fix round 1): every selection change bumps the
   // sequence and aborts in-flight requests; a response may populate state only if its
@@ -306,6 +308,7 @@ export function DocumentComparePage({ accessToken, preset }: DocumentComparePage
     setAiBusy(false);
     setCopied(false);
     setCopyMessage(undefined);
+    setRenderedCount(COMPARE_RENDER_BATCH);
   }, []);
 
   // Unmount: abort everything and invalidate any pending response so no state update
@@ -517,6 +520,20 @@ export function DocumentComparePage({ accessToken, preset }: DocumentComparePage
   const visibleItems = (result?.items ?? []).filter((item) =>
     (!onlyChanges || item.change_kind !== "unchanged")
     && (impactFilter === "all" || item.impact_level === "high"));
+
+  useEffect(() => {
+    setRenderedCount(COMPARE_RENDER_BATCH);
+  }, [onlyChanges, impactFilter, result?.comparison_id]);
+
+  const displayedItems = visibleItems.slice(0, renderedCount);
+  const remainingCount = Math.max(0, visibleItems.length - displayedItems.length);
+
+  function ensureItemRendered(key: string) {
+    const idx = visibleItems.findIndex((item) => item.item_key === key);
+    if (idx >= 0 && idx + 1 > renderedCount) {
+      setRenderedCount(idx + 1);
+    }
+  }
 
   function copyReport() {
     if (!result) return;
@@ -919,15 +936,41 @@ export function DocumentComparePage({ accessToken, preset }: DocumentComparePage
                 : "Không có mục nào khớp bộ lọc hiện tại."}
             </p>
           ) : (
-            <CompareDiffView
-              accessToken={accessToken}
-              displayMode={displayMode}
-              items={visibleItems}
-              leftDoc={result.left_doc}
-              leftSourceFormat={leftSourceFormat}
-              rightDoc={result.right_doc}
-              rightSourceFormat={rightSourceFormat}
-            />
+            <>
+              <CompareDiffView
+                accessToken={accessToken}
+                displayMode={displayMode}
+                items={displayedItems}
+                leftDoc={result.left_doc}
+                leftSourceFormat={leftSourceFormat}
+                rightDoc={result.right_doc}
+                rightSourceFormat={rightSourceFormat}
+              />
+              {remainingCount > 0 && (
+                <div className="compare-load-more" role="status">
+                  <span className="evidence-meta">
+                    Đang hiển thị {displayedItems.length} / {visibleItems.length} mục đối chiếu.
+                  </span>
+                  <div className="compare-load-more-actions">
+                    <button
+                      className="secondary-button"
+                      onClick={() =>
+                        setRenderedCount((count) => Math.min(visibleItems.length, count + COMPARE_RENDER_BATCH))}
+                      type="button"
+                    >
+                      Xem thêm {Math.min(COMPARE_RENDER_BATCH, remainingCount)} mục
+                    </button>
+                    <button
+                      className="secondary-button"
+                      onClick={() => setRenderedCount(visibleItems.length)}
+                      type="button"
+                    >
+                      Hiển thị tất cả ({visibleItems.length})
+                    </button>
+                  </div>
+                </div>
+              )}
+            </>
           )}
         </section>
       )}
@@ -988,7 +1031,11 @@ export function DocumentComparePage({ accessToken, preset }: DocumentComparePage
                       {change.item_keys.length > 0 && (
                         <small className="compare-ai-items">
                           {change.item_keys.map((key, keyIndex) => (
-                            <a href={`#compare-item-${key}`} key={key}>
+                            <a
+                              href={`#compare-item-${key}`}
+                              key={key}
+                              onClick={() => ensureItemRendered(key)}
+                            >
                               {keyIndex > 0 ? ", " : " "}[{key}]
                             </a>
                           ))}

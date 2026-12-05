@@ -8,8 +8,8 @@ export function CheckResult({ result, title }: { result: ModelCheckResult; title
     ? "Dùng được"
     : result.checks.some((item) => item.status === "fail") ? "Chưa dùng được" : "Chưa xác nhận";
   return (
-    <section aria-label={title ?? "Kết quả kiểm tra"} className="ai-check"
-             data-usable={result.usable}>
+    <section aria-label={title ?? "Kết quả kiểm tra"} aria-live="polite" className="ai-check"
+             data-usable={result.usable} role="status">
       <p className="ai-check-verdict">
         <strong>{verdict}</strong>
         {result.usable && result.latency_ms != null && ` · phản hồi ${result.latency_ms} ms`}

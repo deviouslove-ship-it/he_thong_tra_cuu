@@ -69,6 +69,12 @@ class MemoryStateStore:
             bucket.append(now)
             return True, 0
 
+    async def sliding_window_refund(self, key: str) -> None:
+        async with self._get_lock():
+            bucket = self._windows.get(key)
+            if bucket:
+                bucket.pop()
+
     async def close(self) -> None:
         self._kv.clear()
         self._windows.clear()

@@ -227,3 +227,25 @@ it("clears the previous result when the next search is rate limited (N25)", asyn
     screen.queryByRole("region", { name: "Kết quả tìm kiếm" }),
   ).not.toBeInTheDocument();
 });
+
+it("defaults to 10 documents per page and lets users change page size (F8)", async () => {
+  const fetcher = install();
+  render(<SearchPage accessToken="token" />);
+  await searchFor("báo cáo định kỳ");
+
+  const firstSearch = fetcher.mock.calls.find(([url]) =>
+    String(url).endsWith("/api/v1/search/comprehensive"),
+  );
+  expect(JSON.parse(String(firstSearch?.[1]?.body))).toMatchObject({ page_size: 10 });
+
+  const select = screen.getByLabelText("Số văn bản mỗi trang") as HTMLSelectElement;
+  expect(select.value).toBe("10");
+  fireEvent.change(select, { target: { value: "20" } });
+
+  await waitFor(() => {
+    const pagedCall = fetcher.mock.calls.find(([url]) =>
+      String(url).includes("/api/v1/search/comprehensive/rs_1") && String(url).includes("page_size=20"),
+    );
+    expect(pagedCall).toBeDefined();
+  });
+});

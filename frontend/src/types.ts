@@ -1227,6 +1227,7 @@ export interface ConflictScanDetailResponse extends ConflictScanRunView {
 
 export interface AdminConflictFindingsResponse {
   total: number;
+  review_category_count?: number | null;
   items: ConflictFindingView[];
   disclaimer: "Gợi ý tự động — cần chuyên viên thẩm định trước khi áp dụng.";
   reference_notice: string;

@@ -82,7 +82,8 @@ _STATUS_TEXT = {
 }
 _ASK_FIGURE_RE = re.compile(
     r"\b(?:bao\s+nhiêu|mức\s+thu|mức\s+lương|tiền\s+lương|lương\s+(?:tối\s+thiểu|cơ\s+sở|vùng)|"
-    r"mức\s+phạt|mức\s+phí|lệ\s+phí|phí|mức\s+đóng|mức\s+hưởng|mức\s+hỗ\s+trợ|mức\s+phụ\s+cấp|"
+    r"mức\s+(?:xử\s+)?phạt|khung\s+(?:xử\s+)?phạt|(?:xử\s+)?phạt\s+tiền|"
+    r"mức\s+phí|lệ\s+phí|phí|mức\s+đóng|mức\s+hưởng|mức\s+hỗ\s+trợ|mức\s+phụ\s+cấp|"
     r"mức\s+trợ\s+cấp|mức\s+tối\s+thiểu|mức\s+tối\s+đa|hạn\s+mức|định\s+mức|ngưỡng|"
     r"tỷ\s+lệ|thời\s+hạn|bao\s+lâu|giá\s+trị|tuổi\s+nghỉ\s+hưu|"
     r"tổng\s+số|số\s+lượng|số\s+(?:vụ|hồ\s+sơ|người|đơn\s+vị|lượt|trường\s+hợp|dự\s+án|"
@@ -90,6 +91,32 @@ _ASK_FIGURE_RE = re.compile(
     r"kinh\s+phí|ngân\s+sách|doanh\s+thu|chỉ\s+tiêu|tổng\s+cộng|mấy)\b",
     re.IGNORECASE,
 )
+
+
+def _phrase_coverage(
+    text: str,
+    phrases: Sequence[str],
+    query_tokens: Sequence[str],
+) -> tuple[int, int, list[str]]:
+    """Domain-agnostic phrase/token coverage of ``text`` against the user's question."""
+    folded_text = _folded_words(text)
+    padded_text = f" {folded_text} " if folded_text else ""
+    text_tokens = set(folded_text.split())
+    matched_phrases = 0
+    missing_phrases: list[str] = []
+    seen_folded: set[str] = set()
+    for raw_phrase in phrases:
+        clean_phrase = " ".join((raw_phrase or "").split())
+        folded_phrase = _folded_words(clean_phrase)
+        if not folded_phrase or folded_phrase in seen_folded:
+            continue
+        seen_folded.add(folded_phrase)
+        if f" {folded_phrase} " in padded_text:
+            matched_phrases += 1
+        elif len(folded_phrase.split()) >= 2:
+            missing_phrases.append(clean_phrase)
+    matched_tokens = sum(1 for tok in query_tokens if tok in text_tokens)
+    return matched_phrases, matched_tokens, missing_phrases
 _FRAMEWORK_HEADING_RE = re.compile(
     r"\b(?:phạm\s+vi\s+điều\s+chỉnh|đối\s+tượng\s+áp\s+dụng|giải\s+thích\s+từ\s+ngữ|"
     r"hiệu\s+lực\s+thi\s+hành|tổ\s+chức\s+thực\s+hiện|trách\s+nhiệm\s+thi\s+hành|"
@@ -939,9 +966,10 @@ def _best_excerpt(
             return True
         return False
 
-    def clause_rank(clause: AnswerClause) -> tuple[int, int, int, int, int, int, int]:
+    def clause_rank(clause: AnswerClause) -> tuple[int, ...]:
         text = clause_text(clause)
         fig_m, fig_rank, fig_prox = _find_figure_scored(text, query_tokens=q_tokens)
+        matched_phrases, matched_tokens, _ = _phrase_coverage(text, phrases, q_tokens)
         if asks_figure:
             if not has_articles:
                 return (
@@ -950,6 +978,8 @@ def _best_excerpt(
                     0 if fig_m is not None else 1,
                     -fig_prox,
                     -fig_rank,
+                    -matched_phrases,
+                    -matched_tokens,
                     0 if any(char.isdigit() for char in text) else 1,
                     0 if clause.match in {"phrase", "number"} else 1,
                 )
@@ -959,12 +989,16 @@ def _best_excerpt(
                 0 if fig_m is not None else 1,
                 -fig_prox,
                 0 if clause.tier == "direct" else 1,
+                -matched_phrases,
+                -matched_tokens,
                 0 if any(char.isdigit() for char in text) else 1,
                 0 if clause.match in {"phrase", "number"} else 1,
             )
         return (
             1 if is_noisy(clause) else 0,
             0 if clause.tier == "direct" else 1,
+            -matched_phrases,
+            -matched_tokens,
             -fig_prox,
             0 if fig_rank >= 2 else 1,
             0 if fig_m is not None else 1,
@@ -1020,12 +1054,31 @@ def _answer(
         outcome = "direct"
         in_force = [item for item in direct if effectivity_rank(item) == 0]
         asks_figure = bool(question and _ASK_FIGURE_RE.search(question))
+        q_tokens = _query_focus_tokens(question, phrases)
         lead_candidates = in_force + [item for item in direct if item not in in_force]
         lead_doc = lead_candidates[0]
         first_excerpt = _best_excerpt(
             lead_doc, quotes=quotes, asks_figure=asks_figure,
             question=question, phrases=phrases,
         )
+        lead_eff_rank = effectivity_rank(lead_doc)
+        lead_cov = _phrase_coverage(first_excerpt, phrases, q_tokens)
+        if not asks_figure and lead_cov[2]:
+            best_score = (lead_cov[0], lead_cov[1])
+            for candidate_doc in lead_candidates[1:]:
+                if effectivity_rank(candidate_doc) > lead_eff_rank:
+                    continue
+                cand_excerpt = _best_excerpt(
+                    candidate_doc, quotes=quotes, asks_figure=asks_figure,
+                    question=question, phrases=phrases,
+                )
+                cand_cov = _phrase_coverage(cand_excerpt, phrases, q_tokens)
+                cand_score = (cand_cov[0], cand_cov[1])
+                if cand_score > best_score:
+                    best_score = cand_score
+                    lead_doc = candidate_doc
+                    first_excerpt = cand_excerpt
+                    lead_cov = cand_cov
         if asks_figure and not _has_figure(first_excerpt):
             for candidate_doc in lead_candidates[1:]:
                 cand_excerpt = _best_excerpt(
@@ -1035,6 +1088,7 @@ def _answer(
                 if _has_figure(cand_excerpt):
                     lead_doc = candidate_doc
                     first_excerpt = cand_excerpt
+                    lead_cov = _phrase_coverage(first_excerpt, phrases, q_tokens)
                     break
         elif asks_figure and not _has_strong_figure(first_excerpt):
             for candidate_doc in lead_candidates[1:]:
@@ -1045,6 +1099,7 @@ def _answer(
                 if _has_strong_figure(cand_excerpt):
                     lead_doc = candidate_doc
                     first_excerpt = cand_excerpt
+                    lead_cov = _phrase_coverage(first_excerpt, phrases, q_tokens)
                     break
         if first_excerpt:
             quoted_summary = _quote_with_figure(
@@ -1060,6 +1115,13 @@ def _answer(
                 + (f" và {len(related)} văn bản có nội dung liên quan" if related else "")
                 + f" — Căn cứ nêu: “{quoted_summary}”."
             )
+            missing_in_lead = lead_cov[2]
+            if missing_in_lead and not asks_figure:
+                missing_text = ", ".join(f"«{item}»" for item in missing_in_lead[:3])
+                notes.append(
+                    f"Trích đoạn tiêu biểu chưa nêu nguyên văn cụm {missing_text}; "
+                    "cần đối chiếu đầy đủ các điều khoản bên dưới trước khi áp dụng."
+                )
         else:
             summary = (
                 f"Tìm thấy {len(direct)} văn bản có điều khoản nêu trực tiếp nội dung "

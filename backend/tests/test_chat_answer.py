@@ -565,6 +565,80 @@ def test_multipage_node_opens_second_page_when_asked_figure_is_on_second_page() 
     assert composed.evidence[0].page == 4
 
 
+def test_muc_xu_phat_prefers_monetary_penalty_clause_over_authority_clause() -> None:
+    """Asking 'Mức xử phạt...' must activate figure scoring and quote the penalty amount."""
+    doc_id = str(uuid4())
+    authority_clause = _item(
+        doc_id, "Khoản 1 Điều 8",
+        "1. Chủ tịch Ủy ban nhân dân cấp xã có thẩm quyền xử phạt vi phạm hành chính "
+        "đối với các hành vi vi phạm.",
+        rank=1, number="362/2026/NĐ-CP",
+        title="Sửa đổi, bổ sung Nghị định về xử phạt vi phạm hành chính",
+        tier="direct",
+    )
+    penalty_clause = _item(
+        doc_id, "Khoản 1 Điều 3",
+        "1. Phạt tiền từ 20.000.000 đồng đến 30.000.000 đồng đối với hành vi tiết lộ "
+        "thông tin thống kê.",
+        rank=2, number="362/2026/NĐ-CP",
+        title="Sửa đổi, bổ sung Nghị định về xử phạt vi phạm hành chính",
+        tier="direct",
+    )
+    composed = compose(
+        question="Mức xử phạt vi phạm hành chính được quy định như thế nào?",
+        phrases=["mức xử phạt vi phạm hành chính"],
+        items=[authority_clause, penalty_clause],
+        rules=[],
+        as_of=AS_OF,
+    )
+    assert composed.answer is not None
+    assert "20.000.000" in composed.answer.summary, composed.answer.summary
+
+
+def test_phrase_coverage_prefers_matching_subject_and_warns_when_phrase_missing() -> None:
+    """Domain-agnostic phrase coverage must pick matching subjects without hardcoded lists."""
+    doc_a = str(uuid4())
+    doc_b = str(uuid4())
+    minister_clause = _item(
+        doc_a, "Khoản 1 Điều 8",
+        "1. Bộ trưởng Bộ Tài chính quyết định phê duyệt dự án đầu tư công theo thẩm quyền.",
+        rank=1, number="10/2025/NĐ-CP",
+        title="Nghị định quản lý dự án đầu tư công",
+        tier="direct",
+    )
+    director_clause = _item(
+        doc_b, "Khoản 2 Điều 12",
+        "2. Giám đốc Sở Tài chính trình phê duyệt dự án nhóm B trên địa bàn quản lý.",
+        rank=2, number="20/2025/NĐ-CP",
+        title="Nghị định phân cấp quản lý đầu tư",
+        tier="direct",
+    )
+    # When both exist, lead_doc switches to the document covering the asked phrase.
+    composed_both = compose(
+        question="Giám đốc Sở Tài chính có thẩm quyền gì đối với dự án nhóm B?",
+        phrases=["giám đốc sở tài chính", "dự án nhóm b"],
+        items=[minister_clause, director_clause],
+        rules=[],
+        as_of=AS_OF,
+    )
+    assert composed_both.answer is not None
+    assert "20/2025/NĐ-CP" in composed_both.answer.summary
+    assert "Giám đốc Sở Tài chính" in composed_both.answer.summary
+
+    # When only the non-matching subject exists, notes warn about the missing phrase.
+    composed_missing = compose(
+        question="Giám đốc Sở Tài chính có thẩm quyền gì đối với dự án nhóm B?",
+        phrases=["giám đốc sở tài chính", "dự án nhóm b"],
+        items=[minister_clause],
+        rules=[],
+        as_of=AS_OF,
+    )
+    assert composed_missing.answer is not None
+    assert any(
+        "giám đốc sở tài chính" in note.lower() for note in composed_missing.answer.notes
+    ), composed_missing.answer.notes
+
+
 
 
 

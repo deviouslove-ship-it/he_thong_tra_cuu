@@ -2960,6 +2960,48 @@ div.status-pill {
   box-shadow: 0 -2px 8px rgb(15 23 42 / 6%);
 }
 
+.search-page-size-picker {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.88rem;
+  color: var(--color-text-secondary);
+}
+
+.search-page-size-picker select {
+  padding: 4px 8px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface);
+  color: var(--color-text);
+  font: inherit;
+}
+
+.search-pagination-nav {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.compare-load-more {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  margin-top: var(--space-3);
+  padding: 12px 14px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+}
+
+.compare-load-more-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
 .chat-pagination {
   position: static;
   flex-shrink: 0;
@@ -3016,6 +3058,16 @@ div.status-pill {
 
 .chat-turn-error {
   margin: 0;
+  color: var(--color-text-secondary);
+  font-size: 0.88rem;
+}
+
+.chat-turn-stopped {
+  margin: 0;
+  padding: 6px 10px;
+  border-left: 3px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface-subtle, var(--color-surface));
   color: var(--color-text-secondary);
   font-size: 0.88rem;
 }

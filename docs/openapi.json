@@ -18,6 +18,17 @@
             "title": "Reference Notice",
             "type": "string"
           },
+          "review_category_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Review Category Count"
+          },
           "total": {
             "title": "Total",
             "type": "integer"

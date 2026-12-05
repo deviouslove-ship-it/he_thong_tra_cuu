@@ -17,7 +17,7 @@ from ...vietnamese_nlp.unicode_norm import fold_text
 from .dependencies import no_store
 from .errors import api_error
 from .guards import database_pool, require_document_reviewer, require_reviewer
-from .user import _check_search_rate, require_user
+from .user import _check_search_rate, _refund_search_rate, _search_query_error, require_user
 
 router = APIRouter(prefix="/api/v1", tags=["comprehensive-search"])
 ChannelName = Literal["exact", "semantic", "concept", "relation"]
@@ -108,7 +108,9 @@ async def comprehensive_search(
             clauses_per_document=body.clauses_per_document, tiers=tuple(body.tier),
         )
     except SearchQueryError as exc:
-        raise api_error(exc.status_code, exc.code) from exc
+        if exc.code == "SEARCH_BUSY":
+            await _refund_search_rate(http_request, principal)
+        raise _search_query_error(exc) from exc
 
 
 TierName = Literal["direct", "related", "weak", "unscored"]

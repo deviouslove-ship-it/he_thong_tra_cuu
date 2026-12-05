@@ -1084,4 +1084,62 @@ describe("DocumentComparePage", () => {
     expect(await screen.findByText(/Cảnh báo OCR:/)).toBeInTheDocument();
     expect(screen.getAllByText(/OCR \(từ bản scan\)/).length).toBeGreaterThanOrEqual(1);
   });
+
+  it("renders diff items in batches of 40 and expands on demand (F7)", async () => {
+    const base = makeCompareResponse();
+    const manyItems = Array.from({ length: 65 }, (_, index) => ({
+      ...base.items[1],
+      item_key: `item_${String(index + 1).padStart(4, "0")}`,
+      left: {
+        ...base.items[1].left!,
+        node_id: `n-left-${index + 1}`,
+        citation_label: `Điều ${index + 1}`,
+      },
+      right: {
+        ...base.items[1].right!,
+        node_id: `n-right-${index + 1}`,
+        citation_label: `Điều ${index + 1}`,
+      },
+    }));
+    const largeResponse: CompareResponse = {
+      ...base,
+      summary: { ...base.summary, total_items: manyItems.length, modified: manyItems.length },
+      items: manyItems,
+    };
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockImplementation(async (input: string) => {
+        if (input.endsWith("/api/v1/documents/doc-1/versions")) {
+          return new Response(
+            JSON.stringify(makeVersions("doc-1", "10/2021/TT-BCA", "Thông tư lớn")),
+            { status: 200 },
+          );
+        }
+        if (input.endsWith("/api/v1/compare/documents")) {
+          return new Response(JSON.stringify(largeResponse), { status: 200 });
+        }
+        return new Response("{}", { status: 200 });
+      }),
+    );
+
+    const { container } = render(
+      <DocumentComparePage
+        accessToken="tok-1"
+        preset={{ mode: "versions", leftDocumentId: "doc-1" }}
+      />,
+    );
+    const compareBtn = await screen.findByRole("button", { name: "So sánh" });
+    await waitFor(() => expect(compareBtn).toBeEnabled());
+    fireEvent.click(compareBtn);
+
+    expect(await screen.findByText("Đang hiển thị 40 / 65 mục đối chiếu.")).toBeInTheDocument();
+    expect(container.querySelectorAll(".compare-items > li")).toHaveLength(40);
+
+    fireEvent.click(screen.getByRole("button", { name: "Xem thêm 25 mục" }));
+    await waitFor(() =>
+      expect(container.querySelectorAll(".compare-items > li")).toHaveLength(65),
+    );
+    expect(screen.queryByText(/Đang hiển thị 40 \/ 65/)).not.toBeInTheDocument();
+  });
 });

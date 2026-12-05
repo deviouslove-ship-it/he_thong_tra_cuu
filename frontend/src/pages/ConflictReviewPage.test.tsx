@@ -903,6 +903,44 @@ describe("ConflictReviewPage & Phase 2 UI", () => {
     expect(screen.queryByText(/\(draft\)/)).not.toBeInTheDocument();
   });
 
+  it("explains missing review category scope when reviewer has review_category_count === 0 (F4)", async () => {
+    const emptyNoScope: AdminConflictFindingsResponse = {
+      total: 0,
+      review_category_count: 0,
+      items: [],
+      disclaimer: "Gợi ý tự động — cần chuyên viên thẩm định trước khi áp dụng.",
+      reference_notice: "Gợi ý tự động — cần chuyên viên thẩm định trước khi áp dụng",
+    };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockImplementation((url: string) => {
+        if (url.includes("/api/v1/admin/conflicts/findings")) {
+          return Promise.resolve(new Response(JSON.stringify(emptyNoScope), { status: 200 }));
+        }
+        return Promise.resolve(new Response("[]", { status: 200 }));
+      }),
+    );
+
+    render(
+      <AdminPortal
+        accessToken="rev-token"
+        currentUser={{
+          id: "rev-1",
+          username: "reviewer",
+          display_name: "Người thẩm định",
+          roles: ["REVIEWER"],
+          permissions: [],
+          must_change_password: false,
+        }}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Thẩm định mâu thuẫn" }));
+    expect(
+      await screen.findByText(/Tài khoản hiện chưa được cấp quyền thẩm định cho danh mục nào/),
+    ).toBeInTheDocument();
+  });
+
   it("lists, creates, and updates authority rules in AdminPortal AuthorityRulesPanel", async () => {
     const createdPayloads: Array<Record<string, unknown>> = [];
     const updatedPayloads: Array<Record<string, unknown>> = [];

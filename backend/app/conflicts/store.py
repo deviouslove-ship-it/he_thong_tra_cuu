@@ -933,6 +933,16 @@ async def list_admin_conflict_findings(
     """
     async with pool.acquire() as conn, conn.transaction(readonly=True):
         await set_staff_security_context(conn, reviewer_id)
+        review_category_count = await conn.fetchval(
+            """SELECT count(DISTINCT ca.category_id)
+               FROM category_acl ca
+               JOIN categories c ON c.id = ca.category_id AND c.deleted_at IS NULL
+               JOIN users u ON u.id = ca.user_id AND u.disabled_at IS NULL
+               WHERE ca.user_id = $1
+                 AND ca.can_review
+                 AND (ca.expires_at IS NULL OR ca.expires_at > now())""",
+            reviewer_id,
+        )
         total = await conn.fetchval(
             f"SELECT count(*) {findings_from_where}",
             review_status,
@@ -956,6 +966,7 @@ async def list_admin_conflict_findings(
         )
     return {
         "total": int(total or 0),
+        "review_category_count": int(review_category_count or 0),
         "items": [_serialize_finding(dict(row)) for row in rows],
         "reference_notice": REFERENCE_NOTICE,
     }

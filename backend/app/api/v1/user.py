@@ -134,6 +134,13 @@ async def _check_search_rate(http_request: Request, principal: Principal) -> Non
             raise _search_query_error(exc) from exc
 
 
+async def _refund_search_rate(http_request: Request, principal: Principal) -> None:
+    limiter = getattr(http_request.app.state, "search_rate", None)
+    refund = getattr(limiter, "refund", None)
+    if callable(refund):
+        await refund(UUID(principal.id))
+
+
 @router.get("/search", response_model=SearchResponse, dependencies=[Depends(no_store)])
 async def search_documents(
     http_request: Request,
@@ -173,7 +180,9 @@ async def search_documents(
             clause_page_size=clause_page_size,
         )
     except SearchQueryError as exc:
-        raise api_error(exc.status_code, exc.code) from exc
+        if exc.code == "SEARCH_BUSY":
+            await _refund_search_rate(http_request, principal)
+        raise _search_query_error(exc) from exc
 
 
 @router.get("/search/approximate", response_model=SearchResponse, dependencies=[Depends(no_store)])
@@ -213,7 +222,9 @@ async def approximate_search(
             clause_page_size=clause_page_size,
         )
     except SearchQueryError as exc:
-        raise api_error(exc.status_code, exc.code) from exc
+        if exc.code == "SEARCH_BUSY":
+            await _refund_search_rate(http_request, principal)
+        raise _search_query_error(exc) from exc
 
 
 @router.get(

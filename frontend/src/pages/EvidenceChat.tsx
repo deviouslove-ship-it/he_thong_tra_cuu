@@ -115,7 +115,7 @@ function shortClauseLabel(label: string, number?: string | null): string {
 interface ChatEntry {
   id: string;
   question: string;
-  status: "loading" | "done" | "error";
+  status: "loading" | "done" | "stopped" | "error";
   result?: QueryResponse;
   pageText?: PageTextEntryState;
   error?: string;
@@ -129,7 +129,7 @@ function settleStoppedEntry(entry: ChatEntry): ChatEntry {
     } };
   }
   return entry.status === "loading"
-    ? { ...entry, status: "error", error: STOPPED_MESSAGE } : entry;
+    ? { ...entry, status: "stopped", error: STOPPED_MESSAGE } : entry;
 }
 
 function uniqueCandidateDocs(evidence: EvidenceRef[], fallback?: PageTextEntryState): PageTextCandidateDoc[] {
@@ -307,6 +307,9 @@ function ChatTurn({ entry, selected, onSelect, onCite }: ChatTurnProps) {
         <p className="chat-progress" role="status">
           Đang tìm văn bản và điều khoản liên quan…
         </p>
+      )}
+      {entry.status === "stopped" && (
+        <p className="chat-turn-stopped" role="status">{entry.error ?? STOPPED_MESSAGE}</p>
       )}
       {entry.status === "error" && (
         <p className="chat-turn-error">Chưa có kết quả cho câu hỏi này. Xem chi tiết ở khung bên phải.</p>
@@ -1071,7 +1074,8 @@ export function EvidenceChat({
     } catch (caught) {
       if (abortRef.current !== controller) return;
       let message: string;
-      if (controller.signal.aborted) {
+      const stopped = controller.signal.aborted;
+      if (stopped) {
         message = STOPPED_MESSAGE;
       } else if (caught instanceof ApiRequestError && caught.status === 401) {
         message = "Phiên đăng nhập đã hết hạn. Hãy đăng nhập lại.";
@@ -1080,7 +1084,7 @@ export function EvidenceChat({
       } else {
         message = caught instanceof Error ? caught.message : "Không thể tra cứu lúc này.";
       }
-      patchEntry(entryId, { status: "error", error: message, result: undefined });
+      patchEntry(entryId, { status: stopped ? "stopped" : "error", error: message, result: undefined });
     } finally {
       if (abortRef.current === controller) {
         setBusy(false);
@@ -1489,10 +1493,15 @@ export function EvidenceChat({
             {selectedEntry?.status === "loading" && (
               <p className="chat-pane-empty" role="status">Đang tìm căn cứ…</p>
             )}
-            {selectedEntry?.status === "error" && (
+            {(selectedEntry?.status === "error" || selectedEntry?.status === "stopped") && (
               <div className="chat-pane-error">
-                <p className="status-pill status-danger" role="alert">
-                  {selectedEntry.error ?? "Không thể tra cứu lúc này."}
+                <p
+                  className={selectedEntry.status === "stopped"
+                    ? "status-pill" : "status-pill status-danger"}
+                  role={selectedEntry.status === "stopped" ? "status" : "alert"}
+                >
+                  {selectedEntry.error ?? (selectedEntry.status === "stopped"
+                    ? STOPPED_MESSAGE : "Không thể tra cứu lúc này.")}
                 </p>
                 <button
                   className="secondary-button"

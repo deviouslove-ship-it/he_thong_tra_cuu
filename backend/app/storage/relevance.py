@@ -285,6 +285,28 @@ FROM unnest($1::text[]) WITH ORDINALITY AS u(phrase, ordinality)
 LEFT JOIN corpus_term_df c ON c.term_folded = u.phrase
 """
 _TOTAL_CACHE_SQL = "SELECT total_nodes FROM corpus_stats WHERE id"
+_REFRESH_CORPUS_STATS_SQL = "SELECT app_refresh_corpus_stats()"
+
+
+async def refresh_corpus_stats(connection: Any) -> int | None:
+    """Refresh ``corpus_stats`` and ``corpus_term_df`` (best-effort, savepoint-safe).
+
+    Returns the refreshed approved node count, or ``None`` if the connection does not
+    support ``app_refresh_corpus_stats()`` (e.g. unit-test fakes or pre-0026 schemas).
+    """
+    fetchval = getattr(connection, "fetchval", None)
+    if not callable(fetchval):
+        return None
+    tx_factory = getattr(connection, "transaction", None)
+    try:
+        if callable(tx_factory):
+            async with tx_factory():
+                value = await fetchval(_REFRESH_CORPUS_STATS_SQL)
+        else:
+            value = await fetchval(_REFRESH_CORPUS_STATS_SQL)
+        return int(value) if isinstance(value, int) else 0
+    except Exception:
+        return None
 
 
 async def unit_weights(

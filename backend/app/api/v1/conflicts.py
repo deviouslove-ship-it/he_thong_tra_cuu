@@ -182,6 +182,7 @@ class ConflictScanDetailResponse(ConflictScanRunView):
 
 class AdminConflictFindingsResponse(BaseModel):
     total: int
+    review_category_count: int | None = None
     items: list[ConflictFindingView]
     disclaimer: str
     reference_notice: str

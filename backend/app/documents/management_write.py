@@ -67,6 +67,10 @@ async def change_availability(
                                    "document_number": row["document_number"],
                                    "title": row["title"],
                                })
+        if changed:
+            from ..storage.relevance import refresh_corpus_stats
+
+            await refresh_corpus_stats(conn)
     return len(changed)
 
 

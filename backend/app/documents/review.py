@@ -481,6 +481,11 @@ async def approve_document_version(
                 "effectivity": effectivity,
             },
         )
+        # Refresh corpus_stats & corpus_term_df IDF cache so search relevance uses
+        # precomputed document frequencies instead of falling back to live counts.
+        from ..storage.relevance import refresh_corpus_stats
+
+        await refresh_corpus_stats(connection)
     return {
         "document_id": str(row["document_id"]),
         "document_version_id": str(version_id),

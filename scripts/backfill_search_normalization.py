@@ -26,6 +26,7 @@ from app.storage.normalization import (  # noqa: E402
     normalization_status,
 )
 from app.storage.postgres import create_pool  # noqa: E402
+from app.storage.relevance import refresh_corpus_stats  # noqa: E402
 
 
 async def run(args: argparse.Namespace) -> int:
@@ -35,17 +36,27 @@ async def run(args: argparse.Namespace) -> int:
         return 2
     pool = await create_pool(dsn)
     try:
-        before = await normalization_status(pool)
-        print(json.dumps({"before": before}, ensure_ascii=False))
-        result = await backfill_normalization(
-            pool,
-            batch_size=args.batch_size,
-            dry_run=args.dry_run,
-        )
-        print(json.dumps({"result": result}, ensure_ascii=False))
-        if not args.dry_run:
-            after = await normalization_status(pool)
-            print(json.dumps({"after": after}, ensure_ascii=False))
+        if not args.refresh_stats_only:
+            before = await normalization_status(pool)
+            print(json.dumps({"before": before}, ensure_ascii=False))
+            result = await backfill_normalization(
+                pool,
+                batch_size=args.batch_size,
+                dry_run=args.dry_run,
+            )
+            print(json.dumps({"result": result}, ensure_ascii=False))
+            if not args.dry_run:
+                after = await normalization_status(pool)
+                print(json.dumps({"after": after}, ensure_ascii=False))
+        if not args.dry_run and not args.skip_stats_refresh:
+            async with pool.acquire() as conn:
+                refreshed_nodes = await refresh_corpus_stats(conn)
+            print(
+                json.dumps(
+                    {"corpus_stats_refreshed_nodes": refreshed_nodes},
+                    ensure_ascii=False,
+                )
+            )
         return 0
     finally:
         await pool.close()
@@ -56,6 +67,16 @@ def main() -> int:
     parser.add_argument("--database-url", default=None)
     parser.add_argument("--batch-size", type=int, default=500)
     parser.add_argument("--dry-run", action="store_true")
+    parser.add_argument(
+        "--refresh-stats-only",
+        action="store_true",
+        help="Only refresh corpus_stats and corpus_term_df (skip backfill).",
+    )
+    parser.add_argument(
+        "--skip-stats-refresh",
+        action="store_true",
+        help="Do not call app_refresh_corpus_stats() after backfill.",
+    )
     return asyncio.run(run(parser.parse_args()))
 
 

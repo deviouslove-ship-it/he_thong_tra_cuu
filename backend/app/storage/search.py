@@ -1328,3 +1328,18 @@ class SlidingWindowRateLimiter:
                     details={"retry_after_seconds": retry_after},
                 )
             bucket.append(now)
+
+    async def refund(self, principal_id: UUID) -> None:
+        """Undo the most recent recorded hit (used when rejected by concurrency slots)."""
+        key = str(principal_id)
+        if self._state_store is not None:
+            refund_fn = getattr(self._state_store, "sliding_window_refund", None)
+            if callable(refund_fn):
+                await refund_fn(key)
+            return
+        if self._lock is None:
+            return
+        async with self._lock:
+            bucket = self._events.get(key)
+            if bucket:
+                bucket.pop()

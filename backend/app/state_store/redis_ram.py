@@ -79,5 +79,8 @@ class RedisRamStateStore:
         retry_after = max(0, int(math.ceil(float(res[1]))))
         return allowed, retry_after
 
+    async def sliding_window_refund(self, key: str) -> None:
+        await self._client.zremrangebyrank(self._k(f"rl:{key}"), -1, -1)
+
     async def close(self) -> None:
         await self._client.aclose()

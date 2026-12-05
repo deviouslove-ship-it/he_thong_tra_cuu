@@ -220,3 +220,48 @@ async def test_resolve_token_single_read_and_throttles_last_activity_update() ->
     assert user2 is not None
     assert executed == ["SELECT", "UPDATE"]
     assert json.dumps(list(user2.roles)) == '["USER"]'
+
+
+async def test_audit_batch_writer_wait_timeout_persists_without_drop_count() -> None:
+    pool = _FakePool(fail=False)
+    writer = AuditBatchWriter(pool, batch_size=50, flush_interval_ms=120)
+    writer.start()
+    try:
+        await asyncio.gather(
+            *[
+                writer.enqueue(
+                    principal_id=uuid4(),
+                    action="search.comprehensive",
+                    target_type="search",
+                    metadata={"idx": idx},
+                    durable=False,
+                    timeout_seconds=0.01,
+                )
+                for idx in range(5)
+            ]
+        )
+        assert writer.wait_timed_out_non_durable == 5
+        assert writer.dropped_non_durable == 0
+    finally:
+        await writer.stop()
+
+    assert len(pool.rows) == 5
+    assert writer.flushed_events == 5
+
+
+async def test_sliding_window_rate_limiter_refund_restores_quota_on_busy() -> None:
+    from app.state_store.memory import MemoryStateStore
+    from app.storage.search import SearchQueryError, SlidingWindowRateLimiter
+
+    uid = uuid4()
+    store = MemoryStateStore()
+    limiter = SlidingWindowRateLimiter(limit=2, window_seconds=60.0, state_store=store)
+    await limiter.check(uid)
+    await limiter.check(uid)
+    # Simulate a SEARCH_BUSY rejection refunding one hit
+    await limiter.refund(uid)
+    await limiter.check(uid)
+    with pytest.raises(SearchQueryError) as exc_info:
+        await limiter.check(uid)
+    assert exc_info.value.code == "RATE_LIMITED"
+    await store.close()

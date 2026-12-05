@@ -303,6 +303,7 @@ export function ConflictTriagePanel({ accessToken }: ConflictTriagePanelProps) {
   const [statusFilter, setStatusFilter] = useState<"" | ConflictReviewStatus>("pending");
   const [items, setItems] = useState<ConflictFindingView[]>([]);
   const [total, setTotal] = useState(0);
+  const [reviewCategoryCount, setReviewCategoryCount] = useState<number | null>(null);
   const [loading, setLoading] = useState(false);
   const [statusMsg, setStatusMsg] = useState<string>();
   const [errorMsg, setErrorMsg] = useState<string>();
@@ -324,6 +325,11 @@ export function ConflictTriagePanel({ accessToken }: ConflictTriagePanelProps) {
       if (controller.signal.aborted) return;
       setItems(response.items);
       setTotal(response.total);
+      setReviewCategoryCount(
+        typeof response.review_category_count === "number"
+          ? response.review_category_count
+          : null,
+      );
     } catch (caught) {
       if (controller.signal.aborted || isAbortError(caught)) return;
       setErrorMsg(
@@ -385,7 +391,14 @@ export function ConflictTriagePanel({ accessToken }: ConflictTriagePanelProps) {
       {loading && <p className="evidence-meta">Đang tải danh sách phát hiện…</p>}
 
       {!loading && items.length === 0 ? (
-        <p className="evidence-meta">Không có phát hiện mâu thuẫn nào trong bộ lọc hiện tại.</p>
+        reviewCategoryCount === 0 ? (
+          <p className="status-pill status-warn" role="status">
+            Tài khoản hiện chưa được cấp quyền thẩm định cho danh mục nào. Hãy liên hệ Quản trị hệ
+            thống để cấp danh mục duyệt hiệu lực và mâu thuẫn.
+          </p>
+        ) : (
+          <p className="evidence-meta">Không có phát hiện mâu thuẫn nào trong bộ lọc hiện tại.</p>
+        )
       ) : (
         <div className="conflict-findings-list">
           {items.map((finding) => (

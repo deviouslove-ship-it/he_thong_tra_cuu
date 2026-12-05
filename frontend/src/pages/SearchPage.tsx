@@ -50,6 +50,7 @@ const DOC_TYPE_OPTIONS = ["law", "code", "ordinance", "resolution", "decree", "c
   "joint_circular", "directive", "decision", "official_letter", "consolidated", "other"];
 const RELEVANT_TIERS = ["direct", "related", "unscored"];
 const PAGE_SIZE = 10;
+const PAGE_SIZE_OPTIONS = [5, 10, 20, 50] as const;
 const QUERY_MAX_CHARS = 500;
 
 const ERROR_MESSAGES: Record<string, string> = {
@@ -164,25 +165,9 @@ export function SearchPage({
   const [busy, setBusy] = useState(false);
   const [loadingDocument, setLoadingDocument] = useState<string>();
   const [error, setError] = useState<string>();
-  const [pageSize, setPageSize] = useState<number>(() => {
-    if (typeof window === "undefined" || document.documentElement.clientHeight <= 0) {
-      return PAGE_SIZE;
-    }
-    return Math.max(2, Math.min(20, Math.floor((window.innerHeight - 280) / 195)));
-  });
+  const [pageSize, setPageSize] = useState<number>(PAGE_SIZE);
   const autoRun = useRef(false);
   const currentResultId = useRef<string>();
-
-  useEffect(() => {
-    const updatePageSize = () => {
-      if (typeof window === "undefined" || document.documentElement.clientHeight <= 0) {
-        return;
-      }
-      setPageSize(Math.max(2, Math.min(20, Math.floor((window.innerHeight - 280) / 195))));
-    };
-    window.addEventListener("resize", updatePageSize);
-    return () => window.removeEventListener("resize", updatePageSize);
-  }, []);
 
   useEffect(() => {
     if (!accessToken) {
@@ -199,9 +184,9 @@ export function SearchPage({
   const update = (patch: Partial<SearchForm>) => setForm((current) => ({ ...current, ...patch }));
 
   const pageFilters = useCallback((tiers: string[], status = statusFilter,
-                                   verification = verificationFilter) => ({
+                                   verification = verificationFilter, nextPageSize = pageSize) => ({
     tier: tiers, status: status || undefined, verification: verification || undefined,
-    view: "documents" as const, pageSize, clausesPerDocument: 3,
+    view: "documents" as const, pageSize: nextPageSize, clausesPerDocument: 3,
   }), [pageSize, statusFilter, verificationFilter]);
 
   const expireResults = useCallback((resultSetId = currentResultId.current) => {
@@ -312,7 +297,12 @@ export function SearchPage({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [initialQuery]);
 
-  async function goTo(page: number, status = statusFilter, verification = verificationFilter) {
+  async function goTo(
+    page: number,
+    status = statusFilter,
+    verification = verificationFilter,
+    nextPageSize = pageSize,
+  ) {
     if (!accessToken || !result) return;
     const resultSetId = result.result_set_id;
     pageAbortRef.current?.abort();
@@ -324,13 +314,13 @@ export function SearchPage({
     try {
       const response = await getComprehensivePage(
         accessToken, resultSetId, page,
-        pageFilters(RELEVANT_TIERS, status, verification),
+        pageFilters(RELEVANT_TIERS, status, verification, nextPageSize),
         { signal: controller.signal },
       );
       if (controller.signal.aborted || seq !== pageSeqRef.current || resultSetId !== currentResultId.current) return;
       setResult(response);
       setDocuments((response.documents ?? []).map(fromSearchDocument));
-      if (weakOpen) await loadWeak(1, status, verification);
+      if (weakOpen) await loadWeak(1, status, verification, nextPageSize);
     } catch (caught) {
       if (controller.signal.aborted || seq !== pageSeqRef.current) return;
       reportError(caught, resultSetId);
@@ -339,7 +329,12 @@ export function SearchPage({
     }
   }
 
-  async function loadWeak(page = 1, status = statusFilter, verification = verificationFilter) {
+  async function loadWeak(
+    page = 1,
+    status = statusFilter,
+    verification = verificationFilter,
+    nextPageSize = pageSize,
+  ) {
     if (!accessToken || !result) return;
     const resultSetId = result.result_set_id;
     weakAbortRef.current?.abort();
@@ -347,7 +342,7 @@ export function SearchPage({
     weakAbortRef.current = controller;
     try {
       const response = await getComprehensivePage(
-        accessToken, resultSetId, page, pageFilters(["weak"], status, verification),
+        accessToken, resultSetId, page, pageFilters(["weak"], status, verification, nextPageSize),
         { signal: controller.signal },
       );
       if (!controller.signal.aborted && resultSetId === currentResultId.current) setWeak(response);
@@ -739,17 +734,38 @@ export function SearchPage({
               />
             ))}
           </div>
-          {(result.total_documents ?? 0) > effectivePageSize && (
+          {(result.total_documents ?? 0) > 0 && (
             <nav aria-label="Phân trang kết quả" className="search-pagination">
-              <button className="secondary-button" disabled={busy || result.page <= 1}
-                      onClick={() => void goTo(result.page - 1)} type="button">
-                ‹ Trang trước
-              </button>
-              <span className="search-page-indicator">Trang {result.page} / {totalPages}</span>
-              <button className="secondary-button" disabled={busy || !result.has_more}
-                      onClick={() => void goTo(result.page + 1)} type="button">
-                Trang sau ›
-              </button>
+              <label className="search-page-size-picker">
+                <span>Hiển thị</span>
+                <select
+                  aria-label="Số văn bản mỗi trang"
+                  disabled={busy}
+                  onChange={(event) => {
+                    const nextSize = Number(event.target.value) || PAGE_SIZE;
+                    setPageSize(nextSize);
+                    void goTo(1, statusFilter, verificationFilter, nextSize);
+                  }}
+                  value={pageSize}
+                >
+                  {PAGE_SIZE_OPTIONS.map((opt) => (
+                    <option key={opt} value={opt}>{opt} văn bản/trang</option>
+                  ))}
+                </select>
+              </label>
+              {(result.total_documents ?? 0) > effectivePageSize && (
+                <div className="search-pagination-nav">
+                  <button className="secondary-button" disabled={busy || result.page <= 1}
+                          onClick={() => void goTo(result.page - 1)} type="button">
+                    ‹ Trang trước
+                  </button>
+                  <span className="search-page-indicator">Trang {result.page} / {totalPages}</span>
+                  <button className="secondary-button" disabled={busy || !result.has_more}
+                          onClick={() => void goTo(result.page + 1)} type="button">
+                    Trang sau ›
+                  </button>
+                </div>
+              )}
             </nav>
           )}
 
