@@ -41,6 +41,8 @@ class ComprehensiveSearchRequest(BaseModel):
     excluded_concepts: list[str] = Field(default_factory=list, max_length=50)
     # None = server default (EVIDENCE_RERANK_DEFAULT, off). True/False overrides it per request.
     rerank: bool | None = None
+    # Opt-in LLM query expansion (defaults to server setting, False for high concurrency).
+    ai_expand: bool | None = None
     page_size: int = Field(default=20, ge=1, le=50)
     # auto = quoted text is a phrase; phrase = whole query as one exact phrase;
     # keywords = every word anywhere in the clause.
@@ -99,6 +101,7 @@ async def comprehensive_search(
             clearance_rank=principal.clearance_rank,
             publication_date_from=body.publication_date_from,
             publication_date_to=body.publication_date_to,
+            ai_expand=body.ai_expand,
         ))
         return await service.page(
             UUID(principal.id), result, page=1, page_size=body.page_size, view=body.view,
@@ -180,12 +183,14 @@ async def list_concepts(
 ) -> list[dict[str, Any]]:
     async with database_pool(request).acquire() as connection:
         rows = await connection.fetch(
-            """SELECT id, term, expansion, status, source, created_at, reviewed_at
+            """SELECT id, term, expansion, status, source, created_by, created_at, reviewed_at
                FROM concept_terms WHERE ($1::text IS NULL OR status = $1)
                ORDER BY term_folded, expansion LIMIT 1000""",
             status_filter,
         )
-    return [{**dict(row), "id": str(row["id"]), "created_at": row["created_at"].isoformat(),
+    return [{**dict(row), "id": str(row["id"]),
+             "created_by": str(row["created_by"]) if row["created_by"] else None,
+             "created_at": row["created_at"].isoformat(),
              "reviewed_at": row["reviewed_at"].isoformat() if row["reviewed_at"] else None}
             for row in rows]
 

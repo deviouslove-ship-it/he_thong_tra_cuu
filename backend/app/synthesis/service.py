@@ -37,7 +37,7 @@ from .focus import analyze_question
 from .labels import ensure_labels_pooled, labels_for
 
 DEFAULT_SETTINGS = {"max_evidence_per_batch": 12, "token_budget": 12000,
-                    "max_batches_per_run": 4, "ai_label_budget": 24}
+                    "max_batches_per_run": 4, "ai_label_budget": 0}
 UNGROUPED = "Chưa phân nhóm"
 # Each quote sent to the model is cut here; the checks use the same cut text, so a
 # fact the model could not see can never pass.
@@ -101,6 +101,7 @@ class SynthesisService:
         retrieval: Any = None,
         *,
         max_ai_classification_rank: int = 3,
+        max_states: int = MAX_STATES,
     ) -> None:
         """``retrieval`` is the chat's ``ChatRetrieval`` (G2 search, rules, relations);
         without it only the grouped summary is available."""
@@ -109,6 +110,7 @@ class SynthesisService:
         self.runtime = runtime
         self.retrieval = retrieval
         self.max_ai_classification_rank = max_ai_classification_rank
+        self._max_states = max(50, int(max_states))
         self._states: OrderedDict[str, SynthesisState] = OrderedDict()
         self._focus_states: OrderedDict[str, focused.FocusState] = OrderedDict()
         self._locks: OrderedDict[str, asyncio.Lock] = OrderedDict()
@@ -119,7 +121,7 @@ class SynthesisService:
             lock = asyncio.Lock()
             self._locks[key] = lock
         self._locks.move_to_end(key)
-        while len(self._locks) > MAX_STATES * 2:
+        while len(self._locks) > self._max_states * 2:
             oldest_key, oldest_lock = next(iter(self._locks.items()))
             if oldest_lock.locked():
                 break
@@ -206,7 +208,7 @@ class SynthesisService:
                 for start in range(0, len(members), settings["max_evidence_per_batch"])
             ]
             self._states[state_key] = state
-            while len(self._states) > MAX_STATES:
+            while len(self._states) > self._max_states:
                 self._states.popitem(last=False)
         self._states.move_to_end(state_key)
 

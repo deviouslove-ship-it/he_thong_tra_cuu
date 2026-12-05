@@ -487,6 +487,27 @@ class RegistryRuntime:
         # the database until an administrator probes again, so without this every
         # chat turn would wait for the full timeout of a stopped model server.
         self._cooldown_until: dict[tuple[str, str, str], float] = {}
+        self._http_client: httpx.AsyncClient | None = None
+
+    def _get_http_client(self) -> httpx.AsyncClient:
+        """Lazily create a shared keep-alive HTTP client (avoids TIME_WAIT exhaustion)."""
+        if self._http_client is None or self._http_client.is_closed:
+            self._http_client = httpx.AsyncClient(
+                follow_redirects=False,
+                trust_env=False,
+                transport=self.transport,
+                limits=httpx.Limits(
+                    max_connections=128,
+                    max_keepalive_connections=32,
+                    keepalive_expiry=30.0,
+                ),
+            )
+        return self._http_client
+
+    async def close(self) -> None:
+        if self._http_client is not None and not self._http_client.is_closed:
+            await self._http_client.aclose()
+        self._http_client = None
 
     @staticmethod
     def _cooldown_key(profile: ModelProfile) -> tuple[str, str, str]:
@@ -642,6 +663,7 @@ class RegistryRuntime:
                     else self.policy.max_response_bytes,
                     api_key=self.policy.local_ai_token,
                     transport=self.transport,
+                    http_client=self._get_http_client(),
                 )
                 started = time.monotonic()
                 try:
@@ -727,6 +749,7 @@ class RegistryRuntime:
                 max_tokens=max_tokens,
                 api_key=self.policy.local_ai_token,
                 transport=self.transport,
+                http_client=self._get_http_client(),
             )
         else:
             adapter = OpenAICompatibleAdapter(
@@ -735,6 +758,7 @@ class RegistryRuntime:
                 max_tokens=max_tokens,
                 api_key=self.policy.local_ai_token,
                 transport=self.transport,
+                http_client=self._get_http_client(),
             )
         started = time.monotonic()
 
@@ -793,7 +817,8 @@ class RegistryRuntime:
         return parsed
 
     def _semaphore(self, stage: str, stage_policy: StagePolicy) -> asyncio.Semaphore:
-        size = stage_policy.max_concurrency or 64
+        default_limit = max(1, int(os.getenv("EVIDENCE_AI_DEFAULT_MAX_CONCURRENCY", "8")))
+        size = stage_policy.max_concurrency or default_limit
         key = (self.mode.value, stage)
         current = self._semaphores.get(key)
         if current is None or current[0] != size:
@@ -902,6 +927,7 @@ class RegistryRuntime:
             max_tokens=max_tokens,
             api_key=self.policy.local_ai_token,
             transport=self.transport,
+            http_client=self._get_http_client(),
         )
         started = time.monotonic()
         attempts_used = 0
@@ -1018,6 +1044,7 @@ class RegistryRuntime:
                 max_tokens=1,
                 api_key=self.policy.local_ai_token,
                 transport=self.transport,
+                http_client=self._get_http_client(),
             )
             await adapter.show_model(profile)
             return bool(adapter.last_model_digest) and adapter.last_model_digest == snapshot.get(
@@ -1059,6 +1086,7 @@ class RegistryRuntime:
                 max_tokens=self.policy.max_tokens,
                 api_key=token,
                 transport=self.transport,
+                http_client=self._get_http_client(),
             )
         else:
             adapter = OpenAICompatibleAdapter(
@@ -1067,6 +1095,7 @@ class RegistryRuntime:
                 max_tokens=self.policy.max_tokens,
                 api_key=token,
                 transport=self.transport,
+                http_client=self._get_http_client(),
             )
         try:
             advertised = await adapter.list_models(profile)

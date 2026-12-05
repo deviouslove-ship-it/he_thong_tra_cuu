@@ -29,6 +29,7 @@ from typing import Any
 from uuid import UUID
 
 from ..audit import append_audit
+from ..audit_batch import AuditBatchWriter, AuditUnavailableError
 from ..effectivity.store import (
     CLAUSE_LEVEL_WARNING,
     EFFECTIVE_STATUS_LATERAL,
@@ -49,6 +50,7 @@ from ..schemas import (
     SearchResponse,
     SearchTotals,
 )
+from ..state_store import StateStore
 from ..vietnamese_nlp.unicode_norm import (
     NORMALIZER_REVISION,
     canonical_document_number,
@@ -397,7 +399,8 @@ WITH fts_ids AS MATERIALIZED (
 ), matched_nodes AS MATERIALIZED (
     SELECT n.id, n.document_id, n.document_version_id, n.citation_label,
            n.label_original, n.text_original, n.text_normalized, n.text_folded,
-           n.text_indexed, n.page_start, n.page_end, n.source_span_id
+           n.text_indexed, n.tsv_indexed, n.tsv_folded,
+           n.page_start, n.page_end, n.source_span_id
     FROM fts_ids f
     JOIN document_nodes n ON n.id = f.node_id
     WHERE n.document_version_id = ANY($11::uuid[])
@@ -409,7 +412,7 @@ WITH fts_ids AS MATERIALIZED (
     SELECT n.id AS node_id, n.document_id, n.document_version_id,
            COALESCE(n.citation_label, n.label_original) AS label,
            n.text_original, n.text_normalized,
-           n.text_folded, n.text_indexed, n.page_start,
+           n.text_folded, n.text_indexed, n.tsv_indexed, n.tsv_folded, n.page_start,
            d.document_number, d.title, d.doc_type, d.issuing_body,
            d.classification_level, d.classification_rank,
            sv.official_url, sv.original_file_sha256 AS source_hash,
@@ -460,7 +463,8 @@ WITH fts_ids AS MATERIALIZED (
 ), matched_nodes AS MATERIALIZED (
     SELECT n.id, n.document_id, n.document_version_id, n.citation_label,
            n.label_original, n.text_original, n.text_normalized, n.text_folded,
-           n.text_indexed, n.page_start, n.page_end, n.source_span_id
+           n.text_indexed, n.tsv_indexed, n.tsv_folded,
+           n.page_start, n.page_end, n.source_span_id
     FROM fts_ids f
     JOIN document_nodes n ON n.id = f.node_id
     WHERE n.document_version_id = ANY($11::uuid[])
@@ -473,7 +477,7 @@ WITH fts_ids AS MATERIALIZED (
     SELECT n.id AS node_id, n.document_id, n.document_version_id,
            COALESCE(n.citation_label, n.label_original) AS label,
            n.text_original, n.text_normalized,
-           n.text_folded, n.text_indexed, n.page_start,
+           n.text_folded, n.text_indexed, n.tsv_indexed, n.tsv_folded, n.page_start,
            d.document_number, d.title, d.doc_type, d.issuing_body,
            d.classification_level, d.classification_rank,
            sv.official_url, sv.original_file_sha256 AS source_hash,
@@ -507,8 +511,8 @@ WITH fts_ids AS MATERIALIZED (
 
 # Node-only superset of the approximate tier condition, pushed into matched_nodes.
 _APPROX_NODE_FILTER = f"""(
-    to_tsvector('simple'::regconfig, text_indexed) @@ {ANY_TERM_TSQUERY}
-    OR to_tsvector('simple'::regconfig, text_folded) @@ {ANY_TERM_TSQUERY}
+    tsv_indexed @@ {ANY_TERM_TSQUERY}
+    OR tsv_folded @@ {ANY_TERM_TSQUERY}
 )"""
 
 # One OR-tsquery over all terms lets PostgreSQL use the GIN indexes; a per-term
@@ -516,14 +520,14 @@ _APPROX_NODE_FILTER = f"""(
 # clause matched).
 _APPROX_WHERE_SQL = f"""
 WHERE $3::text[] IS NOT NULL
-      AND (to_tsvector('simple'::regconfig, base.text_indexed) @@ {ANY_TERM_TSQUERY}
-        OR to_tsvector('simple'::regconfig, base.text_folded) @@ {ANY_TERM_TSQUERY})
+      AND (base.tsv_indexed @@ {ANY_TERM_TSQUERY}
+        OR base.tsv_folded @@ {ANY_TERM_TSQUERY})
       AND NOT (
-            ($1::text <> '' AND to_tsvector('simple'::regconfig, base.text_indexed)
+            ($1::text <> '' AND base.tsv_indexed
                  @@ phraseto_tsquery('simple'::regconfig, $1))
-         OR ($2::text <> '' AND to_tsvector('simple'::regconfig, base.text_folded)
+         OR ($2::text <> '' AND base.tsv_folded
                  @@ phraseto_tsquery('simple'::regconfig, $2))
-         OR ($10::text <> '' AND to_tsvector('simple'::regconfig, base.text_indexed)
+         OR ($10::text <> '' AND base.tsv_indexed
                  @@ plainto_tsquery('simple'::regconfig, $10))
       )
 """
@@ -555,14 +559,19 @@ class SearchService:
         approximate_count_limit: int = 500,
         audit_enabled: bool = True,
         count_cap: int = 8000,
+        audit_writer: AuditBatchWriter | None = None,
+        max_concurrent_searches: int = 4,
+        queue_wait_seconds: float = 0.1,
     ) -> None:
         self._pool = pool
-        self._search_slots = asyncio.Semaphore(4)
+        self._search_slots = asyncio.Semaphore(max(1, int(max_concurrent_searches)))
+        self._queue_wait_seconds = max(0.05, float(queue_wait_seconds))
         self._statement_timeout_ms = max(100, min(int(statement_timeout_ms), 60000))
         self._max_page_depth = max(50, int(max_page_depth))
         self._clauses_per_document = max(1, int(clauses_per_document))
         self._approximate_count_limit = max(1, min(int(approximate_count_limit), 5000))
         self._audit_enabled = audit_enabled
+        self._audit_writer = audit_writer
         self._count_cap = max(1, int(count_cap))
         self._legacy = PostgresAuthorizedNodeSearch(
             pool, statement_timeout_ms=self._statement_timeout_ms
@@ -800,9 +809,13 @@ class SearchService:
         self, principal_id: UUID, *, clearance_rank: int | None = None
     ) -> AsyncIterator[Any]:
         try:
-            await asyncio.wait_for(self._search_slots.acquire(), timeout=0.1)
+            await asyncio.wait_for(
+                self._search_slots.acquire(), timeout=self._queue_wait_seconds
+            )
         except TimeoutError as exc:
-            raise SearchQueryError("SEARCH_BUSY", 429) from exc
+            raise SearchQueryError(
+                "SEARCH_BUSY", 429, details={"retry_after_seconds": 2}
+            ) from exc
         try:
             # One wall-clock budget includes pool acquisition, ACL, counts and
             # all tier queries. PostgreSQL's timeout alone only covers one statement.
@@ -1179,28 +1192,44 @@ class SearchService:
     ) -> None:
         if not self._audit_enabled:
             return
+        max_rank = max(
+            (doc.classification_rank for doc in response.results), default=0
+        )
+        is_classified = max_rank >= 1
+        metadata = {
+            "query_sha256": hashlib.sha256(parsed.original.encode("utf-8")).hexdigest(),
+            "query_length": len(parsed.original),
+            "mode": parsed.mode,
+            "filters": {
+                **(filters or {}),
+                "page": response.page,
+                "page_size": response.page_size,
+            },
+            "documents": response.totals.documents,
+            "clauses": response.totals.clauses,
+            "max_classification_rank": max_rank,
+            "document_ids": [doc.document_id for doc in response.results[:50]],
+            # Lets operators tune EVIDENCE_SEARCH_COUNT_CAP from real usage.
+            "capped": response.totals.capped,
+            "duration_ms": round((time.perf_counter() - started) * 1000, 1),
+        }
+        if self._audit_writer is not None:
+            try:
+                await self._audit_writer.enqueue(
+                    principal_id=principal_id,
+                    action="search.query",
+                    target_type="search",
+                    target_id=None,
+                    metadata=metadata,
+                    durable=is_classified,
+                    timeout_seconds=5.0 if is_classified else 0.5,
+                )
+            except AuditUnavailableError as exc:
+                raise SearchQueryError("AUDIT_UNAVAILABLE", 503) from exc
+            return
         try:
-            max_rank = max(
-                (doc.classification_rank for doc in response.results), default=0
-            )
-            metadata = {
-                "query_sha256": hashlib.sha256(parsed.original.encode("utf-8")).hexdigest(),
-                "query_length": len(parsed.original),
-                "mode": parsed.mode,
-                "filters": {
-                    **(filters or {}),
-                    "page": response.page,
-                    "page_size": response.page_size,
-                },
-                "documents": response.totals.documents,
-                "clauses": response.totals.clauses,
-                "max_classification_rank": max_rank,
-                "document_ids": [doc.document_id for doc in response.results[:50]],
-                # Lets operators tune EVIDENCE_SEARCH_COUNT_CAP from real usage.
-                "capped": response.totals.capped,
-                "duration_ms": round((time.perf_counter() - started) * 1000, 1),
-            }
-            async with asyncio.timeout(0.25), self._pool.acquire() as connection:
+            wait = 5.0 if is_classified else 0.25
+            async with asyncio.timeout(wait), self._pool.acquire() as connection:
                 async with connection.transaction():
                     await append_audit(
                         connection,
@@ -1210,9 +1239,13 @@ class SearchService:
                         target_id=None,
                         metadata=metadata,
                     )
-        except TimeoutError:
+        except TimeoutError as exc:
+            if is_classified:
+                raise SearchQueryError("AUDIT_UNAVAILABLE", 503) from exc
             logger.warning("search audit append timed out")
-        except Exception:  # audit must never turn a read into a failure
+        except Exception as exc:
+            if is_classified:
+                raise SearchQueryError("AUDIT_UNAVAILABLE", 503) from exc
             logger.warning("search audit append failed", exc_info=True)
 
 
@@ -1245,17 +1278,35 @@ class AmendmentState:
 
 
 class SlidingWindowRateLimiter:
-    def __init__(self, *, limit: int, window_seconds: float = 60.0) -> None:
+    def __init__(
+        self,
+        *,
+        limit: int,
+        window_seconds: float = 60.0,
+        state_store: StateStore | None = None,
+    ) -> None:
         self._limit = max(1, int(limit))
         self._window = float(window_seconds)
+        self._state_store = state_store
         self._events: dict[str, deque[float]] = {}
         self._lock: asyncio.Lock | None = None
 
     async def check(self, principal_id: UUID) -> None:
+        key = str(principal_id)
+        if self._state_store is not None:
+            allowed, retry_after = await self._state_store.sliding_window_allow(
+                key, limit=self._limit, window_seconds=self._window
+            )
+            if not allowed:
+                raise SearchQueryError(
+                    "RATE_LIMITED",
+                    429,
+                    details={"retry_after_seconds": max(1, retry_after)},
+                )
+            return
         if self._lock is None:
             self._lock = asyncio.Lock()
         now = time.monotonic()
-        key = str(principal_id)
         async with self._lock:
             if len(self._events) > 256:
                 cutoff = now - self._window

@@ -1,0 +1,44 @@
+# PostgreSQL 18.x production tuning template for Dell PowerEdge R760
+# Hardware baseline: 56C/112T Xeon Gold 5420+, 256 GB DDR5, 4x 1.92TB SATA SSD RAID + SAN ME5012
+# Copy relevant entries into postgresql.auto.conf and restart PostgreSQL service.
+
+listen_addresses = '127.0.0.1'
+max_connections = 250
+
+# Memory (256 GB host RAM; leaves headroom for 12 API workers + OS + AI host buffers)
+shared_buffers = 48GB
+effective_cache_size = 160GB
+work_mem = 32MB
+maintenance_work_mem = 2GB
+huge_pages = try
+
+# Storage (SSD RAID)
+random_page_cost = 1.1
+effective_io_concurrency = 64
+
+# WAL & Checkpoints (protect 1 DWPD Read-Intensive SATA SSD)
+wal_buffers = 64MB
+min_wal_size = 4GB
+max_wal_size = 16GB
+checkpoint_completion_target = 0.9
+wal_compression = lz4
+
+# Query Planner & Parallelism (OLTP search workload)
+jit = off
+default_statistics_target = 200
+max_worker_processes = 32
+max_parallel_workers = 16
+max_parallel_workers_per_gather = 2
+max_parallel_maintenance_workers = 4
+
+# Autovacuum tuning for high-churn audit_events and document_nodes
+autovacuum_max_workers = 4
+autovacuum_naptime = 30s
+autovacuum_vacuum_scale_factor = 0.05
+autovacuum_analyze_scale_factor = 0.02
+
+# Observability
+shared_preload_libraries = 'pg_stat_statements'
+pg_stat_statements.max = 5000
+pg_stat_statements.track = top
+log_min_duration_statement = 1000

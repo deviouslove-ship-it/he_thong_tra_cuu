@@ -688,40 +688,44 @@ async def test_base_sql_prefilters_nodes_and_concept_query_merges_expansions() -
         version_id = await connection.fetchval(
             "SELECT id FROM document_versions WHERE document_id = $1", document_id
         )
+        from app.storage.security_context import set_user_security_context
 
-        folded_phrase = fold_text("lương tối thiểu")
-        phrase_rows = await connection.fetch(
-            _concept_hits_sql("phrase"), [version_id], [folded_phrase], 10,
-            [category], None,
-        )
-        assert phrase_rows
-        assert {row["document_id"] for row in phrase_rows} == {document_id}
-        # L06: the concept channel must respect the category scope filter.
-        outside_scope = await connection.fetch(
-            _concept_hits_sql("phrase"),
-            [version_id],
-            [folded_phrase],
-            10,
-            [uuid4()],
-            None,
-        )
-        assert outside_scope == []
+        async with connection.transaction():
+            await set_user_security_context(connection, principal)
 
-        terms_rows = await connection.fetch(
-            _concept_hits_sql("terms"), [version_id], [folded_phrase], 10,
-            [category], None,
-        )
-        assert terms_rows
+            folded_phrase = fold_text("lương tối thiểu")
+            phrase_rows = await connection.fetch(
+                _concept_hits_sql("phrase"), [version_id], [folded_phrase], 10,
+                [category], None,
+            )
+            assert phrase_rows
+            assert {row["document_id"] for row in phrase_rows} == {document_id}
+            # L06: the concept channel must respect the category scope filter.
+            outside_scope = await connection.fetch(
+                _concept_hits_sql("phrase"),
+                [version_id],
+                [folded_phrase],
+                10,
+                [uuid4()],
+                None,
+            )
+            assert outside_scope == []
 
-        empty_rows = await connection.fetch(
-            _concept_hits_sql("phrase"),
-            [version_id],
-            [fold_text("băng tần đường sắt")],
-            10,
-            [category],
-            None,
-        )
-        assert empty_rows == []
+            terms_rows = await connection.fetch(
+                _concept_hits_sql("terms"), [version_id], [folded_phrase], 10,
+                [category], None,
+            )
+            assert terms_rows
+
+            empty_rows = await connection.fetch(
+                _concept_hits_sql("phrase"),
+                [version_id],
+                [fold_text("băng tần đường sắt")],
+                10,
+                [category],
+                None,
+            )
+            assert empty_rows == []
     finally:
         await connection.execute(f'DROP SCHEMA IF EXISTS "{schema}" CASCADE')
         await connection.close()

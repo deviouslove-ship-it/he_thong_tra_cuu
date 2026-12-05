@@ -140,15 +140,51 @@ async function request<T>(path: string, init: RequestInit): Promise<T> {
               (/^\/api\/v1\/conflicts\/scans\/[^/?]+(?:\?|$)/.test(path) && init.method === "GET") ? 45000
             : 20000;
   const { signal, cleanup } = createTimeoutController(init.signal, timeoutMs);
+  const method = (init.method ?? "GET").toUpperCase();
+  const retryable =
+    method === "GET" || path === "/api/v1/search/comprehensive";
+  const maxRetries = retryable ? 2 : 0;
   try {
-    const response = await fetch(`${API_BASE}${path}`, {
-      ...init,
-      signal,
-      headers: {
-        ...(isForm ? {} : { "Content-Type": "application/json" }),
-        ...init.headers,
-      },
-    });
+    let response: Response | undefined;
+    for (let attempt = 0; attempt <= maxRetries; attempt++) {
+      response = await fetch(`${API_BASE}${path}`, {
+        ...init,
+        signal,
+        headers: {
+          ...(isForm ? {} : { "Content-Type": "application/json" }),
+          ...init.headers,
+        },
+      });
+      if (
+        attempt < maxRetries
+        && (response.status === 429 || response.status === 503)
+      ) {
+        const retryAfterRaw = Number(response.headers.get("Retry-After"));
+        if (Number.isFinite(retryAfterRaw) && retryAfterRaw > 0) {
+          const delayMs = Math.min(5000, retryAfterRaw * 1000) + Math.floor(Math.random() * 250);
+          await new Promise<void>((resolve, reject) => {
+            if (signal.aborted) {
+              reject(new DOMException("Aborted", "AbortError"));
+              return;
+            }
+            const timer = setTimeout(() => {
+              signal.removeEventListener("abort", onAbort);
+              resolve();
+            }, delayMs);
+            const onAbort = () => {
+              clearTimeout(timer);
+              reject(new DOMException("Aborted", "AbortError"));
+            };
+            signal.addEventListener("abort", onAbort, { once: true });
+          });
+          continue;
+        }
+      }
+      break;
+    }
+    if (!response) {
+      throw new ApiRequestError("Không thể hoàn tất yêu cầu.", 0, "REQUEST_FAILED");
+    }
     if (!response.ok) {
       const body = (await response.json().catch(() => ({}))) as {
         message?: string;
@@ -1349,6 +1385,7 @@ export function runComprehensiveSearch(
     publication_date_from?: string; publication_date_to?: string;
     page_size?: number; mode?: "auto" | "phrase" | "keywords";
     view?: "clauses" | "documents"; clauses_per_document?: number; tier?: string[];
+    ai_expand?: boolean;
   },
   options: { signal?: AbortSignal } = {},
 ): Promise<ComprehensiveResult> {
@@ -1494,6 +1531,52 @@ export interface LabelProposal {
 export function listLabelProposals(accessToken: string): Promise<LabelProposal[]> {
   return request("/api/v1/admin/labels/proposals", {
     method: "GET", headers: bearerHeader(accessToken),
+  });
+}
+
+export interface ConceptTermItem {
+  id: string;
+  term: string;
+  expansion: string;
+  status: "proposed" | "approved" | "rejected";
+  source: string;
+  created_by?: string | null;
+  created_at: string;
+  reviewed_at?: string | null;
+}
+
+export function listConcepts(
+  accessToken: string,
+  statusFilter?: "proposed" | "approved" | "rejected",
+  options: { signal?: AbortSignal } = {},
+): Promise<ConceptTermItem[]> {
+  const qs = statusFilter ? `?status=${encodeURIComponent(statusFilter)}` : "";
+  return request(`/api/v1/admin/concepts${qs}`, {
+    method: "GET",
+    headers: bearerHeader(accessToken),
+    signal: options.signal,
+  });
+}
+
+export function proposeConcept(
+  accessToken: string,
+  payload: { term: string; expansion: string },
+): Promise<{ id: string; status: string }> {
+  return request("/api/v1/admin/concepts", {
+    method: "POST",
+    headers: bearerHeader(accessToken),
+    body: JSON.stringify(payload),
+  });
+}
+
+export function reviewConcepts(
+  accessToken: string,
+  payload: { ids: string[]; decision: "approve" | "reject" },
+): Promise<{ decision: string; updated: number }> {
+  return request("/api/v1/admin/concepts/review", {
+    method: "POST",
+    headers: bearerHeader(accessToken),
+    body: JSON.stringify(payload),
   });
 }
 

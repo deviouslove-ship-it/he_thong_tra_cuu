@@ -9,14 +9,70 @@ from __future__ import annotations
 import re
 import unicodedata
 
-NORMALIZER_REVISION = "vietnamese-tone-v3"
+NORMALIZER_REVISION = "vietnamese-tone-v4"
 
 
-# Deliberately small, reviewable table.  Extend it only with a tested pair.
-# "kì/kỳ" is the variant required by the Search v1 acceptance criteria.
+# Deliberately reviewable table for Vietnamese old-style -> new-style tone placement
+# on oa/oe/uy syllables (plus "kì/kỳ" required by Search v1). Intentionally excludes
+# ambiguous i/y pairs like "lí/lý" so proper nouns and existing boundaries stay intact.
 _TONE_MAP = {
     "hoà": "hòa",
+    "hoá": "hóa",
+    "hoả": "hỏa",
+    "hoã": "hõa",
+    "hoạ": "họa",
+    "toà": "tòa",
+    "toá": "tóa",
+    "toả": "tỏa",
+    "toã": "tõa",
+    "toạ": "tọa",
+    "khoá": "khóa",
+    "khoả": "khỏa",
+    "khoạ": "khọa",
+    "thoả": "thỏa",
+    "loà": "lòa",
+    "loá": "lóa",
+    "loả": "lỏa",
+    "loã": "lõa",
+    "loạ": "lọa",
+    "xoá": "xóa",
+    "xoà": "xòa",
+    "xoả": "xỏa",
+    "xoã": "xõa",
+    "khoẻ": "khỏe",
+    "xoè": "xòe",
+    "hoè": "hòe",
+    "loè": "lòe",
     "thuý": "thúy",
+    "thuỳ": "thùy",
+    "thuỷ": "thủy",
+    "thuỹ": "thũy",
+    "thuỵ": "thụy",
+    "tuý": "túy",
+    "tuỳ": "tùy",
+    "tuỷ": "tủy",
+    "tuỹ": "tũy",
+    "tuỵ": "tụy",
+    "huý": "húy",
+    "huỳ": "hùy",
+    "huỷ": "hủy",
+    "huỹ": "hũy",
+    "huỵ": "hụy",
+    "uý": "úy",
+    "uỳ": "ùy",
+    "uỷ": "ủy",
+    "uỹ": "ũy",
+    "uỵ": "ụy",
+    "luý": "lúy",
+    "luỳ": "lùy",
+    "luỷ": "lủy",
+    "luỹ": "lũy",
+    "luỵ": "lụy",
+    "nguý": "ngúy",
+    "nguỳ": "ngùy",
+    "nguỷ": "ngủy",
+    "nguỹ": "ngũy",
+    "nguỵ": "ngụy",
     "kì": "kỳ",
 }
 _TONE_RE = re.compile(r"\b(?:" + "|".join(map(re.escape, _TONE_MAP)) + r")\b", re.I)

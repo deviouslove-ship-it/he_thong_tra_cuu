@@ -114,6 +114,8 @@ DIRECT_ALONE = 0.85       # almost every word of the question, close together
 RELATED_CLOSE = 0.3
 SEMANTIC_OWN = 0.15
 SEMANTIC_STRONG_RANK = 5
+SEMANTIC_STRONG_COSINE = 0.68
+RERANK_STRONG_SCORE = 0.65
 CORE_SEGMENT_COVERAGE = 0.5
 WINDOW_TOKENS = 30
 SCATTERED_CREDIT = 0.3
@@ -277,43 +279,67 @@ WHERE n.document_version_id = ANY($1::uuid[]) AND n.review_status = 'approved'
 DF_CAP = 2_000
 
 
+_DF_CACHE_SQL = """
+SELECT u.ordinality::int AS position, COALESCE(c.df, 0)::int AS df
+FROM unnest($1::text[]) WITH ORDINALITY AS u(phrase, ordinality)
+LEFT JOIN corpus_term_df c ON c.term_folded = u.phrase
+"""
+_TOTAL_CACHE_SQL = "SELECT total_nodes FROM corpus_stats WHERE id"
+
+
 async def unit_weights(
     connection: Any, versions: Sequence[UUID], terms: QueryTerms,
 ) -> dict[tuple[str, ...], float]:
     """Inverse document frequency of every unit among the clauses the user may read.
 
-    A unit that no readable clause contains gets the maximum weight (the general
-    formula with ``count = 0``): it cannot be matched, so a result that lacks this
-    core keyword must not be presented as a relevant match (L12).
+    Prefers precomputed ``corpus_stats``/``corpus_term_df`` (<2 ms, avoids RLS
+    barrier scans); falls back to live PostgreSQL counts when cache is empty.
     """
 
     if terms.empty or not versions:
         return {}
     total = 0
     df: dict[int, int] = {}
+    folded_units = [unit.folded_text for unit in terms.units]
     tx_factory = getattr(connection, "transaction", None)
-    try:
-        if callable(tx_factory):
+    cached_ok = False
+    if callable(tx_factory):
+        try:
             async with tx_factory():
-                execute = getattr(connection, "execute", None)
-                if callable(execute):
-                    await execute("SET LOCAL statement_timeout = 3000")
+                cached_total = await connection.fetchval(_TOTAL_CACHE_SQL)
+                if isinstance(cached_total, int) and cached_total > 0:
+                    rows = await connection.fetch(_DF_CACHE_SQL, folded_units)
+                    if any(int(row["df"]) > 0 for row in rows):
+                        total = cached_total
+                        df = {int(row["position"]): int(row["df"]) for row in rows}
+                        cached_ok = True
+        except Exception:
+            cached_ok = False
+    if not cached_ok:
+        try:
+            if callable(tx_factory):
+                async with tx_factory():
+                    execute = getattr(connection, "execute", None)
+                    if callable(execute):
+                        await execute("SET LOCAL statement_timeout = 3000")
+                    total = int(await connection.fetchval(_TOTAL_SQL, list(versions)) or 0)
+                    rows = await connection.fetch(
+                        _DF_SQL, list(versions), folded_units, DF_CAP,
+                    )
+                    df = {int(row["position"]): int(row["df"]) for row in rows}
+            else:
                 total = int(await connection.fetchval(_TOTAL_SQL, list(versions)) or 0)
                 rows = await connection.fetch(
-                    _DF_SQL, list(versions), [unit.folded_text for unit in terms.units], DF_CAP,
+                    _DF_SQL, list(versions), folded_units, DF_CAP,
                 )
                 df = {int(row["position"]): int(row["df"]) for row in rows}
-        else:
-            total = int(await connection.fetchval(_TOTAL_SQL, list(versions)) or 0)
-            rows = await connection.fetch(
-                _DF_SQL, list(versions), [unit.folded_text for unit in terms.units], DF_CAP,
-            )
-            df = {int(row["position"]): int(row["df"]) for row in rows}
-    except Exception as exc:
-        if not (isinstance(exc, TimeoutError) or exc.__class__.__name__ == "QueryCanceledError"):
-            raise
-        total = max(total, len(versions) * 100)
-        df = {}
+        except Exception as exc:
+            if not (
+                isinstance(exc, TimeoutError) or exc.__class__.__name__ == "QueryCanceledError"
+            ):
+                raise
+            total = max(total, len(versions) * 100)
+            df = {}
     weights: dict[tuple[str, ...], float] = {}
     for position, unit in enumerate(terms.units, start=1):
         count = df.get(position, 0)
@@ -497,6 +523,8 @@ def assess(
     terms: QueryTerms, plan: WordPlan, *, text: str,
     headings: Iterable[str], title: str, ranks: dict[str, int] | None = None,
     approved_concept: bool = False,
+    semantic_similarity: float | None = None,
+    rerank_score: float | None = None,
 ) -> Assessment:
     """Tier, match kind, matched phrases and a verbatim excerpt of one clause.
 
@@ -577,6 +605,22 @@ def assess(
     direct = (core_covered and result.score >= DIRECT_OWN) or result.score >= DIRECT_ALONE
     semantic_rank = channel_ranks.get("semantic")
     close_score = close_sum / plan.total if plan.total else 0.0
+    strong_semantic = (
+        semantic_rank is not None
+        and semantic_rank <= SEMANTIC_STRONG_RANK
+        and not result.listing
+        and (
+            (has_rare and result.score >= SEMANTIC_OWN)
+            or (
+                semantic_similarity is not None
+                and semantic_similarity >= SEMANTIC_STRONG_COSINE
+            )
+            or (
+                rerank_score is not None
+                and rerank_score >= RERANK_STRONG_SCORE
+            )
+        )
+    )
     if direct:
         result.tier = "direct"
     elif rare_close and close_score >= RELATED_CLOSE and (
@@ -584,12 +628,12 @@ def assess(
         # One word of a several-word question is never enough on its own.
         # A rare phrase of the question with other words of it in the same sentence.
         result.tier = "related"
-    elif semantic_rank is not None and semantic_rank <= SEMANTIC_STRONG_RANK and \
-            has_rare and result.score >= SEMANTIC_OWN:
-        # Among the very nearest by meaning and holding a distinctive word of the
-        # question: a paraphrase.  Nearness alone (common words only) is not enough.
+    elif strong_semantic:
+        # High-confidence semantic paraphrase (strong rank + cosine/reranker or rare word).
         result.tier = "related"
-    elif "concept" in channel_set and approved_concept and result.score >= SEMANTIC_OWN:
+    elif "concept" in channel_set and approved_concept and not result.listing:
+        # Human-approved synonym/abbreviation dictionary match counts as related even
+        # when the clause uses the approved synonym instead of the query's literal words.
         result.tier = "related"
     else:
         result.tier = "weak"

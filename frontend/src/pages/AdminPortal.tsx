@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   AlertTriangle,
+  BookOpen,
   CheckCircle2,
   Clock3,
   Cpu,
@@ -74,12 +75,14 @@ import { EmbeddingManager } from "../components/EmbeddingManager";
 import { LabelReviewPanel } from "../components/LabelReviewPanel";
 import { ConflictTriagePanel } from "../components/ConflictTriagePanel";
 import { AuthorityRulesPanel } from "../components/AuthorityRulesPanel";
+import { ConceptDictionaryPanel } from "../components/ConceptDictionaryPanel";
 
 export type AdminTab =
   | "manage_documents"
   | "documents"
   | "effectivity"
   | "conflicts"
+  | "concepts"
   | "authority_rules"
   | "categories"
   | "users"
@@ -410,6 +413,21 @@ export function AdminPortal({
     return () => window.clearTimeout(timer);
   }, [statusMsg, errorMsg]);
 
+  const refreshAudit = useCallback(async () => {
+    if (!isAuditor) return;
+    try {
+      setAudit(await listAdminAuditEvents(accessToken, {
+        action: auditQuery.action || undefined,
+        username: auditQuery.username || undefined,
+        occurredFrom: auditQuery.from || undefined,
+        occurredTo: auditQuery.to || undefined,
+        offset: auditQuery.offset || undefined,
+      }));
+    } catch (caught) {
+      setErrorMsg(caught instanceof Error ? caught.message : "Không thể tải nhật ký kiểm toán.");
+    }
+  }, [accessToken, auditQuery, isAuditor]);
+
   const refreshAll = useCallback(async () => {
     setErrorMsg(undefined);
     try {
@@ -426,22 +444,22 @@ export function AdminPortal({
         setRegistry(await getAdminModelRegistry(accessToken));
       }
       if (isAuditor) {
-        setAudit(await listAdminAuditEvents(accessToken, {
-          action: auditQuery.action || undefined,
-          username: auditQuery.username || undefined,
-          occurredFrom: auditQuery.from || undefined,
-          occurredTo: auditQuery.to || undefined,
-          offset: auditQuery.offset || undefined,
-        }));
+        await refreshAudit();
       }
     } catch (caught) {
       setErrorMsg(caught instanceof Error ? caught.message : "Không thể tải dữ liệu quản trị.");
     }
-  }, [accessToken, auditQuery, canCurate, canReview, isAuditor, isSysAdmin]);
+  }, [accessToken, canCurate, canReview, isAuditor, isSysAdmin, refreshAudit]);
 
   useEffect(() => {
     void refreshAll();
   }, [refreshAll]);
+
+  useEffect(() => {
+    if (tab === "ai_audit" && aiSubTab === "audit" && isAuditor) {
+      void refreshAudit();
+    }
+  }, [tab, aiSubTab, isAuditor, refreshAudit]);
 
   // L38: after saving/restoring, bring the affected category row back into view.
   useEffect(() => {
@@ -1137,6 +1155,17 @@ export function AdminPortal({
               Thẩm định mâu thuẫn
             </button>
           )}
+          {canReview && (
+            <button
+              className={tab === "concepts" ? "primary-button" : "secondary-button"}
+              aria-current={tab === "concepts" ? "page" : undefined}
+              onClick={() => setTab("concepts")}
+              type="button"
+            >
+              <BookOpen aria-hidden="true" className="ui-icon" size={15} strokeWidth={1.75} />
+              Từ điển khái niệm
+            </button>
+          )}
           {isSysAdmin && (
             <button
               className={tab === "authority_rules" ? "primary-button" : "secondary-button"}
@@ -1657,6 +1686,15 @@ export function AdminPortal({
 
       {tab === "conflicts" && canReview && (
         <ConflictTriagePanel accessToken={accessToken} />
+      )}
+
+      {tab === "concepts" && canReview && (
+        <ConceptDictionaryPanel
+          accessToken={accessToken}
+          canApprove={canReview}
+          currentUserId={currentUser.id}
+          onChanged={refreshAudit}
+        />
       )}
 
       {tab === "authority_rules" && isSysAdmin && (
@@ -2325,6 +2363,13 @@ export function AdminPortal({
                 </label>
                 <div className="form-actions">
                   <button className="secondary-button" type="submit">Áp dụng bộ lọc</button>
+                  <button
+                    className="secondary-button"
+                    onClick={() => void refreshAudit()}
+                    type="button"
+                  >
+                    Làm mới nhật ký
+                  </button>
                 </div>
               </form>
               <div className="admin-list">

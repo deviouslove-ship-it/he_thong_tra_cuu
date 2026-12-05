@@ -28,10 +28,24 @@ class Settings:
     auth_ttl_seconds: int = 8 * 60 * 60
     query_timeout_seconds: float = 45
     pdf_timeout_seconds: float = 120
-    search_statement_timeout_ms: int = 25000
+    search_statement_timeout_ms: int = 8000
     search_rate_limit_per_minute: int = 30
     search_max_page_depth: int = 1000
     search_count_cap: int = 8000
+    db_pool_min_size: int = 2
+    db_pool_max_size: int = 16
+    bg_db_pool_max_size: int = 4
+    search_slots: int = 8
+    search_queue_wait_seconds: float = 3.0
+    auth_slots: int = 8
+    pdf_serve_slots: int = 16
+    ai_expand_on_search: bool = False
+    chat_rerank_enabled: bool = False
+    embed_text_chars: int = 2000
+    state_store_url: str | None = None
+    max_chat_sessions: int = 2000
+    max_result_sets: int = 2000
+    max_synthesis_states: int = 1000
     # Directory with the built web app (index.html). When set, the backend serves
     # it on the same origin as the API so LAN users need only one URL.
     web_root: str | None = None
@@ -50,7 +64,7 @@ class Settings:
     # "cross_encoder" calls the local Qwen3-Reranker service on a loopback address.
     rerank_backend: str = "llm"
     cross_encoder_url: str | None = None
-    cross_encoder_timeout_seconds: float = 120
+    cross_encoder_timeout_seconds: float = 5.0
     cross_encoder_instruction: str | None = None
     # G5: background worker of the API process that runs embedding rebuild jobs
     # queued from the Admin Portal.  Turn off only on extra API processes.
@@ -103,13 +117,31 @@ class Settings:
             query_timeout_seconds=float(os.getenv("EVIDENCE_QUERY_TIMEOUT_SECONDS", "45")),
             pdf_timeout_seconds=float(os.getenv("EVIDENCE_PDF_TIMEOUT_SECONDS", "120")),
             search_statement_timeout_ms=int(
-                os.getenv("EVIDENCE_SEARCH_STATEMENT_TIMEOUT_MS", "25000")
+                os.getenv("EVIDENCE_SEARCH_STATEMENT_TIMEOUT_MS", "8000")
             ),
             search_rate_limit_per_minute=int(
                 os.getenv("EVIDENCE_SEARCH_RATE_PER_MINUTE", "30")
             ),
             search_max_page_depth=int(os.getenv("EVIDENCE_SEARCH_MAX_PAGE_DEPTH", "1000")),
             search_count_cap=int(os.getenv("EVIDENCE_SEARCH_COUNT_CAP", "8000")),
+            db_pool_min_size=int(os.getenv("EVIDENCE_DB_POOL_MIN", "2")),
+            db_pool_max_size=int(os.getenv("EVIDENCE_DB_POOL_MAX", "16")),
+            bg_db_pool_max_size=int(os.getenv("EVIDENCE_BG_DB_POOL_MAX", "4")),
+            search_slots=int(os.getenv("EVIDENCE_SEARCH_SLOTS", "8")),
+            search_queue_wait_seconds=float(
+                os.getenv("EVIDENCE_SEARCH_QUEUE_WAIT_SECONDS", "3.0")
+            ),
+            auth_slots=int(os.getenv("EVIDENCE_AUTH_SLOTS", "8")),
+            pdf_serve_slots=int(os.getenv("EVIDENCE_PDF_SERVE_SLOTS", "16")),
+            ai_expand_on_search=os.getenv("EVIDENCE_AI_EXPAND_ON_SEARCH", "false")
+            .strip().lower() in {"1", "true", "yes"},
+            chat_rerank_enabled=os.getenv("EVIDENCE_CHAT_RERANK_ENABLED", "false")
+            .strip().lower() in {"1", "true", "yes"},
+            embed_text_chars=int(os.getenv("EVIDENCE_EMBED_TEXT_CHARS", "2000")),
+            state_store_url=os.getenv("EVIDENCE_STATE_STORE_URL") or None,
+            max_chat_sessions=int(os.getenv("EVIDENCE_MAX_CHAT_SESSIONS", "2000")),
+            max_result_sets=int(os.getenv("EVIDENCE_MAX_RESULT_SETS", "2000")),
+            max_synthesis_states=int(os.getenv("EVIDENCE_MAX_SYNTHESIS_STATES", "1000")),
             web_root=os.getenv("EVIDENCE_WEB_ROOT") or None,
             semantic_top_n=int(os.getenv("EVIDENCE_SEMANTIC_TOP_N", "200")),
             semantic_relative_threshold=float(
@@ -124,7 +156,7 @@ class Settings:
             rerank_backend=os.getenv("EVIDENCE_RERANK_BACKEND", "llm").strip().lower(),
             cross_encoder_url=os.getenv("EVIDENCE_CROSS_ENCODER_URL") or None,
             cross_encoder_timeout_seconds=float(
-                os.getenv("EVIDENCE_CROSS_ENCODER_TIMEOUT_SECONDS", "120")
+                os.getenv("EVIDENCE_CROSS_ENCODER_TIMEOUT_SECONDS", "5.0")
             ),
             cross_encoder_instruction=os.getenv("EVIDENCE_CROSS_ENCODER_INSTRUCTION") or None,
             embedding_worker_enabled=os.getenv("EVIDENCE_EMBEDDING_WORKER", "true")

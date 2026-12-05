@@ -1,0 +1,23 @@
+# Valkey / Memurai / Redis RAM-ONLY configuration template (Q4)
+# Strictly volatile in-memory store: RDB snapshots and AOF disk logging are DISABLED
+# to preserve the privacy guarantee that ephemeral search ResultSets and chat turns never touch disk.
+
+bind 127.0.0.1
+protected-mode yes
+port 6379
+# Set a strong random password from C:\EvidenceRAG\secrets\state-store.password:
+# requirepass REPLACE_WITH_STRONG_SECRET
+
+# Disable ALL disk persistence
+save ""
+appendonly no
+stop-writes-on-bgsave-error no
+
+# Memory cap & eviction
+maxmemory 8gb
+maxmemory-policy allkeys-lru
+
+# Connection limits for 1-2 R760 servers (24+ API workers)
+maxclients 1000
+tcp-keepalive 60
+timeout 300

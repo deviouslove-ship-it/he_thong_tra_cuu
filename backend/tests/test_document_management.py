@@ -228,6 +228,10 @@ async def test_upgrade_keeps_approved_source_and_vectors(management_pool):  # no
     name = "0016_document_management"
     down = (MIGRATIONS_DIR / f"{name}.down.sql").read_text(encoding="utf-8")
     downgrade_chain = [
+        "0026_search_tsvector_and_df_cache",
+        "0025_perf_auth_rls_triggers",
+        "0024_rls_search_performance",
+        "0023_admin_safeguards",
         "0022_authorized_categories_all_categories",
         "0021_rls_and_security_audit",
         "0020_classification_and_clearance",

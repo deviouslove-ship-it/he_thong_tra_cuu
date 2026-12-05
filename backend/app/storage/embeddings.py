@@ -26,9 +26,12 @@ from ..model_registry.runtime import EmbeddingOutcome
 from .security_context import set_system_security_context
 
 _LOG = logging.getLogger(__name__)
-EMBED_TEXT_CHARS = 800
-TOKENIZER_REVISION = "model-native"
+EMBED_TEXT_CHARS = 2000
+TOKENIZER_REVISION = "model-native-v2"
 PROBE_TEXT = "kiểm tra số chiều"
+DEFAULT_QWEN3_QUERY_PREFIX = (
+    "Instruct: Truy xuất điều khoản văn bản pháp luật Việt Nam liên quan đến câu hỏi\nQuery: "
+)
 # pgvector HNSW limits: ``vector`` up to 2000 dimensions, ``halfvec`` up to 4000.
 MAX_VECTOR_DIMENSIONS = 2000
 MAX_INDEXED_DIMENSIONS = 4000
@@ -43,7 +46,10 @@ UNFINISHED_STATES = ("building", "paused", "failed")
 # index must cover before it may serve search.
 ELIGIBLE_NODES_SQL = """
     SELECT n.id, n.document_id, n.citation_label, n.label_original, n.text_original,
-           d.title, d.document_number, d.classification_rank
+           d.title, d.document_number, d.classification_rank,
+           p1.label_original AS parent1,
+           p2.label_original AS parent2,
+           p3.label_original AS parent3
     FROM document_nodes n
     JOIN documents d ON d.id = n.document_id AND d.deleted_at IS NULL
     JOIN LATERAL (
@@ -52,6 +58,9 @@ ELIGIBLE_NODES_SQL = """
         AND v.retired_at IS NULL
       ORDER BY v.version_number DESC LIMIT 1) latest
       ON latest.id = n.document_version_id
+    LEFT JOIN document_nodes p1 ON p1.id = n.parent_id
+    LEFT JOIN document_nodes p2 ON p2.id = p1.parent_id
+    LEFT JOIN document_nodes p3 ON p3.id = p2.parent_id
     WHERE n.review_status = 'approved'"""
 
 
@@ -63,22 +72,65 @@ class EmbeddingIndexError(Exception):
         self.code = code
 
 
-def embedding_text(label: str | None, title: str, number: str | None, text: str) -> str:
-    """Number and citation label, then the clause text (CPU-only models: keep it short).
+def embedding_text(
+    label: str | None,
+    title: str,
+    number: str | None,
+    text: str,
+    *,
+    headings: Sequence[str] = (),
+    max_chars: int = EMBED_TEXT_CHARS,
+) -> str:
+    """Contextual clause text for vector indexing: number, short title, heading chain, body."""
 
-    The title is left out on purpose: it repeats in every clause of a document and
-    the exact channel already matches it.
-    """
-
-    del title
-    head = " · ".join(part for part in (number, label) if part)
+    short_title = re.sub(r"\s+", " ", title or "").strip()[:140]
+    chain = [
+        re.sub(r"\s+", " ", h).strip()[:100]
+        for h in headings
+        if h and h.strip()
+    ]
+    head_parts = [part for part in (number, short_title, *chain, label) if part]
+    head = " · ".join(dict.fromkeys(head_parts))
     body = re.sub(r"\s+", " ", text).strip()
-    return f"{head}\n{body}"[:EMBED_TEXT_CHARS]
+    return f"{head}\n{body}"[: max(400, int(max_chars))]
 
 
-def node_text(row: Any) -> str:
-    return embedding_text(row["citation_label"] or row["label_original"], row["title"],
-                          row["document_number"], row["text_original"])
+def format_query_for_embedding(
+    query: str,
+    model_id: str | None,
+    params: dict[str, Any] | None = None,
+) -> str:
+    """Apply asymmetric query instruction prefix for instruction-aware embedding models."""
+    clean = query.strip()
+    if not clean:
+        return clean
+    if isinstance(params, dict) and "query_prefix" in params:
+        prefix = params.get("query_prefix")
+        if isinstance(prefix, str) and prefix:
+            return f"{prefix}{clean}"
+        return clean
+    low_model = (model_id or "").lower()
+    if "qwen3-embedding" in low_model or "qwen3_embedding" in low_model:
+        return f"{DEFAULT_QWEN3_QUERY_PREFIX}{clean}"
+    if "multilingual-e5" in low_model or "/e5-" in low_model:
+        return f"query: {clean}"
+    return clean
+
+
+def node_text(row: Any, *, max_chars: int = EMBED_TEXT_CHARS) -> str:
+    headings: list[str] = []
+    for key in ("parent3", "parent2", "parent1"):
+        val = row.get(key) if isinstance(row, dict) else (row[key] if key in row else None)
+        if isinstance(val, str) and val.strip():
+            headings.append(val)
+    return embedding_text(
+        row["citation_label"] or row["label_original"],
+        row["title"],
+        row["document_number"],
+        row["text_original"],
+        headings=headings,
+        max_chars=max_chars,
+    )
 
 
 def vector_literal(values: Sequence[float]) -> str:
@@ -253,6 +305,7 @@ async def ensure_vector_index(pool: Any, index_id: UUID, dimensions: int) -> Non
                 await connection.execute(
                     f'CREATE INDEX CONCURRENTLY IF NOT EXISTS "{name}" ON node_embeddings '
                     f"USING hnsw ((embedding::{kind}({int(dimensions)})) {kind}_cosine_ops) "
+                    f"WITH (m = 16, ef_construction = 128) "
                     f"WHERE embedding_index_id = '{index_id}' AND classification_rank = {rank}",
                     timeout=INDEX_BUILD_TIMEOUT_SECONDS,
                 )

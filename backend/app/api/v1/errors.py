@@ -10,6 +10,10 @@ from fastapi.responses import JSONResponse
 
 _MESSAGES = {
     "SEARCH_BUSY": "Máy chủ đang xử lý nhiều lượt tìm kiếm. Hãy thử lại sau vài giây.",
+    "AUDIT_UNAVAILABLE": (
+        "Hệ thống nhật ký kiểm toán tạm thời không khả dụng; "
+        "từ chối trả dữ liệu nhạy cảm để bảo toàn dấu vết."
+    ),
     "DATABASE_UNAVAILABLE": "Cơ sở dữ liệu tạm thời không thể truy cập.",
     "REVIEW_TASK_ALREADY_RESOLVED": "Tác vụ đã được xử lý; hãy tải lại danh sách rà soát.",
     "ADAPTER_UNSUPPORTED": "Bộ kết nối AI này chưa được triển khai.",

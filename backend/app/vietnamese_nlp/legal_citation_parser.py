@@ -11,10 +11,21 @@ from dataclasses import dataclass
 
 from .unicode_norm import canonical_document_number
 
+_ARTICLE_PART = r"\bđiều\s+\d+(?:[a-zđ]|\.\d+)?\b"
+_CLAUSE_PART = r"\bkhoản\s+\d+[a-zđ]?\b"
+_POINT_PART = r"\bđiểm\s+[a-zà-ỹ\d]+\b"
+
+# Matches both standard Vietnamese drafting order ("điểm a khoản 2 Điều 15", "khoản 3 Điều 12")
+# and article-first order ("Điều 15 khoản 2 điểm a").
 _REFERENCE_RE = re.compile(
-    r"(?P<article>\bđiều\s+\d+(?:\.\d+)?\b)"
-    r"(?:[,\s]*\b(?P<clause>khoản\s+\d+)\b)?"
-    r"(?:[,\s]*\b(?P<point>điểm\s+[a-zà-ỹ\d]+)\b)?",
+    rf"(?:"
+    rf"(?P<rev_point>{_POINT_PART})(?:[,\s]*(?P<rev_clause1>{_CLAUSE_PART}))?"
+    rf"[,\s]*(?P<rev_article1>{_ARTICLE_PART})"
+    rf"|(?P<rev_clause2>{_CLAUSE_PART})[,\s]*(?P<rev_article2>{_ARTICLE_PART})"
+    rf"|(?P<article>{_ARTICLE_PART})"
+    rf"(?:[,\s]*(?P<clause>{_CLAUSE_PART}))?"
+    rf"(?:[,\s]*(?P<point>{_POINT_PART}))?"
+    rf")",
     re.IGNORECASE,
 )
 _DOCUMENT_RE = re.compile(
@@ -68,9 +79,17 @@ def parse_legal_references(text: str) -> ParsedReferences:
     references: list[LegalReference] = []
     document_numbers: list[str] = []
     for match in _REFERENCE_RE.finditer(text):
-        article = _number(match.group("article"))
-        clause = _number(match.group("clause"))
-        point = _number(match.group("point"))
+        article = _number(
+            match.group("article")
+            or match.group("rev_article1")
+            or match.group("rev_article2")
+        )
+        clause = _number(
+            match.group("clause")
+            or match.group("rev_clause1")
+            or match.group("rev_clause2")
+        )
+        point = _number(match.group("point") or match.group("rev_point"))
         references.append(
             LegalReference(
                 raw=match.group(0),

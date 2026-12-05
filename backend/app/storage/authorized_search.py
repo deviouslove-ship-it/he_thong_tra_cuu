@@ -65,16 +65,13 @@ def parse_classification_rank_filter(
 
 
 ALLOWED_DOCUMENTS_SQL = """
-SELECT DISTINCT d.id AS document_id
-FROM documents d
-WHERE d.deleted_at IS NULL AND d.suspended_at IS NULL
-  AND d.classification_state <> 'recalled'
-  AND app_document_readable(d.id)
-  AND EXISTS (
-      SELECT 1 FROM document_versions dv
-      WHERE dv.document_id = d.id AND dv.review_status = 'approved'
-        AND dv.retired_at IS NULL
-  )
+SELECT d.id AS document_id
+FROM app_readable_document_ids() AS d(id)
+WHERE EXISTS (
+    SELECT 1 FROM document_versions dv
+    WHERE dv.document_id = d.id AND dv.review_status = 'approved'
+      AND dv.retired_at IS NULL
+)
 """
 
 

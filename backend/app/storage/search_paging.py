@@ -94,24 +94,21 @@ _EXACT = f"""(
         {_CONTENT_LOWER}, '[^0-9a-zA-ZÀ-ỹĐđ]+', ' ', 'g')) || ' ') > 0
 )"""
 _FOLDED = """(
-    to_tsvector('simple'::regconfig, text_folded)
-        @@ phraseto_tsquery('simple'::regconfig, $2)
+    tsv_folded @@ phraseto_tsquery('simple'::regconfig, $2)
     AND position(' ' || $2 || ' ' in ' ' || trim(regexp_replace(
         text_folded, '[^0-9a-zA-ZÀ-ỹĐđ]+', ' ', 'g')) || ' ') > 0
 )"""
 _ALL_TERMS = """(
-    to_tsvector('simple'::regconfig, text_indexed)
-        @@ plainto_tsquery('simple'::regconfig, $10)
-    OR to_tsvector('simple'::regconfig, text_folded)
-        @@ plainto_tsquery('simple'::regconfig, $17)
+    tsv_indexed @@ plainto_tsquery('simple'::regconfig, $10)
+    OR tsv_folded @@ plainto_tsquery('simple'::regconfig, $17)
 )"""
 # Any of the terms ($3, accented + folded variants) as one indexable tsquery.
 # Terms are tokenizer output (letters/digits only), so quoting them is safe.
 ANY_TERM_TSQUERY = """to_tsquery('simple'::regconfig, array_to_string(ARRAY(
     SELECT '''' || term || '''' FROM unnest($3::text[]) AS term), ' | '))"""
 _PARTIAL = f"""(
-    to_tsvector('simple'::regconfig, text_indexed) @@ {ANY_TERM_TSQUERY}
-    OR to_tsvector('simple'::regconfig, text_folded) @@ {ANY_TERM_TSQUERY}
+    tsv_indexed @@ {ANY_TERM_TSQUERY}
+    OR tsv_folded @@ {ANY_TERM_TSQUERY}
 )"""
 
 
@@ -233,26 +230,21 @@ def _tier_parts(kind: str) -> tuple[str, str, str, str]:
             f"CASE WHEN $12::text <> '' AND {_NUMBER_KEY} = $12 THEN 1 "
             f"WHEN {_EXACT} THEN 1 ELSE 2 END"
         )
-        score = """ts_rank_cd(to_tsvector('simple'::regconfig, text_folded),
-                              phraseto_tsquery('simple'::regconfig, $2))"""
+        score = """ts_rank_cd(tsv_folded, phraseto_tsquery('simple'::regconfig, $2))"""
     elif kind == "terms":
         condition = f"{_ALL_TERMS} OR ($12::text <> '' AND {_NUMBER_KEY} = $12)"
         node_condition = f"{_ALL_TERMS} OR ($12::text <> '')"
         tier = "3"
         score = """GREATEST(
-            ts_rank_cd(to_tsvector('simple'::regconfig, text_indexed),
-                       plainto_tsquery('simple'::regconfig, $10)),
-            ts_rank_cd(to_tsvector('simple'::regconfig, text_folded),
-                       plainto_tsquery('simple'::regconfig, $17)))"""
+            ts_rank_cd(tsv_indexed, plainto_tsquery('simple'::regconfig, $10)),
+            ts_rank_cd(tsv_folded, plainto_tsquery('simple'::regconfig, $17)))"""
     elif kind == "approximate":
         condition = f"{_PARTIAL} AND NOT {_ALL_TERMS}"
         node_condition = _PARTIAL
         tier = "4"
         score = """(SELECT count(*) FROM unnest($3::text[]) AS term
-            WHERE to_tsvector('simple'::regconfig, text_indexed)
-                      @@ plainto_tsquery('simple'::regconfig, term)
-               OR to_tsvector('simple'::regconfig, text_folded)
-                      @@ plainto_tsquery('simple'::regconfig, term))::real"""
+            WHERE tsv_indexed @@ plainto_tsquery('simple'::regconfig, term)
+               OR tsv_folded @@ plainto_tsquery('simple'::regconfig, term))::real"""
     else:
         raise ValueError("Invalid internal search tier")
     return condition, node_condition, tier, score

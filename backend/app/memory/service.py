@@ -107,8 +107,18 @@ class EphemeralMemoryService:
     _MAX_CONTEXT_MESSAGES = 20
     _MAX_CONTEXT_FACTS = 32
 
-    def __init__(self, ttl_seconds: int = 1800) -> None:
+    def __init__(
+        self,
+        ttl_seconds: int = 1800,
+        *,
+        max_sessions: int | None = None,
+        max_principal_sessions: int | None = None,
+    ) -> None:
         self.ttl_seconds = ttl_seconds
+        if max_sessions is not None:
+            self._MAX_SESSIONS = max(1, int(max_sessions))
+        if max_principal_sessions is not None:
+            self._MAX_PRINCIPAL_SESSIONS = max(1, int(max_principal_sessions))
         self._sessions: dict[UUID, _Session] = {}
         self._lock = RLock()
 

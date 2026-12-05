@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
+from collections import OrderedDict
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager, suppress
 from datetime import date, timedelta
@@ -38,6 +40,7 @@ from .api.v1.synthesis import router as synthesis_router
 from .api.v1.user import require_user
 from .api.v1.user import router as user_router
 from .audit import append_audit
+from .audit_batch import AuditBatchWriter, AuditUnavailableError
 from .auth_acl.policy import Principal
 from .config import Settings
 from .conflicts.worker import ConflictScanWorker
@@ -68,6 +71,7 @@ from .schemas import (
     SessionResponse,
     TurnRequest,
 )
+from .state_store import create_state_store
 from .storage.chat_retrieval import ChatRetrieval
 from .storage.citations import (
     AuthorizedCitation,
@@ -94,12 +98,40 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     settings.validate_runtime()
     app.state.settings = settings
     ai_policy = EndpointPolicy.from_env()
-    app.state.memory = EphemeralMemoryService(settings.session_ttl_seconds)
+    app.state.state_store = create_state_store(settings.state_store_url)
+    app.state.auth_slots = asyncio.Semaphore(max(1, settings.auth_slots))
+    app.state.pdf_serve_slots = asyncio.Semaphore(max(1, settings.pdf_serve_slots))
+    app.state.public_pdf_cache = _PublicPdfCache()
+    app.state.search_rate = SlidingWindowRateLimiter(
+        limit=settings.search_rate_limit_per_minute,
+        state_store=app.state.state_store,
+    )
+    app.state.memory = EphemeralMemoryService(
+        settings.session_ttl_seconds,
+        max_sessions=settings.max_chat_sessions,
+    )
     app.state.search_authorized_nodes = await _build_search(app, settings)
+    pool = getattr(app.state, "db_pool", None)
+    app.state.audit_writer = None
+    if pool is not None:
+        writer = AuditBatchWriter(pool)
+        writer.start()
+        app.state.audit_writer = writer
+        if getattr(app.state, "search_service", None) is not None:
+            app.state.search_service._audit_writer = writer
     app.state.ai_runtime = RegistryRuntime(
-        getattr(app.state, "db_pool", None), mode=OperatingMode(settings.operating_mode),
+        pool, mode=OperatingMode(settings.operating_mode),
         attempt_limit=settings.llm_attempt_budget, policy=ai_policy,
     )
+    cross_encoder = (
+        CrossEncoderClient(
+            settings.cross_encoder_url or "",
+            timeout_seconds=settings.cross_encoder_timeout_seconds,
+            instruction=settings.cross_encoder_instruction,
+        )
+        if settings.rerank_backend == "cross_encoder" else None
+    )
+    app.state.cross_encoder = cross_encoder
     app.state.comprehensive_search = (
         ComprehensiveSearch(
             app.state.search_service, app.state.ai_runtime,
@@ -109,21 +141,21 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             result_set_ttl_seconds=settings.result_set_ttl_seconds,
             concept_min_terms=settings.concept_min_terms,
             statement_timeout_ms=settings.search_statement_timeout_ms,
-            cross_encoder=(
-                CrossEncoderClient(
-                    settings.cross_encoder_url or "",
-                    timeout_seconds=settings.cross_encoder_timeout_seconds,
-                    instruction=settings.cross_encoder_instruction,
-                )
-                if settings.rerank_backend == "cross_encoder" else None
-            ),
+            cross_encoder=cross_encoder,
+            audit_writer=app.state.audit_writer,
+            ai_expand_default=settings.ai_expand_on_search,
+            max_concurrent_searches=settings.search_slots,
+            queue_wait_seconds=settings.search_queue_wait_seconds,
+            max_result_sets=settings.max_result_sets,
         )
         if getattr(app.state, "search_service", None) is not None
         else None
     )
-    pool = getattr(app.state, "db_pool", None)
     chat_retrieval = (
-        ChatRetrieval(app.state.comprehensive_search)
+        ChatRetrieval(
+            app.state.comprehensive_search,
+            rerank_enabled=settings.chat_rerank_enabled,
+        )
         if app.state.comprehensive_search is not None else None
     )
     app.state.synthesis = (
@@ -132,6 +164,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             app.state.ai_runtime,
             retrieval=chat_retrieval,
             max_ai_classification_rank=settings.max_ai_classification_rank,
+            max_states=settings.max_synthesis_states,
         )
         if pool is not None else None
     )
@@ -148,26 +181,41 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         llm_attempt_budget=settings.llm_attempt_budget,
         max_ai_classification_rank=settings.max_ai_classification_rank,
     )
+    bg_pool = None
+    any_worker = (
+        settings.embedding_worker_enabled
+        or settings.ocr_ai_enabled
+        or settings.conflict_scan_worker_enabled
+    )
+    if pool is not None and any_worker and settings.database_url:
+        bg_pool = await create_pool(
+            settings.database_url,
+            min_size=1,
+            max_size=settings.bg_db_pool_max_size,
+            application_name="vietnamese-evidence-agent-bg",
+        )
+    app.state.bg_db_pool = bg_pool
+    worker_pool = bg_pool or pool
     app.state.embedding_worker = None
-    if pool is not None and settings.embedding_worker_enabled:
+    if worker_pool is not None and settings.embedding_worker_enabled:
         # Embedding rebuilds queued from the Admin Portal run here, independent of any
         # browser session; jobs left running by a stopped process resume on restart.
-        app.state.embedding_worker = EmbeddingWorker(pool, app.state.ai_runtime)
+        app.state.embedding_worker = EmbeddingWorker(worker_pool, app.state.ai_runtime)
         app.state.embedding_worker.start()
     app.state.ocr_ai_worker = None
-    if pool is not None and settings.ocr_ai_enabled:
+    if worker_pool is not None and settings.ocr_ai_enabled:
         store_root = Path(settings.document_store_root) if settings.document_store_root else None
         app.state.ocr_ai_worker = OcrAiWorker(
-            pool,
+            worker_pool,
             app.state.ai_runtime,
             store_root=store_root,
             max_ai_classification_rank=settings.max_ai_classification_rank,
         )
         app.state.ocr_ai_worker.start()
     app.state.conflict_scan_worker = None
-    if pool is not None and settings.conflict_scan_worker_enabled:
+    if worker_pool is not None and settings.conflict_scan_worker_enabled:
         app.state.conflict_scan_worker = ConflictScanWorker(
-            pool, app.state.ai_runtime, settings=settings
+            worker_pool, app.state.ai_runtime, settings=settings
         )
         app.state.conflict_scan_worker.start()
     cleanup = asyncio.create_task(_expire_sessions(app.state.memory, settings.session_ttl_seconds))
@@ -181,9 +229,18 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         if app.state.embedding_worker is not None:
             await app.state.embedding_worker.stop()
         await app.state.execution.close()
+        if getattr(app.state, "cross_encoder", None) is not None:
+            await app.state.cross_encoder.close()
+        await app.state.ai_runtime.close()
+        if getattr(app.state, "audit_writer", None) is not None:
+            await app.state.audit_writer.stop()
+        if getattr(app.state, "state_store", None) is not None:
+            await app.state.state_store.close()
         cleanup.cancel()
         with suppress(asyncio.CancelledError):
             await cleanup
+        if getattr(app.state, "bg_db_pool", None) is not None:
+            await app.state.bg_db_pool.close()
         if hasattr(app.state, "db_pool"):
             await app.state.db_pool.close()
 
@@ -237,8 +294,13 @@ def create_app() -> FastAPI:
     )
     app.state.settings = cors_settings
     app.state.pdf_slots = asyncio.Semaphore(2)
-    app.state.auth_slots = asyncio.Semaphore(4)
-    app.state.execution = QueryExecution()
+    app.state.auth_slots = asyncio.Semaphore(max(1, cors_settings.auth_slots))
+    app.state.pdf_serve_slots = asyncio.Semaphore(max(1, cors_settings.pdf_serve_slots))
+    app.state.public_pdf_cache = _PublicPdfCache()
+    app.state.execution = QueryExecution(
+        max_concurrent=max(8, cors_settings.search_slots * 2),
+        wait_seconds=cors_settings.search_queue_wait_seconds,
+    )
     app.state.search_rate = SlidingWindowRateLimiter(
         limit=cors_settings.search_rate_limit_per_minute
     )
@@ -725,6 +787,21 @@ def create_app() -> FastAPI:
         target_id: str | None,
         metadata: dict[str, Any] | None = None,
     ) -> None:
+        writer = getattr(app.state, "audit_writer", None)
+        if writer is not None:
+            try:
+                await writer.enqueue(
+                    principal_id=_principal_id(principal.id),
+                    action=action,
+                    target_type=target_type,
+                    target_id=target_id,
+                    metadata=metadata,
+                    durable=True,
+                    timeout_seconds=5.0,
+                )
+            except AuditUnavailableError as exc:
+                raise api_error(503, "AUDIT_UNAVAILABLE") from exc
+            return
         pool = getattr(app.state, "db_pool", None)
         if pool is None or not hasattr(pool, "acquire"):
             return
@@ -807,17 +884,42 @@ def create_app() -> FastAPI:
         settings = app.state.settings
         if not settings.document_store_root:
             raise api_error(503, "DOCUMENT_STORE_NOT_CONFIGURED")
-        try:
-            content = await run_in_threadpool(
-                read_immutable_pdf,
-                Path(settings.document_store_root),
-                found.original_file_path,
-                found.source_hash,
-                max_bytes=settings.max_upload_bytes,
-                key_provider=configured_key_provider(settings),
-            )
-        except ValueError as exc:
-            raise api_error(503, "CITATION_SOURCE_UNAVAILABLE") from exc
+        cache: _PublicPdfCache | None = (
+            getattr(app.state, "public_pdf_cache", None)
+            if found.classification_rank == 0
+            else None
+        )
+        cache_key = f"{found.original_file_path}:{found.source_hash}"
+        content = cache.get(cache_key) if cache is not None else None
+        if content is None:
+            serve_slots = getattr(app.state, "pdf_serve_slots", None)
+            try:
+                if serve_slots is not None:
+                    try:
+                        await asyncio.wait_for(serve_slots.acquire(), timeout=3.0)
+                    except TimeoutError as exc:
+                        raise api_error(
+                            503,
+                            "SEARCH_BUSY",
+                            details={"retry_after_seconds": 2},
+                            headers={"Retry-After": "2"},
+                        ) from exc
+                try:
+                    content = await run_in_threadpool(
+                        read_immutable_pdf,
+                        Path(settings.document_store_root),
+                        found.original_file_path,
+                        found.source_hash,
+                        max_bytes=settings.max_upload_bytes,
+                        key_provider=configured_key_provider(settings),
+                    )
+                finally:
+                    if serve_slots is not None:
+                        serve_slots.release()
+            except ValueError as exc:
+                raise api_error(503, "CITATION_SOURCE_UNAVAILABLE") from exc
+            if cache is not None:
+                cache.put(cache_key, content)
         if found.classification_rank >= 1:
             await _record_security_audit(
                 principal,
@@ -882,6 +984,42 @@ def create_app() -> FastAPI:
     if cors_settings.web_root and (Path(cors_settings.web_root) / "index.html").is_file():
         app.mount("/", _WebFiles(directory=cors_settings.web_root, html=True), name="web")
     return app
+
+
+class _PublicPdfCache:
+    """Short-lived bounded RAM LRU for non-classified (rank=0) verified PDFs only."""
+
+    def __init__(self, *, max_bytes: int = 256 * 1024 * 1024, ttl_seconds: float = 60.0) -> None:
+        self._max_bytes = max(1, int(max_bytes))
+        self._ttl = max(1.0, float(ttl_seconds))
+        self._entries: OrderedDict[str, tuple[float, bytes]] = OrderedDict()
+        self._size = 0
+
+    def get(self, key: str) -> bytes | None:
+        entry = self._entries.get(key)
+        if entry is None:
+            return None
+        expires_at, data = entry
+        if expires_at <= time.monotonic():
+            self._entries.pop(key, None)
+            self._size -= len(data)
+            return None
+        self._entries.move_to_end(key)
+        return data
+
+    def put(self, key: str, data: bytes) -> None:
+        size = len(data)
+        if size <= 0 or size > self._max_bytes // 2:
+            return
+        old = self._entries.pop(key, None)
+        if old is not None:
+            self._size -= len(old[1])
+        now = time.monotonic()
+        while self._entries and self._size + size > self._max_bytes:
+            _, (_, evicted) = self._entries.popitem(last=False)
+            self._size -= len(evicted)
+        self._entries[key] = (now + self._ttl, data)
+        self._size += size
 
 
 class _TransportSecurityMiddleware:
@@ -1065,7 +1203,11 @@ async def _build_search(app: FastAPI, settings: Settings) -> Any:
         return _development_search
     if not settings.database_url:
         raise RuntimeError("DATABASE_URL is required")
-    pool = await create_pool(settings.database_url)
+    pool = await create_pool(
+        settings.database_url,
+        min_size=settings.db_pool_min_size,
+        max_size=settings.db_pool_max_size,
+    )
     try:
         async with pool.acquire() as connection:
             await apply_migrations(connection)
@@ -1089,6 +1231,8 @@ async def _build_search(app: FastAPI, settings: Settings) -> Any:
         statement_timeout_ms=settings.search_statement_timeout_ms,
         max_page_depth=settings.search_max_page_depth,
         count_cap=settings.search_count_cap,
+        max_concurrent_searches=settings.search_slots,
+        queue_wait_seconds=settings.search_queue_wait_seconds,
     )
     app.state.search_service = service
     return service.search_clauses

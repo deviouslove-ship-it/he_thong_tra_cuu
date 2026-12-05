@@ -1,6 +1,7 @@
 import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import {
   AlertTriangle,
+  BookOpen,
   Building2,
   ChevronDown,
   Clock3,
@@ -103,6 +104,7 @@ const ADMIN_TAB_TITLES: Record<AdminTab, string> = {
   documents: "Tài liệu & Duyệt nguồn",
   effectivity: "Hiệu lực văn bản",
   conflicts: "Thẩm định mâu thuẫn",
+  concepts: "Từ điển khái niệm",
   authority_rules: "Thứ bậc văn bản",
   categories: "Danh mục",
   users: "Tài khoản & Phân quyền",
@@ -595,6 +597,22 @@ export default function App() {
                 >
                   <AlertTriangle aria-hidden="true" className="ui-icon" size={17} strokeWidth={1.75} />
                   <span className="sidebar-item-label">Thẩm định mâu thuẫn</span>
+                </button>
+              )}
+              {canReview && (
+                <button
+                  aria-current={surface === "admin" && adminTab === "concepts" ? "page" : undefined}
+                  className={
+                    surface === "admin" && adminTab === "concepts"
+                      ? "sidebar-item active"
+                      : "sidebar-item"
+                  }
+                  onClick={() => openAdminSection("concepts")}
+                  title="Từ điển khái niệm"
+                  type="button"
+                >
+                  <BookOpen aria-hidden="true" className="ui-icon" size={17} strokeWidth={1.75} />
+                  <span className="sidebar-item-label">Từ điển khái niệm</span>
                 </button>
               )}
               {isSysAdmin && (

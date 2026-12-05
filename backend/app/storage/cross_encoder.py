@@ -34,10 +34,37 @@ def validate_loopback_url(url: str) -> str:
 
 
 class CrossEncoderClient:
-    def __init__(self, url: str, *, timeout_seconds: float, instruction: str | None = None):
+    def __init__(
+        self,
+        url: str,
+        *,
+        timeout_seconds: float,
+        instruction: str | None = None,
+        http_client: httpx.AsyncClient | None = None,
+    ):
         self._url = validate_loopback_url(url)
         self._timeout = timeout_seconds
         self._instruction = instruction
+        self._owns_client = http_client is None
+        self._client: httpx.AsyncClient | None = http_client
+
+    def _get_client(self) -> httpx.AsyncClient:
+        if self._client is None:
+            self._client = httpx.AsyncClient(
+                timeout=self._timeout,
+                trust_env=False,
+                limits=httpx.Limits(
+                    max_connections=32,
+                    max_keepalive_connections=16,
+                    keepalive_expiry=30.0,
+                ),
+            )
+        return self._client
+
+    async def close(self) -> None:
+        if self._owns_client and self._client is not None:
+            await self._client.aclose()
+            self._client = None
 
     async def score(self, query: str, documents: list[str]) -> list[float]:
         if not documents or len(documents) > MAX_DOCUMENTS:
@@ -46,10 +73,12 @@ class CrossEncoderClient:
         if self._instruction:
             body["instruction"] = self._instruction
         try:
-            async with httpx.AsyncClient(timeout=self._timeout, trust_env=False) as client:
-                response = await client.post(f"{self._url}/rerank", json=body)
-                response.raise_for_status()
-                scores = response.json().get("scores")
+            client = self._get_client()
+            response = await client.post(
+                f"{self._url}/rerank", json=body, timeout=self._timeout
+            )
+            response.raise_for_status()
+            scores = response.json().get("scores")
         except (httpx.HTTPError, ValueError) as exc:
             raise CrossEncoderError(type(exc).__name__) from exc
         if (not isinstance(scores, list) or len(scores) != len(documents)

@@ -880,4 +880,27 @@ def test_authority_extraction_trims_clause_tail_deduplicates_and_matches_variant
     )
     assert explanation.count("Bộ Quốc phòng") == 1
 
+    # Soft line-wrapped "ban\nhành" and trailing "ban" verb fragments must not leak into authority.
+    wrapped_node = LogicalNode(
+        primary_node_id=uuid4(),
+        member_node_ids=(uuid4(),),
+        node_type="clause",
+        structural_key="dieu:2/khoan:1",
+        raw_path="000002:dieu:2/khoan:1",
+        citation_label="Khoản 1 Điều 2",
+        label_original="1.",
+        text_original=(
+            "Thông tư do Bộ trưởng Bộ Công an ban\nhành quy định chi tiết thi hành. "
+            "Trường hợp Bộ trưởng Bộ Công an ban hành văn bản sửa đổi "
+            "thì thực hiện theo quy định mới."
+        ),
+        text_folded="",
+        page_start=1,
+        page_end=1,
+        ordinal=2,
+    )
+    wrapped_auth = _extract_authority_map(wrapped_node)
+    assert list(wrapped_auth.values()) == ["Bộ trưởng Bộ Công an"]
+    assert all(not label.lower().endswith(" ban") for label in wrapped_auth.values())
+
 

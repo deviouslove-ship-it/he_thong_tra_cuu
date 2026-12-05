@@ -17,8 +17,9 @@ _Result = TypeVar("_Result")
 
 
 class QueryExecution:
-    def __init__(self) -> None:
-        self._slots = asyncio.Semaphore(8)
+    def __init__(self, *, max_concurrent: int = 8, wait_seconds: float = 0.1) -> None:
+        self._slots = asyncio.Semaphore(max(1, int(max_concurrent)))
+        self._wait_seconds = max(0.05, float(wait_seconds))
         self._active: dict[tuple[str, str, str], asyncio.Future[Any]] = {}
 
     async def run(
@@ -28,7 +29,9 @@ class QueryExecution:
         cancelled: Callable[[], bool] | None = None,
     ) -> _Result:
         key = (principal_id, session_id, turn_id or uuid4().hex)
-        async with operation_slot(self._slots, "QUERY_BUSY"):
+        async with operation_slot(
+            self._slots, "QUERY_BUSY", wait_seconds=self._wait_seconds
+        ):
             if cancelled is not None and cancelled():
                 raise api_error(409, "TURN_CANCELLED")
             if key in self._active:

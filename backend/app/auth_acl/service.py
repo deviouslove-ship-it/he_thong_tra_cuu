@@ -217,7 +217,12 @@ async def resolve_token(
             """SELECT u.id, u.username, u.display_name, u.must_change_password,
                       u.clearance_rank, u.clearance_expires_at, u.all_categories,
                       s.token_hash, s.expires_at, s.last_activity_at,
-                      s.clearance_rank_snapshot
+                      s.clearance_rank_snapshot,
+                      COALESCE(
+                        (SELECT array_agg(ur.role_code ORDER BY ur.role_code)
+                         FROM user_roles ur WHERE ur.user_id = u.id),
+                        ARRAY[]::text[]
+                      ) AS roles
                FROM auth_sessions s JOIN users u ON u.id = s.user_id
                WHERE s.token_hash = $1 AND s.revoked_at IS NULL
                  AND s.expires_at > now() AND u.disabled_at IS NULL""",
@@ -243,12 +248,18 @@ async def resolve_token(
             )
             return None
         if eff_clearance >= 1:
-            await connection.execute(
-                "UPDATE auth_sessions SET last_activity_at = $2 WHERE token_hash = $1",
-                digest,
-                now,
-            )
-        roles = await _roles(connection, row["id"])
+            throttle_seconds = min(30.0, max(1.0, secret_idle_timeout_seconds / 4.0))
+            if (
+                last_activity is None
+                or (now - last_activity).total_seconds() >= throttle_seconds
+            ):
+                await connection.execute(
+                    "UPDATE auth_sessions SET last_activity_at = $2 WHERE token_hash = $1",
+                    digest,
+                    now,
+                )
+        raw_roles = row.get("roles") if isinstance(row, dict) else row["roles"]
+        roles = frozenset(str(code) for code in (raw_roles or ()))
     return SessionUser(
         user_id=row["id"], username=row["username"], display_name=row["display_name"],
         roles=roles, must_change_password=row["must_change_password"],

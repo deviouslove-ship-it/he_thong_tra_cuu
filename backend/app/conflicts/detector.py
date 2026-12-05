@@ -267,7 +267,7 @@ _AGENCY_TITLE_RE = re.compile(
 )
 _AGENCY_STOP_SPLIT_RE = re.compile(
     r"(?<!\w)(?:"
-    r"quyết định|cấp phép|cấp|phê duyệt|thẩm định|thu hồi|kiểm tra|ban hành|thanh tra|"
+    r"quyết định|cấp phép|cấp|phê duyệt|thẩm định|thu hồi|kiểm tra|ban\s+hành|ban\s+bố|thanh tra|"
     r"thực hiện|quy định|hướng dẫn|có trách nhiệm|chịu trách nhiệm|chủ trì|phối hợp|báo cáo|"
     r"tổ chức|xem xét|giải quyết|tiếp nhận|quản lý|nộp|gửi|thuộc|trực\s+thuộc|"
     r"tại|theo|của|cho|đối với|là|phải|được|không|trên|trong|về|và các|hoặc|"
@@ -286,7 +286,8 @@ _AGENCY_STOP_SPLIT_RE = re.compile(
     r")(?!\w)"
 )
 _AGENCY_TRAILING_NOISE_RE = re.compile(
-    r"(?i)(?:\s+(?:và|hoặc|của|về|tại|trong|cho|với|là|có|thì|để|do|từ|đến|khi|nếu|theo|này|đó))+$"
+    r"(?i)(?:\s+(?:và|hoặc|của|về|tại|trong|cho|với|là|có|thì|để|do|"
+    r"từ|đến|khi|nếu|theo|này|đó|(?<!ủy )(?<!Ủy )ban))+$"
 )
 
 
@@ -1139,7 +1140,13 @@ def _extract_authority_map(node: LogicalNode) -> dict[str, str]:
                     raw_folded
                 )
 
-    normalized_orig = normalize_text(authority_text)
+    # Unwrap soft PDF line breaks before lowercase continuation words so multi-word verbs
+    # like "ban\nhành" or "quy\nđịnh" split cleanly instead of leaving trailing fragments.
+    normalized_orig = re.sub(
+        r"[ \t]*\n[ \t]*(?=[a-zà-ỹđ])",
+        " ",
+        normalize_text(authority_text),
+    )
     pos = 0
     while True:
         agency_match = _AGENCY_TITLE_RE.search(normalized_orig, pos)

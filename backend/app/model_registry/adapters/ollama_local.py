@@ -50,13 +50,15 @@ def native_base_url(endpoint: str) -> str:
     return urlunsplit((parsed.scheme.lower(), parsed.netloc, base_path, "", ""))
 
 
-def _resolve_think(params: dict[str, Any]) -> bool | None:
+def _resolve_think(params: dict[str, Any]) -> bool:
     explicit = params.get("think")
     if isinstance(explicit, bool):
         return explicit
-    if params.get("reasoning_effort") == "none":
-        return False
-    return None
+    if params.get("reasoning_effort") in {"low", "medium", "high"}:
+        return True
+    # Default to think=False on local Qwen3/Qwen3.5 profiles to prevent hidden
+    # reasoning tokens from inflating latency under concurrent load.
+    return False
 
 
 def _resolve_format(params: dict[str, Any]) -> str | dict[str, Any] | None:

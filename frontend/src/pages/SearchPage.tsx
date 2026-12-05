@@ -54,6 +54,7 @@ const QUERY_MAX_CHARS = 500;
 
 const ERROR_MESSAGES: Record<string, string> = {
   SEARCH_BUSY: "Máy chủ đang xử lý nhiều lượt tìm kiếm. Hãy thử lại sau vài giây.",
+  AUDIT_UNAVAILABLE: "Hệ thống nhật ký kiểm toán tạm thời không khả dụng; từ chối trả dữ liệu mật.",
   QUERY_TOO_LONG: `Câu tìm kiếm quá dài. Rút gọn dưới ${QUERY_MAX_CHARS} ký tự.`,
   TOO_MANY_TERMS: "Câu tìm kiếm có quá nhiều từ. Giữ tối đa 20 từ.",
   RATE_LIMITED: "Bạn tìm kiếm quá nhanh. Thử lại sau vài giây.",
@@ -73,12 +74,13 @@ interface SearchForm {
   publicationFrom: string;
   publicationTo: string;
   display: "default" | "all" | "history";
+  aiExpand: boolean;
 }
 
 const EMPTY_FORM: SearchForm = {
   q: "", kind: "semantic", categoryIds: [], classificationLevels: [],
   docType: "", asOfDate: "", publicationFrom: "", publicationTo: "",
-  display: "default",
+  display: "default", aiExpand: false,
 };
 
 /** Links of the former search page (?q=…&mode=phrase&category_id=…) keep working. */
@@ -272,6 +274,7 @@ export function SearchPage({
         ...(next.publicationTo ? { publication_date_to: next.publicationTo } : {}),
         view: "documents", page_size: pageSize, clauses_per_document: 3,
         tier: RELEVANT_TIERS,
+        ...(next.kind === "semantic" && next.aiExpand ? { ai_expand: true } : {}),
       }, { signal: controller.signal });
       if (controller.signal.aborted || seq !== searchSeqRef.current) return;
       setStatusFilter("");
@@ -594,6 +597,18 @@ export function SearchPage({
                   ))}
                 </div>
                 {kindHint && <small className="evidence-meta">{kindHint}</small>}
+                {form.kind === "semantic" && (
+                  <label className="checkbox-row">
+                    <input
+                      checked={form.aiExpand}
+                      onChange={(event) => update({ aiExpand: event.target.checked })}
+                      type="checkbox"
+                    />
+                    <span className="evidence-meta">
+                      Gợi ý thêm khái niệm mở rộng bằng AI (chậm hơn, chỉ bật khi cần)
+                    </span>
+                  </label>
+                )}
               </fieldset>
               {!filtersOpen && (
                 <button

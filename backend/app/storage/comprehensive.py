@@ -31,6 +31,7 @@ from typing import Any
 from uuid import UUID, uuid4
 
 from ..audit import append_audit
+from ..audit_batch import AuditBatchWriter, AuditUnavailableError
 from ..effectivity.store import CLAUSE_LEVEL_WARNING, clause_view, load_effectivity
 from ..schemas import EffectivityView
 from ..vietnamese_nlp.unicode_norm import canonical_document_number, fold_text
@@ -38,7 +39,7 @@ from ..workflow.chat_answer import display_title, kind_label
 from . import search as search_module
 from .authorized_search import parse_classification_rank_filter
 from .cross_encoder import CrossEncoderClient, CrossEncoderError
-from .embeddings import active_index, semantic_candidates
+from .embeddings import active_index, format_query_for_embedding, semantic_candidates
 from .lookup_visibility import lookup_revision
 from .relevance import TIER_ORDER, QueryTerms, analyze_terms, assess, unit_weights, word_plan
 from .search import SearchQuery, SearchQueryError, SearchService, parse_search_query
@@ -146,6 +147,7 @@ class Candidate:
     document_id: str
     ranks: dict[str, int] = field(default_factory=dict)
     rrf: float = 0.0
+    semantic_similarity: float | None = None
     rerank_score: float | None = None
     section: str = "all"
     status: str = "unknown"
@@ -248,6 +250,8 @@ class ComprehensiveRequest:
     # L31: publication-date range filter on the approved version's publication_date.
     publication_date_from: date | None = None
     publication_date_to: date | None = None
+    # Opt-in LLM query expansion (defaults to server setting, False for high concurrency).
+    ai_expand: bool | None = None
 
 
 class ComprehensiveSearch:
@@ -264,20 +268,34 @@ class ComprehensiveSearch:
         concept_min_terms: int,
         statement_timeout_ms: int = 5000,
         cross_encoder: CrossEncoderClient | None = None,
+        audit_writer: AuditBatchWriter | None = None,
+        ai_expand_default: bool = False,
+        max_concurrent_searches: int = 8,
+        queue_wait_seconds: float = 3.0,
+        max_result_sets: int = 2000,
     ) -> None:
         self.search = search
         self.runtime = runtime
         # Experimental local reranker; None keeps the Registry "rerank" stage (default).
         self.cross_encoder = cross_encoder
+        self._audit_writer = audit_writer or getattr(search, "_audit_writer", None)
+        self.ai_expand_default = ai_expand_default
         self.semantic_top_n = semantic_top_n
         self.semantic_relative_threshold = semantic_relative_threshold
         self.rerank_top_n = rerank_top_n
         self.rerank_batch_size = rerank_batch_size
         self.concept_min_terms = concept_min_terms
-        self.store = ResultSetStore(result_set_ttl_seconds)
+        self.store = ResultSetStore(result_set_ttl_seconds, total=max(100, int(max_result_sets)))
         self._timeout_ms = statement_timeout_ms
-        self._slots = asyncio.Semaphore(4)
+        self._slots = asyncio.Semaphore(max(1, int(max_concurrent_searches)))
+        self._queue_wait_seconds = max(0.05, float(queue_wait_seconds))
         self._ai_concept_cache: OrderedDict[str, tuple[float, list[str]]] = OrderedDict()
+        self._embed_cache: OrderedDict[tuple[str, str, str], tuple[float, list[float]]] = (
+            OrderedDict()
+        )
+        self._embed_inflight: dict[
+            tuple[str, str, str], asyncio.Future[tuple[list[float] | None, str | None]]
+        ] = {}
 
     # ---------------------------------------------------------------- run
     async def run(self, principal_id: UUID, request: ComprehensiveRequest) -> ResultSet:
@@ -300,6 +318,8 @@ class ComprehensiveSearch:
         channels = tuple(item for item in request.channels if item in CHANNELS) or CHANNELS
         query_vector: list[float] | None = None
         semantic_note: str | None = None
+        cached_index: Any = None
+        index_loaded = False
         # L15: a bare document number is answered by the exact channel; embedding it
         # only adds noise and latency.
         bare_number = bool(parsed.document_number and terms.empty)
@@ -310,10 +330,11 @@ class ComprehensiveSearch:
             need_semantic = "semantic" in channels and self.runtime is not None
             if need_semantic:
                 sem_text = (request.semantic_query or request.query)[:2000]
-                (query_vector, semantic_note), concepts = await asyncio.gather(
-                    self._query_vector(sem_text, principal_id),
+                (cached_index, query_vector, semantic_note), concepts = await asyncio.gather(
+                    self._query_vector_with_index(sem_text, principal_id),
                     self._concepts(parsed, request, channels, principal_id),
                 )
+                index_loaded = True
             else:
                 concepts = await self._concepts(parsed, request, channels, principal_id)
         async with self._connection(
@@ -341,6 +362,7 @@ class ComprehensiveSearch:
             )
             scope = await self._scope(connection, versions, request)
             ranked: dict[str, list[tuple[str, str]]] = {name: [] for name in CHANNELS}
+            semantic_scores: dict[str, float] = {}
             channel_info: dict[str, dict[str, Any]] = {}
             if versions and "exact" in channels:
                 exact_versions = versions
@@ -360,7 +382,7 @@ class ComprehensiveSearch:
                 )
                 channel_info["exact"] = info
             if versions and "semantic" in channels:
-                index = await active_index(connection)
+                index = cached_index if index_loaded else await active_index(connection)
                 info = {"available": bool(index is not None and query_vector is not None),
                         "cap": self.semantic_top_n,
                         "relative_threshold": self.semantic_relative_threshold,
@@ -410,6 +432,7 @@ class ComprehensiveSearch:
                         and hit[2] >= SEMANTIC_MIN_COSINE
                     ]
                     ranked["semantic"] = [(node, doc) for node, doc, _ in kept]
+                    semantic_scores = {node: float(sim) for node, _, sim in kept}
                     info["returned"] = len(hits)
                     info["top_similarity"] = round(top, 4)
                 channel_info["semantic"] = info
@@ -425,10 +448,11 @@ class ComprehensiveSearch:
                     "note": (f"Chưa tìm {len(skipped)} khái niệm mở rộng do hết thời gian: "
                              + ", ".join(skipped)) if skipped else None,
                 }
+            channel_weights = _channel_weights(parsed, request)
             stable_keys: dict[str, tuple[int, str, str, int, int, str]] = {}
             first_pass = {name: ranked[name] for name in ("exact", "semantic", "concept")}
             await _load_stable_keys(connection, stable_keys, first_pass)
-            fused = _rrf(first_pass, stable_keys)
+            fused = _rrf(first_pass, stable_keys, weights=channel_weights)
             if versions and "relation" in channels:
                 top_documents = list(dict.fromkeys(item.document_id for item in fused))[
                     :RELATION_DOCUMENTS]
@@ -439,7 +463,11 @@ class ComprehensiveSearch:
                                             "count": len(ranked["relation"])}
             all_channels = {name: ranked[name] for name in CHANNELS}
             await _load_stable_keys(connection, stable_keys, all_channels)
-            fused = _rrf(all_channels, stable_keys)
+            fused = _rrf(all_channels, stable_keys, weights=channel_weights)
+            if semantic_scores:
+                for item in fused:
+                    if item.node_id in semantic_scores:
+                        item.semantic_similarity = semantic_scores[item.node_id]
             documents, nodes, data_date = await load_effectivity(
                 connection, document_ids=[item.document_id for item in fused],
                 node_ids=[item.node_id for item in fused], as_of=as_of,
@@ -449,15 +477,28 @@ class ComprehensiveSearch:
             assess_inputs = await self._fetch_assess_inputs(
                 connection, terms, fused, versions, number_key=parsed.document_number
             )
+            max_result_rank = 0
+            if eff_clearance >= 1 and fused:
+                doc_uuids = list({UUID(item.document_id) for item in fused})
+                max_result_rank = int(
+                    await connection.fetchval(
+                        "SELECT COALESCE(MAX(d.classification_rank), 0) "
+                        "FROM documents d WHERE d.id = ANY($1::uuid[])",
+                        doc_uuids,
+                    )
+                    or 0
+                )
         assessed = await self._score_assess_inputs(
             assess_inputs, terms, fused, concepts,
             number_key=parsed.document_number, query_text=parsed.original,
         )
         await self._check_revision(self.search._pool, revision)
+        prefetched_rows = assess_inputs[1] if assess_inputs is not None else None
         rerank_started = time.perf_counter()
         ranking = await self._rerank(
             parsed.original, fused, principal_id, request.rerank,
             clearance_rank=max(0, eff_clearance),
+            prefetched_rows=prefetched_rows,
         )
         ranking["backend"] = "cross_encoder" if self.cross_encoder is not None else "llm"
         ranking["duration_ms"] = round((time.perf_counter() - rerank_started) * 1000, 1)
@@ -525,8 +566,15 @@ class ComprehensiveSearch:
             publication_date_from=request.publication_date_from,
             publication_date_to=request.publication_date_to,
         )
+        distinct_doc_ids = list(dict.fromkeys(item.document_id for item in fused))[:50]
+        await self._audit(
+            principal_id,
+            parsed,
+            summary,
+            max_classification_rank=max_result_rank,
+            document_ids=distinct_doc_ids,
+        )
         self.store.put(result)
-        await self._audit(principal_id, parsed, summary)
         return result
 
     async def _assess(
@@ -593,7 +641,9 @@ class ComprehensiveSearch:
                         headings.append(row["label_original"])
                     found = assess(terms, plan, text=row["text_original"],
                                    headings=headings, title=row["title"] or "",
-                                   ranks=item.ranks, approved_concept=approved)
+                                   ranks=item.ranks, approved_concept=approved,
+                                   semantic_similarity=item.semantic_similarity,
+                                   rerank_score=item.rerank_score)
                     item.tier, item.match = found.tier, found.match
                     item.relevance = found.score
                     item.matched = tuple(found.matched)
@@ -621,34 +671,79 @@ class ComprehensiveSearch:
 
         return await asyncio.to_thread(work)
 
-    async def _query_vector(
+    async def _query_vector_with_index(
         self, query: str, principal_id: UUID
-    ) -> tuple[list[float] | None, str | None]:
-        """Embed the query with the model of the active index, never another one.
-
-        While an administrator rebuilds the index with a new model, the old index and
-        its own profile keep serving search; vectors from different models are not
-        comparable, so a model that no longer matches the index disables the channel.
-        """
-
+    ) -> tuple[Any, list[float] | None, str | None]:
+        """Load active index once, coalesce identical in-flight queries, and LRU-cache vectors."""
         pool = getattr(self.search, "_pool", None)
         index = None
         if pool is not None:
             async with pool.acquire() as connection:
                 index = await active_index(connection)
         if index is None:
-            return None, None
-        outcome = await self.runtime.embed(
-            [query], principal_id=principal_id, profile_key=index["profile_key"] or None,
+            return None, None, None
+        formatted = format_query_for_embedding(query, index["model_id"])
+        cache_key = (
+            str(index["model_id"]),
+            str(index["model_revision"] or ""),
+            " ".join(formatted.split())[:500],
         )
-        vector = outcome.vectors[0] if outcome.vectors else None
-        if vector is None:
-            return None, "Chưa có model embedding sẵn sàng; kênh theo nghĩa không chạy."
-        if (outcome.model_id != index["model_id"] or len(vector) != int(index["dimensions"])
-                or (outcome.revision or "") != (index["model_revision"] or "")):
-            return None, ("Model embedding hiện tại khác model đã tạo chỉ mục vector; kênh "
-                          "theo nghĩa tạm dừng đến khi quản trị viên tạo lại chỉ mục.")
-        return vector, None
+        now = time.monotonic()
+        cached = self._embed_cache.get(cache_key)
+        if cached is not None and now - cached[0] < 600.0:
+            self._embed_cache.move_to_end(cache_key)
+            return index, cached[1], None
+
+        inflight = self._embed_inflight.get(cache_key)
+        if inflight is not None:
+            vector, note = await asyncio.shield(inflight)
+            return index, vector, note
+
+        loop = asyncio.get_running_loop()
+        future: asyncio.Future[tuple[list[float] | None, str | None]] = loop.create_future()
+        self._embed_inflight[cache_key] = future
+        try:
+            outcome = await self.runtime.embed(
+                [formatted], principal_id=principal_id, profile_key=index["profile_key"] or None,
+            )
+            vector = outcome.vectors[0] if outcome.vectors else None
+            if vector is None:
+                err_note: str | None = (
+                    "Chưa có model embedding sẵn sàng; kênh theo nghĩa không chạy."
+                )
+                result: tuple[list[float] | None, str | None] = (None, err_note)
+            elif (
+                outcome.model_id != index["model_id"]
+                or len(vector) != int(index["dimensions"])
+                or (outcome.revision or "") != (index["model_revision"] or "")
+            ):
+                err_note = (
+                    "Model embedding hiện tại khác model đã tạo chỉ mục vector; kênh "
+                    "theo nghĩa tạm dừng đến khi quản trị viên tạo lại chỉ mục."
+                )
+                result = (None, err_note)
+            else:
+                self._embed_cache[cache_key] = (now, vector)
+                self._embed_cache.move_to_end(cache_key)
+                while len(self._embed_cache) > 1024:
+                    self._embed_cache.popitem(last=False)
+                result = (vector, None)
+            if not future.done():
+                future.set_result(result)
+            return index, result[0], result[1]
+        except Exception as exc:
+            if not future.done():
+                future.set_exception(exc)
+            raise
+        finally:
+            self._embed_inflight.pop(cache_key, None)
+
+    async def _query_vector(
+        self, query: str, principal_id: UUID
+    ) -> tuple[list[float] | None, str | None]:
+        """Embed the query with the model of the active index, never another one."""
+        _, vector, note = await self._query_vector_with_index(query, principal_id)
+        return vector, note
 
     # ------------------------------------------------------------- paging
     def filtered(
@@ -872,9 +967,11 @@ class ComprehensiveSearch:
         self, principal_id: UUID, *, clearance_rank: int | None = None
     ) -> AsyncIterator[Any]:
         try:
-            await asyncio.wait_for(self._slots.acquire(), timeout=2.0)
+            await asyncio.wait_for(self._slots.acquire(), timeout=self._queue_wait_seconds)
         except TimeoutError as exc:
-            raise SearchQueryError("SEARCH_BUSY", 429) from exc
+            raise SearchQueryError(
+                "SEARCH_BUSY", 429, details={"retry_after_seconds": 2}
+            ) from exc
         try:
             async with asyncio.timeout(max(35.0, self._timeout_ms * 3 / 1000)):
                 async with self.search._pool.acquire() as connection:
@@ -969,7 +1066,10 @@ class ComprehensiveSearch:
                      "status": row["status"],
                      "selected": fold_text(row["expansion"]) not in excluded}
                     for row in rows]
-        if len(concepts) < self.concept_min_terms and self.runtime is not None:
+        use_ai_expand = (
+            self.ai_expand_default if request.ai_expand is None else bool(request.ai_expand)
+        )
+        if use_ai_expand and len(concepts) < self.concept_min_terms and self.runtime is not None:
             concepts += await self._ai_concepts(parsed, principal_id, excluded)
         seen: set[str] = set()
         unique: list[dict[str, Any]] = []
@@ -1210,6 +1310,7 @@ class ComprehensiveSearch:
     async def _rerank(
         self, question: str, fused: list[Candidate], principal_id: UUID, enabled: bool,
         *, clearance_rank: int | None = None,
+        prefetched_rows: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         """D6: batches over the first N candidates; the rest keep their RRF order."""
 
@@ -1220,9 +1321,13 @@ class ComprehensiveSearch:
         head = fused[: self.rerank_top_n]
         if self.cross_encoder is not None:
             return await self._rerank_cross_encoder(
-                question, fused, head, principal_id=principal_id, clearance_rank=clearance_rank
+                question, fused, head, principal_id=principal_id,
+                clearance_rank=clearance_rank, prefetched_rows=prefetched_rows,
             )
-        texts = await self._head_texts(principal_id, head, clearance_rank=clearance_rank)
+        texts = await self._resolve_head_texts(
+            principal_id, head, clearance_rank=clearance_rank,
+            prefetched_rows=prefetched_rows,
+        )
         scored = 0
         for start in range(0, len(head), self.rerank_batch_size):
             batch = head[start: start + self.rerank_batch_size]
@@ -1291,15 +1396,39 @@ class ComprehensiveSearch:
                 )
             }
 
+    async def _resolve_head_texts(
+        self,
+        principal_id: UUID,
+        head: list[Candidate],
+        *,
+        clearance_rank: int | None = None,
+        prefetched_rows: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        if prefetched_rows and all(item.node_id in prefetched_rows for item in head):
+            return {
+                item.node_id: {
+                    "id": item.node_id,
+                    "label": prefetched_rows[item.node_id].get("label_original") or "",
+                    "document_number": prefetched_rows[item.node_id].get("document_number") or "",
+                    "text_original": prefetched_rows[item.node_id].get("text_original") or "",
+                }
+                for item in head
+            }
+        return await self._head_texts(principal_id, head, clearance_rank=clearance_rank)
+
     async def _rerank_cross_encoder(
         self, question: str, fused: list[Candidate], head: list[Candidate], *,
         principal_id: UUID, clearance_rank: int | None = None,
+        prefetched_rows: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         """Experimental: score the head with the local Qwen3-Reranker, keep the rest as is."""
 
         assert self.cross_encoder is not None
         total = len(fused)
-        texts = await self._head_texts(principal_id, head, clearance_rank=clearance_rank)
+        texts = await self._resolve_head_texts(
+            principal_id, head, clearance_rank=clearance_rank,
+            prefetched_rows=prefetched_rows,
+        )
 
         def document(item: Candidate) -> str:
             row = texts.get(item.node_id)
@@ -1323,35 +1452,74 @@ class ComprehensiveSearch:
         fused[: len(head)] = reranked
         return {"reranked": True, "reranked_count": len(head), "total": total}
 
-    async def _audit(self, principal_id: UUID, parsed: SearchQuery,
-                     summary: dict[str, Any]) -> None:
+    async def _audit(
+        self,
+        principal_id: UUID,
+        parsed: SearchQuery,
+        summary: dict[str, Any],
+        *,
+        max_classification_rank: int = 0,
+        document_ids: list[str] | None = None,
+    ) -> None:
         import hashlib
 
+        is_classified = max_classification_rank >= 1
+        metadata = {
+            "query_sha256": hashlib.sha256(parsed.original.encode("utf-8")).hexdigest(),
+            "totals": summary["totals"],
+            "channels": {
+                name: summary["channels"][name]["count"] for name in CHANNELS
+            },
+            "reranked": summary["ranking"]["reranked"],
+            "duration_ms": summary["duration_ms"],
+            "max_classification_rank": max_classification_rank,
+            "document_ids": list(document_ids or [])[:50],
+        }
+        if self._audit_writer is not None:
+            try:
+                await self._audit_writer.enqueue(
+                    principal_id=principal_id,
+                    action="search.comprehensive",
+                    target_type="search",
+                    target_id=None,
+                    metadata=metadata,
+                    durable=is_classified,
+                    timeout_seconds=5.0 if is_classified else 0.5,
+                )
+            except AuditUnavailableError as exc:
+                raise SearchQueryError("AUDIT_UNAVAILABLE", 503) from exc
+            return
         try:
-            async with asyncio.timeout(0.5), self.search._pool.acquire() as connection:
+            wait = 5.0 if is_classified else 0.5
+            async with asyncio.timeout(wait), self.search._pool.acquire() as connection:
                 async with connection.transaction():
                     await append_audit(
                         connection, principal_id=principal_id, action="search.comprehensive",
                         target_type="search", target_id=None,
-                        metadata={
-                            "query_sha256": hashlib.sha256(
-                                parsed.original.encode("utf-8")).hexdigest(),
-                            "totals": summary["totals"],
-                            "channels": {name: summary["channels"][name]["count"]
-                                         for name in CHANNELS},
-                            "reranked": summary["ranking"]["reranked"],
-                            "duration_ms": summary["duration_ms"],
-                        },
+                        metadata=metadata,
                     )
-        except Exception:  # audit never turns a read into a failure
+        except Exception as exc:
+            if is_classified:
+                raise SearchQueryError("AUDIT_UNAVAILABLE", 503) from exc
             _LOG.warning("comprehensive search audit failed", exc_info=True)
+
+
+def _channel_weights(
+    parsed: SearchQuery, request: ComprehensiveRequest
+) -> dict[str, float]:
+    """Intent-aware channel weighting for RRF fusion."""
+    if parsed.document_number or parsed.is_phrase or request.mode == "phrase":
+        return {"exact": 1.35, "semantic": 0.9, "concept": 0.95, "relation": 0.95}
+    return {"exact": 1.0, "semantic": 1.15, "concept": 1.05, "relation": 0.9}
 
 
 def _rrf(
     channels: dict[str, list[tuple[str, str]]],
     keys: dict[str, tuple[int, str, str, int, int, str]] | None = None,
+    *,
+    weights: dict[str, float] | None = None,
 ) -> list[Candidate]:
-    """Reciprocal rank fusion (k = 60, unchanged).
+    """Reciprocal rank fusion (k = 60, optional intent-aware channel weights).
 
     Equal scores are ordered by best single rank, then by the clause's stable key
     (document number, file hash, position of the Điều/Khoản/Điểm in the text), so the
@@ -1360,13 +1528,15 @@ def _rrf(
     """
 
     stable = keys or {}
+    channel_weights = weights or {}
     found: dict[str, Candidate] = {}
     for name, hits in channels.items():
+        w = float(channel_weights.get(name, 1.0))
         for rank, (node, document) in enumerate(hits, start=1):
             item = found.setdefault(node, Candidate(node_id=node, document_id=document))
             if name not in item.ranks:
                 item.ranks[name] = rank
-                item.rrf += 1.0 / (RRF_K + rank)
+                item.rrf += w / (RRF_K + rank)
     return sorted(found.values(), key=lambda item: (
         -item.rrf, min(item.ranks.values()), stable.get(item.node_id, NO_STABLE_KEY),
         item.node_id))

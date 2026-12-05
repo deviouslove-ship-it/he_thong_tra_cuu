@@ -52,12 +52,14 @@ class OpenAICompatibleAdapter:
         max_tokens: int = 2_048,
         api_key: str | None = None,
         transport: httpx.AsyncBaseTransport | None = None,
+        http_client: httpx.AsyncClient | None = None,
     ) -> None:
         self.timeout_seconds = timeout_seconds
         self.max_response_bytes = max_response_bytes
         self.max_tokens = max_tokens
         self.api_key = api_key
         self.transport = transport
+        self.http_client = http_client
         # (prompt_tokens, completion_tokens) of the last generate() call, when reported.
         self.last_usage: tuple[int | None, int | None] = (None, None)
 
@@ -85,6 +87,14 @@ class OpenAICompatibleAdapter:
         effort = params.get("reasoning_effort")
         if effort in _REASONING_EFFORTS:
             payload["reasoning_effort"] = effort
+        # llama-server (llama.cpp CUDA native) & vLLM OpenAI-compatible thinking control.
+        raw_ctk = params.get("chat_template_kwargs")
+        if isinstance(raw_ctk, dict):
+            payload["chat_template_kwargs"] = dict(raw_ctk)
+        elif params.get("think") is False:
+            payload["chat_template_kwargs"] = {"enable_thinking": False}
+        elif params.get("think") is True:
+            payload["chat_template_kwargs"] = {"enable_thinking": True}
         for name in ("temperature", "top_p"):
             value = params.get(name)
             if isinstance(value, int | float) and not isinstance(value, bool):
@@ -228,37 +238,36 @@ class OpenAICompatibleAdapter:
                 url = urlunsplit(
                     (parsed.scheme, authority, parsed.path, parsed.query, parsed.fragment)
                 )
+            req_timeout = httpx.Timeout(
+                self.timeout_seconds,
+                connect=min(_CONNECT_TIMEOUT_SECONDS, self.timeout_seconds),
+            )
             async with asyncio.timeout(self.timeout_seconds):
+                if self.http_client is not None:
+                    return await self._stream_once(
+                        self.http_client,
+                        method,
+                        url,
+                        headers=headers,
+                        json_body=json_body,
+                        extensions=extensions,
+                        timeout=req_timeout,
+                    )
                 async with httpx.AsyncClient(
-                    timeout=httpx.Timeout(
-                        self.timeout_seconds,
-                        connect=min(_CONNECT_TIMEOUT_SECONDS, self.timeout_seconds),
-                    ),
+                    timeout=req_timeout,
                     follow_redirects=False,
                     trust_env=False,
                     transport=self.transport,
                 ) as client:
-                    async with client.stream(
-                        method, url, headers=headers, json=json_body, extensions=extensions
-                    ) as response:
-                        if response.status_code < 200 or response.status_code >= 300:
-                            raise AdapterError(
-                                "MODEL_REQUEST_FAILED", status=response.status_code)
-                        content_length = response.headers.get("content-length")
-                        if content_length is not None:
-                            try:
-                                if int(content_length) > self.max_response_bytes:
-                                    raise AdapterError("MODEL_RESPONSE_TOO_LARGE")
-                            except ValueError:
-                                raise AdapterError("MODEL_RESPONSE_INVALID") from None
-                        chunks: list[bytes] = []
-                        total = 0
-                        async for chunk in response.aiter_bytes():
-                            total += len(chunk)
-                            if total > self.max_response_bytes:
-                                raise AdapterError("MODEL_RESPONSE_TOO_LARGE")
-                            chunks.append(chunk)
-                        return b"".join(chunks)
+                    return await self._stream_once(
+                        client,
+                        method,
+                        url,
+                        headers=headers,
+                        json_body=json_body,
+                        extensions=extensions,
+                        timeout=req_timeout,
+                    )
         except AdapterError:
             raise
         except (httpx.ConnectError, httpx.ConnectTimeout) as exc:
@@ -269,6 +278,43 @@ class OpenAICompatibleAdapter:
             raise AdapterError("MODEL_REQUEST_TIMEOUT") from exc
         except httpx.HTTPError as exc:
             raise AdapterError("MODEL_REQUEST_FAILED") from exc
+
+    async def _stream_once(
+        self,
+        client: httpx.AsyncClient,
+        method: str,
+        url: str,
+        *,
+        headers: dict[str, str],
+        json_body: dict[str, Any] | None,
+        extensions: dict[str, str],
+        timeout: httpx.Timeout,
+    ) -> bytes:
+        async with client.stream(
+            method,
+            url,
+            headers=headers,
+            json=json_body,
+            extensions=extensions,
+            timeout=timeout,
+        ) as response:
+            if response.status_code < 200 or response.status_code >= 300:
+                raise AdapterError("MODEL_REQUEST_FAILED", status=response.status_code)
+            content_length = response.headers.get("content-length")
+            if content_length is not None:
+                try:
+                    if int(content_length) > self.max_response_bytes:
+                        raise AdapterError("MODEL_RESPONSE_TOO_LARGE")
+                except ValueError:
+                    raise AdapterError("MODEL_RESPONSE_INVALID") from None
+            chunks: list[bytes] = []
+            total = 0
+            async for chunk in response.aiter_bytes():
+                total += len(chunk)
+                if total > self.max_response_bytes:
+                    raise AdapterError("MODEL_RESPONSE_TOO_LARGE")
+                chunks.append(chunk)
+            return b"".join(chunks)
 
 
 def _count(value: Any) -> int | None:

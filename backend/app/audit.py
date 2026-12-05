@@ -5,6 +5,8 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+from collections.abc import Sequence
+from datetime import timedelta
 from typing import Any
 from uuid import UUID
 
@@ -56,6 +58,53 @@ async def append_audit(
            VALUES ($1, $2, $3, $4, $5::jsonb, $6, $7, $8)""",
         principal_id, action, target_type, target_id,
         json.dumps(metadata, ensure_ascii=False), previous, digest, occurred_at,
+    )
+
+
+async def append_audit_batch(
+    connection: Any,
+    entries: Sequence[dict[str, Any]],
+) -> None:
+    """Append a batch of hash-chained audit events under a single advisory lock."""
+    if not entries:
+        return
+    await connection.execute("SELECT pg_advisory_xact_lock($1)", _LOCK_KEY)
+    previous = await connection.fetchval(
+        "SELECT event_hash FROM audit_events ORDER BY event_order DESC LIMIT 1"
+    )
+    row = await connection.fetchrow("SELECT clock_timestamp() AS now")
+    base_now = row["now"]
+    rows_to_insert: list[tuple[Any, ...]] = []
+    for idx, entry in enumerate(entries):
+        principal_id: UUID | None = entry.get("principal_id")
+        action: str = str(entry["action"])
+        target_type: str = str(entry["target_type"])
+        target_id: str | None = entry.get("target_id")
+        metadata: dict[str, Any] = entry.get("metadata") or {}
+        occurred_at = base_now + timedelta(microseconds=idx)
+        digest = _event_hash(
+            previous, principal_id, action, target_type, target_id, metadata,
+            occurred_at.isoformat(),
+        )
+        rows_to_insert.append(
+            (
+                principal_id,
+                action,
+                target_type,
+                target_id,
+                json.dumps(metadata, ensure_ascii=False),
+                previous,
+                digest,
+                occurred_at,
+            )
+        )
+        previous = digest
+    await connection.executemany(
+        """INSERT INTO audit_events
+           (principal_id, action, target_type, target_id, metadata,
+            previous_hash, event_hash, occurred_at)
+           VALUES ($1, $2, $3, $4, $5::jsonb, $6, $7, $8)""",
+        rows_to_insert,
     )
 
 

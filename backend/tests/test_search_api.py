@@ -213,14 +213,14 @@ def test_system_mode_reports_normalization_status() -> None:
     app = create_app()
     with TestClient(app) as client:
         app.state.search_normalization = {
-            "current_revision": "vietnamese-tone-v3",
+            "current_revision": "vietnamese-tone-v4",
             "total_nodes": 10,
             "stale_nodes": 2,
-            "revisions": {"vietnamese-tone-v2": 2, "vietnamese-tone-v3": 8},
+            "revisions": {"vietnamese-tone-v2": 2, "vietnamese-tone-v4": 8},
         }
         body = client.get("/api/v1/system/mode").json()
     assert body["search_normalization_status"] == "stale"
-    assert body["search_normalization_revision"] == "vietnamese-tone-v3"
+    assert body["search_normalization_revision"] == "vietnamese-tone-v4"
     assert body["search_normalization_stale_nodes"] == 2
 
 

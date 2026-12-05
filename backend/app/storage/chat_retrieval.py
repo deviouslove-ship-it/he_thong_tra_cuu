@@ -68,11 +68,12 @@ def keyword_query(question: str) -> str:
 class ChatRetrieval:
     def __init__(
         self, comprehensive: ComprehensiveSearch, *, max_documents: int = 8,
-        max_clauses: int = 4,
+        max_clauses: int = 4, rerank_enabled: bool = False,
     ) -> None:
         self.comprehensive = comprehensive
         self.max_documents = max_documents
         self.max_clauses = max_clauses
+        self.rerank_enabled = rerank_enabled
         self._rules: tuple[float, list[Rule]] | None = None
 
     @property
@@ -90,7 +91,7 @@ class ChatRetrieval:
             category_ids=(list(scope.category_ids) or None)
             if scope.scope_mode == ScopeMode.SELECTED else None,
             doc_types=list(scope.document_types) or None,
-            as_of_date=scope.as_of_date, display="default", rerank=False,
+            as_of_date=scope.as_of_date, display="default", rerank=self.rerank_enabled,
             semantic_query=question, terms_query=question,
             classification_levels=tuple(getattr(scope, "classification_levels", ()) or ()),
         ))

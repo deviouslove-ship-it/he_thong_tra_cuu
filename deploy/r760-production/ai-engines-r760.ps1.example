@@ -1,0 +1,57 @@
+# PowerShell template: launch native Windows CUDA AI engines on RTX 5880 Ada (48 GB VRAM)
+# No WSL2 / Docker required. Register each process as a Windows Service (WinSW / NSSM) in production.
+
+param(
+    [string]$LlamaServerExe = "C:\EvidenceRAG\tools\llama-cpp-cuda\llama-server.exe",
+    [string]$ChatModelGguf = "C:\EvidenceRAG\models\gguf\Qwen3.5-9B-Q4_K_M.gguf",
+    [string]$EmbedModelGguf = "C:\EvidenceRAG\models\gguf\Qwen3-Embedding-0.6B-Q8_0.gguf",
+    [string]$RerankModelGguf = "C:\EvidenceRAG\models\gguf\Qwen3-Reranker-0.6B-Q8_0.gguf"
+)
+
+$ErrorActionPreference = "Stop"
+
+# 1. Chat & Synthesis engine (port 11435) — Continuous Batching + Prefix Cache + Flash Attention + Q8 KV
+# ~18-22 GB VRAM for 12 parallel slots x 8192 context per slot (total ctx-size 98304).
+$chatArgs = @(
+    "--host", "127.0.0.1",
+    "--port", "11435",
+    "--model", $ChatModelGguf,
+    "--n-gpu-layers", "99",
+    "--parallel", "12",
+    "--ctx-size", "98304",
+    "--cont-batching",
+    "--cache-reuse", "256",
+    "--flash-attn", "on",
+    "--cache-type-k", "q8_0",
+    "--cache-type-v", "q8_0",
+    "--metrics"
+)
+
+# 2. Dedicated Embedding engine (port 11436) — isolated from chat generation queue (~1-4 GB VRAM)
+$embedArgs = @(
+    "--host", "127.0.0.1",
+    "--port", "11436",
+    "--model", $EmbedModelGguf,
+    "--embeddings",
+    "--pooling", "last",
+    "--n-gpu-layers", "99",
+    "--parallel", "16",
+    "--ctx-size", "32768",
+    "--ubatch-size", "2048",
+    "--batch-size", "4096"
+)
+
+# 3. Dedicated Cross-Encoder Reranker (port 11437) — ~1.5-2 GB VRAM, 40 clauses in ~50-150 ms
+$rerankArgs = @(
+    "--host", "127.0.0.1",
+    "--port", "11437",
+    "--model", $RerankModelGguf,
+    "--reranking",
+    "--n-gpu-layers", "99",
+    "--parallel", "8",
+    "--ctx-size", "16384"
+)
+
+Write-Host "Command 1 (Chat Qwen3.5-9B):  $LlamaServerExe $($chatArgs -join ' ')"
+Write-Host "Command 2 (Embedding):        $LlamaServerExe $($embedArgs -join ' ')"
+Write-Host "Command 3 (Cross-Encoder):    $LlamaServerExe $($rerankArgs -join ' ')"

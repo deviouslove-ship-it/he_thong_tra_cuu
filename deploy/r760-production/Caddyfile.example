@@ -1,0 +1,61 @@
+# Caddy Reverse Proxy template for Evidence RAG on Dell PowerEdge R760 (Windows Server 2025)
+# Enforces ADR-012 mandatory HTTPS (TLS 1.2+) on both client-facing and internal loopback/LAN hops.
+
+{
+	servers {
+		protocols h1 h2
+	}
+}
+
+https://evidence.internal.lan {
+	tls C:\EvidenceRAG\secrets\tls\server.crt C:\EvidenceRAG\secrets\tls\server.key {
+		protocols tls1.2 tls1.3
+	}
+
+	encode zstd gzip
+
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "no-referrer"
+		-Server
+	}
+
+	# Serve immutable hashed frontend assets directly without hitting Python workers.
+	@assets path /assets/*
+	handle @assets {
+		root * C:\EvidenceRAG\frontend\dist
+		header Cache-Control "public, max-age=31536000, immutable"
+		file_server
+	}
+
+	# Proxy API & SSE endpoints across local workers (add Server #2 HTTPS upstreams when running 2 servers).
+	@api path /api/* /health
+	handle @api {
+		reverse_proxy {
+			to https://127.0.0.1:8001 https://127.0.0.1:8002 https://127.0.0.1:8003 https://127.0.0.1:8004 https://127.0.0.1:8005 https://127.0.0.1:8006 https://127.0.0.1:8007 https://127.0.0.1:8008 https://127.0.0.1:8009 https://127.0.0.1:8010
+			# Uncomment when running 2 R760 servers Active-Active:
+			# to https://10.0.0.12:8001 https://10.0.0.12:8002 ...
+
+			lb_policy least_conn
+			health_uri /health
+			health_interval 5s
+			health_timeout 2s
+			flush_interval -1
+
+			transport http {
+				tls_trusted_ca_certs C:\EvidenceRAG\secrets\tls\internal-ca.crt
+				keepalive 60s
+				keepalive_idle_conns 128
+			}
+		}
+	}
+
+	# Single-page web app fallback
+	handle {
+		root * C:\EvidenceRAG\frontend\dist
+		try_files {path} /index.html
+		header Cache-Control "no-cache"
+		file_server
+	}
+}
