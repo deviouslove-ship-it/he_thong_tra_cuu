@@ -3,7 +3,7 @@
 **Language / Ngôn ngữ:** [Tiếng Việt](README.md) · English  
 **Version:** `1.6.0 (28/11/2026)` · `© 2026 Tuấn Anh. Licensed under Apache-2.0.`
 
-Grounded lookup, synthesis, regulation comparison, conflict review, and consistency verification for Vietnamese administrative and legal documents. One FastAPI backend, one PostgreSQL database, and a SHA-256-immutable document store serve the browser-based **User Portal** (Q&A, document search, document comparison, conflict and overlap review) and **Admin Portal** (the Windows Tauri desktop shell has been completely removed per [ADR-012](docs/architecture-decisions/ADR-012-mandatory-lan-https-pdf-safety-and-web-only.en.md)). All AI runs strictly in **local / allowlisted private-LAN (`LOCAL`) mode**, and LAN deployments enforce **mandatory HTTPS (TLS 1.2+)**. Current state: [`docs/implementation-status.en.md`](docs/implementation-status.en.md) (Vietnamese: [`docs/implementation-status.md`](docs/implementation-status.md)).
+Grounded lookup, synthesis, regulation comparison, conflict review, and consistency verification for Vietnamese administrative and legal documents. One FastAPI backend, one PostgreSQL database, and a SHA-256-immutable document store serve the browser-based **User Portal** (Q&A, document search, document comparison, conflict and overlap review) and **Admin Portal** (the Windows Tauri desktop shell has been completely removed). All AI runs strictly in **local / allowlisted private-LAN (`LOCAL`) mode**, and LAN deployments enforce **mandatory HTTPS (TLS 1.2+)**.
 
 This is the English counterpart of `README.md`. The Vietnamese file is the original.
 
@@ -93,7 +93,7 @@ The seed does not approve any document and creates no model profile. Re-running 
 - **AI (Local / LAN only)**: runs exclusively in `LOCAL` mode (Ollama, vLLM, llama.cpp, or OpenAI-compatible `/v1` services on loopback or LAN hosts allowlisted in `EVIDENCE_AI_ALLOWED_LAN_ENDPOINTS`, with optional `EVIDENCE_LOCAL_AI_TOKEN` Bearer auth in server env), routed per stage (`answer`, `summarize`, `expand`, `relation`, `label`, `embedding`, `rerank`, `ocr`). Cloud AI APIs and API key stores have been removed. Stage `ocr` uses a local Ollama vision profile only (loopback) and its worker is disabled by default. The source was tested with `qwen3.5:4b` for text and vision and `qwen3-embedding:0.6b` (1,024 dimensions) for embeddings; active models remain configured in the Registry. In Q&A, the model picks at most 3 evidence items from verified evidence; in optional "Diễn giải AI" (`summarize`), each statement is verified in code against attached evidence; the model never writes verbatim quotes or citations. If the model fails or is slow, a chat turn still returns original evidence. Recommended models and hardware sizing: [`docs/ai-model-recommendations.en.md`](docs/ai-model-recommendations.en.md).
 - **Article/Clause/Point effectivity relations**: supports proposed replacements, amendments, additions and repeals. An authorized reviewer confirms each relation and its item-level effective date. A replacement may carry an earlier effective date; as-of lookup applies that date. Yellow warning notes appear when node-level effectivity is unverified or the query date is later than the store's data date.
 - **Mandatory LAN HTTPS & 100% Web (`ADR-012`)**: all LAN deployments enforce HTTPS (TLS 1.2+) with HSTS and reject plaintext HTTP (`426 HTTPS_REQUIRED`), using either the auto-managed local LAN CA (`tools\Trust-LAN-CA.bat`) or an institutional PEM certificate pair; the Windows Tauri desktop shell (`src-tauri/`) has been completely removed.
-- **Classification levels & access control**: 4 document classification ranks (`0 = Thường`, `1 = Mật`, `2 = Tối mật`, `3 = Tuyệt mật`) with clearance expiry, *No Read Up* filtering on every search/Q&A/comparison/conflict/effectivity channel, PostgreSQL `ROW LEVEL SECURITY`, `AES-256-GCM` encryption of stored source files, and a `EVIDENCE_MAX_AI_CLASSIFICATION_RANK` ceiling. Details: [`docs/phuong-an-bao-mat-va-phan-cap-do-mat.md`](docs/phuong-an-bao-mat-va-phan-cap-do-mat.md) (Vietnamese).
+- **Classification levels & access control**: 4 document classification ranks (`0 = Thường`, `1 = Mật`, `2 = Tối mật`, `3 = Tuyệt mật`) with clearance expiry, *No Read Up* filtering on every search/Q&A/comparison/conflict/effectivity channel, PostgreSQL `ROW LEVEL SECURITY`, `AES-256-GCM` encryption of stored source files, and a `EVIDENCE_MAX_AI_CLASSIFICATION_RANK` ceiling.
 
 ## Testing
 
@@ -111,17 +111,12 @@ Original files are Vietnamese unless stated; English counterparts are listed.
 
 | Document | Content | English |
 |---|---|---|
-| `docs/implementation-status.md` | State, verification, remaining limits | [`implementation-status.en.md`](docs/implementation-status.en.md) |
+| `AGENTS.md` | Minimal operational & invariant rules for developers and agents | – |
 | `docs/TAI_LIEU_MO_TA_HE_THONG.md` | System description and document lifecycle | [`docs/en/SYSTEM_DESCRIPTION.md`](docs/en/SYSTEM_DESCRIPTION.md) |
 | `docs/HUONG_DAN_SU_DUNG_VA_CAU_HINH_AI.md` | User and administrator guide, including Document management | [`docs/en/USER_ADMIN_AND_AI_GUIDE.md`](docs/en/USER_ADMIN_AND_AI_GUIDE.md) |
-| `docs/vi/ARCHITECTURE_OVERVIEW.md` | Architecture overview (Vietnamese) | [`docs/en/ARCHITECTURE_OVERVIEW.md`](docs/en/ARCHITECTURE_OVERVIEW.md) |
-| `docs/architecture-decisions/ADR-000…012` | Architecture decisions | Sibling `ADR-*.en.md` in the same directory |
-| `docs/phuong-an-bao-mat-va-phan-cap-do-mat.md` | Security, classification and lookup authorization plan (Vietnamese) | – |
 | `docs/search-v1-runbook.md` | Search and chat retrieval operations | [`search-v1-runbook.en.md`](docs/search-v1-runbook.en.md) |
-| `docs/threat-model.md` | Threat model | [`threat-model.en.md`](docs/threat-model.en.md) |
-| `docs/pdf-anchor-coordinate-contract.md`, `docs/citation-contract.md`, `docs/schema-node-effectivity.md`, `docs/amendments-and-effective-snapshots.md`, `docs/grouped-evidence-and-claims.md`, `docs/thiet-ke-tra-cuu-hieu-luc.md` | Technical contracts for citations, effectivity and synthesis | Sibling `*.en.md` where present |
-| `docs/ai-model-recommendations.md`, `docs/footprint-report.md` | Recommended AI models, resource footprint | [`ai-model-recommendations.en.md`](docs/ai-model-recommendations.en.md), [`footprint-report.en.md`](docs/footprint-report.en.md) |
-| `docs/evidence/` | Reports and evidence per round | Sibling `REPORT.en.md` (and other `*.en.md`) beside each Vietnamese report |
+| `docs/ai-model-recommendations.md` | Recommended local / LAN AI models | [`ai-model-recommendations.en.md`](docs/ai-model-recommendations.en.md) |
+| `docs/openapi.json` | Canonical backend OpenAPI schema (`scripts/export_openapi.py --check`) | – |
 | `deploy/lan-portable/README.txt` | Windows LAN Portable operator guide | [`README.en.txt`](deploy/lan-portable/README.en.txt) |
 | `deploy/portable/README.txt` | Portable package operator guide | [`README.en.txt`](deploy/portable/README.en.txt) |
 | `deploy/windows/README.md` | Windows deployment notes | [`README.en.md`](deploy/windows/README.en.md) |
@@ -138,7 +133,7 @@ configs/          Configuration templates
 deploy/           Windows notes, portable and LAN portable package sources
 tools/            Egress check, hash, footprint
 scripts/          verify, seed, stack start, benchmark, smoke
-docs/             ADRs, technical contracts, OpenAPI, runbooks, evidence; docs/en and docs/vi for translations
+docs/             System description, user/admin guides, runbooks, AI recommendations, OpenAPI; docs/en for translations
 ```
 
 ## Safety principles

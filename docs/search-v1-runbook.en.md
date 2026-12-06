@@ -4,7 +4,7 @@ English counterpart of `docs/search-v1-runbook.md`. The Vietnamese file is the o
 
 # Runbook — Search for administrative documents (văn bản) and evidence (căn cứ) retrieval for chat
 
-Updated 2026-12-05 (Search v1 baseline 2026-11-05, synced to current configuration & migrations `0001`–`0026`). Applies to `GET /api/v1/search`, `GET /api/v1/search/approximate`, `POST /api/v1/search/comprehensive`, the “Tìm kiếm văn bản” (“Search administrative documents”) page, and the evidence-retrieval step of chat. Architecture decisions: `docs/architecture-decisions/ADR-005-search-v1.en.md`, `docs/architecture-decisions/ADR-006-retrieval-accuracy-bounds-and-ai-resilience.en.md`, and `docs/architecture-decisions/ADR-009-comprehensive-search-synthesis.en.md`.
+Updated 2026-12-05 (Search v1 baseline 2026-11-05, synced to current configuration & migrations `0001`–`0027`). Applies to `GET /api/v1/search`, `GET /api/v1/search/approximate`, `POST /api/v1/search/comprehensive`, the “Tìm kiếm văn bản” (“Search administrative documents”) page, and the evidence-retrieval step of chat. Architecture invariants are enforced via `scripts/validate_architecture_invariants.py`.
 
 ## 1. Prerequisites
 

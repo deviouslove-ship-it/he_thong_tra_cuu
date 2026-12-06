@@ -32,6 +32,7 @@ from .api.v1.dependencies import no_store
 from .api.v1.effectivity import router as effectivity_router
 from .api.v1.errors import api_error, api_error_handler
 from .api.v1.execution import QueryExecution
+from .api.v1.guards import record_security_audit
 from .api.v1.ocr_ai import router as ocr_ai_router
 from .api.v1.openapi import configure_openapi
 from .api.v1.original_response import original_file_response
@@ -39,8 +40,7 @@ from .api.v1.page_text import router as page_text_router
 from .api.v1.synthesis import router as synthesis_router
 from .api.v1.user import require_user
 from .api.v1.user import router as user_router
-from .audit import append_audit
-from .audit_batch import AuditBatchWriter, AuditUnavailableError
+from .audit_batch import AuditBatchWriter
 from .auth_acl.policy import Principal
 from .config import Settings
 from .conflicts.worker import ConflictScanWorker
@@ -787,44 +787,16 @@ def create_app() -> FastAPI:
         target_id: str | None,
         metadata: dict[str, Any] | None = None,
     ) -> None:
-        writer = getattr(app.state, "audit_writer", None)
-        if writer is not None:
-            try:
-                await writer.enqueue(
-                    principal_id=_principal_id(principal.id),
-                    action=action,
-                    target_type=target_type,
-                    target_id=target_id,
-                    metadata=metadata,
-                    durable=True,
-                    timeout_seconds=5.0,
-                )
-            except AuditUnavailableError as exc:
-                raise api_error(503, "AUDIT_UNAVAILABLE") from exc
-            return
-        pool = getattr(app.state, "db_pool", None)
-        if pool is None or not hasattr(pool, "acquire"):
-            return
-        async with pool.acquire() as conn:
-            if hasattr(conn, "transaction"):
-                async with conn.transaction():
-                    await append_audit(
-                        conn,
-                        principal_id=_principal_id(principal.id),
-                        action=action,
-                        target_type=target_type,
-                        target_id=target_id,
-                        metadata=metadata,
-                    )
-            else:
-                await append_audit(
-                    conn,
-                    principal_id=_principal_id(principal.id),
-                    action=action,
-                    target_type=target_type,
-                    target_id=target_id,
-                    metadata=metadata,
-                )
+        await record_security_audit(
+            app.state,
+            principal,
+            action,
+            target_type,
+            target_id,
+            metadata,
+            durable=True,
+            timeout_seconds=5.0,
+        )
 
     async def _open_citation(
         citation_id: str, principal: Principal, as_of_date: date | None

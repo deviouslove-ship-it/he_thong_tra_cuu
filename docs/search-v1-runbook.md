@@ -1,9 +1,6 @@
 # Runbook — Tìm kiếm văn bản và truy xuất căn cứ cho chat
 
-Cập nhật 05/12/2026 (baseline Search v1 ngày 05/11/2026, đồng bộ cấu hình & schema `0001`–`0026`). Áp dụng cho `GET /api/v1/search`, `GET /api/v1/search/approximate`, `POST /api/v1/search/comprehensive`, trang “Tìm kiếm văn bản” và bước truy xuất căn cứ của chat. Quyết định kiến trúc:
-`docs/architecture-decisions/ADR-005-search-v1.md`,
-`docs/architecture-decisions/ADR-006-retrieval-accuracy-bounds-and-ai-resilience.md` và
-`docs/architecture-decisions/ADR-009-comprehensive-search-synthesis.md`.
+Cập nhật 05/12/2026 (baseline Search v1 ngày 05/11/2026, đồng bộ cấu hình & schema `0001`–`0027`). Áp dụng cho `GET /api/v1/search`, `GET /api/v1/search/approximate`, `POST /api/v1/search/comprehensive`, trang “Tìm kiếm văn bản” và bước truy xuất căn cứ của chat. Các bất biến kiến trúc được kiểm tra tự động qua `scripts/validate_architecture_invariants.py`.
 
 ## 1. Điều kiện tiên quyết
 

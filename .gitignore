@@ -59,12 +59,8 @@ models/
 test-data/van-ban/
 evaluation/corpus_public_real/files/
 evaluation/search_eval/reports/
-# Runtime test artifacts can contain source excerpts or machine information.
-docs/evidence/**
-!docs/evidence/**/
-!docs/evidence/**/*.md
-# Local inventory contains credentials for a live test environment.
-docs/evidence/2026-11-07-g5-rerank/DATA-INVENTORY.md
+# Runtime test artifacts and verification logs (never tracked).
+docs/evidence/
 
 # IDE
 .vscode/

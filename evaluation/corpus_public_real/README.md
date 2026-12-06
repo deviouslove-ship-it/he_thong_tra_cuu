@@ -2,7 +2,7 @@
 
 `manifest.json` ghi nguồn chính thức, URL tệp, thời điểm tải, kích thước và SHA-256 của 12 nghị định từ Cổng Thông tin điện tử Chính phủ. Các PDF trong `files/` chỉ dùng để thử trích xuất, phân đoạn và truy xuất; `*.pdf` bị Git bỏ qua và không thuộc gói cài app.
 
-Trạng thái `test_only_unreviewed` nghĩa là chưa có người xác minh tính xác thực, hiệu lực hay tính phù hợp nghiệp vụ. Không đưa các văn bản này vào nguồn đã duyệt hoặc bộ Gold ([ADR-010](../../docs/architecture-decisions/ADR-010-khong-trien-khai-bo-cau-hoi-gold.md): không triển khai Gold QA). Tài liệu nghiệp vụ sẽ được nhập riêng khi người dùng cung cấp.
+Trạng thái `test_only_unreviewed` nghĩa là chưa có người xác minh tính xác thực, hiệu lực hay tính phù hợp nghiệp vụ. Không đưa các văn bản này vào nguồn đã duyệt hoặc bộ Gold (ADR-010: không triển khai Gold QA). Tài liệu nghiệp vụ sẽ được nhập riêng khi người dùng cung cấp.
 
 Chạy `evaluation/scripts/audit_public_pdf_corpus.py` bằng Python của backend để kiểm tra lại hash, trang, lớp chữ và kết quả phân đoạn.
 

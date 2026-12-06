@@ -3,7 +3,7 @@
 **Ngôn ngữ / Language:** Tiếng Việt · [English](README.en.md)  
 **Phiên bản:** `1.6.0 (28/11/2026)` · `© 2026 Tuấn Anh. Phát hành theo giấy phép Apache-2.0.`
 
-Nền tảng tổng hợp dữ liệu, đối chiếu quy định, rà soát mâu thuẫn và kiểm chứng tính thống nhất của văn bản bằng tiếng Việt, có căn cứ nguồn. Một backend FastAPI, một PostgreSQL và một kho tài liệu bất biến theo SHA-256 phục vụ hoàn toàn qua trình duyệt web gồm **User Portal** (hỏi đáp, tìm kiếm văn bản, so sánh văn bản, rà soát mâu thuẫn) và **Admin Portal** (đã gỡ bỏ hoàn toàn bản desktop Windows Tauri theo [ADR-012](docs/architecture-decisions/ADR-012-mandatory-lan-https-pdf-safety-and-web-only.md)). Mọi xử lý AI đều chạy **cục bộ / mạng nội bộ LAN (`LOCAL`)**; triển khai mạng LAN **bắt buộc HTTPS (TLS 1.2+)**. Trạng thái hiện hành: [`docs/implementation-status.md`](docs/implementation-status.md).
+Nền tảng tổng hợp dữ liệu, đối chiếu quy định, rà soát mâu thuẫn và kiểm chứng tính thống nhất của văn bản bằng tiếng Việt, có căn cứ nguồn. Một backend FastAPI, một PostgreSQL và một kho tài liệu bất biến theo SHA-256 phục vụ hoàn toàn qua trình duyệt web gồm **User Portal** (hỏi đáp, tìm kiếm văn bản, so sánh văn bản, rà soát mâu thuẫn) và **Admin Portal** (đã gỡ bỏ hoàn toàn bản desktop Windows Tauri). Mọi xử lý AI đều chạy **cục bộ / mạng nội bộ LAN (`LOCAL`)**; triển khai mạng LAN **bắt buộc HTTPS (TLS 1.2+)**.
 
 ## Chạy cục bộ
 
@@ -143,7 +143,7 @@ quyền hay trạng thái duyệt.
   báo màu vàng xuất hiện khi hiệu lực cấp nút chưa được xác minh hoặc ngày tra cứu vượt ngày dữ
   liệu của kho.
 - **Bảo mật truyền tải & 100% Web LAN (`ADR-012`)**: mọi bản triển khai mạng LAN bắt buộc HTTPS (TLS 1.2+) kèm HSTS và chặn truy cập HTTP (`426 HTTPS_REQUIRED`), hỗ trợ CA nội bộ tự tạo (`tools\Trust-LAN-CA.bat`) hoặc chứng chỉ PEM cơ quan; đã gỡ bỏ hoàn toàn vỏ desktop Windows Tauri (`src-tauri/`).
-- **Phân cấp độ mật & phân quyền tra cứu**: 4 bậc độ mật (`0 = Thường`, `1 = Mật`, `2 = Tối mật`, `3 = Tuyệt mật`) với hạn hiệu lực clearance, lọc *No Read Up* trên mọi kênh tìm kiếm/hỏi đáp/so sánh/rà soát mâu thuẫn/hiệu lực, PostgreSQL `ROW LEVEL SECURITY`, mã hóa tệp nguồn `AES-256-GCM` và ngưỡng `EVIDENCE_MAX_AI_CLASSIFICATION_RANK`. Chi tiết: [`docs/phuong-an-bao-mat-va-phan-cap-do-mat.md`](docs/phuong-an-bao-mat-va-phan-cap-do-mat.md).
+- **Phân cấp độ mật & phân quyền tra cứu**: 4 bậc độ mật (`0 = Thường`, `1 = Mật`, `2 = Tối mật`, `3 = Tuyệt mật`) với hạn hiệu lực clearance, lọc *No Read Up* trên mọi kênh tìm kiếm/hỏi đáp/so sánh/rà soát mâu thuẫn/hiệu lực, PostgreSQL `ROW LEVEL SECURITY`, mã hóa tệp nguồn `AES-256-GCM` và ngưỡng `EVIDENCE_MAX_AI_CLASSIFICATION_RANK`.
 
 ## Kiểm thử
 
@@ -164,17 +164,12 @@ skip chúng. Đo hiệu năng & tải đồng thời: `scripts/benchmark_search.
 
 | Tài liệu | Nội dung |
 |---|---|
-| `docs/implementation-status.md` | Trạng thái, kiểm chứng, giới hạn còn lại |
+| `AGENTS.md` | Nguyên tắc vận hành và bất biến hệ thống ngắn gọn cho công cụ/lập trình viên |
 | `docs/TAI_LIEU_MO_TA_HE_THONG.md` | Mô tả hệ thống và vòng đời văn bản (bản tiếng Anh: [`docs/en/SYSTEM_DESCRIPTION.md`](docs/en/SYSTEM_DESCRIPTION.md)) |
 | `docs/HUONG_DAN_SU_DUNG_VA_CAU_HINH_AI.md` | Hướng dẫn sử dụng và quản trị, gồm Quản lý văn bản (bản tiếng Anh: [`docs/en/USER_ADMIN_AND_AI_GUIDE.md`](docs/en/USER_ADMIN_AND_AI_GUIDE.md)) |
-| `docs/vi/ARCHITECTURE_OVERVIEW.md` | Tổng quan kiến trúc (bản tiếng Anh: [`docs/en/ARCHITECTURE_OVERVIEW.md`](docs/en/ARCHITECTURE_OVERVIEW.md)) |
-| `docs/architecture-decisions/ADR-000…012` | Quyết định kiến trúc (bản tiếng Anh cùng thư mục: `ADR-*.en.md`) |
-| `docs/phuong-an-bao-mat-va-phan-cap-do-mat.md` | Phương án bảo mật, phân cấp độ mật và phân quyền tra cứu |
 | `docs/search-v1-runbook.md` | Vận hành tìm kiếm và truy xuất chat (bản tiếng Anh: [`search-v1-runbook.en.md`](docs/search-v1-runbook.en.md)) |
-| `docs/threat-model.md` | Mô hình đe dọa (bản tiếng Anh: [`threat-model.en.md`](docs/threat-model.en.md)) |
-| `docs/pdf-anchor-coordinate-contract.md`, `docs/citation-contract.md`, `docs/schema-node-effectivity.md`, `docs/amendments-and-effective-snapshots.md`, `docs/grouped-evidence-and-claims.md`, `docs/thiet-ke-tra-cuu-hieu-luc.md` | Hợp đồng kỹ thuật của trích dẫn, hiệu lực và tổng hợp |
-| `docs/ai-model-recommendations.md`, `docs/footprint-report.md` | Khuyến nghị model AI, dấu chân tài nguyên |
-| `docs/evidence/` | Báo cáo và bằng chứng từng đợt |
+| `docs/ai-model-recommendations.md` | Khuyến nghị model AI cục bộ / LAN (bản tiếng Anh: [`ai-model-recommendations.en.md`](docs/ai-model-recommendations.en.md)) |
+| `docs/openapi.json` | Lược đồ hợp đồng OpenAPI chuẩn hóa của backend (`scripts/export_openapi.py --check`) |
 | `deploy/lan-portable/README.txt`, `deploy/portable/README.txt`, `deploy/windows/README.md`, `deploy/r760-production/README.md` | Triển khai Windows LAN Portable, gói portable, ghi chú Windows và cụm sản xuất Dell R760 |
 | `configs/` | Mẫu cấu hình AI, triển khai, policy |
 
@@ -188,7 +183,7 @@ configs/          Mẫu cấu hình
 deploy/           Hướng dẫn Windows, nguồn gói portable và LAN portable
 tools/            Kiểm egress, hash, footprint
 scripts/          verify, seed, khởi động stack, benchmark, smoke
-docs/             ADR, hợp đồng kỹ thuật, OpenAPI, runbook, bằng chứng; docs/en và docs/vi chứa bản dịch
+docs/             Mô tả hệ thống, hướng dẫn sử dụng, runbook, khuyến nghị AI, OpenAPI; docs/en chứa bản dịch
 ```
 
 ## Nguyên tắc an toàn

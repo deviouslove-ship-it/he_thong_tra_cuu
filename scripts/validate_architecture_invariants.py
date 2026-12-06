@@ -1,11 +1,11 @@
 """Enforce mechanically checkable architecture & security invariants across the repo.
 
-Converts prose rules from ADR-006, ADR-011, ADR-012, docs/threat-model.md, and
-backend/app/migrations/README.md into executable CI checks.
+Replaces prose rules from legacy ADRs and threat-model notes with executable CI checks.
 """
 
 from __future__ import annotations
 
+import ast
 import re
 import sys
 from pathlib import Path
@@ -13,6 +13,7 @@ from typing import Any
 
 ROOT = Path(__file__).resolve().parents[1]
 BACKEND_APP = ROOT / "backend" / "app"
+BACKEND_TESTS = ROOT / "backend" / "tests"
 MIGRATIONS_DIR = BACKEND_APP / "migrations"
 FRONTEND_SRC = ROOT / "frontend" / "src"
 
@@ -190,11 +191,59 @@ def check_api_route_auth() -> list[str]:
     return violations
 
 
+def check_ablation_failure_mode_guards() -> list[str]:
+    """Enforce guards learned from recurring ablation failure modes (no extra prose)."""
+    violations: list[str] = []
+
+    # 1. Single shared security audit helper: prevent ad-hoc duplicated audit helpers
+    #    under backend/app/api/v1/ outside guards.py.
+    api_v1 = BACKEND_APP / "api" / "v1"
+    for path in sorted(api_v1.glob("*.py")):
+        if path.name == "guards.py":
+            continue
+        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        rel = path.relative_to(ROOT)
+        for node in ast.walk(tree):
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                low = node.name.lower()
+                if "record" in low and "audit" in low:
+                    violations.append(
+                        f"[DRY-AUDIT] {rel}:{node.lineno}: duplicate audit helper "
+                        f"'{node.name}' — reuse app.api.v1.guards.record_security_audit"
+                    )
+
+    # 2. Prevent synchronous TestClient(...) inside async def test_* functions
+    #    (causes cross-event-loop crashes against asyncpg pools in PostgreSQL tests).
+    for path in sorted(BACKEND_TESTS.glob("test_*.py")):
+        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        rel = path.relative_to(ROOT)
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.AsyncFunctionDef):
+                continue
+            if not node.name.startswith("test_"):
+                continue
+            for sub in ast.walk(node):
+                if isinstance(sub, ast.Call):
+                    func = sub.func
+                    fname = (
+                        func.id
+                        if isinstance(func, ast.Name)
+                        else (func.attr if isinstance(func, ast.Attribute) else "")
+                    )
+                    if fname == "TestClient":
+                        violations.append(
+                            f"[ASYNC-PG-TEST] {rel}:{sub.lineno}: sync TestClient() "
+                            f"inside async {node.name}() — use httpx.ASGITransport"
+                        )
+    return violations
+
+
 def collect_violations() -> list[str]:
     return [
         *check_migrations(),
         *check_local_only_and_web_only(),
         *check_api_route_auth(),
+        *check_ablation_failure_mode_guards(),
     ]
 
 

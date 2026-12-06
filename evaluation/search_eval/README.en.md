@@ -4,7 +4,7 @@ English counterpart of `evaluation/search_eval/README.md`. The Vietnamese file i
 
 # Search v1 evaluation — FICTIONAL (HƯ CẤU) case set and metrics harness
 
-> ⚠️ **FICTIONAL (HƯ CẤU) & [Gold not implemented — see ADR-010]** — Every case in this directory uses **fictional administrative-document (văn bản) numbers/identifiers, nodes, and content** (`HU-CAU/2026/ND-CP`, `HC-ND-CP-N01`, …). They are **not legal administrative documents (văn bản pháp luật)** and they are **not Gold**. Per [ADR-010](../../docs/architecture-decisions/ADR-010-khong-trien-khai-bo-cau-hoi-gold.md), the project does not implement the Gold question set. Every case that exists has `approved_by = null`, so `evaluate_search.py` reports only `hucau_metrics` and writes `quality_status = "not_evaluated"`. Do not use figures in the report to claim search quality.
+> ⚠️ **FICTIONAL (HƯ CẤU) & [Gold not implemented — see ADR-010]** — Every case in this directory uses **fictional administrative-document (văn bản) numbers/identifiers, nodes, and content** (`HU-CAU/2026/ND-CP`, `HC-ND-CP-N01`, …). They are **not legal administrative documents (văn bản pháp luật)** and they are **not Gold**. Per ADR-010, the project does not implement the Gold question set. Every case that exists has `approved_by = null`, so `evaluate_search.py` reports only `hucau_metrics` and writes `quality_status = "not_evaluated"`. Do not use figures in the report to claim search quality.
 
 ## Purpose
 
@@ -116,8 +116,8 @@ Exit codes:
 
 ## Limits / not yet done
 
-- **Not yet run end-to-end against the real API at the time this README was written:** when this evaluation set was created, the backend did not yet have the route `GET /api/v1/search`, so `self_test.py` uses simulated responses (the route `GET /api/v1/search` was implemented later in `backend/app/api/v1/user.py` per [ADR-005](../../docs/architecture-decisions/ADR-005-search-v1.md)).
-- **Real Gold is not implemented ([ADR-010](../../docs/architecture-decisions/ADR-010-khong-trien-khai-bo-cau-hoi-gold.md)):** 0 cases have `approved_by != null`. Every report will have `quality_status = "not_evaluated"` and `official_metrics = null`.
+- **Not yet run end-to-end against the real API at the time this README was written:** when this evaluation set was created, the backend did not yet have the route `GET /api/v1/search`, so `self_test.py` uses simulated responses (the route `GET /api/v1/search` was implemented later in `backend/app/api/v1/user.py` per ADR-005).
+- **Real Gold is not implemented (ADR-010):** 0 cases have `approved_by != null`. Every report will have `quality_status = "not_evaluated"` and `official_metrics = null`.
 - The "hard checks" ("kiểm tra cứng") of section 9-A have not been checked (ACL, the effectivity (hiệu lực) label, highlight offset, the pagination limit, special characters, and standard errors). Those items need separate backend/API tests.
 - Load and p95 have not been measured on the target Windows machine with ~100k nodes. The current p95 is only the latency of the requests in an actual run.
 - The metric `exact_phrase_precision` uses the owner's definition (self-verify the quote; a negative case = 0; a positive case whose denominator is 0 = null). When Gold exists, a human approver confirms this convention again. There is no real Gold yet, so there are no official figures.
