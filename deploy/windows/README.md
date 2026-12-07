@@ -53,4 +53,4 @@ mạng nội bộ dùng web qua **HTTPS bắt buộc** `https://<IP máy chủ>:
 
 Đối với gói Web LAN offline xem `deploy/lan-portable/README.txt`; đối với cụm sản xuất Dell PowerEdge R760 xem `deploy/r760-production/README.md`. Không coi ghi chú dev này là bằng chứng nghiệm thu máy đích.
 
-Để kiểm tra POC trên môi trường dev đã cấp, đặt `EVIDENCE_PROGRAMS_ROOT` hoặc truyền `-ProgramsRoot` rồi chạy `scripts/verify.ps1` từ root repo. Log và giới hạn lần chạy 22/10/2026 ở `docs/evidence/2026-10-22-takeover/REPORT.md`. Script này không triển khai database/service.
+Để kiểm tra POC trên môi trường dev đã cấp, đặt `EVIDENCE_PROGRAMS_ROOT` hoặc truyền `-ProgramsRoot` rồi chạy `scripts/verify.ps1` từ root repo. Script này không triển khai database/service.

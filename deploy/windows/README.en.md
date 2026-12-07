@@ -34,6 +34,4 @@ English counterpart of `README.md` (the Vietnamese original). The paths below ar
 
 For the offline LAN package see `deploy/lan-portable/README.en.txt`; for Dell PowerEdge R760 production templates see `deploy/r760-production/README.md`. Do not treat this dev note as target-machine acceptance evidence.
 
-To check the POC on an allocated dev environment, set `EVIDENCE_PROGRAMS_ROOT` or pass `-ProgramsRoot`, then run `scripts/verify.ps1` from the repository root. The log and limits of the 2026-10-22 run are in `docs/evidence/2026-10-22-takeover/REPORT.md`. This script does not deploy a database or Windows service.
-
-For the offline LAN package see `deploy/lan-portable/README.en.txt`.
+To check the POC on an allocated dev environment, set `EVIDENCE_PROGRAMS_ROOT` or pass `-ProgramsRoot`, then run `scripts/verify.ps1` from the repository root. This script does not deploy a database or Windows service.

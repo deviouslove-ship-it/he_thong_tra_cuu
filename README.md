@@ -96,9 +96,9 @@ quyền hay trạng thái duyệt.
   (RAM), khung phải hiển thị câu trả lời và căn cứ. Căn cứ tự phân trang theo chiều cao khung
   và tính lại khi khung đổi kích thước; bấm `[n]` trong câu trả lời để cuộn tới căn cứ tương ứng.
   Câu trả lời ngắn có cấu trúc, mỗi văn bản một thẻ (loại, số hiệu,
-  ngày, cơ quan, trích yếu, Điều/Khoản, trích dẫn nguyên văn ngắn, hiệu lực) và nút “Mở văn
+  ngày, cơ quan, trích yếu, Điều/Khoản hoặc Mục/Phần, trích dẫn nguyên văn ngắn, hiệu lực) và nút “Mở văn
   bản gốc” (PDF mở tab riêng đúng trang, Word/TXT tải đúng tệp đã nạp); khớp theo cụm từ,
-  danh mục liệt kê văn bản tách riêng; SSE có dừng/thử lại; bộ nhớ phiên chỉ trong RAM.
+  danh mục liệt kê văn bản tách riêng; hỗ trợ tóm tắt tổng quan cho câu hỏi rộng trên một văn bản; SSE có dừng/thử lại; bộ nhớ phiên chỉ trong RAM.
 - **Đọc nội dung một trang PDF trong Hỏi đáp**: USER có thể yêu cầu nội dung trang PDF cụ thể
   của tài liệu đã chọn. Hệ thống ưu tiên chữ đã trích xuất/duyệt; khi thiếu chữ hoặc người dùng
   yêu cầu đọc lại từ ảnh, chỉ trang đó được gửi tới hồ sơ Ollama vision cục bộ đã phân công.
@@ -120,14 +120,14 @@ quyền hay trạng thái duyệt.
   cần chuyên viên thẩm định.
 - **Admin Portal**: [Quản lý văn bản](docs/HUONG_DAN_SU_DUNG_VA_CAU_HINH_AI.md#quản-lý-văn-bản)
   hỗ trợ tìm/lọc, chi tiết, lịch sử phiên bản, sửa OCR, tạm ngừng và xóa mềm theo quyền.
-  Cổng quản trị còn có tài liệu & duyệt nguồn, danh mục,
+  Cổng quản trị còn có tài liệu & duyệt nguồn (19 loại văn bản tập trung gồm cả nhóm quy phạm và văn bản hành chính như Báo cáo, Kế hoạch, Tờ trình, Thông báo, Hướng dẫn, Biên bản; hỗ trợ **Xác nhận tất cả tác vụ mở** 2 bước có cảnh báo trang OCR rỗng), danh mục,
   tài khoản RBAC/ABAC, **Thẩm định mâu thuẫn** (hiển thị trong Admin Portal cho `REVIEWER` —
   Kiểm duyệt viên; endpoint hậu kiểm của backend cũng nhận `CURATOR`/`REVIEWER` qua
   `require_document_reviewer` — để xác nhận/bỏ qua và tạo đề xuất sửa đổi luôn ở trạng thái
   `draft` trước khi qua quy trình **Hiệu lực văn bản**), **Từ điển khái niệm** (`REVIEWER` đề xuất & duyệt cặp viết tắt/đồng nghĩa tách bạch người tạo và người duyệt), **Thứ bậc văn bản** (SYS_ADMIN quản lý
   `legal_authority_rules`), **Mô hình AI & Kiểm toán** (hồ sơ Local/LAN, định tuyến theo giai đoạn,
   kiểm tra kết nối, Embedding, nhật ký kiểm toán chuỗi băm tự làm mới).
-- **Nạp tài liệu & bảo vệ PDF**: PDF, Word (`.docx`, `.doc`) và TXT. Word/TXT được vẽ thành một PDF có
+- **Nạp tài liệu, phân tách đa cấu trúc & bảo vệ PDF**: PDF, Word (`.docx`, `.doc`) và TXT; hỗ trợ parser hai chế độ (`Điều/Khoản/Điểm` cho văn bản quy phạm và đề mục `Phần/I./1./1.1.` kèm tách mềm cho báo cáo, kế hoạch, công văn, thông báo). Word/TXT được vẽ thành một PDF có
   lớp chữ (cùng nội dung, cùng kết quả mỗi lần) để dùng chung một đường trích dẫn; tệp gốc
   được lưu cùng mã băm riêng (`document_versions.source_format`, `source_file_sha256`). PDF
   khi nạp được quét chỉ đọc để chặn thành phần thực thi/chủ động (`/JavaScript`, `/JS`, `/Launch`,
@@ -139,9 +139,11 @@ quyền hay trạng thái duyệt.
 - **AI (chỉ Local / LAN)**: hệ thống chạy duy nhất ở chế độ `LOCAL` (Ollama, vLLM, llama.cpp hoặc endpoint tương thích OpenAI `/v1` trên loopback hoặc IP LAN được phép qua `EVIDENCE_AI_ALLOWED_LAN_ENDPOINTS`, kèm biến tùy chọn `EVIDENCE_LOCAL_AI_TOKEN` nếu máy chủ LAN yêu cầu Bearer token), định tuyến theo giai đoạn (`answer`, `summarize`, `expand`, `relation`, `label`, `embedding`, `rerank`, `ocr`). Đã loại bỏ hoàn toàn AI API đám mây và kho khóa API. Stage `ocr` chỉ dùng hồ sơ Ollama vision cục bộ (loopback) và worker mặc định tắt. Trong hỏi đáp, model chỉ chọn tối đa 3 căn cứ trong số căn cứ đã kiểm nguồn; ở "Diễn giải AI" (`summarize`), mỗi ý được kiểm bằng mã trên căn cứ đính kèm; model không bao giờ sinh trích dẫn nguyên văn. Source đã thử `qwen3.5:4b` cho text/vision và `qwen3-embedding:0.6b` (1.024 chiều) cho embedding; model thực tế vẫn do Registry cấu hình. Model lỗi/chậm thì hệ thống vẫn trả căn cứ gốc. Mô hình đề xuất và cấu hình máy: [`docs/ai-model-recommendations.md`](docs/ai-model-recommendations.md).
 - **Quan hệ hiệu lực cấp Điều/Khoản/Điểm**: hỗ trợ đề xuất thay thế, sửa đổi, bổ sung và bãi bỏ;
   người có quyền duyệt xác nhận quan hệ và ngày áp dụng riêng của từng mục. Quan hệ thay thế có
-  thể mang ngày hiệu lực lùi về trước; tra cứu theo thời điểm dùng ngày áp dụng đó. Ghi chú cảnh
-  báo màu vàng xuất hiện khi hiệu lực cấp nút chưa được xác minh hoặc ngày tra cứu vượt ngày dữ
-  liệu của kho.
+  thể mang ngày hiệu lực lùi về trước; tra cứu theo thời điểm dùng ngày áp dụng đó. Cảnh báo
+  *"hiệu lực chưa được xác minh"* chỉ hiển thị cho **8 loại văn bản quy phạm** (`Luật`, `Bộ luật`,
+  `Pháp lệnh`, `Sắc lệnh`, `Nghị định`, `Thông tư`, `Thông tư liên tịch`, `Quyết định`); các loại
+  hành chính, `Nghị quyết`, `Chỉ thị`, `Văn bản hợp nhất` không hiện cảnh báo chưa xác minh nhưng
+  vẫn cảnh báo nếu bị đánh dấu đã bãi bỏ/thay thế/tạm ngưng.
 - **Bảo mật truyền tải & 100% Web LAN (`ADR-012`)**: mọi bản triển khai mạng LAN bắt buộc HTTPS (TLS 1.2+) kèm HSTS và chặn truy cập HTTP (`426 HTTPS_REQUIRED`), hỗ trợ CA nội bộ tự tạo (`tools\Trust-LAN-CA.bat`) hoặc chứng chỉ PEM cơ quan; đã gỡ bỏ hoàn toàn vỏ desktop Windows Tauri (`src-tauri/`).
 - **Phân cấp độ mật & phân quyền tra cứu**: 4 bậc độ mật (`0 = Thường`, `1 = Mật`, `2 = Tối mật`, `3 = Tuyệt mật`) với hạn hiệu lực clearance, lọc *No Read Up* trên mọi kênh tìm kiếm/hỏi đáp/so sánh/rà soát mâu thuẫn/hiệu lực, PostgreSQL `ROW LEVEL SECURITY`, mã hóa tệp nguồn `AES-256-GCM` và ngưỡng `EVIDENCE_MAX_AI_CLASSIFICATION_RANK`.
 

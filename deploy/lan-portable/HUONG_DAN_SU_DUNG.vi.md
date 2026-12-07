@@ -194,5 +194,3 @@ Trước khi chuyển, kiểm `MANIFEST.json` của **gói thực tế**: gói L
 | Không vào được LAN | Kiểm `tools/Status.bat`, IP/cổng in lúc chạy, mạng Private/Domain và firewall. Không mở cổng PostgreSQL/Ollama ra LAN. |
 | Gói báo thiếu tệp hoặc cổng bận | Xem `logs/launcher.log`, chạy Verify-Package; kiểm cấu hình cổng trong `config/evidence.env` và tài liệu gói. Chỉ thay cấu hình khi được phép, sau đó dừng/khởi động lại. |
 
-Các báo cáo tại `docs/evidence/2026-11-08-*` ghi kiểm thử lịch sử trên máy phát triển và không đại diện cho cấu hình vận hành hiện tại.
-

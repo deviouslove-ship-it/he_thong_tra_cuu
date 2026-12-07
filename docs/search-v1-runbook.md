@@ -1,13 +1,13 @@
 # Runbook — Tìm kiếm văn bản và truy xuất căn cứ cho chat
 
-Cập nhật 05/12/2026 (baseline Search v1 ngày 05/11/2026, đồng bộ cấu hình & schema `0001`–`0027`). Áp dụng cho `GET /api/v1/search`, `GET /api/v1/search/approximate`, `POST /api/v1/search/comprehensive`, trang “Tìm kiếm văn bản” và bước truy xuất căn cứ của chat. Các bất biến kiến trúc được kiểm tra tự động qua `scripts/validate_architecture_invariants.py`.
+Cập nhật 07/12/2026 (baseline Search v1 ngày 05/11/2026, đồng bộ cấu hình & schema `0001`–`0027`). Áp dụng cho `GET /api/v1/search`, `GET /api/v1/search/approximate`, `POST /api/v1/search/comprehensive`, trang “Tìm kiếm văn bản” và bước truy xuất căn cứ của chat. Các bất biến kiến trúc được kiểm tra tự động qua `scripts/validate_architecture_invariants.py`.
 
 ## 1. Điều kiện tiên quyết
 
 - PostgreSQL chạy, migration tự áp dụng khi backend khởi động (`apply_migrations`). Kiểm:
 
 ```sql
-SELECT name FROM schema_migrations ORDER BY name;      -- 0001 … 0026 (Search v1: 0006, 0007; RLS & perf: 0024–0026)
+SELECT name FROM schema_migrations ORDER BY name;      -- 0001 … 0027 (Search v1: 0006, 0007; RLS & perf: 0024–0027)
 SELECT indexname FROM pg_indexes WHERE tablename = 'document_nodes';
 -- phải có document_nodes_search_word_gin, document_nodes_search_folded_gin và các chỉ mục stored tsvector của 0026
 ```
@@ -67,9 +67,8 @@ Giới hạn và cơ chế trong mã:
 - Câu có ngoặc kép dùng bộ tìm cụm từ của trang tìm kiếm; câu không ngoặc kép dùng các kênh:
   số hiệu (kèm Điều nếu có), “Điều N” (khi không có số hiệu khớp), đủ từ khóa (có dấu và
   không dấu), tiêu đề văn bản; kênh “một trong các từ” và nhãn bản ghi cũ chỉ chạy khi thiếu.
-- Từ nghi vấn (“là gì”, “như thế nào”…) bị bỏ; phần Điều/khoản/điểm và số hiệu được tách
-  khỏi từ khóa khi đã có kênh riêng.
-- Căn cứ hết hiệu lực: xem ADR-006 §2.5 (phương án C).
+- Cụm nghi vấn phổ quát (“là gì”, “như thế nào”, “bao nhiêu phần trăm”, “bao lâu”…) được loại khi tách cụm trong `relevance.py`, đồng thời giữ nguyên từ ghép tiếng Việt (không cắt cứng trên `"không"`, `"bị"`, `"cho"`); phần Điều/khoản/điểm và số hiệu được tách khỏi từ khóa khi đã có kênh riêng.
+- Trích đoạn tóm tắt (`chat_answer.py`) nhận diện cả tỷ lệ `%` nguyên và thập phân, ưu tiên số liệu gắn với chủ thể câu hỏi, chỉ trượt cửa sổ số liệu khi câu hỏi hỏi số liệu, ưu tiên điều hiệu lực/thay thế khi hỏi về hiệu lực, lọc dòng chấm biểu mẫu và chỉ bật cảnh báo *"chưa xác minh hiệu lực"* với 8 loại văn bản quy phạm. Văn bản đã bị bãi bỏ/thay thế/tạm ngưng luôn được tách nhóm và cảnh báo rõ.
 
 ## 4. Vận hành
 
@@ -119,7 +118,7 @@ WHERE to_tsvector('simple'::regconfig, n.text_indexed)
 ```
 
 Không thêm b-tree trên `document_nodes(document_version_id)`: planner sẽ dùng nó thay GIN
-và làm truy vấn chậm hàng giây (ADR-006 §2.3).
+và làm truy vấn chậm hàng giây.
 
 ### Chuẩn hóa dữ liệu
 
@@ -190,6 +189,6 @@ Case `approved_by=null` bị tách vào `hucau_metrics`; không có case duyệt
 
 - Duyệt Gold [Không triển khai – xem ADR-010], chốt p95 trên máy đích; định nghĩa `exact_phrase_precision` (tử số: khoản
   gắn `exact_phrase` có đúng cụm từ; mẫu số: tổng khoản gắn `exact_phrase`; ca âm = 0).
-- Chuẩn hóa `doc_type` free-text cũ (giao diện hiện hỗ trợ 12 `DOC_TYPE_LABELS` từ `law`/`code`/…/`decree`/`circular`/`decision`/`official_letter`/`other`; lưu ý bộ lọc rà soát mâu thuẫn hiện kiểm tra 11 loại, chưa gồm `official_letter`).
+- Danh mục `doc_type` đã được chuẩn hóa tập trung gồm **19 loại** tại `backend/app/documents/doc_types.py` và `frontend/src/components/documentDisplay.ts` (gồm 8 loại quy phạm có cảnh báo hiệu lực và 11 loại hành chính/điều hành/hợp nhất); các bản ghi cũ dạng free-text vẫn hiển thị an toàn qua nhãn fallback.
 - OCR cho PDF scan (đã nối Tesseract OCR kèm rà soát từng trang ở migration `0015_ocr_page_review.sql` và `documents/ocr.py` từ 08/11/2026); highlight bbox trong PDF (**[Không triển khai]** — trình xem mở đúng trang PDF kèm trích đoạn nguyên văn).
 - Rate limit tìm kiếm đã hỗ trợ store dùng chung RAM-only qua `EVIDENCE_STATE_STORE_URL` (Valkey/Redis tắt RDB/AOF); `ResultSetStore`, phiên chat và trạng thái tổng hợp giữ trong RAM từng worker và được định tuyến cố định bằng sticky cookie (`lb_policy cookie` trong `deploy/r760-production/Caddyfile.example`) khi chạy nhiều worker; semaphore giới hạn đồng thời tại chỗ và cooldown 60 s của model `unreachable` vẫn tính theo từng process.

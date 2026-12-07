@@ -179,5 +179,3 @@ Before moving anything, check the `MANIFEST.json` of the **actual package**: the
 | Cannot reach the LAN | Check `tools/Status.bat`, the IP/port printed at start, Private/Domain network and firewall. Never open the PostgreSQL/Ollama ports to the LAN. |
 | Package reports missing files or busy port | See `logs/launcher.log`, run Verify-Package; check the port settings in `config/evidence.env` and the package documents. Change configuration only when permitted, then stop/start. |
 
-The reports under `docs/evidence/2026-11-08-*` record historical tests on the development machine and do not represent the current operational setup.
-
