@@ -8,6 +8,7 @@ import {
   SOURCE_FORMAT_LABELS,
   TIER_LABELS,
   formatVnDate,
+  requiresEffectivityWarning,
   type DocClauseView,
   type DocView,
 } from "./documentDisplay";
@@ -207,10 +208,15 @@ export function DocumentCard({
           <dt>Tệp gốc</dt>
           <dd>{SOURCE_FORMAT_LABELS[document.sourceFormat] ?? document.sourceFormat}</dd>
         </div>
-        <div>
-          <dt>Hiệu lực</dt>
-          <dd><EffectivityBadges compact view={document.effectivity} /></dd>
-        </div>
+        {(!document.docType ||
+          requiresEffectivityWarning(document.docType) ||
+          document.effectivity?.verification === "verified" ||
+          (document.effectivity?.status != null && document.effectivity.status !== "unknown")) && (
+          <div>
+            <dt>Hiệu lực</dt>
+            <dd><EffectivityBadges compact view={document.effectivity} /></dd>
+          </div>
+        )}
       </dl>
       {document.relations.length > 0 && (
         <ul className="doc-card-relations" aria-label="Quan hệ văn bản">

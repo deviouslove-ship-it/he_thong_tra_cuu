@@ -352,7 +352,7 @@ def test_summary_report_pdf_reads_own_header_not_the_next_section() -> None:
     assert "UBND" in meta["issuing_body"]
     # No place-name word list: after the acronyms, only the first word is capitalised.
     assert "đắk lắk" in meta["issuing_body"].casefold()
-    assert meta["doc_type"] == "other"
+    assert meta["doc_type"] == "report"
     assert meta["title"]
     assert meta["title"].startswith("Báo cáo kết quả thực hiện")
     assert "1. Kết quả" not in meta["title"]
@@ -553,7 +553,7 @@ def test_real_summary_reports_when_the_fixtures_are_present() -> None:
         assert meta["document_number"] == number, prefix
         assert meta["publication_date"] == day, prefix
         assert issuer_bit in (meta["issuing_body"] or "").lower(), prefix
-        assert meta["doc_type"] == "other"
+        assert meta["doc_type"] == "report"
         assert meta["title"]
         assert "tại kỳ họp" not in meta["title"].lower()
     bc06 = extract_upload_metadata("bc-06.docx", load("bc-06"))
@@ -621,6 +621,77 @@ def test_single_header_line_still_presents_as_one_agency() -> None:
     )
     meta = extract_upload_metadata("qd.txt", text.encode("utf-8"))
     assert meta["issuing_body"] == "Sở tư pháp"
+
+
+def test_doc_types_central_catalog_and_effectivity_warning_scope() -> None:
+    from app.documents.doc_types import (
+        doc_type_from_number,
+        prompt_family_for,
+        requires_effectivity_warning,
+    )
+
+    for code in ("law", "code", "ordinance", "decree_law", "decree", "circular",
+                 "joint_circular", "decision"):
+        assert requires_effectivity_warning(code) is True, code
+
+    for code in ("resolution", "directive", "consolidated", "official_letter",
+                 "report", "plan", "proposal", "notice", "guideline", "minutes", "other", None):
+        assert requires_effectivity_warning(code) is False, code
+
+    assert prompt_family_for("resolution") == "normative"
+    assert prompt_family_for("consolidated") == "normative"
+    assert prompt_family_for("report") == "administrative"
+    assert prompt_family_for("plan") == "administrative"
+    assert prompt_family_for("official_letter") == "administrative"
+
+    # Guard against province code "-SL" being misread as Sắc lệnh when another type is present.
+    assert doc_type_from_number("12/2026/QĐ-UBND-SL") == "decision"
+    assert doc_type_from_number("45/BC-SL") == "report"
+    assert doc_type_from_number("12/BC-TTg") == "report"
+    assert doc_type_from_number("10/SL") == "decree_law"
+    assert doc_type_from_number("18/KH-UBND") == "plan"
+    assert doc_type_from_number("25/TTr-BTC") == "proposal"
+    assert doc_type_from_number("99/TB-VPCP") == "notice"
+    assert doc_type_from_number("04/HD-BNV") == "guideline"
+    assert doc_type_from_number("02/BB-HĐ") == "minutes"
+
+
+def test_extract_upload_metadata_distinguishes_administrative_doc_types() -> None:
+    samples = [
+        (
+            "ke-hoach-2026.txt",
+            "UBND TỈNH\nSố: 15/KH-UBND\nKẾ HOẠCH\nTriển khai chuyển đổi số năm 2026\n",
+            "plan",
+        ),
+        (
+            "to-trinh.txt",
+            "SỞ TÀI CHÍNH\nSố: 08/TTr-STC\nTỜ TRÌNH\nVề việc phê duyệt dự toán\n",
+            "proposal",
+        ),
+        (
+            "thong-bao.txt",
+            "VĂN PHÒNG\nSố: 33/TB-VP\nTHÔNG BÁO\nKết luận cuộc họp giao ban\n",
+            "notice",
+        ),
+        (
+            "huong-dan.txt",
+            "BỘ NỘI VỤ\nSố: 02/HD-BNV\nHƯỚNG DẪN\nThực hiện đánh giá cán bộ\n",
+            "guideline",
+        ),
+        (
+            "bien-ban.txt",
+            "HỘI ĐỒNG\nSố: 01/BB-HĐ\nBIÊN BẢN\nCuộc họp thẩm định dự án\n",
+            "minutes",
+        ),
+        (
+            "sac-lenh.txt",
+            "CHỦ TỊCH NƯỚC\nSố: 10/SL\nSẮC LỆNH\nQuy định tổ chức cơ quan\n",
+            "decree_law",
+        ),
+    ]
+    for fname, body, expected_type in samples:
+        meta = extract_upload_metadata(fname, body.encode("utf-8"))
+        assert meta["doc_type"] == expected_type, fname
 
 
 

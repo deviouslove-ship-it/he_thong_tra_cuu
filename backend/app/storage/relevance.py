@@ -93,18 +93,20 @@ _LISTING_TITLE_RE = re.compile(r"\bdanh muc\b.*\b(?:van ban|vbqppl)\b|\bhe thong
 
 # Function words and question words: they separate phrases and never count as evidence.
 _SPLIT_PHRASES = tuple(sorted((
-    ("như", "thế", "nào"), ("thế", "nào"), ("ra", "sao"), ("là", "gì"), ("bao", "nhiêu"),
+    ("như", "thế", "nào"), ("thế", "nào"), ("ra", "sao"), ("là", "gì"),
+    ("bao", "nhiêu", "phần", "trăm"), ("bao", "nhiêu"), ("bao", "lâu"),
     ("đối", "với"), ("liên", "quan", "đến"), ("liên", "quan", "tới"), ("quy", "định"),
-    ("văn", "bản", "nào"), ("hay", "không"), ("được", "không"), ("những", "gì"),
+    ("văn", "bản", "nào"), ("hay", "không"), ("được", "không"), ("phải", "không"),
+    ("đúng", "không"), ("những", "gì"),
     ("gồm", "những"), ("bao", "gồm"), ("có", "phải"), ("như", "vậy"), ("cho", "biết"),
     ("hiện", "nay"), ("hiện", "hành"), ("theo", "đó"), ("vấn", "đề"), ("thế", "nào", "là"),
     ("có", "những"), ("những", "nội", "dung", "gì"), ("cụ", "thể"),
 ), key=len, reverse=True))
 _SPLIT_WORDS = frozenset({
-    "gì", "nào", "sao", "ai", "đâu", "những", "các", "là", "có", "không", "được", "của",
-    "về", "trong", "theo", "với", "và", "hoặc", "hay", "cho", "tại", "khi", "nếu", "thì",
+    "gì", "nào", "sao", "ai", "đâu", "những", "các", "là", "có", "được", "của",
+    "về", "trong", "theo", "với", "và", "hoặc", "hay", "tại", "khi", "nếu", "thì",
     "do", "bởi", "từ", "đến", "tới", "này", "đó", "ấy", "kia", "hỏi", "tôi", "xin", "cần",
-    "bị", "đã", "sẽ", "đang", "mọi", "mỗi", "một", "ở", "vào", "để", "nên", "vậy", "thế",
+    "đã", "sẽ", "đang", "mọi", "mỗi", "một", "ở", "vào", "để", "nên", "vậy", "thế",
     "nhé", "ạ", "ơi", "như", "thuộc", "mà", "gồm", "rằng", "nhưng", "cũng", "còn", "phải",
 })
 

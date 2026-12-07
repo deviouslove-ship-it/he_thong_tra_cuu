@@ -932,10 +932,16 @@ class EmbeddingWorker:
             await set_system_security_context(connection)
             row = await connection.fetchrow(
                 """SELECT e.embedding::text AS vector, n.citation_label, n.label_original,
-                          n.text_original, d.title, d.document_number
+                          n.text_original, d.title, d.document_number,
+                          p1.label_original AS parent1,
+                          p2.label_original AS parent2,
+                          p3.label_original AS parent3
                    FROM node_embeddings e
                    JOIN document_nodes n ON n.id = e.document_node_id
                    JOIN documents d ON d.id = n.document_id
+                   LEFT JOIN document_nodes p1 ON p1.id = n.parent_id
+                   LEFT JOIN document_nodes p2 ON p2.id = p1.parent_id
+                   LEFT JOIN document_nodes p3 ON p3.id = p2.parent_id
                    WHERE e.embedding_index_id = $1
                    ORDER BY e.embedded_at DESC LIMIT 1""",
                 index["id"],

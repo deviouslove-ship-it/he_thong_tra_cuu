@@ -1,8 +1,17 @@
 import { useEffect, useRef, useState } from "react";
-import { fetchAdminDraftPdf, listAdminContentDuplicates, listAdminReviewTasks, reextractAdminDraft, resolveAdminReviewTask, type PotentialDuplicate, type ReviewTask } from "../api/client";
+import {
+  fetchAdminDraftPdf,
+  listAdminContentDuplicates,
+  listAdminReviewTasks,
+  reextractAdminDraft,
+  resolveAdminReviewTask,
+  resolveAllAdminReviewTasks,
+  type PotentialDuplicate,
+  type ReviewTask,
+} from "../api/client";
 import type { PdfDraftListItem } from "../types";
 import { ClassificationBadge } from "./ClassificationBadge";
-import { formatVnDate } from "./documentDisplay";
+import { formatVnDate, requiresEffectivityWarning } from "./documentDisplay";
 
 const REVIEW_REASON_LABELS: Record<string, string> = {
   possible_duplicate_content: "Có thể trùng nội dung với tài liệu đã có; đối chiếu nguồn và phiên bản",
@@ -127,6 +136,7 @@ export function DraftReviewPanel({ draft, accessToken, canResolve, canReextract,
   const [error, setError] = useState<string>();
   const [status, setStatus] = useState<string>();
   const [busy, setBusy] = useState(false);
+  const [confirmBulk, setConfirmBulk] = useState(false);
   const resolving = useRef(false);
 
   useEffect(() => {
@@ -139,6 +149,7 @@ export function DraftReviewPanel({ draft, accessToken, canResolve, canReextract,
     setError(undefined);
     setStatus(undefined);
     setNote("");
+    setConfirmBulk(false);
     fetchAdminDraftPdf(accessToken, draft.document_version_id, controller.signal).then((blob) => {
       const next = URL.createObjectURL(blob);
       if (controller.signal.aborted) { URL.revokeObjectURL(next); return; }
@@ -168,12 +179,37 @@ export function DraftReviewPanel({ draft, accessToken, canResolve, canReextract,
     resolving.current = true;
     setBusy(true);
     setError(undefined);
+    setConfirmBulk(false);
     try {
       await resolveAdminReviewTask(accessToken, task.id, note.trim());
       setTasks(await listAdminReviewTasks(accessToken, draft.document_version_id));
       await onUpdated();
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "Không thể xử lý tác vụ.");
+    } finally { resolving.current = false; setBusy(false); }
+  }
+
+  async function resolveAll() {
+    if (resolving.current || !note.trim() || !pdfUrl || !canResolve || tasks.length === 0) return;
+    resolving.current = true;
+    setBusy(true);
+    setError(undefined);
+    setStatus(undefined);
+    try {
+      const result = await resolveAllAdminReviewTasks(
+        accessToken,
+        draft.document_version_id,
+        note.trim(),
+      );
+      setConfirmBulk(false);
+      setTasks(await listAdminReviewTasks(accessToken, draft.document_version_id));
+      await onUpdated();
+      setStatus(
+        `Đã xác nhận xử lý tất cả ${result.resolved_count} tác vụ mở. `
+        + "Bạn có thể chọn danh mục và phê duyệt bản nháp.",
+      );
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Không thể xử lý hàng loạt tác vụ.");
     } finally { resolving.current = false; setBusy(false); }
   }
 
@@ -215,10 +251,14 @@ export function DraftReviewPanel({ draft, accessToken, canResolve, canReextract,
       : <p>Đang mở PDF nguồn đã kiểm tra mã băm…</p>}
     <p>Đối chiếu bản gốc và nội dung tác vụ trước khi ghi nhận xử lý. Đóng tác vụ chưa thay thế kiểm tra vị trí trích dẫn khi phê duyệt.</p>
     <p className="draft-dates">
-      Ngày ban hành đọc được: {formatVnDate(draft.detected_issue_date) ?? "chưa đọc được"} · Ngày hiệu lực
-      đọc được: {formatVnDate(draft.detected_effective_from) ?? "chưa đọc được"}. Phê duyệt nguồn đồng thời
-      xác nhận hai ngày này.
-      {draft.detected_effective_quote && <q> {draft.detected_effective_quote}</q>}
+      Ngày ban hành đọc được: {formatVnDate(draft.detected_issue_date) ?? "chưa đọc được"}
+      {requiresEffectivityWarning(draft.doc_type) && (
+        <> · Ngày hiệu lực đọc được: {formatVnDate(draft.detected_effective_from) ?? "chưa đọc được"}</>
+      )}
+      . Phê duyệt nguồn đồng thời xác nhận thông tin ngày này.
+      {requiresEffectivityWarning(draft.doc_type) && draft.detected_effective_quote && (
+        <q> {draft.detected_effective_quote}</q>
+      )}
     </p>
     {contentCheckAvailable === false && <p>Chưa thể so sánh trùng theo lớp chữ của tài liệu này.</p>}
     {duplicates.length > 0 && <div>
@@ -230,12 +270,78 @@ export function DraftReviewPanel({ draft, accessToken, canResolve, canReextract,
     {canReextract && <button className="secondary-button" type="button" disabled={busy || !pdfUrl}
       onClick={() => void reextract()}>Trích xuất lại PDF gốc</button>}
     {canResolve && <label className="field-label">Ghi nhận đã kiểm tra / hướng xử lý
-      <textarea value={note} onChange={(event) => setNote(event.target.value)} maxLength={2000} disabled={busy} />
+      <textarea
+        aria-label="Ghi nhận đã kiểm tra / hướng xử lý"
+        placeholder="Nhập kết quả đối chiếu với PDF gốc (bắt buộc trước khi xác nhận tác vụ)..."
+        value={note}
+        onChange={(event) => {
+          setNote(event.target.value);
+          if (!event.target.value.trim()) setConfirmBulk(false);
+        }}
+        maxLength={2000}
+        disabled={busy}
+      />
     </label>}
+    {canResolve && tasks.length > 0 && !note.trim() && (
+      <p className="evidence-meta">
+        Nhập ghi nhận đã kiểm tra ở trên để mở khóa nút xác nhận tác vụ.
+      </p>
+    )}
+    {canResolve && tasks.length >= 2 && (
+      <div className="compact-admin-item">
+        {!confirmBulk ? (
+          <button
+            className="secondary-button"
+            type="button"
+            disabled={busy || !note.trim() || !pdfUrl}
+            title={
+              !note.trim()
+                ? "Nhập ghi nhận đã kiểm tra ở trên trước khi xử lý hàng loạt"
+                : !pdfUrl
+                ? "Chờ tải xong PDF gốc trước khi xác nhận"
+                : undefined
+            }
+            onClick={() => setConfirmBulk(true)}
+          >
+            Xác nhận xử lý tất cả tác vụ mở ({tasks.length})
+          </button>
+        ) : (
+          <div className="form-stack">
+            <p className="evidence-meta" role="status">
+              Thao tác này sẽ áp dụng ghi nhận trên cho toàn bộ {tasks.length} tác vụ đang mở và
+              đánh dấu các trang liên quan là đã đối chiếu.
+              {tasks.filter((item) => item.page && !item.page.text).length > 0 && (
+                <> Lưu ý: có {tasks.filter((item) => item.page && !item.page.text).length} trang
+                chưa có chữ OCR — hãy kiểm tra kỹ trên PDF gốc trước khi xác nhận.</>
+              )}
+            </p>
+            <div className="form-actions">
+              <button
+                className="primary-button"
+                type="button"
+                disabled={busy || !note.trim() || !pdfUrl}
+                onClick={() => void resolveAll()}
+              >
+                Xác nhận đóng tất cả {tasks.length} tác vụ
+              </button>
+              <button
+                className="secondary-button"
+                type="button"
+                disabled={busy}
+                onClick={() => setConfirmBulk(false)}
+              >
+                Hủy
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
+    )}
     {tasks.map((task) => <div className="compact-admin-item" key={task.id}>
       <p>{pageTaskLabel(task) ?? REVIEW_REASON_LABELS[task.reason] ?? task.reason} · Mức rủi ro: {RISK_LABELS[task.risk] ?? task.risk}</p>
       <OcrPageCheck task={task} onShowPage={setPdfPage} />
       {canResolve && <button className="secondary-button" type="button" disabled={busy || !note.trim() || !pdfUrl}
+        title={!note.trim() ? "Nhập ghi nhận đã kiểm tra ở trên trước khi xác nhận" : undefined}
         onClick={() => void resolve(task)}>
         {task.page ? `Xác nhận chữ trang ${task.page.page_number} khớp bản gốc` : "Ghi nhận đã xử lý tác vụ"}
       </button>}

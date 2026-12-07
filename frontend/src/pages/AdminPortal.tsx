@@ -58,6 +58,11 @@ import type {
 import { CLASSIFICATION_OPTIONS } from "../components/classification";
 import { ClassificationBadge } from "../components/ClassificationBadge";
 import {
+  ALLOWED_DOC_TYPES,
+  DOC_TYPE_OPTIONS,
+  guessUploadMetaFromFilename,
+} from "../components/documentDisplay";
+import {
   AUDIT_ACTION_LABELS,
   ROLE_LABELS,
   formatAuditAction,
@@ -107,81 +112,7 @@ const DRAFT_STATUS_LABELS: Record<string, string> = {
 
 const MAX_PDF_BATCH = 50;
 
-// Same codes the Search page filters on; free text here made filtering unreliable.
-const DOC_TYPE_OPTIONS = [
-  { value: "law", label: "Luật" },
-  { value: "code", label: "Bộ luật" },
-  { value: "ordinance", label: "Pháp lệnh" },
-  { value: "resolution", label: "Nghị quyết" },
-  { value: "decree", label: "Nghị định" },
-  { value: "circular", label: "Thông tư" },
-  { value: "joint_circular", label: "Thông tư liên tịch" },
-  { value: "directive", label: "Chỉ thị" },
-  { value: "decision", label: "Quyết định" },
-  { value: "official_letter", label: "Công văn" },
-  { value: "consolidated", label: "Văn bản hợp nhất" },
-  { value: "other", label: "Văn bản khác" },
-];
-
 type UploadMetaField = "title" | "docType" | "docNumber" | "publicationDate" | "issuingBody";
-
-const ALLOWED_DOC_TYPES = new Set(DOC_TYPE_OPTIONS.map((item) => item.value));
-
-function guessUploadMetaFromFilename(filename: string): {
-  title?: string;
-  doc_type?: string;
-  document_number?: string;
-} {
-  const stem = filename.replace(/\.(pdf|docx?|txt)$/i, "").trim();
-  if (!stem) return {};
-  let docNumber: string | undefined;
-  const withYear = /(?:^|[^0-9])(\d{1,5}[a-z]?)[/\-_](\d{4})[/\-_]([A-Za-zĐđ0-9]+(?:[-_][A-Za-zĐđ0-9]+)*)/i.exec(stem);
-  if (withYear) {
-    const tail = withYear[3]
-      .replace(/_+/g, "-")
-      .toUpperCase()
-      .replace(/^ND(?=-|$)/, "NĐ")
-      .replace(/^QD(?=-|$)/, "QĐ")
-      .replace(/-HDND$/, "-HĐND");
-    docNumber = `${withYear[1]}/${withYear[2]}/${tail}`;
-  } else {
-    const noYear = /(?:^|[^0-9])(\d{1,5})[/\-_](QĐ|QD|TT|NĐ|ND|NQ|CT|CV|VPCP)[-_]([A-Za-zĐđ0-9\-_]+)/i.exec(stem);
-    if (noYear) {
-      const code = noYear[2].toUpperCase().replace("QD", "QĐ").replace("ND", "NĐ");
-      const tail = noYear[3].replace(/_+/g, "-").toUpperCase();
-      docNumber = `${noYear[1]}/${code}-${tail}`;
-    }
-  }
-  const upperNum = (docNumber ?? "").toUpperCase();
-  const foldedStem = stem.toLowerCase();
-  let docType: string | undefined;
-  if (upperNum.includes("VBHN")) docType = "consolidated";
-  else if (upperNum.includes("TTLT")) docType = "joint_circular";
-  else if (upperNum.includes("/QH") || upperNum.includes("-QH")) docType = "law";
-  else if (upperNum.includes("UBTVQH") || upperNum.includes("/PL")) docType = "ordinance";
-  else if (upperNum.includes("/NQ") || upperNum.includes("-NQ")) docType = "resolution";
-  else if (upperNum.includes("/NĐ") || upperNum.includes("/ND")) docType = "decree";
-  else if (upperNum.includes("/TT")) docType = "circular";
-  else if (upperNum.includes("/QĐ") || upperNum.includes("/QD")) docType = "decision";
-  else if (upperNum.includes("/CT")) docType = "directive";
-  else if (upperNum.includes("/VPCP") || upperNum.includes("/CV")) docType = "official_letter";
-  else if (foldedStem.includes("nghi-quyet") || foldedStem.includes("nghi_quyet")) docType = "resolution";
-  else if (foldedStem.includes("nghi-dinh") || foldedStem.includes("nghi_dinh")) docType = "decree";
-  else if (foldedStem.includes("thong-tu-lien-tich")) docType = "joint_circular";
-  else if (foldedStem.includes("thong-tu") || foldedStem.includes("thong_tu")) docType = "circular";
-  else if (foldedStem.includes("quyet-dinh") || foldedStem.includes("quyet_dinh")) docType = "decision";
-  else if (foldedStem.includes("chi-thi")) docType = "directive";
-  else if (foldedStem.includes("bo-luat")) docType = "code";
-  else if (foldedStem.includes("phap-lenh")) docType = "ordinance";
-  else if (foldedStem.includes("cong-van")) docType = "official_letter";
-
-  const title = stem.replace(/[_]+/g, " ").trim();
-  return {
-    ...(title ? { title } : {}),
-    ...(docType ? { doc_type: docType } : {}),
-    ...(docNumber ? { document_number: docNumber } : {}),
-  };
-}
 
 interface BatchPdf {
   id: number;
@@ -1568,8 +1499,10 @@ export function AdminPortal({
                         <label className="field-label">
                           Ghi chú thẩm định nguồn
                           <input
+                            aria-label="Ghi chú thẩm định nguồn"
                             onChange={(e) =>
                               setReviewNoteFor(item.document_version_id, e.target.value)}
+                            placeholder="Nhập kết quả đối chiếu bản gốc và nguồn công bố (bắt buộc)..."
                             type="text"
                             value={reviewNoteFor(item.document_version_id)}
                           />
@@ -1627,11 +1560,21 @@ export function AdminPortal({
                               type="text"
                               value={rejectReason}
                             />
+                            {!rejectReason.trim() && (
+                              <p className="evidence-meta" role="status">
+                                Nhập lý do từ chối ở trên để mở khóa nút Xác nhận từ chối.
+                              </p>
+                            )}
                             <div className="form-actions">
                               <button
                                 className="primary-button"
                                 disabled={busy || !rejectReason.trim()}
                                 onClick={() => void runMutation(() => handleRejectDraft(item))}
+                                title={
+                                  !rejectReason.trim()
+                                    ? "Nhập lý do từ chối trước khi xác nhận"
+                                    : undefined
+                                }
                                 type="button"
                               >
                                 Xác nhận từ chối

@@ -13,6 +13,7 @@ import { CLASSIFICATION_OPTIONS } from "../components/classification";
 import { ClassificationBanner } from "../components/ClassificationBadge";
 import { DocumentCard } from "../components/DocumentCard";
 import {
+  DOC_TYPE_CODES,
   DOC_TYPE_LABELS,
   formatVnDate,
   fromSearchDocument,
@@ -46,8 +47,7 @@ const KIND_OPTIONS: Array<{ value: SearchKind; label: string; hint: string }> = 
     hint: "Điều khoản chứa nguyên vẹn cụm từ đã nhập (có hoặc không dấu).",
   },
 ];
-const DOC_TYPE_OPTIONS = ["law", "code", "ordinance", "resolution", "decree", "circular",
-  "joint_circular", "directive", "decision", "official_letter", "consolidated", "other"];
+const DOC_TYPE_OPTIONS = DOC_TYPE_CODES;
 const RELEVANT_TIERS = ["direct", "related", "unscored"];
 const PAGE_SIZE = 10;
 const PAGE_SIZE_OPTIONS = [5, 10, 20, 50] as const;

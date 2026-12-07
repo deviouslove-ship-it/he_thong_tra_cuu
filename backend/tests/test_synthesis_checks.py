@@ -262,3 +262,73 @@ def test_plan_of_only_unreadable_ocr_says_so_instead_of_calling_the_model_down()
                               disclaimer="d")["answer"]
     assert answer["status"] == "no_evidence"
     assert "bản scan bị lỗi" in answer["lead"]["text"]
+
+
+def test_focus_recognizes_report_and_plan_aspects_without_breaking_legal() -> None:
+    from app.synthesis.focus import analyze_question
+
+    q_figures = analyze_question("Chỉ tiêu kinh phí và kết quả đạt được của dự án chuyển đổi số")
+    assert "chi_tieu_so_lieu" in {a.code for a in q_figures.aspects}
+    assert not q_figures.strict
+
+    q_progress = analyze_question("Tiến độ và lộ trình kế hoạch triển khai hạ tầng số")
+    assert "tien_do_ke_hoach" in {a.code for a in q_progress.aspects}
+
+    q_issues = analyze_question("Tồn tại, hạn chế và kiến nghị trong báo cáo quý I")
+    assert "ton_tai_kien_nghi" in {a.code for a in q_issues.aspects}
+
+    q_tasks = analyze_question("Nhiệm vụ trọng tâm và đơn vị chủ trì triển khai")
+    assert "nhiem_vu_phan_cong" in {a.code for a in q_tasks.aspects}
+
+    # Existing legal strict aspect remains intact.
+    q_legal = analyze_question("Mức phạt tiền vi phạm nồng độ cồn")
+    assert "muc_phat" in {a.code for a in q_legal.aspects}
+    assert q_legal.strict
+
+
+def test_focused_prompt_profile_adapts_for_reports_and_mixed_evidence() -> None:
+    from app.storage.relevance import analyze_terms, word_plan
+    from app.synthesis import focused
+    from app.synthesis.focus import analyze_question
+
+    assert focused.select_prompt_profile(["decree", "circular"]) == "normative"
+    assert focused.select_prompt_profile(["report", "plan"]) == "administrative"
+    assert focused.select_prompt_profile(["decree", "report"]) == "mixed"
+
+    node, document = str(uuid4()), str(uuid4())
+    text = "Mục 1.1. Tổng kinh phí giải ngân quý I/2026 đạt 12,5 tỷ đồng (85% kế hoạch)."
+    view = {
+        "node_id": node, "document_id": document, "document_version_id": str(uuid4()),
+        "document_number": "125/BC-UBND", "title": "Báo cáo tình hình thực hiện quý I/2026",
+        "doc_type": "report", "issuing_body": "UBND tỉnh", "publication_date": date(2026, 4, 5),
+        "source_format": "pdf", "original_filename": "bc.pdf", "label": "Mục 1.1",
+        "heading": "I. Tình hình thực hiện", "node_type": "section", "path": "000002:muc:I/muc:1.1",
+        "page": 1, "page_end": 1, "quote_exact": text,
+        "excerpt": {"start": 0, "end": len(text), "text": text,
+                    "truncated_before": False, "truncated_after": False, "highlights": []},
+        "viewer_url": "/v", "original_url": "/o", "source_hash": "h", "effectivity": None,
+        "tier": "direct", "match": "phrase", "matched_terms": [], "listing": False,
+        "relevance": 1.0, "extraction_method": "native_pdf",
+    }
+    focus = analyze_question("kinh phí giải ngân quý I/2026")
+    terms = analyze_terms(focus.subject_text)
+    plan = focused.build_plan(
+        focus,
+        focused.classify(focus, [(view, {"exact": 1})], terms,
+                         word_plan(terms, {unit.tokens: 1.0 for unit in terms.units})),
+        rules=[], relations={}, as_of=date(2026, 12, 7),
+        max_per_batch=focused.BATCH_CLAUSES,
+    )
+    ev_id = f"ev_{node}"
+    assert "hieu_luc" not in plan.prompt_items[ev_id]
+    assert plan.prompt_items[ev_id]["ngay_ban_hanh"] == "2026-04-05"
+    messages, _ = focused.messages_for(plan, [ev_id], [], want_summary=True)
+    assert messages[0]["content"] == focused.ADMINISTRATIVE_SYSTEM_PROMPT
+
+    # Deterministic checks still reject fabricated figures on administrative reports.
+    bad = verify_claim(
+        "Tổng kinh phí giải ngân đạt 99 tỷ đồng trong quý I/2026.",
+        [ev_id], plan.claim_evidence, focus=focus,
+    )
+    assert not bad.keep
+    assert "NUMBER_NOT_IN_EVIDENCE" in bad.reasons

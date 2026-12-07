@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING, Any, Protocol
 from uuid import UUID, uuid4
 
 from ..auth_acl.classification import level_of
+from ..documents.doc_types import doc_type_from_number, requires_effectivity_warning
 from ..evidence.validators import validate_claim
 from ..memory.service import MemoryContext
 from ..model_registry.stages import MAX_STAGE_ATTEMPTS
@@ -577,9 +578,16 @@ class FixedPipeline:
     def _verification_notes(evidence: list[EvidenceRef]) -> list[str]:
         """D12: unverified effectivity never blocks the answer; it is stated instead."""
 
+        def needs_warning(item: EvidenceRef) -> bool:
+            inferred = doc_type_from_number(item.document_number)
+            if inferred is not None and not requires_effectivity_warning(inferred):
+                return False
+            return True
+
         unverified = [
             item for item in evidence
-            if item.effectivity is None or item.effectivity.verification != "verified"
+            if needs_warning(item)
+            and (item.effectivity is None or item.effectivity.verification != "verified")
         ]
         if not unverified:
             return []

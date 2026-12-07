@@ -166,6 +166,65 @@ async def submit_draft_for_review(
     return {"document_version_id": str(version_id), "status": "pending_review"}
 
 
+async def _resolve_open_task_in_tx(
+    connection: Any,
+    *,
+    row: Any,
+    doc_audit_fields: dict[str, Any],
+    reviewer_id: UUID,
+    note: str,
+    bulk: bool = False,
+) -> None:
+    """Confirm any linked page text and mark one locked open review task resolved."""
+
+    page_task = PAGE_TASK.match(row["reason"] or "")
+    if page_task:
+        # The reviewer compared this page's extracted (OCR) text with the scan.  Only
+        # now may its text become evidence; the text itself is not changed here.
+        page = await connection.fetchrow(
+            """SELECT id, extraction_method, text_quality, ocr_diagnostics
+               FROM source_pages WHERE document_version_id = $1 AND page_number = $2
+               FOR UPDATE""",
+            row["document_version_id"], int(page_task.group(1)),
+        )
+        if page is None:
+            raise ReviewError("DRAFT_NOT_FOUND", 404)
+        await connection.execute(
+            """UPDATE source_pages SET text_quality = 'usable', reviewed_by = $2,
+                 reviewed_at = now() WHERE id = $1""",
+            page["id"], reviewer_id,
+        )
+        diagnostics = page["ocr_diagnostics"]
+        if isinstance(diagnostics, str):
+            diagnostics = json.loads(diagnostics)
+        await append_audit(
+            connection, principal_id=reviewer_id, action="document.confirm_page_text",
+            target_type="source_page", target_id=str(page["id"]),
+            metadata={**doc_audit_fields,
+                      "page_number": int(page_task.group(1)),
+                      "extraction_method": page["extraction_method"],
+                      "previous_quality": page["text_quality"],
+                      "ocr_flags": (diagnostics or {}).get("flags", []),
+                      **({"bulk": True} if bulk else {})},
+        )
+    await connection.execute(
+        """UPDATE curator_review_tasks
+           SET status = 'resolved', resolved_by = $2, resolved_at = now(), resolution_note = $3
+           WHERE id = $1""",
+        row["id"],
+        reviewer_id,
+        note,
+    )
+    await append_audit(
+        connection,
+        principal_id=reviewer_id,
+        action="document.resolve_review_task",
+        target_type="curator_review_task",
+        target_id=str(row["id"]),
+        metadata={**doc_audit_fields, "reason": row["reason"], **({"bulk": True} if bulk else {})},
+    )
+
+
 async def resolve_review_task(
     pool: Any, *, task_id: UUID, reviewer_id: UUID, resolution_note: str
 ) -> dict[str, Any]:
@@ -202,52 +261,67 @@ async def resolve_review_task(
             "document_number": doc_meta["document_number"] if doc_meta else None,
             "title": doc_meta["title"] if doc_meta else None,
         }
-        page_task = PAGE_TASK.match(row["reason"] or "")
-        if page_task:
-            # The reviewer compared this page's extracted (OCR) text with the scan.  Only
-            # now may its text become evidence; the text itself is not changed here.
-            page = await connection.fetchrow(
-                """SELECT id, extraction_method, text_quality, ocr_diagnostics
-                   FROM source_pages WHERE document_version_id = $1 AND page_number = $2
-                   FOR UPDATE""",
-                row["document_version_id"], int(page_task.group(1)),
-            )
-            if page is None:
-                raise ReviewError("DRAFT_NOT_FOUND", 404)
-            await connection.execute(
-                """UPDATE source_pages SET text_quality = 'usable', reviewed_by = $2,
-                     reviewed_at = now() WHERE id = $1""",
-                page["id"], reviewer_id,
-            )
-            diagnostics = page["ocr_diagnostics"]
-            if isinstance(diagnostics, str):
-                diagnostics = json.loads(diagnostics)
-            await append_audit(
-                connection, principal_id=reviewer_id, action="document.confirm_page_text",
-                target_type="source_page", target_id=str(page["id"]),
-                metadata={**doc_audit_fields,
-                          "page_number": int(page_task.group(1)),
-                          "extraction_method": page["extraction_method"],
-                          "previous_quality": page["text_quality"],
-                          "ocr_flags": (diagnostics or {}).get("flags", [])},
-            )
-        await connection.execute(
-            """UPDATE curator_review_tasks
-               SET status = 'resolved', resolved_by = $2, resolved_at = now(), resolution_note = $3
-               WHERE id = $1""",
-            task_id,
-            reviewer_id,
-            note,
-        )
-        await append_audit(
+        await _resolve_open_task_in_tx(
             connection,
-            principal_id=reviewer_id,
-            action="document.resolve_review_task",
-            target_type="curator_review_task",
-            target_id=str(task_id),
-            metadata={**doc_audit_fields, "reason": row["reason"]},
+            row=row,
+            doc_audit_fields=doc_audit_fields,
+            reviewer_id=reviewer_id,
+            note=note,
+            bulk=False,
         )
     return {"task_id": str(task_id), "status": "resolved"}
+
+
+async def resolve_all_review_tasks(
+    pool: Any, *, version_id: UUID, reviewer_id: UUID, resolution_note: str
+) -> dict[str, Any]:
+    """Atomically resolve every open review task of one pending_review version."""
+
+    note = resolution_note.strip()
+    if not note:
+        raise ReviewError("INVALID_REQUEST", 422)
+    async with pool.acquire() as connection, connection.transaction():
+        await set_staff_security_context(connection, reviewer_id)
+        version = await lock_review_version(connection, version_id)
+        if version is None:
+            raise ReviewError("DRAFT_NOT_FOUND", 404)
+        if version["review_status"] != "pending_review":
+            raise ReviewError("INVALID_REVIEW_STATE", 409)
+        await _check_reviewer(connection, version, reviewer_id)
+        rows = await connection.fetch(
+            """SELECT id, document_version_id, status, reason
+               FROM curator_review_tasks
+               WHERE document_version_id = $1 AND status = 'open'
+               ORDER BY created_at, id
+               FOR UPDATE""",
+            version_id,
+        )
+        doc_meta = await connection.fetchrow(
+            "SELECT document_number, title FROM documents WHERE id = $1",
+            version["document_id"],
+        )
+        doc_audit_fields = {
+            "document_id": str(version["document_id"]),
+            "document_version_id": str(version_id),
+            "document_number": doc_meta["document_number"] if doc_meta else None,
+            "title": doc_meta["title"] if doc_meta else None,
+        }
+        resolved_ids: list[str] = []
+        for row in rows:
+            await _resolve_open_task_in_tx(
+                connection,
+                row=row,
+                doc_audit_fields=doc_audit_fields,
+                reviewer_id=reviewer_id,
+                note=note,
+                bulk=True,
+            )
+            resolved_ids.append(str(row["id"]))
+    return {
+        "document_version_id": str(version_id),
+        "resolved_count": len(resolved_ids),
+        "task_ids": resolved_ids,
+    }
 
 
 async def approve_document_version(

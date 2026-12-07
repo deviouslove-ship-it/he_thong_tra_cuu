@@ -855,6 +855,18 @@ export function resolveAdminReviewTask(accessToken: string, taskId: string, note
   });
 }
 
+export function resolveAllAdminReviewTasks(
+  accessToken: string,
+  versionId: string,
+  note: string,
+): Promise<{ document_version_id: string; resolved_count: number; task_ids: string[] }> {
+  return request(`/api/v1/admin/documents/drafts/${encodeURIComponent(versionId)}/review-tasks/resolve-all`, {
+    method: "POST",
+    headers: bearerHeader(accessToken),
+    body: JSON.stringify({ resolution_note: note }),
+  });
+}
+
 export function listAdminDrafts(accessToken: string): Promise<PdfDraftListItem[]> {
   return request<PdfDraftListItem[]>("/api/v1/admin/documents/drafts", {
     method: "GET",

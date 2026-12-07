@@ -13,6 +13,12 @@ import pypdfium2 as pdfium
 from ..effectivity.extract import _issuing_body_from_page, detect_dates
 from ..vietnamese_nlp.unicode_norm import fold_text, unicode_nfc
 from .convert import decode_text, detect_format, doc_paragraphs, docx_paragraphs
+from .doc_types import (
+    DOC_TYPE_VI_PREFIX,
+    TYPE_HEADING_PATTERNS,
+    doc_type_from_filename_stem,
+    doc_type_from_number,
+)
 from .native_pdf import _PDFIUM_LOCK
 from .ocr import TesseractOcr, configured_ocr_engine
 
@@ -34,14 +40,14 @@ _FILENAME_TAIL_STOP = (
     r"bo|sung|huong|dan|thong|tu|nghi|quyet|luat|vbhn|hop|nhat|nam|ngay|bao|cao)"
     r"(?![A-Za-zÀ-ỹĐđ0-9])"
 )
-_FN_TYPE_CODES = r"(?:TTLT|VBHN|UBTVQH|QH\d*|NĐ|ND|NQ|TT|QĐ|QD|CT|PL|VPCP|CV|BC|KH|TTr|TB|HD)"
+_FN_TYPE_CODES = r"(?:TTLT|VBHN|UBTVQH|QH\d*|NĐ|ND|NQ|TT|QĐ|QD|CT|PL|SL|VPCP|CV|BC|KH|TTr|TB|HD|BB)"
 _FILENAME_YEAR_NUM_RE = re.compile(
     r"(?i)(?:^|[^0-9])(\d{1,5}[a-z]?)[/\-_]((?:19|20)\d{2})[/\-_]"
     rf"({_FN_TYPE_CODES}(?:[\-_](?!{_FILENAME_TAIL_STOP}|(?:19|20)\d{{6}}\b|\d{{4,8}}\b)"
     r"[A-Za-zÀ-ỹĐđ0-9]+){0,3})"
 )
 _FILENAME_NOYEAR_NUM_RE = re.compile(
-    r"(?i)(?:^|[^0-9])(\d{1,5})[/\-_](QĐ|QD|TT|NĐ|ND|NQ|CT|CV|VPCP|BC|KH|TTr|TB|HD)[\-_]"
+    r"(?i)(?:^|[^0-9])(\d{1,5})[/\-_](QĐ|QD|TT|NĐ|ND|NQ|CT|CV|VPCP|BC|KH|TTr|TB|HD|BB|SL)[\-_]"
     rf"((?!{_FILENAME_TAIL_STOP}|\d{{4,8}}\b)[A-Za-zÀ-ỹĐđ0-9]+"
     rf"(?:[\-_](?!{_FILENAME_TAIL_STOP}|\d{{4,8}}\b)[A-Za-zÀ-ỹĐđ0-9]+){{0,2}})"
 )
@@ -94,37 +100,8 @@ _TITLE_EXTRA_STOP_RE = re.compile(
 _UPPER_ENACTING_BODY_RE = re.compile(
     r"^(?:BỘ\s+TRƯỞNG|CHÍNH\s+PHỦ|THỦ\s+TƯỚNG|QUỐC\s+HỘI|ỦY\s+BAN|HỘI\s+ĐỒNG)\b"
 )
-_TYPE_HEADING_MAP: tuple[tuple[re.Pattern[str], str, str], ...] = (
-    (re.compile(r"^VAN\s+BAN\s+HOP\s+NHAT(?:\s+(.*))?$"), "consolidated", "Văn bản hợp nhất"),
-    (re.compile(r"^THONG\s+TU\s+LIEN\s+TICH(?:\s+(.*))?$"), "joint_circular", "Thông tư liên tịch"),
-    (re.compile(r"^NGHI\s+QUYET(?:\s+(.*))?$"), "resolution", "Nghị quyết"),
-    (re.compile(r"^NGHI\s+DINH(?:\s+(.*))?$"), "decree", "Nghị định"),
-    (re.compile(r"^THONG\s+TU(?:\s+(.*))?$"), "circular", "Thông tư"),
-    (re.compile(r"^QUYET\s+DINH(?:\s+(.*))?$"), "decision", "Quyết định"),
-    (re.compile(r"^CHI\s+THI(?:\s+(.*))?$"), "directive", "Chỉ thị"),
-    (re.compile(r"^PHAP\s+LENH(?:\s+(.*))?$"), "ordinance", "Pháp lệnh"),
-    (re.compile(r"^BO\s+LUAT(?:\s+(.*))?$"), "code", "Bộ luật"),
-    (re.compile(r"^LUAT(?:\s+(.*))?$"), "law", "Luật"),
-    (re.compile(r"^CONG\s+VAN(?:\s+(.*))?$"), "official_letter", "Công văn"),
-    (re.compile(r"^BAO\s+CAO(?:\s+(.*))?$"), "other", "Báo cáo"),
-    (re.compile(r"^TO\s+TRINH(?:\s+(.*))?$"), "other", "Tờ trình"),
-    (re.compile(r"^KE\s+HOACH(?:\s+(.*))?$"), "other", "Kế hoạch"),
-    (re.compile(r"^THONG\s+BAO(?:\s+(.*))?$"), "other", "Thông báo"),
-    (re.compile(r"^HUONG\s+DAN(?:\s+(.*))?$"), "other", "Hướng dẫn"),
-)
-_DOC_TYPE_VI_PREFIX: dict[str, str] = {
-    "consolidated": "Văn bản hợp nhất",
-    "joint_circular": "Thông tư liên tịch",
-    "resolution": "Nghị quyết",
-    "decree": "Nghị định",
-    "circular": "Thông tư",
-    "decision": "Quyết định",
-    "directive": "Chỉ thị",
-    "ordinance": "Pháp lệnh",
-    "code": "Bộ luật",
-    "law": "Luật",
-    "official_letter": "Công văn",
-}
+_TYPE_HEADING_MAP = TYPE_HEADING_PATTERNS
+_DOC_TYPE_VI_PREFIX = DOC_TYPE_VI_PREFIX
 _AGENCY_FROM_SUFFIX: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"/QH\d*$", re.IGNORECASE), "Quốc hội"),
     (re.compile(r"/UBTVQH\d*$", re.IGNORECASE), "Ủy ban Thường vụ Quốc hội"),
@@ -216,8 +193,8 @@ _GENERIC_TOP_BODIES = frozenset({
 })
 _HEADER_TYPE_BOUNDARY_RE = re.compile(
     r"^(?:VAN\s+BAN\s+HOP\s+NHAT|THONG\s+TU\s+LIEN\s+TICH|NGHI\s+QUYET|NGHI\s+DINH|"
-    r"THONG\s+TU|QUYET\s+DINH|CHI\s+THI|PHAP\s+LENH|BO\s+LUAT|LUAT|CONG\s+VAN|"
-    r"BAO\s+CAO|TO\s+TRINH|KE\s+HOACH|THONG\s+BAO|HUONG\s+DAN|KET\s+LUAN|"
+    r"THONG\s+TU|QUYET\s+DINH|CHI\s+THI|PHAP\s+LENH|SAC\s+LENH|BO\s+LUAT|LUAT|CONG\s+VAN|"
+    r"BAO\s+CAO|TO\s+TRINH|KE\s+HOACH|THONG\s+BAO|HUONG\s+DAN|BIEN\s+BAN|KET\s+LUAN|"
     r"CHUONG\s+TRINH|DE\s+AN)\b"
 )
 _TRAILING_TYPE_WORD_RE = re.compile(
@@ -480,32 +457,7 @@ def _normalize_doc_number(raw: str) -> str:
 
 
 def _doc_type_from_number(doc_number: str | None) -> str | None:
-    if not doc_number:
-        return None
-    upper = doc_number.upper()
-    if "VBHN" in upper:
-        return "consolidated"
-    if "TTLT" in upper:
-        return "joint_circular"
-    if "/QH" in upper or "-QH" in upper:
-        return "law"
-    if "UBTVQH" in upper or "/PL" in upper:
-        return "ordinance"
-    if "/NQ" in upper or "-NQ" in upper:
-        return "resolution"
-    if "/NĐ" in upper or "/ND" in upper or "-NĐ" in upper:
-        return "decree"
-    if "/TT" in upper or "-TT" in upper:
-        return "circular"
-    if "/QĐ" in upper or "/QD" in upper or "-QĐ" in upper:
-        return "decision"
-    if "/CT" in upper or "-CT" in upper:
-        return "directive"
-    if "/VPCP" in upper or "/CV" in upper:
-        return "official_letter"
-    if any(code in upper for code in ("/BC", "-BC", "/KH-", "/TTR-", "/TB-")):
-        return "other"
-    return None
+    return doc_type_from_number(doc_number)
 
 
 def _extract_date_from_filename(filename: str | None) -> str | None:
@@ -555,27 +507,7 @@ def _guess_from_filename(
 
     doc_type = _doc_type_from_number(doc_number)
     if doc_type is None:
-        folded = stem.lower()
-        if "nghi-quyet" in folded or "nghi_quyet" in folded or "nq-" in folded:
-            doc_type = "resolution"
-        elif "nghi-dinh" in folded or "nghi_dinh" in folded:
-            doc_type = "decree"
-        elif "thong-tu-lien-tich" in folded:
-            doc_type = "joint_circular"
-        elif "thong-tu" in folded or "thong_tu" in folded:
-            doc_type = "circular"
-        elif "quyet-dinh" in folded or "quyet_dinh" in folded:
-            doc_type = "decision"
-        elif "chi-thi" in folded:
-            doc_type = "directive"
-        elif "bo-luat" in folded:
-            doc_type = "code"
-        elif "phap-lenh" in folded:
-            doc_type = "ordinance"
-        elif "luat" in folded:
-            doc_type = "law"
-        elif "cong-van" in folded:
-            doc_type = "official_letter"
+        doc_type = doc_type_from_filename_stem(stem)
 
     fn_date = _extract_date_from_filename(filename)
     title_stem = stem

@@ -209,3 +209,28 @@ def test_yearless_document_numbers_strip_cleanly() -> None:
         assert strip_document_numbers(num).strip(" |") == ""
         assert analyze_terms(num).empty
 
+
+def test_interrogative_phrases_and_vietnamese_compounds_not_broken() -> None:
+    """Interrogative grammar strips cleanly without splitting compound words."""
+    t_pct = analyze_terms(
+        "Tỷ lệ soi chiếu an ninh hàng không đối với hành khách là bao nhiêu phần trăm?"
+    )
+    assert "phần trăm" not in t_pct.phrases
+    assert any("hàng không" in p for p in t_pct.phrases), t_pct.phrases
+
+    t_device = analyze_terms(
+        "Tỷ lệ tối thiểu xe buýt có thiết bị hỗ trợ cho người khuyết tật là bao nhiêu phần trăm?"
+    )
+    assert "phần trăm" not in t_device.phrases
+    assert any("thiết bị" in p for p in t_device.phrases), t_device.phrases
+
+    t_allow = analyze_terms(
+        "Sai số thi công cho phép của hình bài sát hạch là bao nhiêu phần trăm?"
+    )
+    assert any("cho phép" in p for p in t_allow.phrases), t_allow.phrases
+
+    t_dur = analyze_terms("Thời hạn nộp lưu hồ sơ sau khi kết thúc là không quá bao lâu?")
+    assert not any("bao lâu" in p for p in t_dur.phrases), t_dur.phrases
+    assert any("không quá" in p for p in t_dur.phrases), t_dur.phrases
+
+

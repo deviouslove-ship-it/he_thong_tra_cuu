@@ -32,6 +32,7 @@ from app.documents.review import (
     ReviewError,
     approve_document_version,
     list_review_tasks,
+    resolve_all_review_tasks,
     resolve_review_task,
     submit_draft_for_review,
 )
@@ -106,6 +107,115 @@ def test_wrapped_reference_line_is_not_a_new_article() -> None:
     assert articles == ["Điều 1. Sửa đổi", "Điều 2 Hiệu lực thi hành"]
     point = next(node for node in nodes if node.node_type == "point")
     assert "Điều 3 của Nghị định này" in point.text_original
+
+
+@pytest.mark.asyncio
+async def test_resolve_all_review_tasks_validates_note_and_audits_every_task(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import app.documents.review as review_mod
+
+    version_id, doc_id, reviewer_id = uuid4(), uuid4(), uuid4()
+    task_page, task_meta, page_id = uuid4(), uuid4(), uuid4()
+
+    with pytest.raises(ReviewError) as exc:
+        await resolve_all_review_tasks(
+            object(), version_id=version_id, reviewer_id=reviewer_id, resolution_note="   ",
+        )
+    assert (exc.value.code, exc.value.status_code) == ("INVALID_REQUEST", 422)
+
+    audits: list[tuple[str, str, dict[str, object]]] = []
+    executed: list[str] = []
+
+    async def fake_lock(_conn: object, vid: UUID) -> dict[str, object]:
+        assert vid == version_id
+        return {
+            "id": version_id,
+            "document_id": doc_id,
+            "review_status": "pending_review",
+            "created_by": uuid4(),
+        }
+
+    async def fake_check(_conn: object, _ver: object, rid: UUID) -> None:
+        assert rid == reviewer_id
+
+    async def fake_audit(
+        _conn: object, *, principal_id: UUID, action: str, target_type: str,
+        target_id: str, metadata: dict[str, object],
+    ) -> None:
+        assert principal_id == reviewer_id
+        audits.append((action, target_type, metadata))
+
+    monkeypatch.setattr(review_mod, "lock_review_version", fake_lock)
+    monkeypatch.setattr(review_mod, "_check_reviewer", fake_check)
+    monkeypatch.setattr(review_mod, "append_audit", fake_audit)
+
+    class _Tx:
+        async def __aenter__(self) -> None:
+            return None
+
+        async def __aexit__(self, *_args: object) -> None:
+            return None
+
+    class _Conn:
+        def transaction(self) -> _Tx:
+            return _Tx()
+
+        async def execute(self, sql: str, *_args: object) -> None:
+            executed.append(sql)
+
+        async def fetch(self, _sql: str, *_args: object) -> list[dict[str, object]]:
+            return [
+                {
+                    "id": task_page,
+                    "document_version_id": version_id,
+                    "status": "open",
+                    "reason": "page_2_needs_review",
+                },
+                {
+                    "id": task_meta,
+                    "document_version_id": version_id,
+                    "status": "open",
+                    "reason": "metadata_and_source_verification",
+                },
+            ]
+
+        async def fetchrow(self, sql: str, *_args: object) -> dict[str, object]:
+            if "FROM documents" in sql:
+                return {"document_number": "125/BC-UBND", "title": "Báo cáo mẫu"}
+            return {
+                "id": page_id,
+                "extraction_method": "local_ocr",
+                "text_quality": "needs_review",
+                "ocr_diagnostics": {"flags": ["LOW_CONFIDENCE"]},
+            }
+
+    class _Acquire:
+        async def __aenter__(self) -> _Conn:
+            return _Conn()
+
+        async def __aexit__(self, *_args: object) -> None:
+            return None
+
+    class _Pool:
+        def acquire(self) -> _Acquire:
+            return _Acquire()
+
+    result = await resolve_all_review_tasks(
+        _Pool(),
+        version_id=version_id,
+        reviewer_id=reviewer_id,
+        resolution_note="Đã đối chiếu toàn bộ bản scan.",
+    )
+    assert result["resolved_count"] == 2
+    assert result["task_ids"] == [str(task_page), str(task_meta)]
+    assert any("UPDATE source_pages SET text_quality = 'usable'" in sql for sql in executed)
+    assert [a[0] for a in audits] == [
+        "document.confirm_page_text",
+        "document.resolve_review_task",
+        "document.resolve_review_task",
+    ]
+    assert all(a[2].get("bulk") is True for a in audits)
 
 
 # ------------------------------------------------------------------ PostgreSQL

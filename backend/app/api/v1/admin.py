@@ -63,6 +63,7 @@ from ...documents.review import (
     approve_document_version,
     list_review_tasks,
     reject_document_version,
+    resolve_all_review_tasks,
     resolve_review_task,
     submit_draft_for_review,
 )
@@ -622,6 +623,24 @@ async def resolve_task(
         return await resolve_review_task(
             database_pool(request),
             task_id=task_id,
+            reviewer_id=UUID(principal.id),
+            resolution_note=body.resolution_note,
+        )
+    except ReviewError as exc:
+        raise api_error(exc.status_code, exc.code) from exc
+
+
+@router.post("/documents/drafts/{version_id}/review-tasks/resolve-all")
+async def resolve_all_tasks(
+    request: Request,
+    version_id: UUID,
+    body: ReviewTaskResolveRequest,
+    principal: Annotated[Principal, Depends(require_reviewer)],
+) -> dict[str, Any]:
+    try:
+        return await resolve_all_review_tasks(
+            database_pool(request),
+            version_id=version_id,
             reviewer_id=UUID(principal.id),
             resolution_note=body.resolution_note,
         )

@@ -157,3 +157,63 @@ it("renders Vietnamese label for text_layer_suspect and warns on table scan page
     screen.getByText(/Trang có bảng\/kẻ ô — cần kiểm tra kỹ số liệu và cột sau khi OCR/),
   ).toBeInTheDocument();
 });
+
+it("supports two-step bulk resolve with empty-page warning and clear note placeholder", async () => {
+  URL.createObjectURL = vi.fn(() => "blob:review-fixture");
+  URL.revokeObjectURL = vi.fn();
+  let resolvedAll = false;
+  const fetcher = vi.fn().mockImplementation((url: string, init?: RequestInit) => {
+    if (url.endsWith("/pdf")) return Promise.resolve(new Response("%PDF-", {
+      status: 200, headers: { "Content-Type": "application/pdf" },
+    }));
+    if (url.endsWith("/review-tasks/resolve-all")) {
+      resolvedAll = true;
+      expect(JSON.parse(String(init?.body)).resolution_note).toBe("Đã đối chiếu toàn bộ 2 trang.");
+      return Promise.resolve(new Response(JSON.stringify({
+        document_version_id: "version-bulk",
+        resolved_count: 2,
+        task_ids: ["t1", "t2"],
+      }), { status: 200 }));
+    }
+    if (url.includes("/review-tasks")) {
+      return Promise.resolve(new Response(JSON.stringify(resolvedAll ? [] : [
+        {
+          id: "t1",
+          reason: "page_1_needs_review",
+          risk: "high",
+          status: "open",
+          page: { page_number: 1, extraction_method: "local_ocr", text_quality: "needs_review", text: "Nội dung trang 1" },
+        },
+        {
+          id: "t2",
+          reason: "page_2_needs_ocr",
+          risk: "high",
+          status: "open",
+          page: { page_number: 2, extraction_method: "local_ocr", text_quality: "needs_review", text: "" },
+        },
+      ]), { status: 200 }));
+    }
+    return Promise.resolve(new Response("[]", { status: 200 }));
+  });
+  vi.stubGlobal("fetch", fetcher);
+  const updated = vi.fn().mockResolvedValue(undefined);
+  render(<DraftReviewPanel accessToken="reviewer-fixture" canResolve canReextract={false} onUpdated={updated} draft={{
+    document_id: "doc", document_version_id: "version-bulk", title: "Báo cáo scan 2 trang",
+    doc_type: "report", status: "pending_review", sha256: "a".repeat(64), page_count: 2,
+    open_review_tasks: 2,
+  }} />);
+  await screen.findByTitle("PDF chờ duyệt: Báo cáo scan 2 trang");
+  // Report skips effective-date prompt line.
+  expect(screen.queryByText(/Ngày hiệu lực đọc được/)).not.toBeInTheDocument();
+  const textarea = screen.getByLabelText("Ghi nhận đã kiểm tra / hướng xử lý");
+  expect(textarea).toHaveAttribute("placeholder", expect.stringContaining("PDF gốc"));
+  const bulkStart = await screen.findByRole("button", { name: "Xác nhận xử lý tất cả tác vụ mở (2)" });
+  expect(bulkStart).toBeDisabled();
+  fireEvent.change(textarea, { target: { value: "Đã đối chiếu toàn bộ 2 trang." } });
+  await waitFor(() => expect(bulkStart).toBeEnabled());
+  fireEvent.click(bulkStart);
+  expect(screen.getByText(/có 1 trang chưa có chữ OCR/i)).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Xác nhận đóng tất cả 2 tác vụ" }));
+  await waitFor(() => expect(updated).toHaveBeenCalledOnce());
+  expect(await screen.findByText(/Đã xác nhận xử lý tất cả 2 tác vụ mở/)).toBeInTheDocument();
+});

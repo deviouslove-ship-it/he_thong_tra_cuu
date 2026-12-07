@@ -528,6 +528,34 @@ class ComprehensiveSearch:
             TIER_ORDER.get(item.tier, 3),
         ))
         only = {name: sum(1 for item in fused if set(item.ranks) == {name}) for name in CHANNELS}
+        has_user_filters = bool(
+            request.category_ids
+            or request.doc_types
+            or request.publication_date_from
+            or request.publication_date_to
+            or request.classification_levels
+        )
+        if fused:
+            empty_message: str | None = None
+        elif scope["documents_in_scope"] == 0 and not has_user_filters and not scope.get(
+            "categories"
+        ):
+            empty_message = (
+                "Tài khoản hiện chưa có văn bản nào trong phạm vi được cấp quyền tra cứu "
+                "(0 văn bản). Nếu tài khoản mới được tạo, vui lòng liên hệ quản trị viên "
+                "để cấp quyền danh mục."
+            )
+        elif scope["documents_in_scope"] == 0 and has_user_filters:
+            empty_message = (
+                "Không có văn bản nào khớp với bộ lọc hiện tại trong phạm vi được phép "
+                "(0 văn bản). Thử bỏ bớt bộ lọc để tra cứu lại."
+            )
+        else:
+            empty_message = (
+                f"Chưa thấy trong kho căn cứ phù hợp trong phạm vi đã tìm "
+                f"({scope['documents_in_scope']} văn bản"
+                + (f", dữ liệu đến ngày {data_date:%d/%m/%Y}" if data_date else "") + ")."
+            )
         summary = {
             "scope": {**scope, "data_date": data_date.isoformat() if data_date else None,
                       "as_of_date": as_of.isoformat()},
@@ -547,11 +575,7 @@ class ComprehensiveSearch:
                           "count": sum(1 for item in fused if item.section == key),
                           "collapsed": key == "terminated"} for key in order],
             "display": "all" if single else "default",
-            "empty_message": None if fused else (
-                f"Chưa thấy trong kho căn cứ phù hợp trong phạm vi đã tìm "
-                f"({scope['documents_in_scope']} văn bản"
-                + (f", dữ liệu đến ngày {data_date:%d/%m/%Y}" if data_date else "") + ")."
-            ),
+            "empty_message": empty_message,
             "clause_level_warning": CLAUSE_LEVEL_WARNING if any(
                 not view.clause_level_reviewed for view in documents.values()) else None,
             "duration_ms": round((time.perf_counter() - started) * 1000, 1),
@@ -637,7 +661,10 @@ class ComprehensiveSearch:
                     headings = [
                         row[key] for key in ("parent1", "parent2", "parent3") if row[key]
                     ]
-                    if row["node_type"] in {"article", "heading"} and row["label_original"]:
+                    if (
+                        row["node_type"] in {"article", "heading", "part", "section", "chapter"}
+                        and row["label_original"]
+                    ):
                         headings.append(row["label_original"])
                     found = assess(terms, plan, text=row["text_original"],
                                    headings=headings, title=row["title"] or "",
@@ -1594,7 +1621,7 @@ SELECT n.id::text AS node_id, n.document_version_id, d.document_number, d.title,
        dv.original_file_sha256 AS source_hash, d.issuing_body, dv.publication_date,
        dv.source_format, dv.original_filename, sp.extraction_method,
        p1.node_type::text AS parent1_type, p1.label_original AS parent1,
-       p2.label_original AS parent2
+       p2.node_type::text AS parent2_type, p2.label_original AS parent2
 FROM document_nodes n
 JOIN document_versions dv ON dv.id = n.document_version_id
   AND dv.review_status = 'approved' AND dv.retired_at IS NULL
@@ -1693,11 +1720,19 @@ def resolve_focus_page(
     return min(page_end, page_start + 1 + int(frac * extra_pages))
 
 
+_STRUCTURAL_PARENT_TYPES = frozenset({"article", "heading", "section", "part", "chapter"})
+
+
 def heading_of(row: Any) -> str | None:
-    """Title of the Điều a clause or point belongs to ("Điều 5. Thẩm quyền, ...")."""
+    """Title of the Điều or structural section heading a node belongs to."""
 
     for key in ("parent1", "parent2"):
         value = row.get(key) if hasattr(row, "get") else None
         if value and value.strip().lower().startswith("điều"):
             return " ".join(value.split())
+    for key, type_key in (("parent1", "parent1_type"), ("parent2", "parent2_type")):
+        value = row.get(key) if hasattr(row, "get") else None
+        ptype = row.get(type_key) if hasattr(row, "get") else None
+        if value and value.strip() and (ptype is None or ptype in _STRUCTURAL_PARENT_TYPES):
+            return " ".join(value.split())[:180]
     return None

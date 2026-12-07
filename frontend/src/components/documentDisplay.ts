@@ -31,6 +31,7 @@ export interface DocClauseView {
 
 export interface DocView {
   key: string;
+  docType?: string;
   docTypeLabel: string;
   kindLabel?: string | null;
   number?: string | null;
@@ -53,6 +54,7 @@ export const DOC_TYPE_LABELS: Record<string, string> = {
   law: "Luật",
   code: "Bộ luật",
   ordinance: "Pháp lệnh",
+  decree_law: "Sắc lệnh",
   resolution: "Nghị quyết",
   decree: "Nghị định",
   circular: "Thông tư",
@@ -61,8 +63,107 @@ export const DOC_TYPE_LABELS: Record<string, string> = {
   directive: "Chỉ thị",
   consolidated: "Văn bản hợp nhất",
   official_letter: "Công văn",
+  report: "Báo cáo",
+  plan: "Kế hoạch",
+  proposal: "Tờ trình",
+  notice: "Thông báo",
+  guideline: "Hướng dẫn",
+  minutes: "Biên bản",
   other: "Văn bản khác",
 };
+
+export const DOC_TYPE_CODES: readonly string[] = Object.keys(DOC_TYPE_LABELS);
+
+export const DOC_TYPE_OPTIONS: ReadonlyArray<{ value: string; label: string }> =
+  Object.entries(DOC_TYPE_LABELS).map(([value, label]) => ({ value, label }));
+
+export const ALLOWED_DOC_TYPES: ReadonlySet<string> = new Set(DOC_TYPE_CODES);
+
+export const EFFECTIVITY_WARNING_DOC_TYPES: ReadonlySet<string> = new Set([
+  "law",
+  "code",
+  "ordinance",
+  "decree_law",
+  "decree",
+  "circular",
+  "joint_circular",
+  "decision",
+]);
+
+export function requiresEffectivityWarning(docType?: string | null): boolean {
+  if (!docType) return false;
+  return EFFECTIVITY_WARNING_DOC_TYPES.has(docType.trim().toLowerCase());
+}
+
+export function guessUploadMetaFromFilename(filename: string): {
+  title?: string;
+  doc_type?: string;
+  document_number?: string;
+} {
+  const stem = filename.replace(/\.(pdf|docx?|txt)$/i, "").trim();
+  if (!stem) return {};
+  let docNumber: string | undefined;
+  const withYear = /(?:^|[^0-9])(\d{1,5}[a-z]?)[/\-_](\d{4})[/\-_]([A-Za-zĐđ0-9]+(?:[-_][A-Za-zĐđ0-9]+)*)/i.exec(stem);
+  if (withYear) {
+    const tail = withYear[3]
+      .replace(/_+/g, "-")
+      .toUpperCase()
+      .replace(/^ND(?=-|$)/, "NĐ")
+      .replace(/^QD(?=-|$)/, "QĐ")
+      .replace(/-HDND$/, "-HĐND");
+    docNumber = `${withYear[1]}/${withYear[2]}/${tail}`;
+  } else {
+    const noYear = /(?:^|[^0-9])(\d{1,5})[/\-_](QĐ|QD|TT|NĐ|ND|NQ|CT|CV|VPCP|BC|KH|TTr|TB|HD|BB|SL)[-_]([A-Za-zĐđ0-9\-_]+)/i.exec(stem);
+    if (noYear) {
+      const code = noYear[2].toUpperCase().replace("QD", "QĐ").replace("ND", "NĐ");
+      const tail = noYear[3].replace(/_+/g, "-").toUpperCase();
+      docNumber = `${noYear[1]}/${code}-${tail}`;
+    }
+  }
+  const upperNum = (docNumber ?? "").toUpperCase();
+  const foldedStem = stem.toLowerCase();
+  let docType: string | undefined;
+  if (upperNum.includes("VBHN")) docType = "consolidated";
+  else if (upperNum.includes("TTLT")) docType = "joint_circular";
+  else if (/(?:\/|-)QH\d*(?:-|$)/.test(upperNum)) docType = "law";
+  else if (upperNum.includes("UBTVQH") || /(?:\/|-)PL(?:-|$)/.test(upperNum)) docType = "ordinance";
+  else if (/(?:\/|-)NQ(?:-|$)/.test(upperNum)) docType = "resolution";
+  else if (/(?:\/|-)(?:NĐ|ND)(?:-|$)/.test(upperNum)) docType = "decree";
+  else if (/(?:\/|-)TTR(?:-|$)/.test(upperNum)) docType = "proposal";
+  else if (/(?:\/|-)TT(?:-|$)/.test(upperNum)) docType = "circular";
+  else if (/(?:\/|-)(?:QĐ|QD)(?:-|$)/.test(upperNum)) docType = "decision";
+  else if (/(?:\/|-)CT(?:-|$)/.test(upperNum)) docType = "directive";
+  else if (upperNum.includes("/VPCP") || /(?:\/|-)CV(?:-|$)/.test(upperNum)) docType = "official_letter";
+  else if (/(?:\/|-)BC(?:-|$)/.test(upperNum)) docType = "report";
+  else if (/(?:\/|-)KH(?:-|$)/.test(upperNum)) docType = "plan";
+  else if (/(?:\/|-)TB(?:-|$)/.test(upperNum)) docType = "notice";
+  else if (/(?:\/|-)HD(?:-|$)/.test(upperNum)) docType = "guideline";
+  else if (/(?:\/|-)BB(?:-|$)/.test(upperNum)) docType = "minutes";
+  else if (/(?:^|\d)(?:\/|-)SL(?:$|[-/])/.test(upperNum)) docType = "decree_law";
+  else if (foldedStem.includes("nghi-quyet") || foldedStem.includes("nghi_quyet")) docType = "resolution";
+  else if (foldedStem.includes("nghi-dinh") || foldedStem.includes("nghi_dinh")) docType = "decree";
+  else if (foldedStem.includes("thong-tu-lien-tich")) docType = "joint_circular";
+  else if (foldedStem.includes("thong-tu") || foldedStem.includes("thong_tu")) docType = "circular";
+  else if (foldedStem.includes("quyet-dinh") || foldedStem.includes("quyet_dinh")) docType = "decision";
+  else if (foldedStem.includes("chi-thi") || foldedStem.includes("chi_thi")) docType = "directive";
+  else if (foldedStem.includes("bo-luat") || foldedStem.includes("bo_luat")) docType = "code";
+  else if (foldedStem.includes("phap-lenh") || foldedStem.includes("phap_lenh")) docType = "ordinance";
+  else if (foldedStem.includes("sac-lenh") || foldedStem.includes("sac_lenh")) docType = "decree_law";
+  else if (foldedStem.includes("cong-van") || foldedStem.includes("cong_van")) docType = "official_letter";
+  else if (foldedStem.includes("bao-cao") || foldedStem.includes("bao_cao")) docType = "report";
+  else if (foldedStem.includes("ke-hoach") || foldedStem.includes("ke_hoach")) docType = "plan";
+  else if (foldedStem.includes("to-trinh") || foldedStem.includes("to_trinh")) docType = "proposal";
+  else if (foldedStem.includes("thong-bao") || foldedStem.includes("thong_bao")) docType = "notice";
+  else if (foldedStem.includes("huong-dan") || foldedStem.includes("huong_dan")) docType = "guideline";
+  else if (foldedStem.includes("bien-ban") || foldedStem.includes("bien_ban")) docType = "minutes";
+
+  const title = stem.replace(/[_]+/g, " ").trim();
+  return {
+    ...(title ? { title } : {}),
+    ...(docType ? { doc_type: docType } : {}),
+    ...(docNumber ? { document_number: docNumber } : {}),
+  };
+}
 
 export const DOCUMENT_REVIEW_LABELS = {  draft: "Bản nháp",
   pending_review: "Chờ thẩm định",
@@ -175,8 +276,9 @@ export function cleanTitle(title: string): string {
 }
 
 const ARTICLE_LABEL = /^\s*(Điều\s+\d+[a-zđ]?)\s*[.:]?\s*(.*)$/is;
+const SECTION_LABEL = /^\s*((?:Mục|Phần|Phụ\s+lục)\s+[0-9IVXLCDM]+(?:\.[0-9]+)*)\s*[.:–—-]?\s*(.*)$/is;
 
-/** Short citation label and the Điều title, for clauses of older payloads. */
+/** Short citation label and the Điều/Mục title, for clauses of older payloads. */
 export function splitLabel(
   label: string, nodeType?: string, path?: string,
 ): { label: string; heading?: string } {
@@ -184,12 +286,16 @@ export function splitLabel(
   const part = /\s*\((phần\s+\d+)\)\s*$/i.exec(text);
   const suffix = part ? ` (${part[1]})` : "";
   const base = part ? text.slice(0, part.index) : text;
-  if (nodeType === "paragraph" || base === "paragraph" || base === "") {
+  if (base === "paragraph" || base === "") {
     return { label: ((path ?? "").startsWith("000001:") ? "Phần mở đầu" : "Đoạn không đánh số") + suffix };
   }
   const article = ARTICLE_LABEL.exec(base);
   if (article && (!nodeType || nodeType === "article")) {
     return { label: article[1] + suffix, heading: article[2] || undefined };
+  }
+  const section = SECTION_LABEL.exec(base);
+  if (section && (nodeType === "section" || nodeType === "heading" || nodeType === "part")) {
+    return { label: section[1] + suffix, heading: section[2] || undefined };
   }
   return { label: base + suffix };
 }
@@ -199,6 +305,7 @@ export function fromAnswerDocument(
 ): DocView {
   return {
     key: document.document_id,
+    docType: document.doc_type,
     docTypeLabel: document.doc_type_label,
     kindLabel: document.kind_label,
     number: document.document_number,
@@ -320,6 +427,7 @@ export function fromSearchItem(item: ComprehensiveItem): DocClauseView {
 export function fromSearchDocument(document: ComprehensiveDocument): DocView {
   return {
     key: document.document_id,
+    docType: document.doc_type,
     docTypeLabel: DOC_TYPE_LABELS[document.doc_type] ?? "Văn bản",
     kindLabel: document.listing ? "Danh mục, liệt kê văn bản" : document.kind_label,
     number: document.document_number,

@@ -639,6 +639,385 @@ def test_phrase_coverage_prefers_matching_subject_and_warns_when_phrase_missing(
     ), composed_missing.answer.notes
 
 
+def test_effectivity_warning_only_fires_for_statutory_doc_types() -> None:
+    """Reports, plans, resolutions, directives, consolidated texts skip unverified warnings."""
+    for doc_type, number in (
+        ("report", "125/BC-UBND"),
+        ("plan", "18/KH-UBND"),
+        ("official_letter", "12449/VPCP-KGVX"),
+        ("resolution", "38/2026/NQ-HĐND"),
+        ("directive", "01/2026/CT-TTg"),
+        ("consolidated", "05/VBHN-BCA"),
+    ):
+        item = {
+            **_item(
+                str(uuid4()), "Mục 1", "1. Nội dung triển khai kế hoạch năm 2026.",
+                number=number, title="Tài liệu triển khai", tier="direct",
+            ),
+            "doc_type": doc_type,
+        }
+        composed = compose(
+            question="Nội dung triển khai năm 2026?",
+            phrases=["triển khai"],
+            items=[item],
+            rules=[],
+            as_of=AS_OF,
+        )
+        assert composed.answer is not None
+        assert not any("chưa được xác minh" in note for note in composed.answer.notes), (
+            doc_type, composed.answer.notes,
+        )
+
+    # Statutory types still emit the unverified effectivity note.
+    for doc_type, number in (
+        ("law", "10/2024/QH15"),
+        ("decree", "15/2020/NĐ-CP"),
+        ("circular", "97/2026/TT-BCA"),
+        ("decision", "2336/QĐ-TTg"),
+        ("ordinance", "02/2022/UBTVQH15"),
+        ("decree_law", "10/SL"),
+    ):
+        item = {
+            **_item(
+                str(uuid4()), "Điều 1", "Điều 1. Quy định áp dụng.",
+                number=number, title="Văn bản quy phạm", tier="direct",
+            ),
+            "doc_type": doc_type,
+        }
+        composed = compose(
+            question="Quy định áp dụng như thế nào?",
+            phrases=["quy định áp dụng"],
+            items=[item],
+            rules=[],
+            as_of=AS_OF,
+        )
+        assert composed.answer is not None
+        assert any("chưa được xác minh" in note for note in composed.answer.notes), (
+            doc_type, composed.answer.notes,
+        )
+
+    # Even a plan explicitly marked REPLACED still warns the reader.
+    from app.schemas import AmendmentStatus, EffectivityView
+
+    replaced_plan = {
+        **_item(
+            str(uuid4()), "Mục 1", "1. Kế hoạch cũ năm 2025.",
+            number="10/KH-UBND", title="Kế hoạch năm 2025", tier="direct",
+        ),
+        "doc_type": "plan",
+        "effectivity": EffectivityView(
+            status=AmendmentStatus.REPLACED,
+            verification="verified",
+            as_of_date=AS_OF,
+        ),
+    }
+    composed_replaced = compose(
+        question="Kế hoạch năm 2025?",
+        phrases=["kế hoạch"],
+        items=[replaced_plan],
+        rules=[],
+        as_of=AS_OF,
+    )
+    assert composed_replaced.answer is not None
+    assert any("đã bị thay thế" in note for note in composed_replaced.answer.notes)
+
+
+def test_overview_question_on_single_document_lists_article_headings() -> None:
+    doc_id = str(uuid4())
+    items = [
+        _item(
+            doc_id, "Điều 1. Sửa đổi khoản 2 Điều 2",
+            "Điều 1. Sửa đổi khoản 2 Điều 2 về đơn vị thuộc cơ quan Bộ Công an.",
+            rank=1, number="97/2026/TT-BCA",
+            title="Thông tư sửa đổi, bổ sung một số điều của Thông tư số 54/2019/TT-BCA",
+            node_type="article", tier="direct",
+        ),
+        _item(
+            doc_id, "Điểm c khoản 1 Điều 2",
+            "Ví dụ tính trợ cấp một lần của đồng chí Trần Văn Nam: tiền lương 21.260.180 đồng.",
+            rank=2, number="97/2026/TT-BCA",
+            title="Thông tư sửa đổi, bổ sung một số điều của Thông tư số 54/2019/TT-BCA",
+            heading="Điều 2. Sửa đổi, bổ sung khoản 2, khoản 3 Điều 5",
+            node_type="point", tier="direct",
+        ),
+        _item(
+            doc_id, "Điều 3. Sửa đổi Điều 7",
+            "Điều 3. Sửa đổi Điều 7 về trách nhiệm của Công an cấp xã.",
+            rank=3, number="97/2026/TT-BCA",
+            title="Thông tư sửa đổi, bổ sung một số điều của Thông tư số 54/2019/TT-BCA",
+            node_type="article", tier="direct",
+        ),
+    ]
+    composed = compose(
+        question="Thông tư 97/2026/TT-BCA sửa đổi, bổ sung những nội dung gì?",
+        phrases=["sửa đổi", "bổ sung"],
+        items=items,
+        rules=[],
+        as_of=AS_OF,
+    )
+    assert composed.answer is not None
+    assert "các nội dung chính" in composed.answer.summary
+    assert "Điều 1" in composed.answer.summary
+    assert "Điều 2" in composed.answer.summary
+    assert "Trần Văn Nam" not in composed.answer.summary
+
+
+def test_integer_percentage_is_recognized_as_strong_figure_and_keeps_lead_doc() -> None:
+    """Regression: integer percentages like '55%' must match _STRONG_FIGURE (no trailing \\b)."""
+    decree = _item(
+        str(uuid4()), "Khoản 1 Điều 3",
+        "1. Mức phụ cấp công vụ bằng 55% mức lương hiện hưởng cộng phụ cấp chức vụ lãnh đạo.",
+        rank=1, number="381/2026/NĐ-CP",
+        title="Nghị định quy định chế độ phụ cấp công vụ",
+        heading="Điều 3. Mức phụ cấp công vụ",
+        tier="direct",
+    )
+    unrelated_decimal = _item(
+        str(uuid4()), "Khoản 1 Điều 6",
+        "Công tác tại vùng cao, vùng sâu có hệ số phụ cấp khu vực từ mức 0,5 trở lên.",
+        rank=2, number="01/VBHN-BCA",
+        title="Văn bản hợp nhất về chế độ nghỉ phép",
+        heading="Điều 6. Đối tượng hưởng phụ cấp đi đường",
+        tier="direct",
+    )
+    composed = compose(
+        question="Phụ cấp công vụ được quy định mức bao nhiêu?",
+        phrases=["phụ cấp công vụ"],
+        items=[decree, unrelated_decimal],
+        rules=[],
+        as_of=AS_OF,
+    )
+    assert composed.answer is not None
+    assert "381/2026/NĐ-CP" in composed.answer.summary
+    assert "55%" in composed.answer.summary
+    assert "01/VBHN-BCA" not in composed.answer.summary
+
+
+def test_figure_fallback_does_not_jump_to_off_topic_document() -> None:
+    """When rank-1 covers the asked subject without a figure, don't jump to an off-topic figure."""
+    on_topic_no_figure = _item(
+        str(uuid4()), "Khoản 1 Điều 4",
+        "1. Phụ cấp công vụ được chi trả cùng kỳ lương hàng tháng theo quy định hiện hành.",
+        rank=1, number="381/2026/NĐ-CP",
+        title="Nghị định quy định chế độ phụ cấp công vụ",
+        tier="direct",
+    )
+    off_topic_with_figure = _item(
+        str(uuid4()), "Khoản 1 Điều 6",
+        "Công tác tại vùng cao có hệ số phụ cấp khu vực từ mức 0,5 trở lên.",
+        rank=2, number="01/VBHN-BCA",
+        title="Văn bản hợp nhất về chế độ nghỉ phép",
+        tier="direct",
+    )
+    composed = compose(
+        question="Phụ cấp công vụ được quy định mức bao nhiêu?",
+        phrases=["phụ cấp công vụ"],
+        items=[on_topic_no_figure, off_topic_with_figure],
+        rules=[],
+        as_of=AS_OF,
+    )
+    assert composed.answer is not None
+    assert "381/2026/NĐ-CP" in composed.answer.summary
+    assert "01/VBHN-BCA" not in composed.answer.summary
+
+
+def test_duration_clause_matching_subject_beats_off_topic_money_clause() -> None:
+    """Fix #2: an on-topic duration figure must beat an off-topic strong money figure."""
+    doc_id = str(uuid4())
+    money_clause = _item(
+        doc_id, "Khoản 1 Điều 3",
+        "1. Phạt tiền từ 20.000.000 đồng đến 30.000.000 đồng đối với hành vi "
+        "tiết lộ thông tin thống kê.",
+        rank=1, number="362/2026/NĐ-CP",
+        title="Nghị định sửa đổi Nghị định xử phạt thống kê",
+        tier="direct",
+    )
+    duration_clause = _item(
+        doc_id, "Điểm a khoản 2 Điều 1",
+        "a) Thời hạn thi hành biện pháp khắc phục hậu quả là 10 ngày làm việc "
+        "kể từ ngày nhận quyết định.",
+        rank=2, number="362/2026/NĐ-CP",
+        title="Nghị định sửa đổi Nghị định xử phạt thống kê",
+        tier="direct",
+    )
+    composed = compose(
+        question=(
+            "Thời hạn thi hành biện pháp khắc phục hậu quả theo Nghị định "
+            "362/2026/NĐ-CP là bao nhiêu ngày làm việc?"
+        ),
+        phrases=["thời hạn thi hành biện pháp khắc phục hậu quả"],
+        items=[money_clause, duration_clause],
+        rules=[],
+        as_of=AS_OF,
+    )
+    assert composed.answer is not None
+    assert "10 ngày" in composed.answer.summary
+    assert "20.000.000" not in composed.answer.summary
+
+
+def test_non_figure_question_does_not_jump_to_fee_window() -> None:
+    """Fix #3: non-figure questions keep the leading answer instead of sliding to a fee."""
+    clause = _item(
+        str(uuid4()), "Khoản 4 Điều 11",
+        "Thủ tục: Cấp Giấy phép xuất khẩu pháo hoa nổ. Cục Cảnh sát quản lý "
+        "hành chính về trật tự xã hội, Bộ Công an có thẩm quyền tiếp nhận hồ sơ. "
+        + ("Trình tự thực hiện: nộp hồ sơ đề nghị theo quy định hiện hành. " * 4)
+        + "4.8. Lệ phí (nếu có): 150.000 đồng/1 giấy.",
+        rank=1, number="5625/QD-BCA-C06",
+        title="Danh mục thủ tục hành chính",
+        tier="direct",
+    )
+    composed = compose(
+        question="Thủ tục cấp Giấy phép xuất khẩu pháo hoa nổ thực hiện tại cơ quan nào?",
+        phrases=["giấy phép xuất khẩu pháo hoa nổ"],
+        items=[clause],
+        rules=[],
+        as_of=AS_OF,
+    )
+    assert composed.answer is not None
+    assert "Cục Cảnh sát quản lý hành chính" in composed.answer.summary
+    assert "150.000" not in composed.answer.summary
+
+
+def test_overview_skips_dotted_form_template_headings() -> None:
+    """Fix #4: overview summary must exclude blank-line form headings."""
+    doc_id = str(uuid4())
+    items = [
+        _item(
+            doc_id, "Điểm c khoản 1 Điều 2",
+            "Sửa đổi, bổ sung khoản 2, khoản 3 Điều 5 về danh mục nghề nặng nhọc.",
+            rank=1, number="97/2026/TT-BCA",
+            title="Thông tư sửa đổi, bổ sung Thông tư 54/2019/TT-BCA",
+            heading="Điều 2. Sửa đổi, bổ sung khoản 2, khoản 3 Điều 5",
+            tier="direct",
+        ),
+        _item(
+            doc_id, "Khoản 5 Điều 1",
+            "5. Trợ cấp một lần: .............................đồng",
+            rank=2, number="97/2026/TT-BCA",
+            title="Thông tư sửa đổi, bổ sung Thông tư 54/2019/TT-BCA",
+            heading=(
+                "Điều 1: Đồng chí (Ông/bà)......................................."
+                "Sinh ngày.............."
+            ),
+            tier="direct",
+        ),
+        _item(
+            doc_id, "Khoản 2 Điều 3",
+            "Cơ quan tổ chức cán bộ tiến hành thẩm định hồ sơ.",
+            rank=3, number="97/2026/TT-BCA",
+            title="Thông tư sửa đổi, bổ sung Thông tư 54/2019/TT-BCA",
+            heading="Điều 3. Sửa đổi Điều 7",
+            tier="direct",
+        ),
+    ]
+    composed = compose(
+        question="Thông tư 97/2026/TT-BCA sửa đổi, bổ sung những nội dung gì?",
+        phrases=["sửa đổi", "bổ sung"],
+        items=items,
+        rules=[],
+        as_of=AS_OF,
+    )
+    assert composed.answer is not None
+    assert "Điều 2" in composed.answer.summary
+    assert "Điều 3" in composed.answer.summary
+    assert "...." not in composed.answer.summary
+    assert "Ông/bà" not in composed.answer.summary
+
+
+def test_periodic_schedule_satisfies_deadline_aspect() -> None:
+    """Periodic inspection ('định kỳ 06 tháng 01 lần') must satisfy the thoi_han aspect."""
+    clause = _item(
+        str(uuid4()), "Mục 3.3.3",
+        "3.3.3. Pháo hoa nổ thành phẩm vào cuối hạn sử dụng và định kỳ 06 tháng 01 lần "
+        "sau hạn sử dụng phải kiểm tra, đánh giá chất lượng.",
+        rank=1, number="125/2021/TT-BCA",
+        title="Quy chuẩn an toàn pháo hoa",
+        tier="direct",
+    )
+    composed = compose(
+        question="Pháo hoa nổ thành phẩm sau hạn sử dụng phải kiểm tra định kỳ bao lâu một lần?",
+        phrases=["pháo hoa nổ thành phẩm", "kiểm tra định kỳ"],
+        items=[clause],
+        rules=[],
+        as_of=AS_OF,
+    )
+    assert composed.answer is not None
+    assert composed.answer.outcome == "direct"
+    assert "06 tháng" in composed.answer.summary
+
+
+def test_non_figure_best_excerpt_keeps_ranked_substantive_clause_over_scope() -> None:
+    """Non-figure questions must not let a scope clause override the #1 substantive clause."""
+    doc_id = str(uuid4())
+    authority_clause = _item(
+        doc_id, "Mục 4",
+        "Thẩm quyền thông báo: Chủ tịch UBND các cấp, Trưởng Công an huyện có thẩm quyền "
+        "ra thông báo về người vi phạm giao thông.",
+        rank=1, number="22/2007/TT-BCA-C11",
+        title="Thông tư hướng dẫn thông báo vi phạm giao thông",
+        tier="direct",
+    )
+    scope_clause = _item(
+        doc_id, "Mục 1",
+        "1. Phạm vi điều chỉnh, đối tượng áp dụng: Thông tư này hướng dẫn nguyên tắc, "
+        "phương pháp, thẩm quyền thông báo người có hành vi vi phạm hành chính về trật tự, "
+        "an toàn giao thông.",
+        rank=2, number="22/2007/TT-BCA-C11",
+        title="Thông tư hướng dẫn thông báo vi phạm giao thông",
+        tier="direct",
+    )
+    composed = compose(
+        question=(
+            "Những ai có thẩm quyền ra thông báo về người có hành vi vi phạm hành chính "
+            "về trật tự, an toàn giao thông theo Thông tư 22/2007/TT-BCA-C11?"
+        ),
+        phrases=["thẩm quyền ra thông báo"],
+        items=[authority_clause, scope_clause],
+        rules=[],
+        as_of=AS_OF,
+    )
+    assert composed.answer is not None
+    assert "Chủ tịch UBND" in composed.answer.summary
+    assert "Phạm vi điều chỉnh" not in composed.answer.summary
+
+
+def test_effectivity_question_prioritizes_effectivity_and_replacement_article() -> None:
+    """Asking what a document replaces or when it takes effect must pick Điều Hiệu lực thi hành."""
+    doc_id = str(uuid4())
+    impl_clause = _item(
+        doc_id, "Khoản 2 Điều 13",
+        "2. Thủ trưởng Công an các đơn vị, địa phương có trách nhiệm phổ biến, quán triệt "
+        "Thông tư này đến toàn thể cán bộ, chiến sĩ.",
+        rank=1, number="44/2021/TT-BCA",
+        title="Thông tư về thực hiện dân chủ trong tuyển sinh",
+        heading="Điều 13. Tổ chức thực hiện",
+        tier="direct",
+    )
+    eff_clause = _item(
+        doc_id, "Điều 12",
+        "Điều 12. Hiệu lực thi hành từ ngày 16 tháng 6 năm 2021 và thay thế "
+        "Thông tư 03/2010/TT-BCA.",
+        rank=2, number="44/2021/TT-BCA",
+        title="Thông tư về thực hiện dân chủ trong tuyển sinh",
+        heading="Điều 12. Hiệu lực thi hành",
+        tier="direct",
+    )
+    composed = compose(
+        question="Thông tư 44/2021/TT-BCA thay thế văn bản nào và có hiệu lực từ ngày nào?",
+        phrases=["thay thế", "hiệu lực"],
+        items=[impl_clause, eff_clause],
+        rules=[],
+        as_of=AS_OF,
+    )
+    assert composed.answer is not None
+    assert "03/2010/TT-BCA" in composed.answer.summary
+    assert "16 tháng 6 năm 2021" in composed.answer.summary
+
+
+
+
+
 
 
 

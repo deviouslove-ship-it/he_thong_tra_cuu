@@ -16,6 +16,14 @@ from datetime import date
 from typing import Any, Literal
 from uuid import UUID
 
+from ..analysis.signals import normalize_structural_key
+from ..documents.doc_types import (
+    DOC_TYPE_LABELS,
+    requires_effectivity_warning,
+)
+from ..documents.doc_types import (
+    TITLE_KEEP_WORDS as _TITLE_KEEP_WORDS,
+)
 from ..schemas import (
     AmendmentStatus,
     AnswerClause,
@@ -30,19 +38,12 @@ from ..schemas import (
 )
 from ..vietnamese_nlp.unicode_norm import canonical_document_number, fold_text
 
-DOC_TYPE_LABELS = {
-    "law": "Luật", "code": "Bộ luật", "ordinance": "Pháp lệnh", "resolution": "Nghị quyết",
-    "decree": "Nghị định", "circular": "Thông tư", "joint_circular": "Thông tư liên tịch",
-    "decision": "Quyết định", "directive": "Chỉ thị", "consolidated": "Văn bản hợp nhất",
-    "official_letter": "Công văn",
-    "other": "Văn bản khác",
-}
 # Leading words of a stored title that only repeat the document type ("Thông Tư Quy định…").
 _TITLE_KIND_WORDS = (
     "thong tu lien tich", "van ban hop nhat", "thong tu", "nghi dinh", "quyet dinh",
-    "chi thi", "nghi quyet", "phap lenh", "bo luat", "luat", "ke hoach", "cong van",
+    "chi thi", "nghi quyet", "phap lenh", "sac lenh", "bo luat", "luat", "cong van",
+    "ke hoach", "bao cao", "to trinh", "thong bao", "huong dan", "bien ban",
 )
-_TITLE_KEEP_WORDS = frozenset({"ke hoach"})
 _ARTICLE_LABEL = re.compile(r"^\s*(Điều\s+\d+[a-zđ]?)\s*[.:]?\s*(.*)$", re.IGNORECASE | re.S)
 _PART_SUFFIX = re.compile(r"\s*\((phần\s+\d+)\)\s*$", re.IGNORECASE)
 _ARTICLE_IN_LABEL = re.compile(r"\bĐiều\s+(\d+[a-zđ]?)\b", re.IGNORECASE)
@@ -146,6 +147,16 @@ _TERMINAL_STATUSES = frozenset({
     AmendmentStatus.REPLACED,
     AmendmentStatus.SUSPENDED,
 })
+_ASK_OVERVIEW_RE = re.compile(
+    r"\b(?:(?:sửa\s+đổi(?:,\s*|\s+và\s+|\s+)bổ\s+sung|sửa\s+đổi|bổ\s+sung|quy\s+định|nêu|gồm|"
+    r"có)\s+(?:những\s+|các\s+)?(?:nội\s+dung|vấn\s+đề|điểm|điều)\s+gì|"
+    r"nội\s+dung\s+(?:chính|cơ\s+bản|tóm\s+tắt|của))\b",
+    re.IGNORECASE,
+)
+_SECTION_LABEL = re.compile(
+    r"^\s*((?:Mục|Phần|Phụ\s+lục)\s+[0-9IVXLCDM]+(?:\.[0-9]+)*)\s*[.:–—-]?\s*(.*)$",
+    re.IGNORECASE | re.S,
+)
 
 
 def _folded_words(text: str) -> str:
@@ -204,20 +215,24 @@ def title_relations(document_number: str | None, title: str) -> list[DocumentRel
 
 def split_label(label: str, heading: str | None, node_type: str | None,
                 path: str | None) -> tuple[str, str | None]:
-    """Short citation label and the Điều title it belongs to."""
+    """Short citation label and the Điều/Mục title it belongs to."""
 
     text = " ".join((label or "").split())
     part = _PART_SUFFIX.search(text)
     suffix = f" ({part.group(1)})" if part else ""
     if part:
         text = text[: part.start()]
-    if node_type == "paragraph" or text in {"paragraph", ""}:
+    if text in {"paragraph", ""} or (node_type == "paragraph" and not text):
         first = (path or "").startswith("000001:")
         return ("Phần mở đầu" if first else "Đoạn không đánh số") + suffix, heading
     article = _ARTICLE_LABEL.match(text)
     if article and node_type in {"article", None}:
         title = article.group(2).strip()
         return article.group(1) + suffix, title or heading
+    section = _SECTION_LABEL.match(text)
+    if section and node_type in {"section", "heading", "part"}:
+        title = section.group(2).strip()
+        return section.group(1) + suffix, title or heading
     return text + suffix, heading
 
 
@@ -299,7 +314,8 @@ _STRUCT_NOISE_RE = re.compile(
 _STRONG_FIGURE = re.compile(
     r"\d{1,3}(?:[.,]\d{3})+(?:\s*(?:đồng(?:\s*/\s*(?:tháng|giờ|ngày|năm|lần))?|triệu|tỷ|nghìn|ngàn|vnđ|vnd|đ\b))?"
     r"|\d+,\d+(?:\s*(?:%|đồng(?:\s*/\s*(?:tháng|giờ|ngày|năm|lần))?|triệu|tỷ|lần|tháng|năm|ngày|giờ|km|m2|ha|kg))?"
-    r"|\d+\s*(?:%|đồng(?:\s*/\s*(?:tháng|giờ|ngày|năm|lần))?|triệu(?:\s+đồng)?|tỷ(?:\s+đồng)?|nghìn(?:\s+đồng)?|ngàn(?:\s+đồng)?|vnđ|vnd)\b",
+    r"|\d+(?:\.\d+)?\s*%"
+    r"|\d+\s*(?:đồng(?:\s*/\s*(?:tháng|giờ|ngày|năm|lần))?|triệu(?:\s+đồng)?|tỷ(?:\s+đồng)?|nghìn(?:\s+đồng)?|ngàn(?:\s+đồng)?|vnđ|vnd)\b",
     re.IGNORECASE,
 )
 _REPORT_COUNT_FIGURE = re.compile(
@@ -344,8 +360,39 @@ def _mask_non_figures(text: str) -> str:
     return masked
 
 
+_Q_UNIT_PERCENT_RE = re.compile(r"%|phần\s+trăm", re.IGNORECASE)
+_Q_UNIT_MONEY_RE = re.compile(r"\b(?:đồng|vnđ|vnd|triệu|tỷ|tiền)\b", re.IGNORECASE)
+_Q_UNIT_TIME_RE = re.compile(r"\b(?:ngày|tháng|năm|giờ|tuần|bao\s+lâu)\b", re.IGNORECASE)
+_M_UNIT_MONEY_RE = re.compile(r"đồng|vnđ|vnd|triệu|tỷ|nghìn|ngàn|đ\b", re.IGNORECASE)
+_M_UNIT_TIME_RE = re.compile(r"\b(?:ngày|tháng|năm|giờ|tuần)\b", re.IGNORECASE)
+
+
+def _asked_unit_family(question: str) -> str | None:
+    if not question:
+        return None
+    if _Q_UNIT_PERCENT_RE.search(question):
+        return "percent"
+    if _Q_UNIT_MONEY_RE.search(question):
+        return "money"
+    if _Q_UNIT_TIME_RE.search(question):
+        return "time"
+    return None
+
+
+def _match_unit_bonus(match_text: str, unit_family: str | None) -> int:
+    if not unit_family:
+        return 0
+    if unit_family == "percent" and "%" in match_text:
+        return 2
+    if unit_family == "money" and _M_UNIT_MONEY_RE.search(match_text):
+        return 2
+    if unit_family == "time" and _M_UNIT_TIME_RE.search(match_text):
+        return 2
+    return 0
+
+
 def _find_figure_scored(
-    text: str, *, query_tokens: Sequence[str] = ()
+    text: str, *, query_tokens: Sequence[str] = (), unit_family: str | None = None
 ) -> tuple[re.Match[str] | None, int, int]:
     """Return ``(match, type_rank, query_proximity)`` for the best substantive figure."""
     masked = _mask_non_figures(text)
@@ -370,10 +417,10 @@ def _find_figure_scored(
                 candidates.append((match, rank))
     if not candidates:
         return None, -1, 0
-    if not query_tokens:
+    if not query_tokens and not unit_family:
         best_match, best_rank = max(candidates, key=lambda pair: (pair[1], -pair[0].start()))
         return best_match, best_rank, 0
-    best_tuple: tuple[int, int, int] | None = None
+    best_tuple: tuple[int, int, int, int] | None = None
     best_result: tuple[re.Match[str], int, int] | None = None
     for match, rank in candidates:
         near_slice = fold_text(text[max(0, match.start() - 60): min(len(text), match.end() + 45)])
@@ -384,7 +431,8 @@ def _find_figure_scored(
             2 if tok in near_tokens else (1 if tok in wide_tokens else 0)
             for tok in query_tokens
         )
-        score = (proximity, rank, -match.start())
+        unit_bonus = _match_unit_bonus(match.group(0), unit_family)
+        score = (proximity + unit_bonus, unit_bonus, rank, -match.start())
         if best_tuple is None or score > best_tuple:
             best_tuple = score
             best_result = (match, rank, proximity)
@@ -393,10 +441,10 @@ def _find_figure_scored(
 
 
 def _find_figure(
-    text: str, *, query_tokens: Sequence[str] = ()
+    text: str, *, query_tokens: Sequence[str] = (), unit_family: str | None = None
 ) -> re.Match[str] | None:
     """Return the best substantive figure match (query-relevant, then strong > count > duration)."""
-    match, _, _ = _find_figure_scored(text, query_tokens=query_tokens)
+    match, _, _ = _find_figure_scored(text, query_tokens=query_tokens, unit_family=unit_family)
     return match
 
 
@@ -423,7 +471,9 @@ def _quote_with_figure(
     if len(clean) <= limit:
         return clean
     q_tokens = _query_focus_tokens(question, phrases)
-    found = _find_figure(clean, query_tokens=q_tokens)
+    found = _find_figure(
+        clean, query_tokens=q_tokens, unit_family=_asked_unit_family(question)
+    )
     if found is None:
         return _short(clean, limit)
     # Keep ~1/3 context before the figure so labels like "Mức lương cơ sở là" stay attached,
@@ -741,7 +791,12 @@ def _topic_heading(item: dict[str, Any]) -> str | None:
 
 def _article_key(item: dict[str, Any]) -> str:
     match = _ARTICLE_IN_LABEL.search(item.get("label") or "")
-    return f"dieu:{match.group(1).lower()}" if match else f"node:{item['node_id']}"
+    if match:
+        return f"dieu:{match.group(1).lower()}"
+    skey = normalize_structural_key(item.get("path"))
+    if skey and skey != "doan":
+        return f"sec:{skey.lower()}"
+    return f"node:{item['node_id']}"
 
 
 def _is_unnumbered_paragraph(item: dict[str, Any]) -> bool:
@@ -809,11 +864,13 @@ def _pick_clauses(
 
     def framework(item: dict[str, Any]) -> bool:
         heading_text = _topic_heading(item) or ""
-        codes = {code for _, code in topics_of(rules, heading_text, "")}
         # Sample forms appended to a document ("Mẫu số …, ban hành kèm theo …") restate
         # the subject in their own title; the articles that regulate it come first.
         form = _is_form_or_boilerplate_item(item)
-        if not asks_effectivity and (
+        if asks_effectivity:
+            return form
+        codes = {code for _, code in topics_of(rules, heading_text, "")}
+        if (
             _FRAMEWORK_HEADING_RE.search(heading_text)
             or _REPEAL_LEAD_RE.search(item.get("quote_exact") or "")
         ):
@@ -842,6 +899,13 @@ def _pick_clauses(
 
     def order(item: dict[str, Any]) -> tuple[Any, ...]:
         unnumbered_pen = _is_unnumbered_paragraph(item) if has_articles else False
+        eff_miss = (
+            not _EFFECTIVITY_QUESTION_RE.search(
+                f"{_topic_heading(item) or ''} {item.get('quote_exact') or ''}"
+            )
+            if asks_effectivity
+            else False
+        )
         if asks_figure:
             fig_tier, prox = figure_signal(item)
             if not has_articles:
@@ -868,6 +932,7 @@ def _pick_clauses(
             item.get("tier") != "direct",
             unnumbered_pen,
             short_section_header(item),
+            eff_miss,
             1 if framework(item) else 0,
             -float(item.get("relevance") or 0.0),
             int(item.get("rank") or 0),
@@ -913,12 +978,19 @@ def _pick_clauses(
 def _article_list(document: AnswerDocument) -> str:
     seen: OrderedDict[str, str | None] = OrderedDict()
     for clause in document.clauses:
+        text = (clause.excerpt.text or "").strip()
+        heading = clause.heading
+        if heading and _FORM_FILL_BLANKS_RE.search(heading):
+            if _FORM_FILL_BLANKS_RE.search(text):
+                continue
+            heading = None
         match = _ARTICLE_IN_LABEL.search(clause.label)
         key = f"Điều {match.group(1)}" if match else clause.label
-        heading = clause.heading
         if heading:
             article = _ARTICLE_LABEL.match(heading)
             heading = article.group(2).strip() if article else heading
+            if heading and _FORM_FILL_BLANKS_RE.search(heading):
+                heading = None
         seen.setdefault(key, heading)
     parts = [f"{key} ({_short(heading, 90)})" if heading else key for key, heading in seen.items()]
     return "; ".join(parts)
@@ -943,14 +1015,20 @@ def _best_excerpt(
     """The clause excerpt that best answers the question (direct tier first, real figures)."""
 
     q_tokens = _query_focus_tokens(question, phrases)
+    unit_family = _asked_unit_family(question) if asks_figure else None
+    asks_effectivity = bool(question and _EFFECTIVITY_QUESTION_RE.search(question))
     has_articles = any(_ARTICLE_IN_LABEL.search(c.label or "") for c in document.clauses)
 
     def clause_text(clause: AnswerClause) -> str:
         full = (quotes or {}).get(clause.evidence_id) or ""
         excerpt = (clause.excerpt.text or "").strip()
         if full:
-            ex_m, ex_rank, ex_prox = _find_figure_scored(excerpt, query_tokens=q_tokens)
-            fu_m, fu_rank, fu_prox = _find_figure_scored(full, query_tokens=q_tokens)
+            ex_m, ex_rank, ex_prox = _find_figure_scored(
+                excerpt, query_tokens=q_tokens, unit_family=unit_family
+            )
+            fu_m, fu_rank, fu_prox = _find_figure_scored(
+                full, query_tokens=q_tokens, unit_family=unit_family
+            )
             if fu_m is not None:
                 if ex_m is None:
                     return full.strip()
@@ -960,7 +1038,11 @@ def _best_excerpt(
 
     def is_noisy(clause: AnswerClause) -> bool:
         text = clause_text(clause)
-        if _SPACED_FORM_HEADER_RE.search(text[:240]) or _FORM_RE.search(text):
+        if (
+            _SPACED_FORM_HEADER_RE.search(text[:240])
+            or _FORM_RE.search(text)
+            or _FORM_FILL_BLANKS_RE.search(text)
+        ):
             return True
         if has_articles and clause.label.startswith(("Đoạn không đánh số", "Phần mở đầu")):
             return True
@@ -968,8 +1050,12 @@ def _best_excerpt(
 
     def clause_rank(clause: AnswerClause) -> tuple[int, ...]:
         text = clause_text(clause)
-        fig_m, fig_rank, fig_prox = _find_figure_scored(text, query_tokens=q_tokens)
-        matched_phrases, matched_tokens, _ = _phrase_coverage(text, phrases, q_tokens)
+        fig_m, fig_rank, fig_prox = _find_figure_scored(
+            text, query_tokens=q_tokens, unit_family=unit_family
+        )
+        matched_phrases, matched_tokens, _ = _phrase_coverage(
+            f"{clause.heading or ''} {text}", phrases, q_tokens
+        )
         if asks_figure:
             if not has_articles:
                 return (
@@ -985,24 +1071,30 @@ def _best_excerpt(
                 )
             return (
                 1 if is_noisy(clause) else 0,
-                0 if fig_rank >= 2 or (fig_rank >= 1 and fig_prox > 0) else 1,
                 0 if fig_m is not None else 1,
+                0 if fig_prox > 0 else 1,
                 -fig_prox,
+                0 if fig_rank >= 2 else (1 if fig_rank >= 1 else 2),
                 0 if clause.tier == "direct" else 1,
                 -matched_phrases,
                 -matched_tokens,
                 0 if any(char.isdigit() for char in text) else 1,
                 0 if clause.match in {"phrase", "number"} else 1,
             )
+        is_fw = not asks_effectivity and bool(
+            _FRAMEWORK_HEADING_RE.search(f"{clause.heading or ''} {text[:120]}")
+        )
+        eff_miss = (
+            0
+            if _EFFECTIVITY_QUESTION_RE.search(f"{clause.heading or ''} {text}")
+            else 1
+        ) if asks_effectivity else 0
         return (
             1 if is_noisy(clause) else 0,
+            1 if is_fw else 0,
+            eff_miss,
             0 if clause.tier == "direct" else 1,
             -matched_phrases,
-            -matched_tokens,
-            -fig_prox,
-            0 if fig_rank >= 2 else 1,
-            0 if fig_m is not None else 1,
-            0 if any(char.isdigit() for char in text) else 1,
             0 if clause.match in {"phrase", "number"} else 1,
         )
 
@@ -1079,31 +1171,61 @@ def _answer(
                     lead_doc = candidate_doc
                     first_excerpt = cand_excerpt
                     lead_cov = cand_cov
-        if asks_figure and not _has_figure(first_excerpt):
+        if asks_figure and (
+            not _has_figure(first_excerpt) or not _has_strong_figure(first_excerpt)
+        ):
+            need_strong = _has_figure(first_excerpt)
+            lead_doc_cov = _phrase_coverage(
+                f"{first_excerpt} {lead_doc.title}", phrases, q_tokens
+            )
             for candidate_doc in lead_candidates[1:]:
+                if effectivity_rank(candidate_doc) > lead_eff_rank:
+                    continue
                 cand_excerpt = _best_excerpt(
                     candidate_doc, quotes=quotes, asks_figure=asks_figure,
                     question=question, phrases=phrases,
                 )
-                if _has_figure(cand_excerpt):
-                    lead_doc = candidate_doc
-                    first_excerpt = cand_excerpt
-                    lead_cov = _phrase_coverage(first_excerpt, phrases, q_tokens)
-                    break
-        elif asks_figure and not _has_strong_figure(first_excerpt):
-            for candidate_doc in lead_candidates[1:]:
-                cand_excerpt = _best_excerpt(
-                    candidate_doc, quotes=quotes, asks_figure=asks_figure,
-                    question=question, phrases=phrases,
+                matched_fig = (
+                    _has_strong_figure(cand_excerpt)
+                    if need_strong
+                    else _has_figure(cand_excerpt)
                 )
-                if _has_strong_figure(cand_excerpt):
-                    lead_doc = candidate_doc
-                    first_excerpt = cand_excerpt
-                    lead_cov = _phrase_coverage(first_excerpt, phrases, q_tokens)
-                    break
-        if first_excerpt:
-            quoted_summary = _quote_with_figure(
-                first_excerpt, 260, question=question, phrases=phrases
+                if not matched_fig:
+                    continue
+                cand_doc_cov = _phrase_coverage(
+                    f"{cand_excerpt} {candidate_doc.title}", phrases, q_tokens
+                )
+                if cand_doc_cov[:2] < lead_doc_cov[:2]:
+                    continue
+                lead_doc = candidate_doc
+                first_excerpt = cand_excerpt
+                lead_cov = _phrase_coverage(first_excerpt, phrases, q_tokens)
+                break
+        asks_overview = bool(question and _ASK_OVERVIEW_RE.search(question)) and not asks_figure
+        overview_list = _article_list(lead_doc) if asks_overview else ""
+        has_rich_overview = bool(
+            asks_overview
+            and len(direct) == 1
+            and overview_list
+            and len(lead_doc.clauses) >= 2
+            and ("(" in overview_list or ";" in overview_list)
+        )
+        if has_rich_overview:
+            lead_prefix = (
+                f"Văn bản đang có hiệu lực tại ngày {as_of:%d/%m/%Y}: {_document_name(lead_doc)}"
+                if lead_doc in in_force
+                else f"Theo {_document_name(lead_doc)}"
+            )
+            summary = (
+                f"{lead_prefix} — các nội dung chính trong văn bản: "
+                f"{_short(overview_list, 360)}. "
+                "Chi tiết từng điều/mục và trích dẫn nguyên văn ở bên dưới."
+            )
+        elif first_excerpt:
+            quoted_summary = (
+                _quote_with_figure(first_excerpt, 260, question=question, phrases=phrases)
+                if asks_figure
+                else _short(first_excerpt, 260)
             )
             lead_prefix = (
                 f"Văn bản đang có hiệu lực tại ngày {as_of:%d/%m/%Y}: {_document_name(lead_doc)}"
@@ -1200,8 +1322,12 @@ def _answer(
         assert item.effectivity is not None
         notes.append(f"{_document_name(item)} {_STATUS_TEXT[item.effectivity.status]} tại ngày "
                      f"{as_of:%d/%m/%Y}.")
-    unverified = [item for item in shown
-                  if item.effectivity is None or item.effectivity.verification != "verified"]
+    asks_effectivity = bool(question and _EFFECTIVITY_QUESTION_RE.search(question))
+    unverified = [
+        item for item in shown
+        if (asks_effectivity or requires_effectivity_warning(item.doc_type))
+        and (item.effectivity is None or item.effectivity.verification != "verified")
+    ]
     if unverified:
         notes.append(
             (f"Hiệu lực của {len(unverified)}/{len(shown)} văn bản" if len(unverified) < len(shown)
