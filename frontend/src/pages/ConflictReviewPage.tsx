@@ -771,9 +771,12 @@ function focusTopicDocuments<
               accessToken={accessToken}
               categories={categories}
               docTypeLabel="Loại văn bản tìm kiếm"
+              hideIncludeExpiredToggle
+              includeExpired={includeExpired}
               initialCategoryId={browserCategoryPreset}
               maxSelection={MAX_PICKED_DOCUMENTS}
               mode="multi"
+              onIncludeExpiredChange={setIncludeExpired}
               onSelect={addPickedDocument}
               placeholder="Số hiệu, tiêu đề hoặc từ khóa (ví dụ: 10/2024/NĐ-CP, trục xuất)"
               relatedSourceId={pickedDocs[0]?.id}

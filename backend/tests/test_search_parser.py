@@ -53,7 +53,11 @@ def test_phrase_mode_without_quotes_uses_whole_query() -> None:
 def test_empty_and_long_queries_are_rejected() -> None:
     assert _codes("   ") == "QUERY_EMPTY"
     assert _codes("a" * 501) == "QUERY_TOO_LONG"
-    assert _codes(" ".join(f"từ{i}" for i in range(21))) == "TOO_MANY_TERMS"
+    # Bug #3 fix: queries with > 20 words are intelligently bounded to MAX_TERMS
+    # instead of raising TOO_MANY_TERMS.
+    parsed = parse_search_query(" ".join(f"từ{i}" for i in range(25)))
+    assert len(parsed.terms) == 20
+    assert parsed.trimmed_terms is True
 
 
 def test_auto_mode_rejects_an_overlong_quoted_phrase() -> None:

@@ -39,6 +39,14 @@ def number_key_sql(column: str) -> str:
     return f"btrim(regexp_replace({without_prefix}, '--+', '-', 'g'), '.-/')"
 
 
+def number_match_sql(column: str, param: str = "$12") -> str:
+    """Match either an exact canonical số hiệu or a short '<num>/<year>' prefix."""
+
+    key = number_key_sql(column)
+    stripped = f"regexp_replace({key}, '^0+(?=[0-9])', '')"
+    return f"({key} = {param} OR {stripped} = {param} OR {stripped} LIKE ({param} || '/%'))"
+
+
 def vi_lower_sql(expression: str, *, builtin_unicode: bool = False) -> str:
     """Lower-case Vietnamese text in SQL independent of the database locale.
 
@@ -88,6 +96,7 @@ def stable_order_sql(number: str, source_hash: str, path: str, node_id: str) -> 
 
 
 _NUMBER_KEY = number_key_sql("document_number")
+_NUMBER_MATCH = number_match_sql("document_number", "$12")
 _CONTENT_LOWER = vi_lower_sql("text_normalized")
 _EXACT = f"""(
     position(' ' || $1 || ' ' in ' ' || trim(regexp_replace(
@@ -155,7 +164,7 @@ def document_page_sql(base_sql: str, kind: str, candidate_limit: int | None = No
     FROM candidates ORDER BY document_id, tier, score DESC, node_id
 ), document_order AS (
     SELECT document_id, row_number() OVER (
-        ORDER BY COALESCE($12::text <> '' AND {_NUMBER_KEY} = $12, FALSE) DESC,
+        ORDER BY COALESCE($12::text <> '' AND {_NUMBER_MATCH}, FALSE) DESC,
                  COALESCE(length({folded_query_sql}) >= 8
                           AND position({folded_query_sql} in {folded_title_sql}) > 0, FALSE) DESC,
                  tier, score DESC, node_id
@@ -204,7 +213,7 @@ SELECT candidates.node_id, candidates.document_id, candidates.tier, candidates.s
 FROM candidates JOIN document_nodes kn ON kn.id = candidates.node_id
 ORDER BY COALESCE($12::text <> '' AND EXISTS (
     SELECT 1 FROM documents d WHERE d.id = candidates.document_id
-      AND {number_key_sql('d.document_number')} = $12), FALSE) DESC,
+      AND {number_match_sql('d.document_number', '$12')}), FALSE) DESC,
          candidates.tier, candidates.score DESC,
          {stable_order_sql('candidates.document_number', 'candidates.source_hash',
                            'kn.path', 'candidates.node_id')}
@@ -221,18 +230,18 @@ def _tier_parts(kind: str) -> tuple[str, str, str, str]:
     if kind == "phrase":
         condition = (
             f"($1::text <> '' AND {_FOLDED} AND {_ALL_TERMS}) "
-            f"OR ($12::text <> '' AND {_NUMBER_KEY} = $12)"
+            f"OR ($12::text <> '' AND {_NUMBER_MATCH})"
         )
         node_condition = (
             f"($1::text <> '' AND {_FOLDED} AND {_ALL_TERMS}) OR ($12::text <> '')"
         )
         tier = (
-            f"CASE WHEN $12::text <> '' AND {_NUMBER_KEY} = $12 THEN 1 "
+            f"CASE WHEN $12::text <> '' AND {_NUMBER_MATCH} THEN 1 "
             f"WHEN {_EXACT} THEN 1 ELSE 2 END"
         )
         score = """ts_rank_cd(tsv_folded, phraseto_tsquery('simple'::regconfig, $2))"""
     elif kind == "terms":
-        condition = f"{_ALL_TERMS} OR ($12::text <> '' AND {_NUMBER_KEY} = $12)"
+        condition = f"{_ALL_TERMS} OR ($12::text <> '' AND {_NUMBER_MATCH})"
         node_condition = f"{_ALL_TERMS} OR ($12::text <> '')"
         tier = "3"
         score = """GREATEST(

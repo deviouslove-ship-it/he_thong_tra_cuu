@@ -105,7 +105,7 @@ quyền hay trạng thái duyệt.
   Kết quả AI được đánh dấu chưa đối chiếu thủ công, có thể sao chép hoặc mở trang gốc; không
   tự sửa nguồn, tạo vector hay trở thành trích dẫn đã xác minh. OCR AI mặc định tắt và cần
   người vận hành bật rõ ràng.
-- **Tìm kiếm văn bản** (một trang, trên tìm toàn diện G2): **Tìm theo nghĩa (toàn diện)** (mặc định dùng từ điển `concept_terms` đã duyệt không tốn GPU, có tùy chọn bật mở rộng khái niệm bằng AI theo từng lượt), **Tìm đủ các từ**, **Tìm chính xác cụm từ**; lọc danh mục, loại văn bản, cấp độ mật (trong giới hạn thẩm quyền), hiệu lực tại ngày, phạm vi thời gian; gộp theo văn bản, phân trang; kết quả chỉ khớp một phần ở nhóm riêng. Hỗ trợ mở nhanh đối chiếu từ thẻ kết quả (**So sánh**).
+- **Tìm kiếm văn bản** (một trang, trên tìm toàn diện G2): **Tìm theo nghĩa (toàn diện)** (mặc định dùng từ điển `concept_terms` đã duyệt không tốn GPU, có tùy chọn bật mở rộng khái niệm bằng AI theo từng lượt), **Tìm đủ các từ**, **Tìm chính xác cụm từ**; tự lược tiền tố hội thoại, nhận diện số hiệu ngắn (`Luật 59/2014`, `Thông tư 56/2024`), chuẩn hóa ngày `DD-MM-YYYY`, chọn lọc 20 từ khóa trọng tâm cho câu dài >20 từ; lọc danh mục, loại văn bản, cấp độ mật (trong giới hạn thẩm quyền), hiệu lực tại ngày, phạm vi thời gian và tùy chọn **Bao gồm văn bản đã hết hiệu lực** (`include_expired`, mặc định tắt — tách văn bản `repealed`/`replaced` và ẩn điều khoản `repealed`, vẫn giữ `suspended` có nhãn rõ); gộp theo văn bản, phân trang ổn định ngay cả khi có người duyệt văn bản mới song song; thẻ kết quả có nút **So sánh** và **Đề xuất báo hết hiệu lực**.
 - **So sánh 2 văn bản & phiên bản**: 3 chế độ — so sánh hai phiên bản đã duyệt của cùng văn
   bản (gồm cả bản đã rút về lịch sử), so sánh văn bản gốc – sửa đổi/bổ sung hai chiều qua
   `node_amendments` (`GET /api/v1/nodes/{node_id}/diff`), và so sánh 2 văn bản cùng chủ đề;
@@ -120,8 +120,8 @@ quyền hay trạng thái duyệt.
   cần chuyên viên thẩm định.
 - **Admin Portal**: [Quản lý văn bản](docs/HUONG_DAN_SU_DUNG_VA_CAU_HINH_AI.md#quản-lý-văn-bản)
   hỗ trợ tìm/lọc, chi tiết, lịch sử phiên bản, sửa OCR, tạm ngừng và xóa mềm theo quyền.
-  Cổng quản trị còn có tài liệu & duyệt nguồn (19 loại văn bản tập trung gồm cả nhóm quy phạm và văn bản hành chính như Báo cáo, Kế hoạch, Tờ trình, Thông báo, Hướng dẫn, Biên bản; hỗ trợ **Xác nhận tất cả tác vụ mở** 2 bước có cảnh báo trang OCR rỗng), danh mục,
-  tài khoản RBAC/ABAC, **Thẩm định mâu thuẫn** (hiển thị trong Admin Portal cho `REVIEWER` —
+  Cổng quản trị còn có tài liệu & duyệt nguồn (19 loại văn bản tập trung gồm cả nhóm quy phạm và văn bản hành chính như Báo cáo, Kế hoạch, Tờ trình, Thông báo, Hướng dẫn, Biên bản; hỗ trợ phân trang **Tải thêm bản nháp** với tổng đếm `X-Total-Count` và **Xác nhận tất cả tác vụ mở** 2 bước có cảnh báo trang OCR rỗng), danh mục,
+  tài khoản RBAC/ABAC, **Hiệu lực văn bản** (cho phép `REVIEWER`/`SYS_ADMIN` đánh dấu/thu hồi hết hiệu lực toàn bộ không giới hạn ngày kết thúc, lọc văn bản nhanh và duyệt hàng đợi **Đề xuất báo hết hiệu lực** từ người dùng), **Thẩm định mâu thuẫn** (hiển thị trong Admin Portal cho `REVIEWER` —
   Kiểm duyệt viên; endpoint hậu kiểm của backend cũng nhận `CURATOR`/`REVIEWER` qua
   `require_document_reviewer` — để xác nhận/bỏ qua và tạo đề xuất sửa đổi luôn ở trạng thái
   `draft` trước khi qua quy trình **Hiệu lực văn bản**), **Từ điển khái niệm** (`REVIEWER` đề xuất & duyệt cặp viết tắt/đồng nghĩa tách bạch người tạo và người duyệt), **Thứ bậc văn bản** (SYS_ADMIN quản lý
@@ -135,9 +135,9 @@ quyền hay trạng thái duyệt.
   mà không sửa byte gốc (bảo toàn `SHA-256`, chữ ký số và lớp chữ OCR `Tr=3`); mọi endpoint trả
   PDF đều gắn `Content-Security-Policy` cấm script. PDF scan cần OCR (Tesseract). Nạp hàng loạt
   theo cây thư mục: `scripts/import_official_corpus.py` (xem [`test-data/README.md`](test-data/README.md);
-  lưu ý cờ `--no-remote` cũ tham chiếu cột `remote_processing_allowed` đã bị gỡ ở migration `0019`).
+  đã tương thích đầy đủ schema `0019+`, giữ cờ `--no-remote` như no-op tương thích ngược).
 - **AI (chỉ Local / LAN)**: hệ thống chạy duy nhất ở chế độ `LOCAL` (Ollama, vLLM, llama.cpp hoặc endpoint tương thích OpenAI `/v1` trên loopback hoặc IP LAN được phép qua `EVIDENCE_AI_ALLOWED_LAN_ENDPOINTS`, kèm biến tùy chọn `EVIDENCE_LOCAL_AI_TOKEN` nếu máy chủ LAN yêu cầu Bearer token), định tuyến theo giai đoạn (`answer`, `summarize`, `expand`, `relation`, `label`, `embedding`, `rerank`, `ocr`). Đã loại bỏ hoàn toàn AI API đám mây và kho khóa API. Stage `ocr` chỉ dùng hồ sơ Ollama vision cục bộ (loopback) và worker mặc định tắt. Trong hỏi đáp, model chỉ chọn tối đa 3 căn cứ trong số căn cứ đã kiểm nguồn; ở "Diễn giải AI" (`summarize`), mỗi ý được kiểm bằng mã trên căn cứ đính kèm; model không bao giờ sinh trích dẫn nguyên văn. Source đã thử `qwen3.5:4b` cho text/vision và `qwen3-embedding:0.6b` (1.024 chiều) cho embedding; model thực tế vẫn do Registry cấu hình. Model lỗi/chậm thì hệ thống vẫn trả căn cứ gốc. Mô hình đề xuất và cấu hình máy: [`docs/ai-model-recommendations.md`](docs/ai-model-recommendations.md).
-- **Quan hệ hiệu lực cấp Điều/Khoản/Điểm**: hỗ trợ đề xuất thay thế, sửa đổi, bổ sung và bãi bỏ;
+- **Tách văn bản hết hiệu lực & quan hệ hiệu lực cấp Điều/Khoản/Điểm**: mặc định toàn app (Hỏi đáp, Tìm kiếm, Diễn giải AI, So sánh/Duyệt kho/Gợi ý liên quan và Rà soát mâu thuẫn) tách các văn bản hết hiệu lực toàn bộ (`repealed` / `replaced`) và ẩn từng điều khoản `repealed` trong văn bản hết hiệu lực một phần, đồng thời giữ văn bản **Tạm ngưng hiệu lực** (`suspended`) có nhãn rõ và xếp sau văn bản còn hiệu lực; người dùng có thể tích **Bao gồm văn bản đã hết hiệu lực** khi cần hoặc gửi **Đề xuất báo hết hiệu lực** cho `REVIEWER`/`SYS_ADMIN` thẩm định (tăng tốc bởi các chỉ mục bán phần ở migration `0028`). Hỗ trợ đề xuất thay thế, sửa đổi, bổ sung và bãi bỏ;
   người có quyền duyệt xác nhận quan hệ và ngày áp dụng riêng của từng mục. Quan hệ thay thế có
   thể mang ngày hiệu lực lùi về trước; tra cứu theo thời điểm dùng ngày áp dụng đó. Cảnh báo
   *"hiệu lực chưa được xác minh"* chỉ hiển thị cho **8 loại văn bản quy phạm** (`Luật`, `Bộ luật`,

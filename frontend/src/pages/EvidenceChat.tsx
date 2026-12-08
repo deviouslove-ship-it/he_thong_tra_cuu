@@ -383,6 +383,7 @@ export function EvidenceChat({
   const [scopeMode, setScopeMode] = useState<"ALL_AUTHORIZED" | "SELECTED">("ALL_AUTHORIZED");
   const [selectedCategories, setSelectedCategories] = useState<string[]>([]);
   const [asOfDate, setAsOfDate] = useState(localDateISO);
+  const [includeExpired, setIncludeExpired] = useState(false);
   const [history, setHistory] = useState<ChatEntry[]>([]);
   const [selectedId, setSelectedId] = useState<string>();
   const [tab, setTab] = useState<"chat" | "results">("chat");
@@ -975,6 +976,7 @@ export function EvidenceChat({
               pageSize: 5,
               categoryIds: scopeMode === "SELECTED" ? selectedCategories : undefined,
               asOfDate: queryDate,
+              includeExpired,
             },
             { accessToken: effectiveToken, signal: controller.signal },
           );
@@ -1061,6 +1063,7 @@ export function EvidenceChat({
           category_ids: scopeMode === "SELECTED" ? selectedCategories : [],
           document_types: [],
           as_of_date: queryDate,
+          ...(includeExpired ? { include_expired: true } : {}),
         },
       };
       const response = await executeTurn(
@@ -1424,6 +1427,14 @@ export function EvidenceChat({
                   type="date"
                   value={asOfDate}
                 />
+              </label>
+              <label className="date-inline">
+                <input
+                  checked={includeExpired}
+                  onChange={(event) => setIncludeExpired(event.target.checked)}
+                  type="checkbox"
+                />{" "}
+                Bao gồm văn bản đã hết hiệu lực
               </label>
             </div>
             <div className="composer-actions">

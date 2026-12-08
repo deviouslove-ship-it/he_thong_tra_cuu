@@ -25,6 +25,47 @@ from .management_access import lock_review_version, managed_read_sql, version_sc
 from .provenance import read_immutable_pdf
 
 _LOG = logging.getLogger(__name__)
+_CORPUS_REFRESH_TASKS: dict[int, asyncio.Task[None]] = {}
+_CORPUS_REFRESH_DIRTY: set[int] = set()
+
+
+def _schedule_corpus_stats_refresh(pool: Any) -> None:
+    """Coalesce corpus_stats & corpus_term_df refreshes in the background after commit.
+
+    At 800+ documents (~80k nodes), a synchronous refresh inside the approval
+    transaction takes ~40s per document; running it asynchronously keeps approval fast
+    while still updating IDF statistics shortly after each approval batch.
+    """
+
+    pool_key = id(pool)
+    existing = _CORPUS_REFRESH_TASKS.get(pool_key)
+    if existing is not None and not existing.done():
+        _CORPUS_REFRESH_DIRTY.add(pool_key)
+        return
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        return
+
+    async def _runner() -> None:
+        from ..storage.relevance import refresh_corpus_stats
+
+        try:
+            while True:
+                _CORPUS_REFRESH_DIRTY.discard(pool_key)
+                async with pool.acquire() as conn, conn.transaction():
+                    await refresh_corpus_stats(conn)
+                if pool_key not in _CORPUS_REFRESH_DIRTY:
+                    break
+        except asyncio.CancelledError:
+            raise
+        except Exception:  # noqa: BLE001 - best-effort background cache refresh
+            _LOG.debug("background corpus_stats refresh skipped", exc_info=True)
+        finally:
+            _CORPUS_REFRESH_TASKS.pop(pool_key, None)
+            _CORPUS_REFRESH_DIRTY.discard(pool_key)
+
+    _CORPUS_REFRESH_TASKS[pool_key] = loop.create_task(_runner())
 
 
 class ReviewError(Exception):
@@ -555,11 +596,9 @@ async def approve_document_version(
                 "effectivity": effectivity,
             },
         )
-        # Refresh corpus_stats & corpus_term_df IDF cache so search relevance uses
-        # precomputed document frequencies instead of falling back to live counts.
-        from ..storage.relevance import refresh_corpus_stats
-
-        await refresh_corpus_stats(connection)
+    # Refresh corpus_stats & corpus_term_df IDF cache asynchronously after commit so
+    # reviewer approvals never stall on a full-corpus scan at 800+ documents.
+    _schedule_corpus_stats_refresh(pool)
     return {
         "document_id": str(row["document_id"]),
         "document_version_id": str(version_id),

@@ -53,10 +53,11 @@ const FILTERS: Array<{ key: string; label: string; type?: string; options?: Reco
   { key: "availability", label: "Trạng thái tra cứu", options: DOCUMENT_AVAILABILITY_LABELS },
 ];
 
-export function AdminDocumentManager({ accessToken, categories, canCurate, isSysAdmin, onChanged }: {
+export function AdminDocumentManager({ accessToken, categories, canCurate, canReview = false, isSysAdmin, onChanged }: {
   accessToken: string;
   categories: AuthorizedCategory[];
   canCurate: boolean;
+  canReview?: boolean;
   isSysAdmin: boolean;
   onChanged: () => Promise<void>;
 }) {
@@ -189,7 +190,7 @@ export function AdminDocumentManager({ accessToken, categories, canCurate, isSys
 
   if (open) return <AdminDocumentDetailPanel
     key={open.id} accessToken={accessToken} item={open} categories={categories}
-    isSysAdmin={isSysAdmin}
+    canReview={canReview} isSysAdmin={isSysAdmin}
     onChanged={refreshDocuments}
     onBack={() => {
       setOpen(undefined);

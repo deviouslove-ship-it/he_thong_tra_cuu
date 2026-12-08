@@ -24,6 +24,8 @@ from datetime import date, timedelta
 STATUSES = (
     "active", "not_yet_effective", "modified", "suspended", "repealed", "replaced", "unknown",
 )
+EXPIRED_STATUSES: frozenset[str] = frozenset({"repealed", "replaced"})
+OPEN_END_ATTESTATION_STATUSES: frozenset[str] = frozenset({"repealed", "replaced", "suspended"})
 TERMINATING = {"repeal": "repealed", "replace": "replaced", "suspend": "suspended"}
 PARTIAL = {"modify", "add", "repeal_partial"}
 UNBOUNDED_START = date.min
@@ -54,7 +56,7 @@ class Attestation:
     id: str
     result: str
     valid_for_from: date
-    valid_for_to: date
+    valid_for_to: date | None
     status: str
     attested_by: str
     attested_at: str
@@ -124,7 +126,7 @@ def resolve_intervals(
             bounds.add(relation.valid_to)
     for attestation in usable:
         bounds.add(attestation.valid_for_from)
-        if attestation.valid_for_to < date.max:
+        if attestation.valid_for_to is not None and attestation.valid_for_to < date.max:
             bounds.add(attestation.valid_for_to + timedelta(days=1))
     starts = sorted(bounds)
     intervals: list[Interval] = []
@@ -179,7 +181,12 @@ def _segment(
     # Segment bounds include every attestation bound, so a segment is either fully
     # inside an attested period or fully outside it.
     attestation = next(
-        (item for item in usable if item.valid_for_from <= start <= item.valid_for_to), None
+        (
+            item for item in usable
+            if item.valid_for_from <= start
+            and (item.valid_for_to is None or start <= item.valid_for_to)
+        ),
+        None,
     )
     # Hard rule 4: conditional/transitional relations are never computed.
     if conditional:
@@ -219,13 +226,23 @@ def _segment(
         return Interval(
             start, end, "not_yet_effective", "unverified", chain=chain, notes=tuple(notes)
         )
-    earlier = [item for item in all_attestations
-               if not item.valid_for_from <= start <= item.valid_for_to
-               or item.status != "valid"]
+    earlier = [
+        item for item in all_attestations
+        if not (
+            item.valid_for_from <= start
+            and (item.valid_for_to is None or start <= item.valid_for_to)
+        )
+        or item.status != "valid"
+    ]
     for attested in earlier:
+        span_text = (
+            f"{_fmt(attested.valid_for_from)}–{_fmt(attested.valid_for_to)}"
+            if attested.valid_for_to is not None
+            else f"từ {_fmt(attested.valid_for_from)}"
+        )
         notes.append(
             f"Đã xác minh '{_STATUS_TEXT.get(attested.result, attested.result)}' cho giai đoạn "
-            f"{_fmt(attested.valid_for_from)}–{_fmt(attested.valid_for_to)};"
+            f"{span_text};"
             " chưa xác minh tại ngày này."
         )
     verification = "unverified" if earlier else "not_found"
@@ -245,9 +262,13 @@ def _attested(
 ) -> Interval:
     # Hard rule 1: the only path to "verified" without an approved terminating
     # relation is a person's attestation with source and time.
+    span_text = (
+        f"{_fmt(attestation.valid_for_from)}–{_fmt(attestation.valid_for_to)}"
+        if attestation.valid_for_to is not None
+        else f"từ {_fmt(attestation.valid_for_from)}"
+    )
     notes.append(
-        f"Đã xác minh cho giai đoạn {_fmt(attestation.valid_for_from)}–"
-        f"{_fmt(attestation.valid_for_to)}: {attestation.source_note[:300]}"
+        f"Đã xác minh cho giai đoạn {span_text}: {attestation.source_note[:300]}"
     )
     return Interval(
         start, end, attestation.result, "verified", verification_source="attestation",

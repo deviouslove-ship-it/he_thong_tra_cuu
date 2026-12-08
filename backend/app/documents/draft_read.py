@@ -13,6 +13,26 @@ from .management_access import managed_read_sql
 from .provenance import read_immutable_pdf
 
 
+async def count_document_drafts(
+    pool: Any, *, staff: tuple[UUID, bool, bool] | None = None,
+) -> int:
+    join, allowed = managed_read_sql(1) if staff else ("", "")
+    async with pool.acquire() as connection, connection.transaction(readonly=True):
+        if staff is not None:
+            await set_staff_security_context(connection, staff[0])
+        else:
+            await set_system_security_context(connection)
+        return int(await connection.fetchval(
+            f"""SELECT count(*)
+                FROM document_versions v
+                JOIN documents d ON d.id = v.document_id
+                {join}
+                WHERE v.review_status IN ('draft', 'pending_review', 'rejected')
+                  AND d.deleted_at IS NULL {allowed}""",
+            *(staff or ()),
+        ) or 0)
+
+
 async def list_document_drafts(
     pool: Any, *, limit: int, offset: int, staff: tuple[UUID, bool, bool] | None = None,
 ) -> list[PdfDraftListItem]:

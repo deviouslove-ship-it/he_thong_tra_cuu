@@ -12,6 +12,7 @@ from uuid import UUID
 
 from ..schemas import AmendmentStatus, EffectivityView, VerificationState
 from ..storage.search_paging import number_key_sql as _shared_number_key_sql
+from ..storage.security_context import set_system_security_context
 from .extract import (
     TRUNCATED_NUMBER_RE,
     DocRef,
@@ -37,6 +38,29 @@ NOTE_PARTIAL_UNMAPPED = (
 NOTE_SOURCE_UNAVAILABLE = "Một căn cứ xác định hiệu lực hiện không mở được trong kho."
 _TERMINAL = {"repealed", "replaced", "suspended"}
 _BASE_NUMBER = re.compile(r"\([^)]*\)$")
+# Reusable whole-document exclusion predicate for default (non-expired) queries:
+# excludes ONLY wholly repealed/replaced documents while keeping suspended and
+# partially modified documents. Uses document_effective_intervals_expired_idx.
+DOC_NOT_EXPIRED_SQL = """NOT EXISTS (
+        SELECT 1
+        FROM document_effective_intervals dei_exp
+        JOIN effectivity_snapshot_revisions esr_exp
+          ON esr_exp.id = dei_exp.snapshot_revision_id AND esr_exp.is_active
+        WHERE dei_exp.document_id = {doc_id}
+          AND dei_exp.effective_status IN ('repealed', 'replaced')
+          AND dei_exp.valid_from <= {as_of}::date
+          AND (dei_exp.valid_to IS NULL OR dei_exp.valid_to > {as_of}::date)
+    )"""
+DOC_EFFECTIVE_STATUS_LATERAL = """LEFT JOIN LATERAL (
+        SELECT dei.effective_status AS effective_status
+        FROM document_effective_intervals dei
+        JOIN effectivity_snapshot_revisions esr
+          ON esr.id = dei.snapshot_revision_id AND esr.is_active
+        WHERE dei.document_id = {doc_id}
+          AND dei.valid_from <= {as_of}::date
+          AND (dei.valid_to IS NULL OR dei.valid_to > {as_of}::date)
+        ORDER BY dei.valid_from DESC LIMIT 1
+    ) doc_eff ON TRUE"""
 # Axis A of node ``n`` at ``{as_of}`` for the search SQL: a terminating document
 # status wins, otherwise a node exception, otherwise the document interval.
 EFFECTIVE_STATUS_LATERAL = """
@@ -758,8 +782,37 @@ async def process_approved_version(
 
 # --------------------------------------------------------------- snapshot
 async def publish_snapshot(connection: Any, *, actor_id: UUID | None) -> dict[str, Any]:
-    """Recompute every document interval and activate it as a new snapshot."""
+    """Recompute every document interval and activate it as a new snapshot.
 
+    Snapshots are global across the corpus, so this function temporarily elevates the
+    transaction-local RLS context to ``system`` and restores the caller's context in
+    ``finally`` — preventing any direct staff/reviewer call from seeing 0 documents and
+    activating an empty snapshot.
+    """
+
+    prev_scope = await connection.fetchval(
+        "SELECT COALESCE(current_setting('app.rls_scope', true), '')"
+    )
+    prev_user = await connection.fetchval(
+        "SELECT COALESCE(current_setting('app.user_id', true), '')"
+    )
+    prev_rank = await connection.fetchval(
+        "SELECT COALESCE(current_setting('app.clearance_rank', true), '')"
+    )
+    await set_system_security_context(connection)
+    try:
+        return await _publish_snapshot_inner(connection, actor_id=actor_id)
+    finally:
+        await connection.execute("SELECT set_config('app.user_id', $1, true)", prev_user or "")
+        await connection.execute(
+            "SELECT set_config('app.rls_scope', $1, true)", prev_scope or "user"
+        )
+        await connection.execute(
+            "SELECT set_config('app.clearance_rank', $1, true)", prev_rank or ""
+        )
+
+
+async def _publish_snapshot_inner(connection: Any, *, actor_id: UUID | None) -> dict[str, Any]:
     await connection.execute(
         "SELECT pg_advisory_xact_lock(hashtextextended("
         "current_database() || ':' || current_schema() || ':effectivity_snapshot', 0))"

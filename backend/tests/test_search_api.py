@@ -274,7 +274,7 @@ def test_all_search_sql_queries_bind_contiguous_parameters_and_valid_regex() -> 
             range(1, 18)
         )
 
-    assert _param_nums(_SELECTED_VERSIONS_SQL) == list(range(1, 9))
+    assert _param_nums(_SELECTED_VERSIONS_SQL) == list(range(1, 10))
     assert _param_nums(_MATCHED_NUMBER_VERSIONS_SQL) == [1, 2]
     approx_sql = SearchService(None)._approx_count_sql()
     assert _param_nums(approx_sql) == list(range(1, 13))

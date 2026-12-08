@@ -1,5 +1,6 @@
 import { useState } from "react";
 
+import { submitExpiryReport } from "../api/client";
 import type { Excerpt, TextSpan } from "../types";
 import { ClassificationBadge } from "./ClassificationBadge";
 import { EffectivityBadges } from "./EffectivityBadges";
@@ -150,9 +151,43 @@ interface DocumentCardProps {
 export function DocumentCard({
   document, accessToken, index, onLoadMore, loadingMore, onCompare,
 }: DocumentCardProps) {
+  const [reportOpen, setReportOpen] = useState(false);
+  const [reportResult, setReportResult] = useState<"repealed" | "replaced">("repealed");
+  const [reportDate, setReportDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [reportReplacing, setReportReplacing] = useState("");
+  const [reportReason, setReportReason] = useState("");
+  const [reportBusy, setReportBusy] = useState(false);
+  const [reportMsg, setReportMsg] = useState<string>();
   const date = formatVnDate(document.publicationDate);
   const firstPage = document.clauses.find((clause) => clause.page)?.page;
   const headingId = `doc-${document.key}`;
+  const isAlreadyExpired =
+    document.effectivity?.status === "repealed" || document.effectivity?.status === "replaced";
+
+  async function handleSubmitExpiryReport() {
+    if (!accessToken || !reportDate || !reportReason.trim()) {
+      setReportMsg("Vui lòng nhập ngày hết hiệu lực và căn cứ/lý do.");
+      return;
+    }
+    setReportBusy(true);
+    setReportMsg(undefined);
+    try {
+      await submitExpiryReport(accessToken, document.key, {
+        proposed_result: reportResult,
+        effective_from: reportDate,
+        reason: reportReason.trim(),
+        ...(reportReplacing.trim() ? { replacing_document_number: reportReplacing.trim() } : {}),
+      });
+      setReportOpen(false);
+      setReportReason("");
+      setReportReplacing("");
+      setReportMsg("Đã gửi đề xuất báo hết hiệu lực — chờ cán bộ duyệt xác nhận.");
+    } catch (caught) {
+      setReportMsg(caught instanceof Error ? caught.message : "Không gửi được đề xuất.");
+    } finally {
+      setReportBusy(false);
+    }
+  }
   return (
     <article aria-labelledby={headingId} className="doc-card" data-role={document.role}>
       <header className="doc-card-header">
@@ -176,6 +211,19 @@ export function DocumentCard({
           </h3>
         </div>
         <div className="doc-card-actions">
+          {accessToken && !isAlreadyExpired && (
+            <button
+              className="secondary-button"
+              onClick={() => {
+                setReportOpen((open) => !open);
+                setReportMsg(undefined);
+              }}
+              title="Gửi đề xuất báo văn bản này đã hết hiệu lực toàn bộ để cán bộ duyệt kiểm tra"
+              type="button"
+            >
+              Đề xuất báo hết hiệu lực
+            </button>
+          )}
           {onCompare && (
             <button
               className="secondary-button"
@@ -195,6 +243,67 @@ export function DocumentCard({
         </div>
       </header>
       <p className="doc-card-title">{document.title}</p>
+      {reportMsg && (
+        <p className="status-pill status-warning" role="status">{reportMsg}</p>
+      )}
+      {reportOpen && (
+        <div className="document-confirmation" role="region" aria-label="Đề xuất báo hết hiệu lực">
+          <div className="effectivity-attest-form">
+            <label className="field-label">
+              Trạng thái đề xuất
+              <select
+                value={reportResult}
+                onChange={(event) => setReportResult(event.target.value as "repealed" | "replaced")}
+              >
+                <option value="repealed">Hết hiệu lực toàn bộ (bãi bỏ)</option>
+                <option value="replaced">Bị thay thế toàn bộ</option>
+              </select>
+            </label>
+            <label className="field-label">
+              Hết hiệu lực từ ngày
+              <input
+                type="date"
+                value={reportDate}
+                onChange={(event) => setReportDate(event.target.value)}
+              />
+            </label>
+            <label className="field-label">
+              Số hiệu văn bản thay thế/bãi bỏ (nếu có)
+              <input
+                placeholder="Ví dụ: 56/2024/TT-BCA"
+                value={reportReplacing}
+                onChange={(event) => setReportReplacing(event.target.value)}
+              />
+            </label>
+            <label className="field-label">
+              Căn cứ / lý do
+              <input
+                placeholder="Nêu rõ căn cứ văn bản hết hiệu lực toàn bộ"
+                value={reportReason}
+                onChange={(event) => setReportReason(event.target.value)}
+              />
+            </label>
+            <div className="action-group">
+              <button
+                className="primary-button"
+                disabled={reportBusy}
+                onClick={() => void handleSubmitExpiryReport()}
+                type="button"
+              >
+                {reportBusy ? "Đang gửi…" : "Gửi đề xuất"}
+              </button>
+              <button
+                className="secondary-button"
+                disabled={reportBusy}
+                onClick={() => setReportOpen(false)}
+                type="button"
+              >
+                Hủy
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
       <dl className="doc-card-meta">
         <div>
           <dt>Ngày ban hành</dt>

@@ -32,6 +32,7 @@ from ..audit import append_audit
 from ..audit_batch import AuditBatchWriter, AuditUnavailableError
 from ..effectivity.store import (
     CLAUSE_LEVEL_WARNING,
+    DOC_NOT_EXPIRED_SQL,
     EFFECTIVE_STATUS_LATERAL,
     clause_view,
     load_effectivity,
@@ -62,7 +63,10 @@ from .authorized_search import (
     PostgresAuthorizedNodeSearch,
     parse_classification_rank_filter,
     query_document_number_key,
+    query_short_document_number,
 )
+from .relevance import _SPLIT_WORDS as _FILLER_WORDS
+from .relevance import analyze_terms, normalize_query_dates
 from .search_paging import (
     ANY_TERM_TSQUERY,
     NODE_FILTER,
@@ -70,6 +74,7 @@ from .search_paging import (
     TIER_KIND,
     document_page_sql,
     number_key_sql,
+    number_match_sql,
 )
 from .security_context import set_user_security_context
 
@@ -83,9 +88,11 @@ MAX_CANDIDATES = 5000
 CLAUSES_PER_DOCUMENT = 5
 
 _TOKEN_RE = re.compile(r"[0-9a-zA-ZÀ-ỹĐđ]+")
-# Mirrors the tokeniser used by the lexical index: a grouped or decimal figure is one
-# token, so query terms and indexed lexemes agree.
-_FIGURE_RE = re.compile(r"[0-9]+(?:[.,][0-9]+)*|[0-9a-zA-ZÀ-ỹĐđ]+")
+# Mirrors the tokeniser used by the lexical index: a date (DD/MM/YYYY) or grouped/decimal
+# figure is one token, so query terms and indexed lexemes agree.
+_FIGURE_RE = re.compile(r"\d{1,2}/\d{1,2}/\d{4}|[0-9]+(?:[.,][0-9]+)*|[0-9a-zA-ZÀ-ỹĐđ]+")
+_EXPIRED_CLAUSE_FILTER = "/*expired_clause_filter*/"
+_CLAUSE_NOT_EXPIRED_SQL = "AND COALESCE(eff.status, 'unknown') NOT IN ('repealed', 'replaced')"
 
 
 class SearchQueryError(ValueError):
@@ -113,6 +120,9 @@ class SearchQuery:
     terms: tuple[str, ...]
     document_number: str | None
     normalization_revision: str = NORMALIZER_REVISION
+    short_document_number: str | None = None
+    inferred_doc_type: str | None = None
+    trimmed_terms: bool = False
 
     @property
     def is_phrase(self) -> bool:
@@ -168,11 +178,24 @@ def _tokens(text: str) -> list[str]:
 def _normalize_content(text: str) -> str:
     """Normalize content/phrase for substring verification (tone + NFC + case)."""
 
-    return " ".join(_FIGURE_RE.findall(normalize_text(text).casefold()))
+    return " ".join(_TOKEN_RE.findall(normalize_text(text).casefold()))
 
 
 def _fold_content(text: str) -> str:
-    return " ".join(_FIGURE_RE.findall(fold_text(text).casefold()))
+    return " ".join(_TOKEN_RE.findall(fold_text(text).casefold()))
+
+
+def _bound_terms(
+    raw_terms: list[str], *, max_terms: int = MAX_TERMS
+) -> tuple[tuple[str, ...], bool]:
+    """Deduplicate and intelligently cap queries > MAX_TERMS instead of rejecting them."""
+
+    unique = list(dict.fromkeys(raw_terms))
+    if len(unique) <= max_terms:
+        return tuple(unique), False
+    significant = [token for token in unique if token not in _FILLER_WORDS]
+    chosen = significant if significant else unique
+    return tuple(chosen[:max_terms]), True
 
 
 def _verify_phrase(content: str, phrase: str) -> bool:
@@ -208,43 +231,57 @@ def parse_search_query(raw: str, mode: str = "auto") -> SearchQuery:
     if len(original) > MAX_QUERY_CHARS:
         raise SearchQueryError("QUERY_TOO_LONG")
 
-    quoted = _quoted_phrase(original)
+    date_normalized = normalize_query_dates(original)
+    quoted = _quoted_phrase(date_normalized)
     resolved = mode
     if mode not in {"auto", "phrase", "keywords"}:
         raise SearchQueryError("INVALID_REQUEST")
     if mode == "auto":
         resolved = "phrase" if quoted is not None else "keywords"
+    doc_num = _query_document_number(date_normalized)
+    short_match = query_short_document_number(date_normalized) if doc_num is None else None
+    short_doc_num = short_match[0] if short_match else None
+    inferred_type = short_match[1] if short_match else None
     if resolved == "phrase":
-        phrase = quoted or original
+        phrase = quoted or date_normalized
         if len(phrase) > MAX_PHRASE_CHARS:
             raise SearchQueryError("QUERY_TOO_LONG")
         phrase_tokens = tuple(dict.fromkeys(_tokens(phrase)))
-        terms = tuple(dict.fromkeys(_tokens(original)))
-        if not terms:
+        raw_terms = _tokens(date_normalized)
+        if not raw_terms:
             raise SearchQueryError("QUERY_EMPTY")
-        if len(terms) > MAX_TERMS:
-            raise SearchQueryError("TOO_MANY_TERMS")
+        terms, trimmed = _bound_terms(raw_terms)
         return SearchQuery(
             original=original,
             mode="phrase",
             phrase=phrase,
             phrase_tokens=phrase_tokens,
             terms=terms,
-            document_number=_query_document_number(original),
+            document_number=doc_num,
+            short_document_number=short_doc_num,
+            inferred_doc_type=inferred_type,
+            trimmed_terms=trimmed,
         )
 
-    terms = tuple(dict.fromkeys(_tokens(original)))
-    if not terms:
+    raw_terms = _tokens(date_normalized)
+    if not raw_terms:
         raise SearchQueryError("QUERY_EMPTY")
-    if len(terms) > MAX_TERMS:
-        raise SearchQueryError("TOO_MANY_TERMS")
+    if doc_num is None and short_doc_num is None:
+        analyzed = analyze_terms(date_normalized)
+        sig_tokens = [token for seg in analyzed.segments for token in seg]
+        if sig_tokens and len(sig_tokens) < len(raw_terms):
+            raw_terms = sig_tokens
+    terms, trimmed = _bound_terms(raw_terms)
     return SearchQuery(
         original=original,
         mode="keywords",
         phrase=None,
         phrase_tokens=(),
         terms=terms,
-        document_number=_query_document_number(original),
+        document_number=doc_num,
+        short_document_number=short_doc_num,
+        inferred_doc_type=inferred_type,
+        trimmed_terms=trimmed,
     )
 
 
@@ -350,7 +387,8 @@ def _row_to_hit(row: Any, tier: int, score: float) -> SearchHit:
 # passed to the page query as an array: as a join inside the page query the
 # planner badly under-estimated matching nodes and re-scanned the version list
 # once per node (about 30 s for a term present in 100,000 nodes).
-_SELECTED_VERSIONS_SQL = """
+_SELECTED_VERSIONS_SQL = (
+    """
 SELECT sv.version_id
 FROM (
     SELECT DISTINCT ON (dv.document_id) dv.document_id, dv.id AS version_id
@@ -369,11 +407,15 @@ FROM (
               AND dc.category_id = ANY($6::uuid[])))
       AND ($7::text[] IS NULL OR d.doc_type = ANY($7::text[]))
       AND ($8::text IS NULL OR position(lower($8) in lower(COALESCE(d.issuing_body, ''))) > 0)
+      AND ($9::boolean OR """
+    + DOC_NOT_EXPIRED_SQL.format(doc_id="dv.document_id", as_of="$2")
+    + """)
     ORDER BY dv.document_id, dv.version_number DESC
 ) sv
 JOIN source_provenance prov
   ON prov.document_version_id = sv.version_id AND prov.verified_at IS NOT NULL
 """
+)
 
 _MATCHED_NUMBER_VERSIONS_SQL = (
     "SELECT dv.id AS version_id FROM document_versions dv "
@@ -381,6 +423,18 @@ _MATCHED_NUMBER_VERSIONS_SQL = (
     "WHERE dv.id = ANY($1::uuid[]) AND d.document_number IS NOT NULL "
     "AND (" + number_key_sql("d.document_number") + " = $2 "
     "OR regexp_replace(" + number_key_sql("d.document_number") + ", '\\([^)]*\\)$', '') = $2)"
+)
+
+_MATCHED_SHORT_NUMBER_VERSIONS_SQL = (
+    "SELECT dv.id AS version_id, d.document_number FROM document_versions dv "
+    "JOIN documents d ON d.id = dv.document_id "
+    "WHERE dv.id = ANY($1::uuid[]) AND d.document_number IS NOT NULL "
+    "AND ($3::text IS NULL OR d.doc_type = $3) "
+    "AND ("
+    "  regexp_replace(" + number_key_sql("d.document_number") + ", '^0+(?=[0-9])', '') = $2 "
+    "  OR regexp_replace(" + number_key_sql("d.document_number")
+    + ", '^0+(?=[0-9])', '') LIKE ($2 || '/%')"
+    ")"
 )
 
 # $11 holds the version ids returned by ``_SELECTED_VERSIONS_SQL``; nodes are
@@ -442,8 +496,9 @@ WITH fts_ids AS MATERIALIZED (
       AND ($6::text IS NULL OR position(lower($6) in lower(COALESCE(d.issuing_body, ''))) > 0)
       -- N23: a query that names a document number only scans that number's
       -- documents; references to the number come from the relation channel.
-      AND ($12::text = '' OR """ + number_key_sql("d.document_number") + """ = $12)
+      AND ($12::text = '' OR """ + number_match_sql("d.document_number", "$12") + """)
       AND (NOT $8::boolean OR COALESCE(eff.status, 'unknown') = 'active')
+      """ + _EXPIRED_CLAUSE_FILTER + """
       -- Type anchors: every prepared statement receives all 11 parameters, so
       -- parameters unused by a specific tier still need a declared type.
       AND ($1::text IS NULL OR TRUE)
@@ -498,7 +553,7 @@ WITH fts_ids AS MATERIALIZED (
                 AND dc.category_id = ANY($4::uuid[])))
       AND ($5::text[] IS NULL OR d.doc_type = ANY($5::text[]))
       AND ($6::text IS NULL OR position(lower($6) in lower(COALESCE(d.issuing_body, ''))) > 0)
-      AND ($12::text = '' OR """ + number_key_sql("d.document_number") + """ = $12)
+      AND ($12::text = '' OR """ + number_match_sql("d.document_number", "$12") + """)
       AND ($7::date IS NULL OR TRUE)
       AND (NOT $8::boolean OR TRUE)
       AND ($1::text IS NULL OR TRUE)
@@ -608,6 +663,7 @@ class SearchService:
             category_ids=list(scope.category_ids) or None,
             doc_types=list(scope.document_types) or None,
             issuing_body=None, as_of_date=scope.as_of_date, only_active=False,
+            include_expired=bool(getattr(scope, "include_expired", False)),
             page=1, page_size=requested, clause_page=1, clause_page_size=requested,
             approximate_only=False, include_approximate_count=False,
         )
@@ -664,6 +720,7 @@ class SearchService:
         issuing_body: str | None = None,
         as_of_date: date | None = None,
         only_active: bool = False,
+        include_expired: bool = False,
         classification_levels: list[str] | None = None,
         clearance_rank: int | None = None,
         page: int = 1,
@@ -686,7 +743,8 @@ class SearchService:
             await self._read_document_page(
                 principal_id=principal_id, parsed=parsed, category_ids=category_ids,
                 doc_types=doc_types, issuing_body=issuing_body, as_of_date=as_of,
-                only_active=only_active, classification_levels=classification_levels,
+                only_active=only_active, include_expired=include_expired,
+                classification_levels=classification_levels,
                 clearance_rank=clearance_rank, page=page, page_size=page_size,
                 clause_page=clause_page, clause_page_size=clause_page_size,
                 approximate_only=False, include_approximate_count=include_approximate_count,
@@ -753,6 +811,7 @@ class SearchService:
         issuing_body: str | None = None,
         as_of_date: date | None = None,
         only_active: bool = False,
+        include_expired: bool = False,
         classification_levels: list[str] | None = None,
         clearance_rank: int | None = None,
         page: int = 1,
@@ -771,7 +830,8 @@ class SearchService:
         results, totals, _, snapshot_ok, _ = await self._read_document_page(
             principal_id=principal_id, parsed=parsed, category_ids=category_ids,
             doc_types=doc_types, issuing_body=issuing_body, as_of_date=as_of,
-            only_active=only_active, classification_levels=classification_levels,
+            only_active=only_active, include_expired=include_expired,
+            classification_levels=classification_levels,
             clearance_rank=clearance_rank, page=page, page_size=page_size,
             clause_page=clause_page, clause_page_size=clause_page_size,
             approximate_only=True, include_approximate_count=False,
@@ -839,6 +899,7 @@ class SearchService:
         issuing_body: str | None, as_of_date: date, only_active: bool,
         page: int, page_size: int, clause_page: int, clause_page_size: int,
         approximate_only: bool, include_approximate_count: bool,
+        include_expired: bool = False,
         classification_levels: list[str] | None = None,
         clearance_rank: int | None = None,
     ) -> tuple[list[SearchDocument], dict[str, int], int, bool, bool]:
@@ -868,6 +929,7 @@ class SearchService:
                 connection, allowed, as_of_date, classification_ranks=rank_filter,
                 category_ids=category_ids, doc_types=doc_types,
                 issuing_body=issuing_body.strip() if issuing_body else None,
+                include_expired=include_expired,
             )
             if not versions:
                 return [], totals, len(allowed), snapshot_ok, False
@@ -880,6 +942,21 @@ class SearchService:
                     versions = matched_versions
                 else:
                     doc_number_filter = ""
+            elif parsed.short_document_number:
+                short_matches = await self._short_number_matched_versions(
+                    connection, versions, parsed.short_document_number,
+                    doc_type=parsed.inferred_doc_type,
+                )
+                if short_matches:
+                    versions = [vid for vid, _ in short_matches]
+                    unique_nums = {
+                        canonical_document_number(num) for _, num in short_matches if num
+                    }
+                    doc_number_filter = (
+                        next(iter(unique_nums))
+                        if len(unique_nums) == 1
+                        else parsed.short_document_number
+                    )
             params = self._params(
                 parsed=parsed, category_ids=None, doc_types=None,
                 issuing_body=None,
@@ -891,14 +968,17 @@ class SearchService:
                              (page - 1) * page_size + 1, page * page_size,
                              clause_end - clause_page_size + 1, clause_end,
                              fold_text(parsed.terms_text))
+            base_sql = _BASE_SQL.replace(
+                _EXPIRED_CLAUSE_FILTER, "" if include_expired else _CLAUSE_NOT_EXPIRED_SQL
+            )
             kind = "approximate" if approximate_only else "phrase" if parsed.is_phrase else "terms"
             rows = await self._fetch_rows(
-                connection, document_page_sql(_BASE_SQL, kind, candidate_limit), window_params,
+                connection, document_page_sql(base_sql, kind, candidate_limit), window_params,
             )
             if kind == "phrase" and not rows[0]["total_clauses"]:
                 kind = "terms"
                 rows = await self._fetch_rows(
-                    connection, document_page_sql(_BASE_SQL, kind, candidate_limit),
+                    connection, document_page_sql(base_sql, kind, candidate_limit),
                     window_params,
                 )
             totals["documents"] = int(rows[0]["total_documents"])
@@ -911,7 +991,8 @@ class SearchService:
             phrase_found = bool(rows[0]["phrase_found"])
             if include_approximate_count and kind == "terms" and totals["clauses"] <= 200:
                 count = await connection.fetchrow(
-                    self._approx_count_sql(), *params, doc_number_filter
+                    self._approx_count_sql(include_expired=include_expired),
+                    *params, doc_number_filter,
                 )
                 totals["approximate"] = int(count["approximate"] or 0)
             page_rows = [row for row in rows if row["node_id"] is not None]
@@ -987,6 +1068,7 @@ class SearchService:
         category_ids: list[UUID] | None = None,
         doc_types: list[str] | None = None,
         issuing_body: str | None = None,
+        include_expired: bool = False,
     ) -> list[UUID]:
         return [
             row["version_id"]
@@ -1000,6 +1082,7 @@ class SearchService:
                 list(category_ids) if category_ids else None,
                 list(doc_types) if doc_types else None,
                 issuing_body or None,
+                bool(include_expired),
             )
         ]
 
@@ -1020,9 +1103,30 @@ class SearchService:
             )
         ]
 
-    def _approx_count_sql(self) -> str:
+    @staticmethod
+    async def _short_number_matched_versions(
+        connection: Any,
+        version_ids: list[UUID],
+        short_key: str,
+        *,
+        doc_type: str | None = None,
+    ) -> list[tuple[UUID, str]]:
+        if not version_ids or not short_key:
+            return []
+        return [
+            (row["version_id"], str(row["document_number"] or ""))
+            for row in await connection.fetch(
+                _MATCHED_SHORT_NUMBER_VERSIONS_SQL,
+                list(version_ids),
+                short_key,
+                doc_type,
+            )
+        ]
+
+    def _approx_count_sql(self, *, include_expired: bool = False) -> str:
         return (
             _APPROX_COUNT_SQL_TEMPLATE
+            .replace(_EXPIRED_CLAUSE_FILTER, "" if include_expired else _CLAUSE_NOT_EXPIRED_SQL)
             .replace(TIER_KIND, "approximate")
             .replace(TERMS_FOLDED_EXPR, "''::text")
             .replace(NODE_FILTER, _APPROX_NODE_FILTER)

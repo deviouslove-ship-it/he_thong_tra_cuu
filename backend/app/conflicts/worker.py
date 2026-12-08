@@ -563,6 +563,7 @@ class ConflictScanWorker:
             conn, document_ids=valid_doc_ids, node_ids=[], as_of=as_of_date
         )
 
+        include_expired_scan = bool(scope.get("include_expired", False))
         node_rows = await conn.fetch(
             """SELECT n.id, n.document_id, n.node_type, n.path, n.text_original,
                       n.citation_label, n.label_original, n.page_start, n.page_end,
@@ -581,8 +582,19 @@ class ConflictScanWorker:
                WHERE n.document_version_id = ANY($1::uuid[])
                  AND n.review_status = 'approved'
                  AND node_source_text_valid(n.id)
+                 AND ($2::boolean OR NOT EXISTS (
+                   SELECT 1 FROM node_effective_intervals nei
+                   JOIN effectivity_snapshot_revisions esr
+                     ON esr.id = nei.snapshot_revision_id AND esr.is_active
+                   WHERE nei.node_id = n.id
+                     AND nei.effective_status = 'repealed'
+                     AND nei.valid_from <= $3::date
+                     AND (nei.valid_to IS NULL OR nei.valid_to > $3::date)
+                 ))
                ORDER BY n.document_id ASC, n.path ASC, n.id ASC""",
             valid_version_ids,
+            include_expired_scan,
+            as_of_date,
         )
         all_node_ids = [row["id"] for row in node_rows]
         # L17 Stage 1: backfill taxonomy labels for documents approved before the

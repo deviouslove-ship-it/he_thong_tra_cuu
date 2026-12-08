@@ -867,11 +867,57 @@ export function resolveAllAdminReviewTasks(
   });
 }
 
-export function listAdminDrafts(accessToken: string): Promise<PdfDraftListItem[]> {
-  return request<PdfDraftListItem[]>("/api/v1/admin/documents/drafts", {
-    method: "GET",
-    headers: bearerHeader(accessToken),
-  });
+export function listAdminDrafts(
+  accessToken: string,
+  options: { limit?: number; offset?: number } = {},
+): Promise<PdfDraftListItem[]> {
+  const params = new URLSearchParams();
+  if (options.limit !== undefined) params.set("limit", String(options.limit));
+  if (options.offset !== undefined && options.offset > 0) params.set("offset", String(options.offset));
+  const query = params.toString();
+  return request<PdfDraftListItem[]>(
+    `/api/v1/admin/documents/drafts${query ? `?${query}` : ""}`,
+    {
+      method: "GET",
+      headers: bearerHeader(accessToken),
+    },
+  );
+}
+
+export async function listAdminDraftsPage(
+  accessToken: string,
+  options: { limit?: number; offset?: number } = {},
+): Promise<{ items: PdfDraftListItem[]; total: number }> {
+  const params = new URLSearchParams();
+  const limit = options.limit ?? 50;
+  const offset = options.offset ?? 0;
+  if (limit !== 50 || offset > 0) params.set("limit", String(limit));
+  if (offset > 0) params.set("offset", String(offset));
+  const query = params.toString();
+  const response = await fetch(
+    `/api/v1/admin/documents/drafts${query ? `?${query}` : ""}`,
+    {
+      method: "GET",
+      headers: { Accept: "application/json", ...bearerHeader(accessToken) },
+    },
+  );
+  const text = await response.text();
+  if (!response.ok) {
+    let parsed: { code?: string; message?: string; trace_id?: string } = {};
+    try { parsed = text ? JSON.parse(text) : {}; } catch { /* ignore */ }
+    throw new ApiRequestError(
+      parsed.message ?? `HTTP ${response.status}`,
+      response.status,
+      parsed.code ?? "HTTP_ERROR",
+      parsed.trace_id,
+    );
+  }
+  const items = (text ? JSON.parse(text) : []) as PdfDraftListItem[];
+  const headerTotal = Number(response.headers.get("X-Total-Count"));
+  const total = Number.isFinite(headerTotal) && headerTotal >= items.length
+    ? headerTotal
+    : offset + items.length;
+  return { items, total };
 }
 
 export function uploadAdminDraft(
@@ -1278,16 +1324,114 @@ export function reviewEffectivityProposals(
   });
 }
 
+export interface EffectivityAttestationItem {
+  id: string;
+  result: string;
+  valid_for_from: string;
+  valid_for_to: string | null;
+  source_note: string;
+  attested_by: string;
+  attested_at: string;
+  status: string;
+  status_reason: string | null;
+  superseded_by: string | null;
+}
+
+export function listEffectivityAttestations(
+  accessToken: string,
+  documentId: string,
+): Promise<EffectivityAttestationItem[]> {
+  return request(
+    `/api/v1/admin/effectivity/attestations?document_id=${encodeURIComponent(documentId)}`,
+    { method: "GET", headers: bearerHeader(accessToken) },
+  );
+}
+
 export function createEffectivityAttestation(
   accessToken: string,
   payload: {
-    document_id: string; result: string; valid_for_from: string; valid_for_to: string;
+    document_id: string;
+    result: string;
+    valid_for_from: string;
+    valid_for_to?: string | null;
     source_note: string;
+    source_document_id?: string | null;
   },
 ): Promise<{ id: string; status: string }> {
   return request("/api/v1/admin/effectivity/attestations", {
     method: "POST", headers: bearerHeader(accessToken), body: JSON.stringify(payload),
   });
+}
+
+export function revokeEffectivityAttestation(
+  accessToken: string,
+  attestationId: string,
+  reason: string,
+): Promise<{ id: string; status: string }> {
+  return request(
+    `/api/v1/admin/effectivity/attestations/${encodeURIComponent(attestationId)}/revoke`,
+    { method: "POST", headers: bearerHeader(accessToken), body: JSON.stringify({ reason }) },
+  );
+}
+
+export interface ExpiryReportItem {
+  id: string;
+  document_id: string;
+  document_number: string | null;
+  title: string;
+  proposed_result: "repealed" | "replaced";
+  effective_from: string;
+  reason: string;
+  replacing_document_number: string | null;
+  reported_by: string;
+  reported_at: string;
+  status: "pending" | "approved" | "rejected";
+  reviewed_by: string | null;
+  reviewed_at: string | null;
+  review_note: string | null;
+  attestation_id: string | null;
+}
+
+export function submitExpiryReport(
+  accessToken: string,
+  documentId: string,
+  payload: {
+    proposed_result: "repealed" | "replaced";
+    effective_from: string;
+    reason: string;
+    replacing_document_number?: string;
+  },
+): Promise<{ id: string; status: string }> {
+  return request(
+    `/api/v1/effectivity/documents/${encodeURIComponent(documentId)}/expiry-reports`,
+    { method: "POST", headers: bearerHeader(accessToken), body: JSON.stringify(payload) },
+  );
+}
+
+export function listExpiryReports(
+  accessToken: string,
+  status: "pending" | "approved" | "rejected" = "pending",
+): Promise<{ items: ExpiryReportItem[]; total: number; limit: number; offset: number }> {
+  return request(
+    `/api/v1/admin/effectivity/expiry-reports?status=${encodeURIComponent(status)}`,
+    { method: "GET", headers: bearerHeader(accessToken) },
+  );
+}
+
+export function reviewExpiryReport(
+  accessToken: string,
+  reportId: string,
+  payload: {
+    decision: "approve" | "reject";
+    note: string;
+    result?: "repealed" | "replaced";
+    effective_from?: string;
+  },
+): Promise<{ id: string; status: string; attestation_id: string | null }> {
+  return request(
+    `/api/v1/admin/effectivity/expiry-reports/${encodeURIComponent(reportId)}/review`,
+    { method: "POST", headers: bearerHeader(accessToken), body: JSON.stringify(payload) },
+  );
 }
 
 export interface ComprehensiveItem {
@@ -1398,6 +1542,7 @@ export function runComprehensiveSearch(
     page_size?: number; mode?: "auto" | "phrase" | "keywords";
     view?: "clauses" | "documents"; clauses_per_document?: number; tier?: string[];
     ai_expand?: boolean;
+    include_expired?: boolean;
   },
   options: { signal?: AbortSignal } = {},
 ): Promise<ComprehensiveResult> {
@@ -1730,6 +1875,7 @@ export interface SearchParams {
   issuingBody?: string;
   asOfDate?: string;
   onlyActive?: boolean;
+  includeExpired?: boolean;
   page?: number;
   pageSize?: number;
   clausePage?: number;
@@ -1753,6 +1899,7 @@ function buildSearchQueryString(params: SearchParams): string {
   if (issuingBody) search.set("issuing_body", issuingBody);
   if (params.asOfDate) search.set("as_of_date", params.asOfDate);
   if (params.onlyActive) search.set("only_active", "true");
+  if (params.includeExpired) search.set("include_expired", "true");
   if (params.page && params.page > 1) search.set("page", String(params.page));
   if (params.pageSize) search.set("page_size", String(params.pageSize));
   // Per-document clause window; page 1 is the backend default and stays implicit.
@@ -2084,6 +2231,8 @@ export function browseDocuments(
     doc_type?: string[];
     limit?: number;
     offset?: number;
+    include_expired?: boolean;
+    as_of_date?: string;
     signal?: AbortSignal;
   } = {},
 ): Promise<BrowseDocumentsResponse> {
@@ -2097,6 +2246,8 @@ export function browseDocuments(
   }
   if (options.limit !== undefined) params.set("limit", String(options.limit));
   if (options.offset !== undefined) params.set("offset", String(options.offset));
+  if (options.include_expired) params.set("include_expired", "true");
+  if (options.as_of_date) params.set("as_of_date", options.as_of_date);
   const query = params.toString();
   return request<BrowseDocumentsResponse>(
     `/api/v1/documents/browse${query ? `?${query}` : ""}`,
@@ -2107,10 +2258,12 @@ export function browseDocuments(
 export function listRelatedDocuments(
   accessToken: string,
   documentId: string,
-  options: { limit?: number; signal?: AbortSignal } = {},
+  options: { limit?: number; include_expired?: boolean; as_of_date?: string; signal?: AbortSignal } = {},
 ): Promise<RelatedDocumentsResponse> {
   const params = new URLSearchParams();
   if (options.limit !== undefined) params.set("limit", String(options.limit));
+  if (options.include_expired) params.set("include_expired", "true");
+  if (options.as_of_date) params.set("as_of_date", options.as_of_date);
   const query = params.toString();
   return request<RelatedDocumentsResponse>(
     `/api/v1/documents/${encodeURIComponent(documentId)}/related${query ? `?${query}` : ""}`,

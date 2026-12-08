@@ -4,16 +4,17 @@ English counterpart of `docs/search-v1-runbook.md`. The Vietnamese file is the o
 
 # Runbook — Search for administrative documents (văn bản) and evidence (căn cứ) retrieval for chat
 
-Updated 2026-12-07 (Search v1 baseline 2026-11-05, synced to current configuration & migrations `0001`–`0027`). Applies to `GET /api/v1/search`, `GET /api/v1/search/approximate`, `POST /api/v1/search/comprehensive`, the “Tìm kiếm văn bản” (“Search administrative documents”) page, and the evidence-retrieval step of chat. Architecture invariants are enforced via `scripts/validate_architecture_invariants.py`.
+Updated 2026-12-08 (Search v1 baseline 2026-11-05, synced to current configuration & migrations `0001`–`0028`). Applies to `GET /api/v1/search`, `GET /api/v1/search/approximate`, `POST /api/v1/search/comprehensive`, the “Tìm kiếm văn bản” (“Search administrative documents”) page, and the evidence-retrieval step of chat. Architecture invariants are enforced via `scripts/validate_architecture_invariants.py`.
 
 ## 1. Prerequisites
 
 - PostgreSQL is running, and migrations apply themselves when the backend starts (`apply_migrations`). Check:
 
 ```sql
-SELECT name FROM schema_migrations ORDER BY name;      -- 0001 … 0027 (Search v1: 0006, 0007; RLS & perf: 0024–0027)
+SELECT name FROM schema_migrations ORDER BY name;      -- 0001 … 0028 (Search v1: 0006, 0007; RLS & perf: 0024–0027; expired: 0028)
 SELECT indexname FROM pg_indexes WHERE tablename = 'document_nodes';
 -- must include document_nodes_search_word_gin, document_nodes_search_folded_gin, and 0026 stored tsvector GIN indexes
+-- plus 0028 partial indexes: document_effective_intervals_expired_idx, node_effective_intervals_expired_idx, effectivity_snapshot_revisions_active_idx
 ```
 
 - There must be an approved administrative document (văn bản): `document_versions.review_status='approved'`, `document_nodes.review_status='approved'`, `source_provenance.verified_at IS NOT NULL`, and the user has permission on the category or the administrative document. If any of that is missing, the response is `NO_AUTHORIZED_DOCUMENTS` — that is the design, not a fault.
@@ -40,7 +41,7 @@ SELECT indexname FROM pg_indexes WHERE tablename = 'document_nodes';
 
 Code-level limits and runtime behavior:
 
-- A search is ≤ 500 characters and ≤ 20 words, and a phrase is ≤ 200 characters; `page_size` and `clause_page_size` are ≤ 50 (the defaults are 20 and 5).
+- A search is ≤ 500 characters (queries longer than 20 words are automatically trimmed to the top 20 significant terms instead of raising `422`), and a phrase is ≤ 200 characters; `page_size` and `clause_page_size` are ≤ 50 (the defaults are 20 and 5).
 - Concurrent database searches per worker are governed by `EVIDENCE_SEARCH_SLOTS` (default `8`) and `EVIDENCE_SEARCH_QUEUE_WAIT_SECONDS` (default `3.0` s; waiting past that returns `SEARCH_BUSY` `429`).
 - `approximate_matches_hidden` counts at most 500, and it is computed only when a keyword search has ≤ 200 clauses.
 - Chat: 12 evidence items per turn; at most 1,500 candidates per channel; bidirectional legal citation parsing (both forward *Điều X khoản Y điểm Z* and reverse *điểm Z khoản Y Điều X*).
@@ -52,7 +53,9 @@ Code-level limits and runtime behavior:
 
 ### 3.1. The search page
 
-- Quotation marks mean a phrase search: `exact_phrase` (diacritics kept) and `phrase_folded` (diacritics folded); if the phrase is absent, the search falls through to all-words and returns `PHRASE_NOT_FOUND`. Without quotation marks the search is all-words, with diacritics or without. A document number (`15/2020/NĐ-CP`, `ND`, lowercase) brings that administrative document (văn bản) to the top.
+- Quotation marks mean a phrase search: `exact_phrase` (diacritics kept) and `phrase_folded` (diacritics folded); if the phrase is absent, the search falls through to all-words and returns `PHRASE_NOT_FOUND`. Without quotation marks the search is all-words, with diacritics or without. Query preprocessing strips conversational prefixes (*"Cho tôi biết…"*, *"Cho em hỏi…"*, *"tìm quy định…"*), normalizes hyphenated dates (`DD-MM-YYYY` → `DD/MM/YYYY`), and matches both full document numbers (`15/2020/NĐ-CP`, `ND`, lowercase) and short document numbers without issuing-body suffixes (`Luật 59/2014`, `thông tư 56/2024`, `Văn bản hợp nhất 6/2026`) to bring the matching document to the top.
+- Default effectivity filtering (`include_expired=false`): automatically excludes wholly expired documents (`repealed` / `replaced`) and hides individually `repealed` clauses inside partially-expired (`modified`) documents, while keeping `suspended` (**Tạm ngưng hiệu lực**) documents visible with a clear badge and ranked after active documents. Setting `include_expired=true` includes expired documents.
+- Active pagination `result_set` snapshots do not expire when unrelated new documents are approved concurrently; the backend still fails closed (`410 RESULT_SET_EXPIRED`) whenever any previously authorized document is suspended, soft-deleted, or ACL-revoked.
 - Under `EVIDENCE_SEARCH_COUNT_CAP`: `totals` and the order are exact. Over the threshold: `totals.capped=true` and `totals.clauses=N`; ranking is inside the first N clauses (Khoản); the interface shows “hơn N khoản” (“more than N clauses”), pagination states only the current page, and the clause count of each administrative document shows “ít nhất” (“at least”). Once the threshold has been passed, `PHRASE_NOT_FOUND` is not returned.
 - The audit records `capped` so that N can be adjusted: the target is that about 95% of real searches are counted in full.
 
@@ -60,7 +63,7 @@ Code-level limits and runtime behavior:
 
 - A query in quotation marks uses the phrase search of the search page. A query without quotation marks uses these channels: the document number (together with the Article (Điều) when one is present), “Điều N” (“Article N”) (when no document number matches), all keywords (with diacritics and without), and the title of the administrative document (văn bản). The “one of the words” channel and the label of a legacy record run only when results are short.
 - Universal interrogative phrases (“là gì”, “như thế nào”, “bao nhiêu phần trăm”, “bao lâu”…) are stripped during segmentation in `relevance.py` while keeping Vietnamese compound words intact (avoiding hard splits on `"không"`, `"bị"`, `"cho"`); Article/clause/point citations and document numbers are separated into dedicated channels.
-- Summary excerpt selection (`chat_answer.py`) recognizes both integer and decimal `%` figures, prioritizes subject-aligned figures, slides to figure windows only on figure questions, prioritizes effectivity/replacement clauses on effectivity questions, filters dotted form templates, and restricts unverified-effectivity warnings to the 8 statutory document types. Explicitly repealed/replaced/suspended documents remain separated and warned.
+- Summary excerpt selection (`chat_answer.py`) recognizes both integer and decimal `%` figures, prioritizes subject-aligned figures, slides to figure windows only on figure questions, prioritizes effectivity/replacement clauses on effectivity questions, filters dotted form templates, and restricts unverified-effectivity warnings to the 8 statutory document types. By default (`include_expired=false`), wholly `repealed`/`replaced` documents and `repealed` clauses are excluded while `suspended` documents stay visible with a clear badge ranked after active documents; enabling `include_expired=true` includes expired documents with clear status labels.
 
 ## 4. Operations
 
@@ -88,7 +91,7 @@ The search page always calls the same-origin backend API.
 |---|---|---|
 | `QUERY_EMPTY` | 422 | Enter a keyword or a phrase |
 | `QUERY_TOO_LONG` | 422 | Shorten it to under 500 characters (a phrase to under 200) |
-| `TOO_MANY_TERMS` | 422 | At most 20 words |
+| `TOO_MANY_TERMS` | 422 | Legacy error code kept for contract compatibility (queries over 20 words are now smart-trimmed to the top 20 significant terms instead of failing) |
 | `PAGE_TOO_DEEP` | 422 | Narrow the search with a filter or a more specific keyword |
 | `RATE_LIMITED` | 429 | Wait a few seconds; per process or cluster-wide when `EVIDENCE_STATE_STORE_URL` is set |
 | `SEARCH_BUSY` | 429 | All `EVIDENCE_SEARCH_SLOTS` are full past `EVIDENCE_SEARCH_QUEUE_WAIT_SECONDS`; frontend performs bounded `Retry-After` retries |
@@ -116,7 +119,7 @@ Do not add a b-tree on `document_nodes(document_version_id)`: the planner will u
 - `GET /api/v1/system/mode` returns `search_normalization_status` (`current|stale|unavailable`), the revision, and the count of old nodes. `stale` means some nodes were normalized with the old diacritic-variant table; search can miss a variant.
 - Backfill: `python scripts/backfill_search_normalization.py --dry-run`, then run it without `--dry-run`. It only recomputes `text_normalized`/`text_folded` at `vietnamese-tone-v4`. It does not change the original source evidence.
 - Seed starter legal abbreviations: `python scripts/seed_legal_abbreviations.py` (creates `proposed` rows in `concept_terms` for `REVIEWER` approval in **Từ điển khái niệm**).
-- After every large load or approval batch, run `SELECT app_refresh_corpus_stats();` and `ANALYZE document_nodes;` to refresh `corpus_term_df` and planner statistics.
+- Each document approval schedules `refresh_corpus_stats()` in a coalesced post-commit background task so `/approve` stays responsive; after large bulk script imports, run `SELECT app_refresh_corpus_stats();` and `ANALYZE document_nodes;` to refresh `corpus_term_df` and planner statistics.
 - Multi-concurrency load harness: `python scripts/load_test_baseline.py --documents 200 --nodes-per-document 50 --concurrency 24`.
 
 ## 5. Reference performance

@@ -92,6 +92,7 @@ class Scope(BaseModel):
     document_types: list[str] = Field(default_factory=list, max_length=30)
     as_of_date: date
     classification_levels: list[str] = Field(default_factory=list, max_length=8)
+    include_expired: bool = False
 
 
 class AnalyzeRequest(BaseModel):

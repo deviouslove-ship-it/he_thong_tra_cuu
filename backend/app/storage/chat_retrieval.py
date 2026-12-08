@@ -94,6 +94,7 @@ class ChatRetrieval:
             as_of_date=scope.as_of_date, display="default", rerank=self.rerank_enabled,
             semantic_query=question, terms_query=question,
             classification_levels=tuple(getattr(scope, "classification_levels", ()) or ()),
+            include_expired=bool(getattr(scope, "include_expired", False)),
         ))
         relevant = self.comprehensive.filtered(result, tiers=("direct", "related"))
         channels_info = result.summary.get("channels") or {}

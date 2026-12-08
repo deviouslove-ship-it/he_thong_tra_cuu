@@ -153,6 +153,8 @@ _MESSAGES = {
     "RELATION_DATE_REQUIRED": "Phải có ngày áp dụng trước khi duyệt quan hệ.",
     "ATTESTATION_FUTURE_DATE": "Bản xác nhận 'còn hiệu lực' chỉ khẳng định đến ngày xác minh.",
     "ATTESTATION_NOT_FOUND": "Không tìm thấy bản xác nhận.",
+    "REPORT_NOT_FOUND": "Không tìm thấy đề xuất báo hết hiệu lực.",
+    "REPORT_ALREADY_REVIEWED": "Đề xuất báo hết hiệu lực này đã được xử lý.",
     "SOURCE_NODE_NOT_FOUND": "Không tìm thấy đoạn nguồn đã duyệt.",
     "RESULT_SET_EXPIRED": "Bộ kết quả đã hết hạn; hãy tìm lại.",
     "CONCEPT_EXISTS": "Khái niệm này đã có trong từ điển.",

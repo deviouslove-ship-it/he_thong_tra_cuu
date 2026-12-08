@@ -1,15 +1,16 @@
 # Runbook — Tìm kiếm văn bản và truy xuất căn cứ cho chat
 
-Cập nhật 07/12/2026 (baseline Search v1 ngày 05/11/2026, đồng bộ cấu hình & schema `0001`–`0027`). Áp dụng cho `GET /api/v1/search`, `GET /api/v1/search/approximate`, `POST /api/v1/search/comprehensive`, trang “Tìm kiếm văn bản” và bước truy xuất căn cứ của chat. Các bất biến kiến trúc được kiểm tra tự động qua `scripts/validate_architecture_invariants.py`.
+Cập nhật 08/12/2026 (baseline Search v1 ngày 05/11/2026, đồng bộ cấu hình & schema `0001`–`0028`). Áp dụng cho `GET /api/v1/search`, `GET /api/v1/search/approximate`, `POST /api/v1/search/comprehensive`, trang “Tìm kiếm văn bản” và bước truy xuất căn cứ của chat. Các bất biến kiến trúc được kiểm tra tự động qua `scripts/validate_architecture_invariants.py`.
 
 ## 1. Điều kiện tiên quyết
 
 - PostgreSQL chạy, migration tự áp dụng khi backend khởi động (`apply_migrations`). Kiểm:
 
 ```sql
-SELECT name FROM schema_migrations ORDER BY name;      -- 0001 … 0027 (Search v1: 0006, 0007; RLS & perf: 0024–0027)
+SELECT name FROM schema_migrations ORDER BY name;      -- 0001 … 0028 (Search v1: 0006, 0007; RLS & perf: 0024–0027; hết hiệu lực: 0028)
 SELECT indexname FROM pg_indexes WHERE tablename = 'document_nodes';
 -- phải có document_nodes_search_word_gin, document_nodes_search_folded_gin và các chỉ mục stored tsvector của 0026
+-- và 0028: document_effective_intervals_expired_idx, node_effective_intervals_expired_idx, effectivity_snapshot_revisions_active_idx
 ```
 
 - Phải có văn bản đã duyệt: `document_versions.review_status='approved'`,
@@ -41,7 +42,7 @@ SELECT indexname FROM pg_indexes WHERE tablename = 'document_nodes';
 
 Giới hạn và cơ chế trong mã:
 
-- Câu tìm ≤ 500 ký tự, ≤ 20 từ, cụm từ ≤ 200 ký tự; `page_size` và `clause_page_size` ≤ 50 (mặc định 20 và 5).
+- Câu tìm ≤ 500 ký tự (câu dài trên 20 từ được tự động chọn lọc tối đa 20 từ khóa trọng tâm thay vì từ chối `422`), cụm từ ≤ 200 ký tự; `page_size` và `clause_page_size` ≤ 50 (mặc định 20 và 5).
 - Số lượt tìm kiếm đồng thời mỗi process cấu hình qua `EVIDENCE_SEARCH_SLOTS` (mặc định `8`) và thời gian chờ `EVIDENCE_SEARCH_QUEUE_WAIT_SECONDS` (mặc định `3.0` giây; vượt quá trả `SEARCH_BUSY` `429`).
 - `approximate_matches_hidden` đếm tối đa 500 và chỉ tính khi tìm từ khóa có ≤ 200 khoản.
 - Chat: 12 căn cứ mỗi lượt; tối đa 1.500 ứng viên mỗi kênh; bộ phân tích trích dẫn pháp lý 2 chiều (cả dạng xuôi *Điều X khoản Y điểm Z* và dạng ngược *điểm Z khoản Y Điều X*).
@@ -55,7 +56,9 @@ Giới hạn và cơ chế trong mã:
 
 - Có ngoặc kép → tìm cụm từ: `exact_phrase` (đúng dấu), `phrase_folded` (không dấu); không
   có cụm từ thì chuyển sang đủ từ và trả `PHRASE_NOT_FOUND`. Không ngoặc kép → đủ từ, có
-  dấu hoặc không dấu. Số hiệu (`15/2020/NĐ-CP`, `ND`, chữ thường) đưa văn bản lên đầu.
+  dấu hoặc không dấu. Bộ phân tích tự lược các tiền tố hội thoại (*"Cho tôi biết…"*, *"Cho em hỏi…"*, *"tìm quy định…"*), chuẩn hóa ngày dạng gạch ngang (`DD-MM-YYYY` → `DD/MM/YYYY`), nhận diện cả số hiệu đầy đủ (`15/2020/NĐ-CP`, `ND`, chữ thường) lẫn số hiệu ngắn kèm loại văn bản chưa có ký hiệu cơ quan (`Luật 59/2014`, `thông tư 56/2024`, `Văn bản hợp nhất 6/2026`) để đưa đúng văn bản lên đầu.
+- Hiệu lực mặc định (`include_expired=false`): tự động loại văn bản hết hiệu lực toàn bộ (`repealed` / `replaced`) và ẩn từng điều khoản `repealed` trong văn bản hết hiệu lực một phần (`modified`); giữ văn bản `suspended` (**Tạm ngưng hiệu lực**) có gắn nhãn rõ và xếp sau văn bản còn hiệu lực. Khi bật `include_expired=true`, toàn bộ văn bản hết hiệu lực sẽ hiển thị lại.
+- Phiên phân trang (`result_set`) không bị hết hạn khi có văn bản mới khác được phê duyệt song song; hệ thống chỉ trả `410 RESULT_SET_EXPIRED` (fail-closed) khi có văn bản thuộc tập quyền cũ bị tạm ngừng, xóa mềm hoặc thu hồi quyền.
 - Dưới `EVIDENCE_SEARCH_COUNT_CAP`: `totals` và thứ tự chính xác. Vượt ngưỡng:
   `totals.capped=true`, `totals.clauses=N`; xếp hạng trong N khoản đầu tiên; giao diện ghi
   “hơn N khoản”, phân trang chỉ ghi số trang hiện tại, số khoản mỗi văn bản ghi “ít nhất”.
@@ -68,7 +71,7 @@ Giới hạn và cơ chế trong mã:
   số hiệu (kèm Điều nếu có), “Điều N” (khi không có số hiệu khớp), đủ từ khóa (có dấu và
   không dấu), tiêu đề văn bản; kênh “một trong các từ” và nhãn bản ghi cũ chỉ chạy khi thiếu.
 - Cụm nghi vấn phổ quát (“là gì”, “như thế nào”, “bao nhiêu phần trăm”, “bao lâu”…) được loại khi tách cụm trong `relevance.py`, đồng thời giữ nguyên từ ghép tiếng Việt (không cắt cứng trên `"không"`, `"bị"`, `"cho"`); phần Điều/khoản/điểm và số hiệu được tách khỏi từ khóa khi đã có kênh riêng.
-- Trích đoạn tóm tắt (`chat_answer.py`) nhận diện cả tỷ lệ `%` nguyên và thập phân, ưu tiên số liệu gắn với chủ thể câu hỏi, chỉ trượt cửa sổ số liệu khi câu hỏi hỏi số liệu, ưu tiên điều hiệu lực/thay thế khi hỏi về hiệu lực, lọc dòng chấm biểu mẫu và chỉ bật cảnh báo *"chưa xác minh hiệu lực"* với 8 loại văn bản quy phạm. Văn bản đã bị bãi bỏ/thay thế/tạm ngưng luôn được tách nhóm và cảnh báo rõ.
+- Trích đoạn tóm tắt (`chat_answer.py`) nhận diện cả tỷ lệ `%` nguyên và thập phân, ưu tiên số liệu gắn với chủ thể câu hỏi, chỉ trượt cửa sổ số liệu khi câu hỏi hỏi số liệu, ưu tiên điều hiệu lực/thay thế khi hỏi về hiệu lực, lọc dòng chấm biểu mẫu và chỉ bật cảnh báo *"chưa xác minh hiệu lực"* với 8 loại văn bản quy phạm. Mặc định (`include_expired=false`) loại văn bản `repealed`/`replaced` và ẩn điều khoản `repealed` trong văn bản hết hiệu lực một phần, đồng thời giữ văn bản `suspended` có nhãn cảnh báo rõ và xếp sau văn bản còn hiệu lực; khi người dùng bật `include_expired=true`, văn bản hết hiệu lực được đưa vào truy xuất và gắn nhãn rõ.
 
 ## 4. Vận hành
 
@@ -96,7 +99,7 @@ Trang tìm kiếm luôn gọi API backend cùng origin.
 |---|---|---|
 | `QUERY_EMPTY` | 422 | Nhập từ khóa hoặc cụm từ |
 | `QUERY_TOO_LONG` | 422 | Rút dưới 500 ký tự (cụm từ dưới 200) |
-| `TOO_MANY_TERMS` | 422 | Tối đa 20 từ |
+| `TOO_MANY_TERMS` | 422 | Mã tương thích hợp đồng cũ (các truy vấn dài trên 20 từ nay tự động chọn 20 từ khóa trọng tâm thay vì từ chối) |
 | `PAGE_TOO_DEEP` | 422 | Thu hẹp bằng bộ lọc hoặc từ khóa cụ thể hơn |
 | `RATE_LIMITED` | 429 | Chờ vài giây; theo process hoặc chia sẻ toàn cụm khi bật `EVIDENCE_STATE_STORE_URL` |
 | `SEARCH_BUSY` | 429 | Đã đầy `EVIDENCE_SEARCH_SLOTS` và vượt `EVIDENCE_SEARCH_QUEUE_WAIT_SECONDS`; frontend tự thử lại có giới hạn theo `Retry-After` |
@@ -128,7 +131,7 @@ và làm truy vấn chậm hàng giây.
 - Backfill: `python scripts/backfill_search_normalization.py --dry-run`, rồi chạy không
   `--dry-run`; chỉ tính lại `text_normalized`/`text_folded` theo `vietnamese-tone-v4`, không đổi chứng cứ gốc.
 - Nạp từ điển viết tắt pháp lý khởi đầu: `python scripts/seed_legal_abbreviations.py` (tạo các mục `proposed` trong `concept_terms` để `REVIEWER` duyệt tại tab **Từ điển khái niệm**).
-- Sau mỗi đợt nạp/duyệt lớn, chạy `SELECT app_refresh_corpus_stats();` và `ANALYZE document_nodes;` để làm mới bảng IDF `corpus_term_df` và thống kê planner.
+- Sau mỗi lượt phê duyệt văn bản, backend tự kích hoạt `refresh_corpus_stats()` ở tác vụ nền (coalesced sau commit) để không làm chậm `/approve`; sau đợt nạp hàng loạt lớn bằng script, nên chạy thêm `SELECT app_refresh_corpus_stats();` và `ANALYZE document_nodes;` để làm mới bảng IDF `corpus_term_df` và thống kê planner.
 - Kiểm tải chuẩn nhiều luồng đồng thời: `python scripts/load_test_baseline.py --documents 200 --nodes-per-document 50 --concurrency 24`.
 
 ## 5. Hiệu năng tham chiếu

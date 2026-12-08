@@ -4,9 +4,12 @@ import {
   createEffectivityAttestation,
   listAdminDocuments,
   listEffectivityProposals,
+  listExpiryReports,
   reviewEffectivityProposals,
+  reviewExpiryReport,
   type EffectivityProposal,
   type EffectivityProposalGroup,
+  type ExpiryReportItem,
 } from "../api/client";
 import type { AdminDocumentSummary } from "../types";
 import { STATUS_LABELS } from "./effectivityLabels";
@@ -48,38 +51,88 @@ function today(): string {
  * with can_review approves or rejects a whole batch; every relation keeps its own
  * audit record.  AI never approves.
  */
-export function EffectivityReviewPanel({ accessToken }: { accessToken: string }) {
+export function EffectivityReviewPanel({
+  accessToken,
+  canReviewProposals = true,
+}: {
+  accessToken: string;
+  canReviewProposals?: boolean;
+}) {
   const [groups, setGroups] = useState<EffectivityProposalGroup[]>([]);
+  const [expiryReports, setExpiryReports] = useState<ExpiryReportItem[]>([]);
+  const [reportNotes, setReportNotes] = useState<Record<string, string>>({});
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [dates, setDates] = useState<Record<string, string>>({});
   const [note, setNote] = useState("");
   const [message, setMessage] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [attestDoc, setAttestDoc] = useState("");
-  const [attestResult, setAttestResult] = useState("active");
-  const [attestFrom, setAttestFrom] = useState("");
-  const [attestTo, setAttestTo] = useState(today());
+  const [attestQuery, setAttestQuery] = useState("");
+  const [attestResult, setAttestResult] = useState("repealed");
+  const [attestFrom, setAttestFrom] = useState(today());
+  const [attestTo, setAttestTo] = useState("");
   const [attestSource, setAttestSource] = useState("");
   const [attestDocs, setAttestDocs] = useState<AdminDocumentSummary[]>([]);
+  const isOpenEndResult =
+    attestResult === "repealed" || attestResult === "replaced" || attestResult === "suspended";
 
   const load = useCallback(async () => {
-    try {
-      const data = await listEffectivityProposals(accessToken);
-      setGroups(data.groups);
-    } catch (error) {
-      setMessage(error instanceof Error ? error.message : "Không tải được hàng đợi.");
+    if (canReviewProposals) {
+      try {
+        const data = await listEffectivityProposals(accessToken);
+        setGroups(data.groups);
+      } catch (error) {
+        setMessage(error instanceof Error ? error.message : "Không tải được hàng đợi.");
+      }
     }
     try {
-      const docs = await listAdminDocuments(accessToken, { review_status: "approved" }, 1);
+      const reports = await listExpiryReports(accessToken, "pending");
+      setExpiryReports(Array.isArray(reports?.items) ? reports.items : []);
+    } catch {
+      setExpiryReports([]);
+    }
+    try {
+      const docs = await listAdminDocuments(
+        accessToken,
+        { review_status: "approved", ...(attestQuery.trim() ? { q: attestQuery.trim() } : {}) },
+        1,
+      );
       setAttestDocs(Array.isArray(docs?.items) ? docs.items : []);
     } catch {
       setAttestDocs([]);
     }
-  }, [accessToken]);
+  }, [accessToken, attestQuery, canReviewProposals]);
 
   useEffect(() => {
     void load();
   }, [load]);
+
+  const handleReviewExpiryReport = async (
+    report: ExpiryReportItem,
+    decision: "approve" | "reject",
+  ) => {
+    const reviewNote = (reportNotes[report.id] ?? "").trim() || (
+      decision === "approve" ? `Xác nhận theo đề xuất: ${report.reason}` : ""
+    );
+    if (!reviewNote) {
+      setMessage("Vui lòng nhập lý do khi từ chối đề xuất báo hết hiệu lực.");
+      return;
+    }
+    setBusy(true);
+    try {
+      await reviewExpiryReport(accessToken, report.id, { decision, note: reviewNote });
+      setMessage(
+        decision === "approve"
+          ? `Đã duyệt và đánh dấu hết hiệu lực văn bản ${report.document_number ?? report.title}.`
+          : `Đã từ chối đề xuất báo hết hiệu lực đối với ${report.document_number ?? report.title}.`,
+      );
+      await load();
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "Không xử lý được đề xuất.");
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const toggle = (proposal: EffectivityProposal) => {
     setSelected((current) => {
@@ -129,15 +182,23 @@ export function EffectivityReviewPanel({ accessToken }: { accessToken: string })
   };
 
   const attest = async () => {
-    if (!attestDoc.trim() || !attestFrom || !attestTo || !attestSource.trim()) {
-      setMessage("Bản xác nhận cần chọn văn bản, khoảng thời gian và nguồn đối chiếu.");
+    if (
+      !attestDoc.trim() ||
+      !attestFrom ||
+      (!isOpenEndResult && !attestTo) ||
+      !attestSource.trim()
+    ) {
+      setMessage("Bản xác nhận cần chọn văn bản, ngày bắt đầu, ngày kết thúc (nếu còn hiệu lực) và nguồn đối chiếu.");
       return;
     }
     setBusy(true);
     try {
       await createEffectivityAttestation(accessToken, {
-        document_id: attestDoc.trim(), result: attestResult, valid_for_from: attestFrom,
-        valid_for_to: attestTo, source_note: attestSource.trim(),
+        document_id: attestDoc.trim(),
+        result: attestResult,
+        valid_for_from: attestFrom,
+        valid_for_to: isOpenEndResult ? (attestTo || null) : attestTo,
+        source_note: attestSource.trim(),
       });
       setMessage("Đã lưu bản xác nhận hiệu lực.");
     } catch (error) {
@@ -248,8 +309,88 @@ export function EffectivityReviewPanel({ accessToken }: { accessToken: string })
           </table>
         </article>
       ))}
+      <h2>Đề xuất báo hết hiệu lực từ người dùng ({expiryReports.length})</h2>
+      {expiryReports.length === 0 ? (
+        <p className="evidence-meta">Chưa có đề xuất báo hết hiệu lực nào đang chờ duyệt.</p>
+      ) : (
+        <table className="admin-table">
+          <thead>
+            <tr>
+              <th scope="col">Văn bản</th>
+              <th scope="col">Đề xuất</th>
+              <th scope="col">Hết hiệu lực từ</th>
+              <th scope="col">Căn cứ / Người gửi</th>
+              <th scope="col">Xử lý</th>
+            </tr>
+          </thead>
+          <tbody>
+            {expiryReports.map((report) => (
+              <tr key={report.id}>
+                <td>
+                  <strong>{report.document_number ?? "Chưa có số hiệu"}</strong>
+                  <br />
+                  <small>{report.title}</small>
+                </td>
+                <td>
+                  {STATUS_LABELS[report.proposed_result] ?? report.proposed_result}
+                  {report.replacing_document_number && (
+                    <>
+                      <br />
+                      <small>VB thay thế: {report.replacing_document_number}</small>
+                    </>
+                  )}
+                </td>
+                <td>{formatDate(report.effective_from)}</td>
+                <td>
+                  {report.reason}
+                  <br />
+                  <small>Người gửi: {report.reported_by}</small>
+                </td>
+                <td>
+                  <input
+                    aria-label={`Ghi chú duyệt cho ${report.document_number ?? report.title}`}
+                    placeholder="Ghi chú duyệt / lý do từ chối"
+                    value={reportNotes[report.id] ?? ""}
+                    onChange={(event) =>
+                      setReportNotes((current) => ({ ...current, [report.id]: event.target.value }))
+                    }
+                  />
+                  <div className="action-group" style={{ marginTop: "0.35rem" }}>
+                    <button
+                      className="primary-button"
+                      disabled={busy}
+                      onClick={() => void handleReviewExpiryReport(report, "approve")}
+                      type="button"
+                    >
+                      Duyệt hết hiệu lực
+                    </button>
+                    <button
+                      className="secondary-button"
+                      disabled={busy}
+                      onClick={() => void handleReviewExpiryReport(report, "reject")}
+                      type="button"
+                    >
+                      Từ chối
+                    </button>
+                  </div>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+
       <h2>Bản xác nhận hiệu lực của cán bộ</h2>
       <div className="effectivity-attest-form">
+        <label className="field-label">
+          Tìm văn bản (số hiệu hoặc trích yếu)
+          <input
+            placeholder="Gõ số hiệu hoặc từ khóa để lọc danh sách…"
+            type="search"
+            value={attestQuery}
+            onChange={(event) => setAttestQuery(event.target.value)}
+          />
+        </label>
         <label className="field-label">
           Văn bản
           <select value={attestDoc} onChange={(event) => setAttestDoc(event.target.value)}>
@@ -277,8 +418,9 @@ export function EffectivityReviewPanel({ accessToken }: { accessToken: string })
                  onChange={(event) => setAttestFrom(event.target.value)} />
         </label>
         <label className="field-label">
-          Đến ngày
-          <input type="date" value={attestTo} onChange={(event) => setAttestTo(event.target.value)} />
+          {isOpenEndResult ? "Đến ngày (để trống = vô thời hạn)" : "Đến ngày"}
+          <input type="date" value={attestTo}
+                 onChange={(event) => setAttestTo(event.target.value)} />
         </label>
         <label className="field-label">
           Nguồn đối chiếu

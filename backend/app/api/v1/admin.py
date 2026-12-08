@@ -46,7 +46,7 @@ from ...auth_acl.policy import Permission, Principal
 from ...documents.convert import PDF_MAGIC, ConvertedSource, convert_to_pdf
 from ...documents.deduplication import find_content_matches
 from ...documents.draft import new_original_base, persist_draft, prepare_draft
-from ...documents.draft_read import list_document_drafts, load_draft_pdf
+from ...documents.draft_read import count_document_drafts, list_document_drafts, load_draft_pdf
 from ...documents.encryption import configured_key_provider
 from ...documents.management_access import scope_params, version_scope
 from ...documents.management_read import detail as managed_document_detail
@@ -540,6 +540,7 @@ async def get_draft_content_duplicates(
 @router.get("/documents/drafts", response_model=list[PdfDraftListItem])
 async def list_drafts(
     request: Request,
+    response: Response,
     principal: Annotated[Principal, Depends(require_document_reviewer)],
     limit: Annotated[int, Query(ge=1, le=100)] = 50,
     offset: Annotated[int, Query(ge=0)] = 0,
@@ -547,8 +548,11 @@ async def list_drafts(
     pool = getattr(request.app.state, "db_pool", None)
     if pool is None:
         raise api_error(status.HTTP_503_SERVICE_UNAVAILABLE, "DRAFT_STORE_NOT_CONFIGURED")
-    return await list_document_drafts(pool, limit=limit, offset=offset,
-                                      staff=scope_params(principal))
+    staff = scope_params(principal)
+    items = await list_document_drafts(pool, limit=limit, offset=offset, staff=staff)
+    total = await count_document_drafts(pool, staff=staff)
+    response.headers["X-Total-Count"] = str(total)
+    return items
 
 
 @router.get("/documents/drafts/{version_id}/pdf")

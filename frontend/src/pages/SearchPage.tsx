@@ -76,12 +76,13 @@ interface SearchForm {
   publicationTo: string;
   display: "default" | "all" | "history";
   aiExpand: boolean;
+  includeExpired: boolean;
 }
 
 const EMPTY_FORM: SearchForm = {
   q: "", kind: "semantic", categoryIds: [], classificationLevels: [],
   docType: "", asOfDate: "", publicationFrom: "", publicationTo: "",
-  display: "default", aiExpand: false,
+  display: "default", aiExpand: false, includeExpired: false,
 };
 
 /** Links of the former search page (?q=…&mode=phrase&category_id=…) keep working. */
@@ -98,6 +99,7 @@ function readForm(initialQuery?: string): SearchForm {
       form.asOfDate = params.get("as_of_date") ?? "";
       form.publicationFrom = params.get("publication_date_from") ?? "";
       form.publicationTo = params.get("publication_date_to") ?? "";
+      form.includeExpired = params.get("include_expired") === "true";
     } catch {
       // desktop shells without a usable location keep the defaults
     }
@@ -118,6 +120,7 @@ function writeLocation(form: SearchForm) {
     if (form.asOfDate) params.set("as_of_date", form.asOfDate);
     if (form.publicationFrom) params.set("publication_date_from", form.publicationFrom);
     if (form.publicationTo) params.set("publication_date_to", form.publicationTo);
+    if (form.includeExpired) params.set("include_expired", "true");
     const query = params.toString();
     window.history.replaceState(window.history.state, "",
       `${window.location.pathname}${query ? `?${query}` : ""}${window.location.hash}`);
@@ -259,6 +262,7 @@ export function SearchPage({
         ...(next.publicationTo ? { publication_date_to: next.publicationTo } : {}),
         view: "documents", page_size: pageSize, clauses_per_document: 3,
         tier: RELEVANT_TIERS,
+        ...(next.includeExpired ? { include_expired: true } : {}),
         ...(next.kind === "semantic" && next.aiExpand ? { ai_expand: true } : {}),
       }, { signal: controller.signal });
       if (controller.signal.aborted || seq !== searchSeqRef.current) return;
@@ -500,13 +504,27 @@ export function SearchPage({
               <label className="field-label">
                 Phạm vi thời gian
                 <select
-                  onChange={(event) => update({ display: event.target.value as SearchForm["display"] })}
+                  onChange={(event) => {
+                    const nextDisplay = event.target.value as SearchForm["display"];
+                    update({
+                      display: nextDisplay,
+                      includeExpired: nextDisplay !== "default",
+                    });
+                  }}
                   value={form.display}
                 >
-                  <option value="default">Ưu tiên văn bản còn hiệu lực, chưa xác minh</option>
+                  <option value="default">Mặc định (loại văn bản đã hết hiệu lực)</option>
                   <option value="all">Tất cả văn bản, kể cả hết hiệu lực</option>
                   <option value="history">Đối chiếu lịch sử</option>
                 </select>
+              </label>
+              <label className="checkbox-inline">
+                <input
+                  checked={form.includeExpired}
+                  onChange={(event) => update({ includeExpired: event.target.checked })}
+                  type="checkbox"
+                />
+                <span>Bao gồm văn bản đã hết hiệu lực</span>
               </label>
               {result && (
                 <>

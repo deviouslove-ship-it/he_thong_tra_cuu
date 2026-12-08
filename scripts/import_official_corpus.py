@@ -222,7 +222,7 @@ def discover(source: Path, only: set[str], limit: int | None) -> tuple[list[Item
 
 
 async def ensure_categories(
-    pool: Any, actor: UUID, remote_allowed: bool, codes: set[str], names: dict[str, str]
+    pool: Any, actor: UUID, codes: set[str], names: dict[str, str]
 ) -> tuple[dict[str, UUID], list[str]]:
     created: list[str] = []
     ids: dict[str, UUID] = {}
@@ -232,7 +232,6 @@ async def ensure_categories(
         if row is None:
             made = await create_category(
                 pool, actor_id=actor, code=code, name=names[code],
-                remote_processing_allowed=remote_allowed,
             )
             ids[code] = UUID(made["id"])
             created.append(code)
@@ -312,7 +311,7 @@ async def run(args: argparse.Namespace) -> dict[str, Any]:
             for code in codes:
                 names.setdefault(code, code)
             category_ids, created = await ensure_categories(
-                pool, admin_id or uuid4(), not args.no_remote, codes, names,
+                pool, admin_id or uuid4(), codes, names,
             )
             summary["categories_created"] = created
             if args.grant_user:

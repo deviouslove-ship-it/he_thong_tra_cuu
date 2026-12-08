@@ -150,6 +150,7 @@ export interface QueryResponse {
     category_ids: string[];
     document_types: string[];
     as_of_date: string;
+    include_expired?: boolean;
   };
   evidence: EvidenceRef[];
   evidence_groups: EvidenceGroup[];
@@ -1079,6 +1080,7 @@ export interface BrowseDocumentItem {
   classification_level: ClassificationLevel;
   classification_rank: number;
   category_ids: string[];
+  effective_status?: string;
 }
 
 export interface BrowseDocumentsResponse {

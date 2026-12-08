@@ -9,6 +9,7 @@ from uuid import UUID
 
 from ..auth_acl.policy import Permission, Principal
 from ..conflicts.detector import _domain_content_words
+from ..effectivity.store import DOC_EFFECTIVE_STATUS_LATERAL, DOC_NOT_EXPIRED_SQL
 from ..storage.authorized_search import ALLOWED_DOCUMENTS_SQL
 from ..storage.embeddings import EmbeddingIndexError, active_index, vector_type
 from ..storage.search_paging import number_key_sql, vi_lower_sql
@@ -56,6 +57,7 @@ def _serialize_doc_row(row: Any) -> dict[str, Any]:
         "classification_level": row["classification_level"] or "THUONG",
         "classification_rank": int(row["classification_rank"] or 0),
         "category_ids": [str(cid) for cid in (row["category_ids"] or ())],
+        "effective_status": row["effective_status"] if "effective_status" in row else "unknown",
     }
 
 
@@ -84,6 +86,8 @@ async def browse_authorized_documents(
     doc_types: Sequence[str] = (),
     limit: int = 20,
     offset: int = 0,
+    include_expired: bool = False,
+    as_of_date: date | None = None,
 ) -> dict[str, Any]:
     """List authorized approved documents with instant metadata/content search and paging."""
 
@@ -92,6 +96,7 @@ async def browse_authorized_documents(
 
     safe_limit = max(1, min(limit, 100))
     safe_offset = max(0, offset)
+    as_of = as_of_date or date.today()
     cat_param = list(category_ids) if category_ids else None
     cleaned_types = sorted({t.strip() for t in doc_types if t and t.strip()})
     type_param = cleaned_types if cleaned_types else None
@@ -107,6 +112,18 @@ async def browse_authorized_documents(
     meta_lower = vi_lower_sql(meta_concat)
     meta_folded = _vi_fold_sql(meta_concat)
     num_key = number_key_sql("d.document_number")
+    expired_filter_meta = (
+        ""
+        if include_expired
+        else f" AND {DOC_NOT_EXPIRED_SQL.format(doc_id='d.id', as_of='$6')}"
+    )
+    expired_filter_fts = (
+        ""
+        if include_expired
+        else f" AND {DOC_NOT_EXPIRED_SQL.format(doc_id='d.id', as_of='$4')}"
+    )
+    eff_join_meta = DOC_EFFECTIVE_STATUS_LATERAL.format(doc_id="d.id", as_of="$6")
+    eff_join_fts = DOC_EFFECTIVE_STATUS_LATERAL.format(doc_id="d.id", as_of="$4")
 
     where_sql = f"""
         WHERE ($1::uuid[] IS NULL OR EXISTS (
@@ -120,6 +137,8 @@ async def browse_authorized_documents(
                 OR {meta_folded} LIKE $4 ESCAPE '\\'
                 OR ($5::text IS NOT NULL AND {num_key} LIKE $5 ESCAPE '\\')
               )
+          AND ($6::date IS NOT NULL)
+          {expired_filter_meta}
     """
 
     async with pool.acquire() as conn, conn.transaction():
@@ -135,18 +154,21 @@ async def browse_authorized_documents(
                 like_raw,
                 like_folded,
                 canon_like,
+                as_of,
             )
             or 0
         )
 
         # If metadata search returned 0 rows for a keyword query, fall back to approved node FTS.
         if total == 0 and folded_q:
-            fts_where = """
+            fts_where = f"""
                 WHERE ($1::uuid[] IS NULL OR EXISTS (
                         SELECT 1 FROM document_categories dc
                         WHERE dc.document_id = d.id AND dc.category_id = ANY($1::uuid[])
                       ))
                   AND ($2::text[] IS NULL OR d.doc_type = ANY($2::text[]))
+                  AND ($4::date IS NOT NULL)
+                  {expired_filter_fts}
                   AND EXISTS (
                         SELECT 1
                         FROM document_nodes n
@@ -168,6 +190,7 @@ async def browse_authorized_documents(
                     cat_param,
                     type_param,
                     folded_q,
+                    as_of,
                 )
                 or 0
             )
@@ -175,6 +198,7 @@ async def browse_authorized_documents(
                 f"""SELECT d.id, d.document_number, d.title, d.doc_type, d.issuing_body,
                            dv.publication_date, dv.effective_from,
                            d.classification_level, d.classification_rank,
+                           COALESCE(doc_eff.effective_status, 'unknown') AS effective_status,
                            ARRAY(
                              SELECT dc.category_id::text
                              FROM document_categories dc
@@ -184,13 +208,15 @@ async def browse_authorized_documents(
                     FROM documents d
                     JOIN ({ALLOWED_DOCUMENTS_SQL}) allowed ON allowed.document_id = d.id
                     {_LATEST_APPROVED_VERSION}
+                    {eff_join_fts}
                     {fts_where}
                     ORDER BY dv.publication_date DESC NULLS LAST,
                              d.created_at DESC, d.id ASC
-                    LIMIT $4 OFFSET $5""",
+                    LIMIT $5 OFFSET $6""",
                 cat_param,
                 type_param,
                 folded_q,
+                as_of,
                 safe_limit,
                 safe_offset,
             )
@@ -200,6 +226,7 @@ async def browse_authorized_documents(
             f"""SELECT d.id, d.document_number, d.title, d.doc_type, d.issuing_body,
                        dv.publication_date, dv.effective_from,
                        d.classification_level, d.classification_rank,
+                       COALESCE(doc_eff.effective_status, 'unknown') AS effective_status,
                        ARRAY(
                          SELECT dc.category_id::text
                          FROM document_categories dc
@@ -209,6 +236,7 @@ async def browse_authorized_documents(
                 FROM documents d
                 JOIN ({ALLOWED_DOCUMENTS_SQL}) allowed ON allowed.document_id = d.id
                 {_LATEST_APPROVED_VERSION}
+                {eff_join_meta}
                 {where_sql}
                 ORDER BY
                     CASE WHEN $5::text IS NOT NULL AND {num_key} LIKE $5 ESCAPE '\\'
@@ -216,12 +244,13 @@ async def browse_authorized_documents(
                     dv.publication_date DESC NULLS LAST,
                     d.created_at DESC,
                     d.id ASC
-                LIMIT $6 OFFSET $7""",
+                LIMIT $7 OFFSET $8""",
             cat_param,
             type_param,
             like_raw,
             like_folded,
             canon_like,
+            as_of,
             safe_limit,
             safe_offset,
         )
@@ -277,12 +306,21 @@ async def list_related_documents(
     document_id: UUID,
     *,
     limit: int = 12,
+    include_expired: bool = False,
+    as_of_date: date | None = None,
 ) -> dict[str, Any]:
     """Recommend authorized documents related to ``document_id`` via refs, vectors, or topic."""
 
     if not principal.has(Permission.QUERY):
         raise BrowseError("QUERY_REQUIRED", 403)
     safe_limit = max(1, min(limit, 25))
+    as_of = as_of_date or date.today()
+    expired_filter = (
+        ""
+        if include_expired
+        else f" AND {DOC_NOT_EXPIRED_SQL.format(doc_id='d.id', as_of='$2')}"
+    )
+    eff_join = DOC_EFFECTIVE_STATUS_LATERAL.format(doc_id="d.id", as_of="$2")
 
     async with pool.acquire() as conn, conn.transaction():
         await set_user_security_context(conn, principal.id)
@@ -395,6 +433,7 @@ async def list_related_documents(
             f"""SELECT d.id, d.document_number, d.title, d.doc_type, d.issuing_body,
                        dv.publication_date, dv.effective_from,
                        d.classification_level, d.classification_rank,
+                       COALESCE(doc_eff.effective_status, 'unknown') AS effective_status,
                        ARRAY(
                          SELECT dc.category_id::text
                          FROM document_categories dc
@@ -404,10 +443,14 @@ async def list_related_documents(
                 FROM documents d
                 JOIN ({ALLOWED_DOCUMENTS_SQL}) allowed ON allowed.document_id = d.id
                 {_LATEST_APPROVED_VERSION}
+                {eff_join}
                 WHERE d.id <> $1
+                  AND ($2::date IS NOT NULL)
+                  {expired_filter}
                 ORDER BY dv.publication_date DESC NULLS LAST, d.created_at DESC
                 LIMIT 400""",
             document_id,
+            as_of,
         )
 
     source_words = set(_domain_content_words(source_row["title"] or ""))

@@ -13,6 +13,7 @@ import type {
   RelatedDocumentItem,
 } from "../types";
 import { DOC_TYPE_LABELS, formatVnDate } from "./documentDisplay";
+import { STATUS_LABELS } from "./effectivityLabels";
 
 export interface SelectedBrowserDoc {
   id: string;
@@ -39,6 +40,9 @@ export interface DocumentBrowserProps {
   excludedIds?: string[];
   relatedSourceId?: string;
   relatedSourceLabel?: string;
+  includeExpired?: boolean;
+  onIncludeExpiredChange?: (next: boolean) => void;
+  hideIncludeExpiredToggle?: boolean;
   onSelect: (doc: SelectedBrowserDoc) => void;
 }
 
@@ -91,11 +95,21 @@ export function DocumentBrowser({
   excludedIds = [],
   relatedSourceId,
   relatedSourceLabel,
+  includeExpired: controlledIncludeExpired,
+  onIncludeExpiredChange,
+  hideIncludeExpiredToggle = false,
   onSelect,
 }: DocumentBrowserProps) {
   const [query, setQuery] = useState("");
   const [localDocType, setLocalDocType] = useState("");
   const [categoryId, setCategoryId] = useState(initialCategoryId);
+  const [localIncludeExpired, setLocalIncludeExpired] = useState(false);
+  const includeExpired =
+    controlledIncludeExpired !== undefined ? controlledIncludeExpired : localIncludeExpired;
+  const setIncludeExpired = (next: boolean) => {
+    if (onIncludeExpiredChange) onIncludeExpiredChange(next);
+    else setLocalIncludeExpired(next);
+  };
 
   const [browseItems, setBrowseItems] = useState<BrowseDocumentItem[] | null>(null);
   const [browseTotal, setBrowseTotal] = useState(0);
@@ -143,6 +157,7 @@ export function DocumentBrowser({
           doc_type: effectiveDocType ? [effectiveDocType] : undefined,
           limit: BROWSE_PAGE_SIZE,
           offset,
+          include_expired: includeExpired,
           signal: controller.signal,
         });
         if (controller.signal.aborted) return;
@@ -169,7 +184,7 @@ export function DocumentBrowser({
         }
       }
     },
-    [accessToken, categoryId, effectiveDocType, query],
+    [accessToken, categoryId, effectiveDocType, includeExpired, query],
   );
 
   // Auto-load browsable document catalog on mount and filter changes (debounced for typing).
@@ -210,7 +225,8 @@ export function DocumentBrowser({
         q: trimmed,
         mode: "keywords",
         channels: ["exact"],
-        display: "all",
+        display: includeExpired ? "all" : "default",
+        include_expired: includeExpired,
         view: "documents",
         page_size: 12,
         clauses_per_document: 1,
@@ -238,6 +254,7 @@ export function DocumentBrowser({
     try {
       const res = await listRelatedDocuments(accessToken, relatedSourceId, {
         limit: 10,
+        include_expired: includeExpired,
         signal: controller.signal,
       });
       if (controller.signal.aborted) return;
@@ -331,6 +348,19 @@ export function DocumentBrowser({
         >
           {searching ? "Đang tìm…" : "Tìm văn bản"}
         </button>
+        {!hideIncludeExpiredToggle && (
+          <label className="checkbox-inline">
+            <input
+              checked={includeExpired}
+              onChange={(event) => {
+                setIncludeExpired(event.target.checked);
+                setSearchResults(undefined);
+              }}
+              type="checkbox"
+            />
+            <span>Bao gồm văn bản đã hết hiệu lực</span>
+          </label>
+        )}
       </form>
 
       {searchError && (
@@ -480,6 +510,14 @@ export function DocumentBrowser({
                         <span className="tag">
                           {DOC_TYPE_LABELS[item.doc_type] ?? item.doc_type}
                         </span>
+                        {item.effective_status &&
+                          (item.effective_status === "suspended" ||
+                            item.effective_status === "repealed" ||
+                            item.effective_status === "replaced") && (
+                            <span className="tag">
+                              {STATUS_LABELS[item.effective_status] ?? item.effective_status}
+                            </span>
+                          )}
                       </span>
                       <span className="doc-browser-item-title">{item.title}</span>
                       <span className="doc-browser-item-meta">

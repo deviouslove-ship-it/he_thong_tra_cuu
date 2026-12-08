@@ -43,10 +43,11 @@ from ..vietnamese_nlp.unicode_norm import _normalize_tone_spelling, normalize_te
 # A separator between two digits belongs to the number ("5.700.000", "12,5"), so the
 # amount survives as one token instead of becoming "5", "700" and "000".
 _TOKEN_RE = re.compile(
-    r"[0-9]+(?:[.,][0-9]+)*|\w+", re.UNICODE
+    r"\d{1,2}/\d{1,2}/\d{4}|[0-9]+(?:[.,][0-9]+)*|\w+", re.UNICODE
 )
-# A grouped or decimal figure ("5.700.000", "12,5") is one number, not several.
-_FIGURE_RE = re.compile(r"\d+(?:[.,]\d+)+")
+# A date (DD/MM/YYYY) or grouped/decimal figure ("5.700.000", "12,5") is one token.
+_FIGURE_RE = re.compile(r"\d{1,2}/\d{1,2}/\d{4}|\d+(?:[.,]\d+)+")
+_HYPHEN_DATE_RE = re.compile(r"\b(\d{1,2})-(\d{1,2})-(\d{4})\b")
 _FIGURE_SLOT_RE = re.compile("\u0000(\\d+)\u0000")
 _SPLIT_RE = re.compile(r"[,;:.!?()\[\]{}\"“”'‘’«»/\\|…–—\-]+|\s-\s")
 _DOC_NUMBER_RE = re.compile(
@@ -56,8 +57,30 @@ _REFERENCE_RE = re.compile(
     r"\b(?:điều|khoản|điểm|chương|mục)\s+(?:\d+[a-z]?|[a-zđ]|[ivxlc]+)\b", re.IGNORECASE
 )
 _NUMBER_BODY_RE = re.compile(
-    r"\b\d{1,5}/\d{4}(?:/[0-9A-Za-zÀ-ỹĐđ]+(?:-[0-9A-Za-zÀ-ỹĐđ]+)*)?"
+    r"(?<!\d/)\b\d{1,5}/\d{4}(?:/[0-9A-Za-zÀ-ỹĐđ]+(?:-[0-9A-Za-zÀ-ỹĐđ]+)*)?"
 )
+_SHORT_DOC_TYPE_REF_RE = re.compile(
+    r"\b(?:thông\s+tư\s+liên\s+tịch|thong\s+tu\s+lien\s+tich"
+    r"|văn\s+bản\s+hợp\s+nhất|van\s+ban\s+hop\s+nhat"
+    r"|bộ\s+luật|bo\s+luat|pháp\s+lệnh|phap\s+lenh"
+    r"|nghị\s+định|nghi\s+dinh|nghị\s+quyết|nghi\s+quyet"
+    r"|quyết\s+định|quyet\s+dinh|thông\s+tư|thong\s+tu"
+    r"|chỉ\s+thị|chi\s+thi|công\s+văn|cong\s+van|thông\s+báo|thong\s+bao"
+    r"|luật|luat)\s+(?:s[ốo]\s*)?\d{1,5}\s*/\s*\d{4}(?![/\dA-Za-zÀ-ỹĐđ-])",
+    re.IGNORECASE | re.UNICODE,
+)
+
+
+def normalize_query_dates(text: str) -> str:
+    """Normalize valid DD-MM-YYYY dates to DD/MM/YYYY so hyphen and slash dates match equally."""
+
+    def _replace(match: re.Match[str]) -> str:
+        day, month, year = int(match.group(1)), int(match.group(2)), int(match.group(3))
+        if 1 <= day <= 31 and 1 <= month <= 12 and 1900 <= year <= 2100:
+            return f"{match.group(1)}/{match.group(2)}/{match.group(3)}"
+        return match.group(0)
+
+    return _HYPHEN_DATE_RE.sub(_replace, text)
 # A document number typed with a stray space inside its type code ("QH 15" for
 # "QH15", "QĐ - UBND" for "QĐ-UBND") is the same number: the space is typing noise,
 # not a separate citation.  The first alternative is the "code letters + space +
@@ -85,17 +108,29 @@ def strip_document_numbers(text: str) -> str:
     whole citation is removed instead of leaving "15" behind as a keyword.
     """
 
-    cleaned = _NUMBER_BODY_RE.sub(" | ", _DOC_NUMBER_LOOSE_RE.sub(" | ", text))
+    cleaned = _SHORT_DOC_TYPE_REF_RE.sub(" | ", text)
+    cleaned = _NUMBER_BODY_RE.sub(" | ", _DOC_NUMBER_LOOSE_RE.sub(" | ", cleaned))
     return _DOC_NUMBER_NO_YEAR_RE.sub(" | ", cleaned)
 
 
 _LISTING_TITLE_RE = re.compile(r"\bdanh muc\b.*\b(?:van ban|vbqppl)\b|\bhe thong hoa\b")
 
-# Function words and question words: they separate phrases and never count as evidence.
+# Function words and question/conversational words: they separate phrases and never count
+# as domain evidence.
 _SPLIT_PHRASES = tuple(sorted((
+    ("cho", "tôi", "biết", "quy", "định", "về"), ("cho", "tôi", "biết", "về"),
+    ("cho", "tôi", "biết"), ("cho", "em", "biết"), ("cho", "mình", "biết"),
+    ("cho", "tôi", "hỏi"), ("cho", "em", "hỏi"), ("cho", "mình", "hỏi"), ("cho", "hỏi"),
+    ("tôi", "muốn", "biết"), ("tôi", "muốn", "tìm"), ("xin", "hỏi"),
+    ("tìm", "quy", "định", "về"), ("tìm", "quy", "định"), ("tìm", "kiếm"),
+    ("tìm", "hiểu", "về"), ("tìm", "hiểu"), ("tìm", "giúp"),
+    ("tra", "cứu", "thông", "tin", "về"), ("tra", "cứu", "quy", "định", "về"),
+    ("tra", "cứu", "quy", "định"), ("tra", "cứu", "về"), ("tra", "cứu"),
+    ("xem", "giúp"), ("thông", "tin", "về"), ("nội", "dung", "về"),
     ("như", "thế", "nào"), ("thế", "nào"), ("ra", "sao"), ("là", "gì"),
     ("bao", "nhiêu", "phần", "trăm"), ("bao", "nhiêu"), ("bao", "lâu"),
-    ("đối", "với"), ("liên", "quan", "đến"), ("liên", "quan", "tới"), ("quy", "định"),
+    ("đối", "với"), ("liên", "quan", "đến"), ("liên", "quan", "tới"),
+    ("quy", "định", "về"), ("quy", "định"),
     ("văn", "bản", "nào"), ("hay", "không"), ("được", "không"), ("phải", "không"),
     ("đúng", "không"), ("những", "gì"),
     ("gồm", "những"), ("bao", "gồm"), ("có", "phải"), ("như", "vậy"), ("cho", "biết"),
@@ -108,6 +143,7 @@ _SPLIT_WORDS = frozenset({
     "do", "bởi", "từ", "đến", "tới", "này", "đó", "ấy", "kia", "hỏi", "tôi", "xin", "cần",
     "đã", "sẽ", "đang", "mọi", "mỗi", "một", "ở", "vào", "để", "nên", "vậy", "thế",
     "nhé", "ạ", "ơi", "như", "thuộc", "mà", "gồm", "rằng", "nhưng", "cũng", "còn", "phải",
+    "tìm", "biết", "em", "mình", "anh", "chị", "bạn", "giúp", "muốn", "xem",
 })
 
 # Tier thresholds on the weighted unit coverage (0..1).  Not tuned to any question.
@@ -221,7 +257,7 @@ def analyze_terms(question: str) -> QueryTerms:
 
     if symbol_number_key(question):
         return QueryTerms(original=normalize_text(question), segments=(), units=(), accented=False)
-    text = normalize_text(question)
+    text = normalize_query_dates(normalize_text(question))
     text = strip_document_numbers(_REFERENCE_RE.sub(" | ", text))
     # Figures are masked before the phrase split: the split treats "." and "," as
     # sentence punctuation, which used to break "5.700.000" into three numbers and made

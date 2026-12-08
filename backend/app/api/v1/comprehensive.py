@@ -56,6 +56,8 @@ class ComprehensiveSearchRequest(BaseModel):
     # L31: filter by the approved version's publication date.
     publication_date_from: date | None = None
     publication_date_to: date | None = None
+    # False by default on "default" display; True includes wholly repealed/replaced docs.
+    include_expired: bool | None = None
 
 
 class ConceptRequest(BaseModel):
@@ -102,6 +104,7 @@ async def comprehensive_search(
             publication_date_from=body.publication_date_from,
             publication_date_to=body.publication_date_to,
             ai_expand=body.ai_expand,
+            include_expired=body.include_expired,
         ))
         return await service.page(
             UUID(principal.id), result, page=1, page_size=body.page_size, view=body.view,

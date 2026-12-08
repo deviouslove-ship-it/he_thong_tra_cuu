@@ -15,15 +15,19 @@ from ...effectivity.ai import propose_with_ai
 from ...effectivity.service import (
     EffectivityError,
     create_attestation,
+    create_expiry_report,
     create_proposal,
     document_effectivity,
     extract_all,
     list_attestations,
+    list_expiry_reports,
     list_proposals,
+    review_expiry_report,
     review_proposals,
     revoke_attestation,
 )
 from ...effectivity.store import publish_snapshot
+from ...storage.security_context import set_staff_security_context
 from .dependencies import get_principal, no_store
 from .errors import api_error
 from .guards import database_pool, require_document_reviewer, require_reviewer
@@ -82,9 +86,27 @@ class AttestationRequest(BaseModel):
         "active", "not_yet_effective", "modified", "suspended", "repealed", "replaced"
     ]
     valid_for_from: date
-    valid_for_to: date
+    valid_for_to: date | None = None
     source_note: str = Field(min_length=1, max_length=2000)
     source_document_id: UUID | None = None
+
+
+class ExpiryReportRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    proposed_result: Literal["repealed", "replaced"] = "repealed"
+    effective_from: date
+    reason: str = Field(min_length=1, max_length=2000)
+    replacing_document_number: str | None = Field(default=None, max_length=120)
+
+
+class ExpiryReportReviewRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    decision: Literal["approve", "reject"]
+    note: str = Field(min_length=1, max_length=2000)
+    result: Literal["repealed", "replaced"] | None = None
+    effective_from: date | None = None
 
 
 class RevokeRequest(BaseModel):
@@ -157,7 +179,7 @@ async def get_attestations(
 @router.post("/admin/effectivity/attestations", status_code=status.HTTP_201_CREATED)
 async def post_attestation(
     request: Request, body: AttestationRequest,
-    principal: Annotated[Principal, Depends(require_reviewer)],
+    principal: Annotated[Principal, Depends(require_reviewer_or_admin)],
 ) -> dict[str, Any]:
     try:
         return await create_attestation(
@@ -165,6 +187,7 @@ async def post_attestation(
             document_id=body.document_id, result=body.result,
             valid_for_from=body.valid_for_from, valid_for_to=body.valid_for_to,
             source_note=body.source_note, source_document_id=body.source_document_id,
+            is_admin=principal.has(Permission.ADMIN),
         )
     except EffectivityError as exc:
         raise _error(exc) from exc
@@ -173,12 +196,55 @@ async def post_attestation(
 @router.post("/admin/effectivity/attestations/{attestation_id}/revoke")
 async def post_revoke(
     request: Request, attestation_id: UUID, body: RevokeRequest,
-    principal: Annotated[Principal, Depends(require_reviewer)],
+    principal: Annotated[Principal, Depends(require_reviewer_or_admin)],
 ) -> dict[str, Any]:
     try:
         return await revoke_attestation(
             database_pool(request), reviewer_id=UUID(principal.id),
             attestation_id=attestation_id, reason=body.reason,
+            is_admin=principal.has(Permission.ADMIN),
+        )
+    except EffectivityError as exc:
+        raise _error(exc) from exc
+
+
+@router.get("/admin/effectivity/expiry-reports")
+async def get_expiry_reports(
+    request: Request,
+    principal: Annotated[Principal, Depends(require_reviewer_or_admin)],
+    status_filter: Annotated[
+        Literal["pending", "approved", "rejected"] | None, Query(alias="status")
+    ] = "pending",
+    limit: Annotated[int, Query(ge=1, le=200)] = 100,
+    offset: Annotated[int, Query(ge=0)] = 0,
+) -> dict[str, Any]:
+    return await list_expiry_reports(
+        database_pool(request),
+        reviewer_id=UUID(principal.id),
+        is_admin=principal.has(Permission.ADMIN),
+        status=status_filter,
+        limit=limit,
+        offset=offset,
+    )
+
+
+@router.post("/admin/effectivity/expiry-reports/{report_id}/review")
+async def post_review_expiry_report(
+    request: Request,
+    report_id: UUID,
+    body: ExpiryReportReviewRequest,
+    principal: Annotated[Principal, Depends(require_reviewer_or_admin)],
+) -> dict[str, Any]:
+    try:
+        return await review_expiry_report(
+            database_pool(request),
+            reviewer_id=UUID(principal.id),
+            report_id=report_id,
+            decision=body.decision,
+            note=body.note,
+            result_override=body.result,
+            effective_from_override=body.effective_from,
+            is_admin=principal.has(Permission.ADMIN),
         )
     except EffectivityError as exc:
         raise _error(exc) from exc
@@ -226,6 +292,7 @@ async def post_publish(
 ) -> dict[str, Any]:
     pool = database_pool(request)
     async with pool.acquire() as connection, connection.transaction():
+        await set_staff_security_context(connection, UUID(principal.id))
         result = await publish_snapshot(connection, actor_id=UUID(principal.id))
         await append_audit(
             connection, principal_id=UUID(principal.id), action="effectivity.publish_snapshot",
@@ -233,6 +300,31 @@ async def post_publish(
             metadata=result,
         )
     return result
+
+
+@router.post(
+    "/effectivity/documents/{document_id}/expiry-reports",
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(no_store)],
+)
+async def post_expiry_report(
+    request: Request,
+    document_id: UUID,
+    body: ExpiryReportRequest,
+    principal: Annotated[Principal, Depends(require_user)],
+) -> dict[str, Any]:
+    try:
+        return await create_expiry_report(
+            database_pool(request),
+            principal_id=UUID(principal.id),
+            document_id=document_id,
+            proposed_result=body.proposed_result,
+            effective_from=body.effective_from,
+            reason=body.reason,
+            replacing_document_number=body.replacing_document_number,
+        )
+    except EffectivityError as exc:
+        raise _error(exc) from exc
 
 
 @router.get("/effectivity/documents/{document_id}", dependencies=[Depends(no_store)])

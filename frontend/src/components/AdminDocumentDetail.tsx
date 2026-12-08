@@ -2,9 +2,12 @@ import { useEffect, useRef, useState } from "react";
 import {
   ApiRequestError, approveAdminDraft, fetchAdminDocumentOriginal, fetchAdminDocumentPdf,
   getAdminDocument,
-  changeAdminDocumentAvailability, getAdminDocumentAcl, listAdminUsers,
+  changeAdminDocumentAvailability, createEffectivityAttestation, getAdminDocumentAcl,
+  listAdminUsers, listEffectivityAttestations,
   patchAdminDocument, rejectAdminDraft,
-  reprocessAdminDocument, submitAdminDraft, updateAdminDocumentAcl, uploadAdminDraft,
+  reprocessAdminDocument, revokeEffectivityAttestation, submitAdminDraft,
+  updateAdminDocumentAcl, uploadAdminDraft,
+  type EffectivityAttestationItem,
 } from "../api/client";
 import type {
   AdminDocumentDetail, AdminDocumentMetadata, AdminDocumentPatch, AdminDocumentSummary,
@@ -119,11 +122,12 @@ function DocumentHistory({ history }: Pick<AdminDocumentDetail, "history">) {
 }
 
 export function AdminDocumentDetailPanel({
-  accessToken, item, categories, isSysAdmin = false, onBack, onChanged,
+  accessToken, item, categories, canReview = false, isSysAdmin = false, onBack, onChanged,
 }: {
   accessToken: string;
   item: AdminDocumentSummary;
   categories: AuthorizedCategory[];
+  canReview?: boolean;
   isSysAdmin?: boolean;
   onBack: () => void;
   onChanged: () => Promise<void>;
@@ -143,6 +147,77 @@ export function AdminDocumentDetailPanel({
   const [busy, setBusy] = useState(false);
   const [mode, setMode] = useState<EditMode>();
   const [showReview, setShowReview] = useState(false);
+  const [expireOpen, setExpireOpen] = useState(false);
+  const [expireResult, setExpireResult] = useState<"repealed" | "replaced">("repealed");
+  const [expireFrom, setExpireFrom] = useState(() => new Date().toISOString().slice(0, 10));
+  const [expireNote, setExpireNote] = useState("");
+  const [attestations, setAttestations] = useState<EffectivityAttestationItem[]>([]);
+  const canManageEffectivity = canReview || isSysAdmin;
+
+  useEffect(() => {
+    if (!canManageEffectivity) return;
+    let active = true;
+    void listEffectivityAttestations(accessToken, item.id)
+      .then((rows) => { if (active) setAttestations(Array.isArray(rows) ? rows : []); })
+      .catch(() => { if (active) setAttestations([]); });
+    return () => { active = false; };
+  }, [accessToken, canManageEffectivity, item.id, refresh]);
+
+  const activeExpiredAttestation = attestations.find(
+    (entry) =>
+      entry.status === "valid" &&
+      !entry.superseded_by &&
+      (entry.result === "repealed" || entry.result === "replaced"),
+  );
+
+  async function handleMarkExpired() {
+    if (!expireFrom || !expireNote.trim()) {
+      setError("Vui lòng nhập ngày hết hiệu lực và căn cứ/nguồn đối chiếu.");
+      return;
+    }
+    setBusy(true);
+    setError(undefined);
+    setStatus(undefined);
+    try {
+      await createEffectivityAttestation(accessToken, {
+        document_id: item.id,
+        result: expireResult,
+        valid_for_from: expireFrom,
+        valid_for_to: null,
+        source_note: expireNote.trim(),
+      });
+      setExpireOpen(false);
+      setExpireNote("");
+      setStatus("Đã đánh dấu văn bản hết hiệu lực toàn bộ (tự động tách khỏi mặc định của ứng dụng).");
+      setRefresh((value) => value + 1);
+      await onChanged();
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Không thể cập nhật hiệu lực.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleRevokeExpired() {
+    if (!activeExpiredAttestation) return;
+    setBusy(true);
+    setError(undefined);
+    setStatus(undefined);
+    try {
+      await revokeEffectivityAttestation(
+        accessToken,
+        activeExpiredAttestation.id,
+        "Thu hồi đánh dấu hết hiệu lực từ hồ sơ quản lý văn bản.",
+      );
+      setStatus("Đã thu hồi trạng thái hết hiệu lực của văn bản.");
+      setRefresh((value) => value + 1);
+      await onChanged();
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Không thể thu hồi xác nhận hiệu lực.");
+    } finally {
+      setBusy(false);
+    }
+  }
   const [metadata, setMetadata] = useState<AdminDocumentMetadata>();
   const [ocrText, setOcrText] = useState("");
   const [newSource, setNewSource] = useState<File>();
@@ -546,6 +621,87 @@ export function AdminDocumentDetailPanel({
               onClick={() => void handleAvailability("resume")}>Mở lại tra cứu</button>
           )}
         </div>}
+        {canManageEffectivity && summary.review_status === "approved" && !mode && (
+          <div className="action-group" style={{ marginTop: "0.5rem" }}>
+            {summary.effectivity !== "repealed" && summary.effectivity !== "replaced" ? (
+              <button
+                className="secondary-button"
+                disabled={unavailable}
+                onClick={() => {
+                  setExpireOpen((open) => !open);
+                  setError(undefined);
+                }}
+                type="button"
+              >
+                Đánh dấu hết hiệu lực toàn bộ
+              </button>
+            ) : activeExpiredAttestation ? (
+              <button
+                className="secondary-button"
+                disabled={unavailable}
+                onClick={() => void handleRevokeExpired()}
+                type="button"
+              >
+                Thu hồi trạng thái hết hiệu lực
+              </button>
+            ) : null}
+          </div>
+        )}
+        {expireOpen && canManageEffectivity && (
+          <section className="document-confirmation" aria-label="Đánh dấu hết hiệu lực toàn bộ">
+            <h3>Đánh dấu hết hiệu lực toàn bộ</h3>
+            <p className="evidence-meta">
+              Văn bản sẽ tự động tách khỏi kết quả mặc định của Tìm kiếm, Hỏi đáp, So sánh và Rà soát
+              mâu thuẫn kể từ ngày hết hiệu lực (vô thời hạn cho đến khi thu hồi).
+            </p>
+            <div className="effectivity-attest-form">
+              <label className="field-label">
+                Trạng thái
+                <select
+                  value={expireResult}
+                  onChange={(event) => setExpireResult(event.target.value as "repealed" | "replaced")}
+                >
+                  <option value="repealed">Hết hiệu lực toàn bộ (bãi bỏ)</option>
+                  <option value="replaced">Bị thay thế toàn bộ</option>
+                </select>
+              </label>
+              <label className="field-label">
+                Hết hiệu lực từ ngày
+                <input
+                  type="date"
+                  value={expireFrom}
+                  onChange={(event) => setExpireFrom(event.target.value)}
+                />
+              </label>
+              <label className="field-label">
+                Căn cứ / nguồn đối chiếu
+                <input
+                  placeholder="Ví dụ: Bị bãi bỏ theo Nghị định .../2026/NĐ-CP"
+                  value={expireNote}
+                  onChange={(event) => setExpireNote(event.target.value)}
+                />
+              </label>
+              <div className="action-group">
+                <button
+                  className="primary-button"
+                  disabled={busy}
+                  onClick={() => void handleMarkExpired()}
+                  type="button"
+                >
+                  Xác nhận hết hiệu lực
+                </button>
+                <button
+                  className="secondary-button"
+                  disabled={busy}
+                  onClick={() => setExpireOpen(false)}
+                  type="button"
+                >
+                  Hủy
+                </button>
+              </div>
+            </div>
+          </section>
+        )}
         {mode === "metadata" && metadata && <section className="document-confirmation" tabIndex={-1} ref={editPanel}>
           <h3>Sửa thông tin phiên bản</h3>
           <p>Thay đổi nội dung cần thẩm định lại; thay đổi độ mật có hiệu lực kiểm soát truy cập ngay.</p>

@@ -18,7 +18,12 @@ from typing import Any, Protocol
 from uuid import UUID
 
 from ..auth_acl.classification import normalize_classification
-from ..effectivity.store import EFFECTIVE_STATUS_LATERAL, clause_view, load_effectivity
+from ..effectivity.store import (
+    DOC_NOT_EXPIRED_SQL,
+    EFFECTIVE_STATUS_LATERAL,
+    clause_view,
+    load_effectivity,
+)
 from ..evidence.mapper import to_evidence_ref
 from ..schemas import AmendmentStatus, EvidenceRef, Scope, ScopeMode
 from ..vietnamese_nlp.legal_citation_parser import (
@@ -175,6 +180,64 @@ def symbol_number_key(raw: str) -> str | None:
     return canonical_document_number(compact) or None
 
 
+_SHORT_DOC_TYPE_MAP: tuple[tuple[str, str], ...] = (
+    ("thông tư liên tịch", "joint_circular"),
+    ("thong tu lien tich", "joint_circular"),
+    ("văn bản hợp nhất", "consolidated"),
+    ("van ban hop nhat", "consolidated"),
+    ("bộ luật", "code"),
+    ("bo luat", "code"),
+    ("pháp lệnh", "ordinance"),
+    ("phap lenh", "ordinance"),
+    ("nghị định", "decree"),
+    ("nghi dinh", "decree"),
+    ("nghị quyết", "resolution"),
+    ("nghi quyet", "resolution"),
+    ("quyết định", "decision"),
+    ("quyet dinh", "decision"),
+    ("thông tư", "circular"),
+    ("thong tu", "circular"),
+    ("chỉ thị", "directive"),
+    ("chi thi", "directive"),
+    ("công văn", "official_letter"),
+    ("cong van", "official_letter"),
+    ("thông báo", "notice"),
+    ("thong bao", "notice"),
+    ("luật", "law"),
+    ("luat", "law"),
+)
+_SHORT_DOC_TYPE_PATTERN = "|".join(
+    re.escape(label).replace(r"\ ", r"\s+") for label, _ in _SHORT_DOC_TYPE_MAP
+)
+_SHORT_DOC_TYPE_LOOKUP = {label: dtype for label, dtype in _SHORT_DOC_TYPE_MAP}
+_SHORT_DOC_NUMBER_RE = re.compile(
+    rf"\b(?P<label>{_SHORT_DOC_TYPE_PATTERN})\s+(?:s[ốo]\s*)?(?P<num>\d{{1,5}})\s*/\s*(?P<year>\d{{4}})(?![/\dA-Za-zÀ-ỹĐđ-])",
+    re.IGNORECASE | re.UNICODE,
+)
+
+
+def query_short_document_number(raw: str) -> tuple[str, str | None] | None:
+    """Recognize '<DocType> <number>/<year>' when the issuing-body suffix is omitted.
+
+    Examples: 'Luật 59/2014' -> ('59/2014', 'law'), 'thông tư 56/2024' -> ('56/2024', 'circular').
+    Only fires when ``query_document_number_key`` did not already find a full số hiệu.
+    """
+
+    if not raw or query_document_number_key(raw) is not None:
+        return None
+    normalized = re.sub(r"\s*[-–]\s*", "-", raw)
+    match = _SHORT_DOC_NUMBER_RE.search(normalized)
+    if match is None:
+        return None
+    label_key = " ".join(match.group("label").casefold().split())
+    doc_type = _SHORT_DOC_TYPE_LOOKUP.get(label_key)
+    num_part = match.group("num").lstrip("0") or "0"
+    year_part = match.group("year")
+    if not (1945 <= int(year_part) <= 2099):
+        return None
+    return f"{num_part}/{year_part}", doc_type
+
+
 def query_document_number_key(raw: str) -> str | None:
     """Canonical key of the single document number cited in ``raw`` (if any)."""
 
@@ -186,7 +249,7 @@ def query_document_number_key(raw: str) -> str | None:
     parsed = parse_legal_references(normalized)
     if len(parsed.document_numbers) == 1:
         number = reference_document_number(parsed.document_numbers[0])
-        if number:
+        if number and not re.fullmatch(r"\d{1,5}/\d{4}", number.strip()):
             return canonical_document_number(number)
     bare = re.search(
         r"\b\d{1,4}/\d{4}/[0-9A-Za-zÀ-ỹĐđ]+(?:-[0-9A-Za-zÀ-ỹĐđ]+)*\b",
@@ -223,6 +286,9 @@ latest AS (
               AND scoped.category_id = ANY($2::uuid[])))
       AND ($3::text[] IS NULL OR d.doc_type = ANY($3::text[]))
       AND ($4::smallint[] IS NULL OR d.classification_rank = ANY($4::smallint[]))
+      AND ($5::boolean OR """
+    + DOC_NOT_EXPIRED_SQL.format(doc_id="dv.document_id", as_of="$1")
+    + """)
     ORDER BY dv.document_id, dv.version_number DESC
 )
 SELECT l.version_id
@@ -381,6 +447,7 @@ WITH number_docs AS MATERIALIZED (
     ) eff ON TRUE
     WHERE n.review_status = 'approved' AND dv.id = ANY($1::uuid[])
       AND dv.review_status = 'approved' AND dv.retired_at IS NULL
+      AND ($12::boolean OR COALESCE(eff.status, 'unknown') NOT IN ('repealed', 'replaced'))
 ), ranked AS (
     SELECT * FROM scored
     ORDER BY (number_match AND article_match) DESC, number_match DESC,
@@ -552,6 +619,7 @@ class PostgresAuthorizedNodeSearch:
                                     category_ids or None,
                                     document_types or None,
                                     rank_filter,
+                                    bool(scope.include_expired),
                                 )
                             ]
                             if not versions:
@@ -574,6 +642,7 @@ class PostgresAuthorizedNodeSearch:
                                 self._candidates_per_channel,
                                 limit,
                                 category_ids or None,
+                                bool(scope.include_expired),
                             )
                             refs = [to_evidence_ref(self._to_node(row, as_of_date))
                                     for row in rows]

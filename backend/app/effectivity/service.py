@@ -16,7 +16,7 @@ from ..storage.security_context import (
     set_user_security_context,
 )
 from .extract import TRUNCATED_NUMBER_RE, number_key
-from .resolver import STATUSES
+from .resolver import OPEN_END_ATTESTATION_STATUSES, STATUSES
 from .store import (
     clause_view,
     deduplicate_rule_drafts,
@@ -37,12 +37,27 @@ class EffectivityError(Exception):
         self.status_code = status_code
 
 
-async def can_review(connection: Any, user_id: UUID, document_ids: Sequence[UUID | None]) -> bool:
-    """D10: REVIEWER with ``can_review`` and clearance covering every target document."""
+async def can_review(
+    connection: Any, user_id: UUID, document_ids: Sequence[UUID | None], *, is_admin: bool = False
+) -> bool:
+    """D10: REVIEWER with ``can_review`` (or SYS_ADMIN) and clearance covering every target doc."""
 
     ids = [item for item in document_ids if item is not None]
     if not ids:
         return False
+    if is_admin:
+        return bool(await connection.fetchval(
+            """SELECT EXISTS (
+                 SELECT 1 FROM users u
+                 JOIN user_roles ur ON ur.user_id = u.id
+                 WHERE u.id = $1 AND u.disabled_at IS NULL AND ur.role_code = 'SYS_ADMIN'
+               ) AND NOT EXISTS (
+                 SELECT 1 FROM documents d
+                 WHERE d.id = ANY($2::uuid[])
+                   AND d.classification_rank > app_effective_clearance($1)
+               )""",
+            user_id, ids,
+        ))
     return bool(await connection.fetchval(
         """SELECT EXISTS (
              SELECT 1 FROM document_categories dc
@@ -431,21 +446,31 @@ async def create_proposal(
 
 async def create_attestation(
     pool: Any, *, reviewer_id: UUID, document_id: UUID, result: str, valid_for_from: date,
-    valid_for_to: date, source_note: str, source_document_id: UUID | None = None,
+    valid_for_to: date | None, source_note: str, source_document_id: UUID | None = None,
+    is_admin: bool = False,
 ) -> dict[str, Any]:
-    """Hard rule 1: the only way to "active + verified" is this human statement."""
+    """Hard rule 1: the only way to "active + verified" is this human statement.
+
+    For terminating statuses (``repealed``, ``replaced``, ``suspended``), ``valid_for_to``
+    may be ``None`` so the document remains expired from ``valid_for_from`` onwards until
+    explicitly revoked.
+    """
 
     today = datetime.now(UTC).date()
     if result not in STATUSES or result == "unknown" or not source_note.strip():
         raise EffectivityError("INVALID_REQUEST", 422)
-    if valid_for_to < valid_for_from:
-        raise EffectivityError("INVALID_REQUEST", 422)
-    # D14: "còn hiệu lực" is stated up to the verification date, not into the future.
-    if result == "active" and valid_for_to > today:
-        raise EffectivityError("ATTESTATION_FUTURE_DATE", 422)
+    if valid_for_to is None:
+        if result not in OPEN_END_ATTESTATION_STATUSES:
+            raise EffectivityError("INVALID_REQUEST", 422)
+    else:
+        if valid_for_to < valid_for_from:
+            raise EffectivityError("INVALID_REQUEST", 422)
+        # D14: "còn hiệu lực" is stated up to the verification date, not into the future.
+        if result == "active" and valid_for_to > today:
+            raise EffectivityError("ATTESTATION_FUTURE_DATE", 422)
     async with pool.acquire() as connection, connection.transaction():
         await set_staff_security_context(connection, reviewer_id)
-        if not await can_review(connection, reviewer_id, [document_id]):
+        if not await can_review(connection, reviewer_id, [document_id], is_admin=is_admin):
             raise EffectivityError("REVIEW_SCOPE_REQUIRED", 403)
         attestation_id = await connection.fetchval(
             """INSERT INTO effectivity_attestations
@@ -467,14 +492,15 @@ async def create_attestation(
             target_type="document", target_id=str(document_id),
             metadata={"attestation_id": str(attestation_id), "result": result,
                       "valid_for_from": valid_for_from.isoformat(),
-                      "valid_for_to": valid_for_to.isoformat()},
+                      "valid_for_to": valid_for_to.isoformat() if valid_for_to else None},
         )
         snapshot = await publish_snapshot(connection, actor_id=reviewer_id)
     return {"id": str(attestation_id), "status": "valid", "snapshot": snapshot}
 
 
 async def revoke_attestation(
-    pool: Any, *, reviewer_id: UUID, attestation_id: UUID, reason: str
+    pool: Any, *, reviewer_id: UUID, attestation_id: UUID, reason: str,
+    is_admin: bool = False,
 ) -> dict[str, Any]:
     if not reason.strip():
         raise EffectivityError("INVALID_REQUEST", 422)
@@ -487,7 +513,9 @@ async def revoke_attestation(
         )
         if row is None:
             raise EffectivityError("ATTESTATION_NOT_FOUND", 404)
-        if not await can_review(connection, reviewer_id, [row["target_document_id"]]):
+        if not await can_review(
+            connection, reviewer_id, [row["target_document_id"]], is_admin=is_admin
+        ):
             raise EffectivityError("REVIEW_SCOPE_REQUIRED", 403)
         await connection.execute(
             """UPDATE effectivity_attestations SET status = 'revoked', status_reason = $2,
@@ -515,11 +543,247 @@ async def list_attestations(pool: Any, *, document_id: UUID) -> list[dict[str, A
     return [{
         "id": str(row["id"]), "result": row["result"],
         "valid_for_from": row["valid_for_from"].isoformat(),
-        "valid_for_to": row["valid_for_to"].isoformat(), "source_note": row["source_note"],
+        "valid_for_to": row["valid_for_to"].isoformat() if row["valid_for_to"] else None,
+        "source_note": row["source_note"],
         "attested_by": row["display_name"], "attested_at": row["attested_at"].isoformat(),
         "status": row["status"], "status_reason": row["status_reason"],
         "superseded_by": str(row["superseded_by"]) if row["superseded_by"] else None,
     } for row in rows]
+
+
+async def create_expiry_report(
+    pool: Any,
+    *,
+    principal_id: UUID,
+    document_id: UUID,
+    proposed_result: str,
+    effective_from: date,
+    reason: str,
+    replacing_document_number: str | None = None,
+) -> dict[str, Any]:
+    """Allow an authorized user to propose marking a document as wholly expired.
+
+    Enforces user RLS + anti-oracle (returns None when document is outside scope)
+    and never mutates Axis A until approved by a REVIEWER or SYS_ADMIN.
+    """
+
+    if proposed_result not in ("repealed", "replaced") or not reason.strip():
+        raise EffectivityError("INVALID_REQUEST", 422)
+    clean_reason = reason.strip()[:2000]
+    clean_replacing = (replacing_document_number or "").strip()[:120] or None
+    async with pool.acquire() as connection, connection.transaction():
+        await set_user_security_context(connection, principal_id)
+        allowed = {
+            row["document_id"] for row in await connection.fetch(ALLOWED_DOCUMENTS_SQL)
+        }
+        if document_id not in allowed:
+            raise EffectivityError("DOCUMENT_NOT_FOUND", 404)
+        report_id = await connection.fetchval(
+            """INSERT INTO effectivity_expiry_reports
+                 (document_id, proposed_result, effective_from, reason,
+                  replacing_document_number, reported_by)
+               VALUES ($1, $2, $3, $4, $5, $6) RETURNING id""",
+            document_id, proposed_result, effective_from, clean_reason,
+            clean_replacing, principal_id,
+        )
+        await append_audit(
+            connection, principal_id=principal_id, action="effectivity.report_expiry",
+            target_type="document", target_id=str(document_id),
+            metadata={
+                "report_id": str(report_id),
+                "proposed_result": proposed_result,
+                "effective_from": effective_from.isoformat(),
+                "replacing_document_number": clean_replacing,
+            },
+        )
+    return {
+        "id": str(report_id),
+        "document_id": str(document_id),
+        "proposed_result": proposed_result,
+        "effective_from": effective_from.isoformat(),
+        "reason": clean_reason,
+        "replacing_document_number": clean_replacing,
+        "status": "pending",
+    }
+
+
+async def list_expiry_reports(
+    pool: Any,
+    *,
+    reviewer_id: UUID,
+    is_admin: bool = False,
+    status: str | None = "pending",
+    limit: int = 100,
+    offset: int = 0,
+) -> dict[str, Any]:
+    async with pool.acquire() as connection, connection.transaction(readonly=True):
+        await set_staff_security_context(connection, reviewer_id)
+        if is_admin:
+            rows = await connection.fetch(
+                """SELECT r.*, d.document_number, d.title,
+                          ru.display_name AS reporter_name,
+                          vu.display_name AS reviewer_name
+                   FROM effectivity_expiry_reports r
+                   JOIN documents d ON d.id = r.document_id AND d.deleted_at IS NULL
+                   JOIN users ru ON ru.id = r.reported_by
+                   LEFT JOIN users vu ON vu.id = r.reviewed_by
+                   WHERE ($2::text IS NULL OR r.status = $2)
+                     AND d.classification_rank <= app_effective_clearance($1)
+                   ORDER BY r.reported_at DESC, r.id
+                   LIMIT $3 OFFSET $4""",
+                reviewer_id, status, limit, offset,
+            )
+            total = int(await connection.fetchval(
+                """SELECT count(*)
+                   FROM effectivity_expiry_reports r
+                   JOIN documents d ON d.id = r.document_id AND d.deleted_at IS NULL
+                   WHERE ($2::text IS NULL OR r.status = $2)
+                     AND d.classification_rank <= app_effective_clearance($1)""",
+                reviewer_id, status,
+            ) or 0)
+        else:
+            rows = await connection.fetch(
+                """SELECT r.*, d.document_number, d.title,
+                          ru.display_name AS reporter_name,
+                          vu.display_name AS reviewer_name
+                   FROM effectivity_expiry_reports r
+                   JOIN documents d ON d.id = r.document_id AND d.deleted_at IS NULL
+                   JOIN users ru ON ru.id = r.reported_by
+                   LEFT JOIN users vu ON vu.id = r.reviewed_by
+                   WHERE ($2::text IS NULL OR r.status = $2)
+                     AND d.classification_rank <= app_effective_clearance($1)
+                     AND EXISTS (
+                       SELECT 1 FROM document_categories dc
+                       JOIN category_acl ca ON ca.category_id = dc.category_id AND ca.can_review
+                       JOIN categories c ON c.id = ca.category_id AND c.deleted_at IS NULL
+                       WHERE ca.user_id = $1
+                         AND (ca.expires_at IS NULL OR ca.expires_at > now())
+                         AND dc.document_id = r.document_id
+                     )
+                   ORDER BY r.reported_at DESC, r.id
+                   LIMIT $3 OFFSET $4""",
+                reviewer_id, status, limit, offset,
+            )
+            total = int(await connection.fetchval(
+                """SELECT count(*)
+                   FROM effectivity_expiry_reports r
+                   JOIN documents d ON d.id = r.document_id AND d.deleted_at IS NULL
+                   WHERE ($2::text IS NULL OR r.status = $2)
+                     AND d.classification_rank <= app_effective_clearance($1)
+                     AND EXISTS (
+                       SELECT 1 FROM document_categories dc
+                       JOIN category_acl ca ON ca.category_id = dc.category_id AND ca.can_review
+                       JOIN categories c ON c.id = ca.category_id AND c.deleted_at IS NULL
+                       WHERE ca.user_id = $1
+                         AND (ca.expires_at IS NULL OR ca.expires_at > now())
+                         AND dc.document_id = r.document_id
+                     )""",
+                reviewer_id, status,
+            ) or 0)
+    return {
+        "items": [{
+            "id": str(row["id"]),
+            "document_id": str(row["document_id"]),
+            "document_number": row["document_number"],
+            "title": row["title"],
+            "proposed_result": row["proposed_result"],
+            "effective_from": row["effective_from"].isoformat(),
+            "reason": row["reason"],
+            "replacing_document_number": row["replacing_document_number"],
+            "reported_by": row["reporter_name"],
+            "reported_at": row["reported_at"].isoformat(),
+            "status": row["status"],
+            "reviewed_by": row["reviewer_name"],
+            "reviewed_at": row["reviewed_at"].isoformat() if row["reviewed_at"] else None,
+            "review_note": row["review_note"],
+            "attestation_id": str(row["attestation_id"]) if row["attestation_id"] else None,
+        } for row in rows],
+        "total": total,
+        "limit": limit,
+        "offset": offset,
+    }
+
+
+async def review_expiry_report(
+    pool: Any,
+    *,
+    reviewer_id: UUID,
+    report_id: UUID,
+    decision: str,
+    note: str,
+    result_override: str | None = None,
+    effective_from_override: date | None = None,
+    is_admin: bool = False,
+) -> dict[str, Any]:
+    clean_note = note.strip()[:2000]
+    if decision not in ("approve", "reject") or not clean_note:
+        raise EffectivityError("INVALID_REQUEST", 422)
+    now = datetime.now(UTC)
+    async with pool.acquire() as connection, connection.transaction():
+        await set_staff_security_context(connection, reviewer_id)
+        row = await connection.fetchrow(
+            "SELECT * FROM effectivity_expiry_reports WHERE id = $1 FOR UPDATE",
+            report_id,
+        )
+        if row is None:
+            raise EffectivityError("REPORT_NOT_FOUND", 404)
+        if row["status"] != "pending":
+            raise EffectivityError("REPORT_ALREADY_REVIEWED", 409)
+        if not await can_review(
+            connection, reviewer_id, [row["document_id"]], is_admin=is_admin
+        ):
+            raise EffectivityError("REVIEW_SCOPE_REQUIRED", 403)
+        attestation_id: UUID | None = None
+        snapshot: dict[str, Any] | None = None
+        if decision == "approve":
+            final_result = result_override or row["proposed_result"]
+            if final_result not in ("repealed", "replaced"):
+                raise EffectivityError("INVALID_REQUEST", 422)
+            final_from = effective_from_override or row["effective_from"]
+            source_note = clean_note
+            if row["replacing_document_number"]:
+                source_note = (
+                    f"{clean_note} (VB thay thế/bãi bỏ: {row['replacing_document_number']})"
+                )[:2000]
+            attestation_id = await connection.fetchval(
+                """INSERT INTO effectivity_attestations
+                     (target_document_id, result, valid_for_from, valid_for_to,
+                      source_note, attested_by)
+                   VALUES ($1, $2, $3, NULL, $4, $5) RETURNING id""",
+                row["document_id"], final_result, final_from, source_note, reviewer_id,
+            )
+            await connection.execute(
+                """UPDATE effectivity_attestations SET superseded_by = $2,
+                     status_changed_at = now(), status_reason = 'superseded'
+                   WHERE target_document_id = $1 AND target_node_id IS NULL AND id <> $2
+                     AND superseded_by IS NULL AND status <> 'revoked'""",
+                row["document_id"], attestation_id,
+            )
+            snapshot = await publish_snapshot(connection, actor_id=reviewer_id)
+        new_status = "approved" if decision == "approve" else "rejected"
+        await connection.execute(
+            """UPDATE effectivity_expiry_reports
+               SET status = $2, reviewed_by = $3, reviewed_at = $4,
+                   review_note = $5, attestation_id = $6
+               WHERE id = $1""",
+            report_id, new_status, reviewer_id, now, clean_note, attestation_id,
+        )
+        await append_audit(
+            connection, principal_id=reviewer_id,
+            action=f"effectivity.expiry_report.{new_status}",
+            target_type="effectivity_expiry_report", target_id=str(report_id),
+            metadata={
+                "document_id": str(row["document_id"]),
+                "attestation_id": str(attestation_id) if attestation_id else None,
+                "note": clean_note,
+            },
+        )
+    return {
+        "id": str(report_id),
+        "status": new_status,
+        "attestation_id": str(attestation_id) if attestation_id else None,
+        "snapshot": snapshot,
+    }
 
 
 async def document_effectivity(

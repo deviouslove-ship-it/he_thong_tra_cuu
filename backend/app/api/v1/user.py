@@ -41,6 +41,7 @@ class BrowseDocumentItem(BaseModel):
     classification_level: str = "THUONG"
     classification_rank: int = 0
     category_ids: list[str] = Field(default_factory=list)
+    effective_status: str = "unknown"
 
 
 class BrowseDocumentsResponse(BaseModel):
@@ -152,6 +153,7 @@ async def search_documents(
     issuing_body: Annotated[str | None, Query(max_length=200)] = None,
     as_of_date: date | None = None,
     only_active: bool = False,
+    include_expired: bool = False,
     classification_level: Annotated[list[str] | None, Query()] = None,
     group_by: Annotated[str, Query(pattern="^document$")] = "document",
     page: Annotated[int, Query(ge=1)] = 1,
@@ -172,6 +174,7 @@ async def search_documents(
             issuing_body=issuing_body,
             as_of_date=as_of_date,
             only_active=only_active,
+            include_expired=include_expired,
             classification_levels=classification_level,
             clearance_rank=principal.clearance_rank,
             page=page,
@@ -196,6 +199,7 @@ async def approximate_search(
     issuing_body: Annotated[str | None, Query(max_length=200)] = None,
     as_of_date: date | None = None,
     only_active: bool = False,
+    include_expired: bool = False,
     classification_level: Annotated[list[str] | None, Query()] = None,
     page: Annotated[int, Query(ge=1)] = 1,
     page_size: Annotated[int, Query(ge=1, le=50)] = 20,
@@ -214,6 +218,7 @@ async def approximate_search(
             issuing_body=issuing_body,
             as_of_date=as_of_date,
             only_active=only_active,
+            include_expired=include_expired,
             classification_levels=classification_level,
             clearance_rank=principal.clearance_rank,
             page=page,
@@ -240,6 +245,8 @@ async def browse_documents_route(
     doc_type: Annotated[list[str] | None, Query()] = None,
     limit: Annotated[int, Query(ge=1, le=100)] = 20,
     offset: Annotated[int, Query(ge=0)] = 0,
+    include_expired: bool = False,
+    as_of_date: date | None = None,
 ) -> dict[str, object]:
     try:
         return await browse_authorized_documents(
@@ -250,6 +257,8 @@ async def browse_documents_route(
             doc_types=doc_type or (),
             limit=limit,
             offset=offset,
+            include_expired=include_expired,
+            as_of_date=as_of_date,
         )
     except BrowseError as exc:
         raise api_error(exc.status_code, exc.code) from exc
@@ -265,6 +274,8 @@ async def related_documents_route(
     http_request: Request,
     principal: Annotated[Principal, Depends(require_user)],
     limit: Annotated[int, Query(ge=1, le=25)] = 12,
+    include_expired: bool = False,
+    as_of_date: date | None = None,
 ) -> dict[str, object]:
     try:
         return await list_related_documents(
@@ -272,6 +283,8 @@ async def related_documents_route(
             principal,
             document_id,
             limit=limit,
+            include_expired=include_expired,
+            as_of_date=as_of_date,
         )
     except BrowseError as exc:
         raise api_error(exc.status_code, exc.code) from exc

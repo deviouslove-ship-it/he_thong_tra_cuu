@@ -36,7 +36,7 @@ import {
   inspectAdminDraftMetadata,
   listAdminAuditEvents,
   listAdminCategories,
-  listAdminDrafts,
+  listAdminDraftsPage,
   listAdminUsers,
   lockAdminUser,
   rejectAdminDraft,
@@ -224,6 +224,8 @@ export function AdminPortal({
     setErrorMsg(undefined);
   }, [activeTab]);
   const [drafts, setDrafts] = useState<PdfDraftListItem[]>([]);
+  const [draftsTotal, setDraftsTotal] = useState(0);
+  const [draftsLoadingMore, setDraftsLoadingMore] = useState(false);
   const [categories, setCategories] = useState<AuthorizedCategory[]>([]);
   const [deletedCategories, setDeletedCategories] = useState<AuthorizedCategory[]>([]);
   const [lastEditedCategoryId, setLastEditedCategoryId] = useState<string>();
@@ -368,7 +370,9 @@ export function AdminPortal({
         setDeletedCategories(cats.filter((cat) => cat.deleted));
       }
       if (canCurate || canReview) {
-        setDrafts(await listAdminDrafts(accessToken));
+        const page = await listAdminDraftsPage(accessToken, { limit: 50, offset: 0 });
+        setDrafts(page.items);
+        setDraftsTotal(page.total);
       }
       if (isSysAdmin) {
         setUsers(await listAdminUsers(accessToken));
@@ -381,6 +385,23 @@ export function AdminPortal({
       setErrorMsg(caught instanceof Error ? caught.message : "Không thể tải dữ liệu quản trị.");
     }
   }, [accessToken, canCurate, canReview, isAuditor, isSysAdmin, refreshAudit]);
+
+  const loadMoreDrafts = async () => {
+    if (draftsLoadingMore || drafts.length >= draftsTotal) return;
+    setDraftsLoadingMore(true);
+    try {
+      const next = await listAdminDraftsPage(accessToken, { limit: 50, offset: drafts.length });
+      setDrafts((current) => {
+        const seen = new Set(current.map((item) => item.document_version_id));
+        return [...current, ...next.items.filter((item) => !seen.has(item.document_version_id))];
+      });
+      setDraftsTotal(next.total);
+    } catch (caught) {
+      setErrorMsg(caught instanceof Error ? caught.message : "Không thể tải thêm bản nháp.");
+    } finally {
+      setDraftsLoadingMore(false);
+    }
+  };
 
   useEffect(() => {
     void refreshAll();
@@ -1061,10 +1082,10 @@ export function AdminPortal({
               type="button"
             >
               <FileCheck2 aria-hidden="true" className="ui-icon" size={15} strokeWidth={1.75} />
-              Tài liệu & Duyệt nguồn ({drafts.length})
+              Tài liệu & Duyệt nguồn ({draftsTotal})
             </button>
           )}
-          {canReview && (
+          {(canReview || isSysAdmin) && (
             <button
               aria-current={tab === "effectivity" ? "page" : undefined}
               className={tab === "effectivity" ? "primary-button" : "secondary-button"}
@@ -1158,7 +1179,7 @@ export function AdminPortal({
 
       {tab === "manage_documents" && (canCurate || canReview || isSysAdmin) &&
         <AdminDocumentManager key={accessToken} accessToken={accessToken} categories={categories}
-          canCurate={canCurate} isSysAdmin={isSysAdmin} onChanged={refreshAll} />}
+          canCurate={canCurate} canReview={canReview} isSysAdmin={isSysAdmin} onChanged={refreshAll} />}
 
       {tab === "documents" && (
         <div className="admin-grid">
@@ -1442,7 +1463,10 @@ export function AdminPortal({
           )}
 
           <section className="admin-card" aria-label="Hàng đợi rà soát và phê duyệt">
-            <h2>Hàng đợi nháp & Phê duyệt</h2>
+            <h2>
+              Hàng đợi nháp & Phê duyệt
+              {draftsTotal > 0 ? ` (${drafts.length}/${draftsTotal})` : ""}
+            </h2>
             <div className="admin-list">
               {drafts.map((item) => (
                 <article className="evidence-card" key={item.document_version_id}>
@@ -1610,6 +1634,20 @@ export function AdminPortal({
                 </article>
               ))}
               {drafts.length === 0 && <p>Không có bản nháp nào đang chờ xử lý.</p>}
+              {drafts.length < draftsTotal && (
+                <div className="action-group">
+                  <button
+                    className="secondary-button"
+                    disabled={draftsLoadingMore}
+                    onClick={() => void loadMoreDrafts()}
+                    type="button"
+                  >
+                    {draftsLoadingMore
+                      ? "Đang tải thêm…"
+                      : `Tải thêm bản nháp (còn ${draftsTotal - drafts.length})`}
+                  </button>
+                </div>
+              )}
             </div>
           </section>
           {reviewDraft && <DraftReviewPanel key={reviewDraft.document_version_id}
@@ -1620,10 +1658,10 @@ export function AdminPortal({
         </div>
       )}
 
-      {tab === "effectivity" && canReview && (
+      {tab === "effectivity" && (canReview || isSysAdmin) && (
         <>
-          <EffectivityReviewPanel accessToken={accessToken} />
-          <LabelReviewPanel accessToken={accessToken} />
+          <EffectivityReviewPanel accessToken={accessToken} canReviewProposals={canReview} />
+          {canReview && <LabelReviewPanel accessToken={accessToken} />}
         </>
       )}
 

@@ -32,6 +32,7 @@ from uuid import UUID, uuid4
 
 from ..audit import append_audit
 from ..audit_batch import AuditBatchWriter, AuditUnavailableError
+from ..effectivity.resolver import EXPIRED_STATUSES
 from ..effectivity.store import CLAUSE_LEVEL_WARNING, clause_view, load_effectivity
 from ..schemas import EffectivityView
 from ..vietnamese_nlp.unicode_norm import canonical_document_number, fold_text
@@ -183,6 +184,8 @@ class ResultSet:
     clearance_rank: int = 0
     publication_date_from: date | None = None
     publication_date_to: date | None = None
+    include_expired: bool = False
+    result_document_ids: frozenset[UUID] = frozenset()
 
 
 class ResultSetStore:
@@ -252,6 +255,8 @@ class ComprehensiveRequest:
     publication_date_to: date | None = None
     # Opt-in LLM query expansion (defaults to server setting, False for high concurrency).
     ai_expand: bool | None = None
+    # None = default by display (False for "default", True for "all"/"history").
+    include_expired: bool | None = None
 
 
 class ComprehensiveSearch:
@@ -309,20 +314,27 @@ class ComprehensiveSearch:
         # The exact channel matches every term it is given, so a question word that the
         # corpus never contains ("hiện nay", "là bao nhiêu") used to drop the whole exact
         # channel to zero.  Search the significant words analyze_terms kept instead.
-        if not parsed.document_number and not terms.empty:
+        if not parsed.document_number and not parsed.short_document_number and not terms.empty:
             significant = tuple(
                 token for segment in terms.segments for token in segment)
             if significant:
-                parsed = replace(parsed, terms=significant)
+                parsed = replace(parsed, terms=significant[:search_module.MAX_TERMS])
         as_of = request.as_of_date or date.today()
+        display = request.display if request.display in {"default", "all", "history"} \
+            else "default"
+        effective_include_expired = (
+            request.include_expired
+            if request.include_expired is not None
+            else (display != "default")
+        )
         channels = tuple(item for item in request.channels if item in CHANNELS) or CHANNELS
         query_vector: list[float] | None = None
         semantic_note: str | None = None
         cached_index: Any = None
         index_loaded = False
-        # L15: a bare document number is answered by the exact channel; embedding it
-        # only adds noise and latency.
-        bare_number = bool(parsed.document_number and terms.empty)
+        # L15: a bare document number (full or short "<Loại VB> <số>/<năm>") is answered
+        # by the exact channel; embedding it only adds noise and latency.
+        bare_number = bool((parsed.document_number or parsed.short_document_number) and terms.empty)
         if bare_number:
             channels = tuple(channel for channel in channels if channel == "exact") or ("exact",)
             concepts: list[dict[str, Any]] = []
@@ -357,6 +369,7 @@ class ComprehensiveSearch:
                     publication_date_to=request.publication_date_to,
                     category_ids=request.category_ids,
                     doc_types=request.doc_types,
+                    include_expired=effective_include_expired,
                 )
                 if allowed and (not request.classification_levels or rank_filter) else []
             )
@@ -364,6 +377,8 @@ class ComprehensiveSearch:
             ranked: dict[str, list[tuple[str, str]]] = {name: [] for name in CHANNELS}
             semantic_scores: dict[str, float] = {}
             channel_info: dict[str, dict[str, Any]] = {}
+            resolved_number_key = parsed.document_number or ""
+            short_matched_doc_numbers: set[str] = set()
             if versions and "exact" in channels:
                 exact_versions = versions
                 doc_number_filter = parsed.document_number or ""
@@ -375,6 +390,21 @@ class ComprehensiveSearch:
                         exact_versions = matched_versions
                     else:
                         doc_number_filter = ""
+                elif parsed.short_document_number:
+                    short_matches = await self.search._short_number_matched_versions(
+                        connection, versions, parsed.short_document_number,
+                        doc_type=parsed.inferred_doc_type,
+                    )
+                    if short_matches:
+                        exact_versions = [vid for vid, _ in short_matches]
+                        short_matched_doc_numbers = {
+                            canonical_document_number(num) for _, num in short_matches if num
+                        }
+                        if len(short_matched_doc_numbers) == 1:
+                            doc_number_filter = next(iter(short_matched_doc_numbers))
+                            resolved_number_key = doc_number_filter
+                        else:
+                            doc_number_filter = parsed.short_document_number
                 ranked["exact"], info = await self._exact(
                     connection, parsed, request, exact_versions, as_of,
                     phrase_only=request.mode == "phrase",
@@ -475,8 +505,36 @@ class ComprehensiveSearch:
             groups = await self._groups(connection, {item.document_id for item in fused},
                                         set(map(str, allowed)))
             assess_inputs = await self._fetch_assess_inputs(
-                connection, terms, fused, versions, number_key=parsed.document_number
+                connection, terms, fused, versions,
+                number_key=resolved_number_key or parsed.document_number,
             )
+            hidden_expired_probe = 0
+            if not effective_include_expired and not fused and allowed:
+                all_versions = await self.search._selected_version_ids(
+                    connection, allowed, as_of, classification_ranks=rank_filter,
+                    publication_date_from=request.publication_date_from,
+                    publication_date_to=request.publication_date_to,
+                    category_ids=request.category_ids,
+                    doc_types=request.doc_types,
+                    include_expired=True,
+                )
+                expired_only = [vid for vid in all_versions if vid not in set(versions)]
+                if expired_only:
+                    if parsed.document_number:
+                        hidden_expired_probe = len(
+                            await self.search._number_matched_version_ids(
+                                connection, expired_only, parsed.document_number
+                            )
+                        )
+                    elif parsed.short_document_number:
+                        hidden_expired_probe = len(
+                            await self.search._short_number_matched_versions(
+                                connection, expired_only, parsed.short_document_number,
+                                doc_type=parsed.inferred_doc_type,
+                            )
+                        )
+                    else:
+                        hidden_expired_probe = len(expired_only)
             max_result_rank = 0
             if eff_clearance >= 1 and fused:
                 doc_uuids = list({UUID(item.document_id) for item in fused})
@@ -490,9 +548,18 @@ class ComprehensiveSearch:
                 )
         assessed = await self._score_assess_inputs(
             assess_inputs, terms, fused, concepts,
-            number_key=parsed.document_number, query_text=parsed.original,
+            number_key=resolved_number_key or parsed.document_number,
+            query_text=parsed.original,
         )
-        await self._check_revision(self.search._pool, revision)
+        # If one or more documents matched a short doc number (e.g. "Thông tư 01/2024"
+        # across multiple ministries), promote their matched candidates to direct number matches.
+        if short_matched_doc_numbers and terms.empty:
+            for item in fused:
+                item.tier = "direct"
+                item.match = "number"
+        await self._check_mid_query_allowed(
+            principal_id, eff_clearance, frozenset(allowed), revision
+        )
         prefetched_rows = assess_inputs[1] if assess_inputs is not None else None
         rerank_started = time.perf_counter()
         ranking = await self._rerank(
@@ -502,13 +569,18 @@ class ComprehensiveSearch:
         )
         ranking["backend"] = "cross_encoder" if self.cross_encoder is not None else "llm"
         ranking["duration_ms"] = round((time.perf_counter() - rerank_started) * 1000, 1)
-        display = request.display if request.display in {"default", "all", "history"} \
-            else "default"
         single = display != "default" or as_of != date.today()
+        hidden_expired_clauses = 0
+        kept_fused: list[Candidate] = []
         for item in fused:
             view = clause_view(documents.get(item.document_id), nodes.get(item.node_id))
             item.status = view.status.value if view else "unknown"
             item.verification = view.verification.value if view else "not_found"
+            # Default: exclude wholly expired documents AND individually expired clauses
+            # of partially expired (modified) documents, while keeping suspended documents!
+            if not effective_include_expired and item.status in EXPIRED_STATUSES:
+                hidden_expired_clauses += 1
+                continue
             if single:
                 item.section = "all"
             elif item.status in TERMINAL:
@@ -517,6 +589,8 @@ class ComprehensiveSearch:
                 item.section = "verified_active"
             else:
                 item.section = "unverified"
+            kept_fused.append(item)
+        fused = kept_fused
         order = ["all"] if single else ["verified_active", "unverified", "terminated"]
         # Stable sort: exact/strong title matches on non-terminated documents rank first
         # (e.g. searching by a report's own title beats verified statutes that mention it),
@@ -537,6 +611,13 @@ class ComprehensiveSearch:
         )
         if fused:
             empty_message: str | None = None
+        elif not effective_include_expired and (
+            hidden_expired_probe > 0 or hidden_expired_clauses > 0
+        ):
+            empty_message = (
+                "Văn bản hoặc điều khoản khớp truy vấn đã hết hiệu lực toàn bộ hoặc bị thay thế. "
+                "Tích chọn 'Bao gồm văn bản đã hết hiệu lực' để xem."
+            )
         elif scope["documents_in_scope"] == 0 and not has_user_filters and not scope.get(
             "categories"
         ):
@@ -556,9 +637,18 @@ class ComprehensiveSearch:
                 f"({scope['documents_in_scope']} văn bản"
                 + (f", dữ liệu đến ngày {data_date:%d/%m/%Y}" if data_date else "") + ")."
             )
+        section_labels = {
+            **SECTION_LABELS,
+            "terminated": (
+                "Hết hiệu lực, bị thay thế, tạm ngưng"
+                if effective_include_expired
+                else "Tạm ngưng hiệu lực"
+            ),
+        }
         summary = {
             "scope": {**scope, "data_date": data_date.isoformat() if data_date else None,
-                      "as_of_date": as_of.isoformat()},
+                      "as_of_date": as_of.isoformat(),
+                      "include_expired": effective_include_expired},
             "channels": {name: {**channel_info.get(name, {}), "count": len(ranked[name]),
                                 "enabled": name in channels} for name in CHANNELS},
             "totals": {"clauses": len(fused),
@@ -567,14 +657,20 @@ class ComprehensiveSearch:
                        "only_concept": only["concept"]},
             "ranking": ranking,
             "concepts": concepts,
-            "understood": {"phrases": terms.phrases, "mode": parsed.mode},
+            "understood": {
+                "phrases": terms.phrases,
+                "mode": parsed.mode,
+                "trimmed_terms": parsed.trimmed_terms,
+            },
             "tiers": {name: sum(1 for item in fused if item.tier == name)
                       for name in ("direct", "related", "weak", "unscored")},
             "relevance_scored": assessed,
-            "sections": [{"key": key, "label": SECTION_LABELS[key],
+            "sections": [{"key": key, "label": section_labels[key],
                           "count": sum(1 for item in fused if item.section == key),
-                          "collapsed": key == "terminated"} for key in order],
+                          "collapsed": key == "terminated" and effective_include_expired}
+                         for key in order],
             "display": "all" if single else "default",
+            "include_expired": effective_include_expired,
             "empty_message": empty_message,
             "clause_level_warning": CLAUSE_LEVEL_WARNING if any(
                 not view.clause_level_reviewed for view in documents.values()) else None,
@@ -589,6 +685,8 @@ class ComprehensiveSearch:
             clearance_rank=max(0, eff_clearance),
             publication_date_from=request.publication_date_from,
             publication_date_to=request.publication_date_to,
+            include_expired=effective_include_expired,
+            result_document_ids=frozenset(UUID(item.document_id) for item in fused),
         )
         distinct_doc_ids = list(dict.fromkeys(item.document_id for item in fused))[:50]
         await self._audit(
@@ -800,6 +898,7 @@ class ComprehensiveSearch:
                     connection, allowed, result_set.as_of,
                     publication_date_from=result_set.publication_date_from,
                     publication_date_to=result_set.publication_date_to,
+                    include_expired=result_set.include_expired,
                 )
                 if allowed and window else []
             )
@@ -808,7 +907,7 @@ class ComprehensiveSearch:
                     _HYDRATE_SQL, [UUID(item.node_id) for item in window], versions,
                 )
             } if versions else {}
-            await self._check_revision(connection, result_set.lookup_revision)
+            await self._check_current(connection, result_set)
             return rows
 
     async def assert_current(self, principal_id: UUID, result_set: ResultSet) -> None:
@@ -818,14 +917,38 @@ class ComprehensiveSearch:
             principal_id, clearance_rank=result_set.clearance_rank
         ) as connection:
             await self._check_current(connection, result_set)
-            await self._check_revision(connection, result_set.lookup_revision)
 
     async def _check_current(self, connection: Any, result_set: ResultSet) -> list[UUID]:
-        await self._check_revision(connection, result_set.lookup_revision)
         allowed = await self.search._allowed_document_ids(connection)
-        if frozenset(allowed) != result_set.allowed_documents:
+        current_allowed = frozenset(allowed)
+        # Bug #5 fix: never expire an active result set merely because an unrelated new
+        # document was approved concurrently (allowed only grew). Still fail-closed with
+        # 410 RESULT_SET_EXPIRED whenever any previously allowed document is revoked,
+        # suspended, deleted, or retired!
+        if not result_set.allowed_documents.issubset(current_allowed):
             raise SearchQueryError("RESULT_SET_EXPIRED", 410)
+        if await lookup_revision(connection) != result_set.lookup_revision:
+            if result_set.result_document_ids and not result_set.result_document_ids.issubset(
+                current_allowed
+            ):
+                raise SearchQueryError("RESULT_SET_EXPIRED", 410)
         return allowed
+
+    async def _check_mid_query_allowed(
+        self,
+        principal_id: UUID,
+        clearance_rank: int,
+        initial_allowed: frozenset[UUID],
+        expected_revision: int,
+    ) -> None:
+        if await lookup_revision(self.search._pool) == expected_revision:
+            return
+        async with self._connection(
+            principal_id, clearance_rank=max(0, clearance_rank)
+        ) as connection:
+            current_allowed = frozenset(await self.search._allowed_document_ids(connection))
+        if not initial_allowed.issubset(current_allowed):
+            raise SearchQueryError("RESULT_SET_EXPIRED", 410)
 
     @staticmethod
     async def _check_revision(connection: Any, expected: int) -> None:
