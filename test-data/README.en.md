@@ -34,3 +34,5 @@ python scripts/import_official_corpus.py --apply --approve    # (chỉ dữ li�
 ```
 
 `--apply` only creates a draft submitted by the `curator` account. It does not approve on its own. `--approve` approves with the `reviewer` account under the current approval rules and writes in the log that this is trial data. Running it again does not import duplicates (PDF hashes are compared). A category that an administrator has deleted is not created again.
+
+> **31 Vietnamese document categories:** Starting with migration `0029`, `scripts/import_official_corpus.py` supports all **31 standard Vietnamese folders** (`Hien_phap/`, `Bo_luat/`, `Luat/`… through `Van_ban_hop_nhat/`, `Cong_dien/`, `Cong_van/`, `Thong_bao/`, `Ket_luan/`, `Ke_hoach/`…). For older corpora where documents were grouped into `CAC_LOAI_VAN_BAN_KHAC`, run `python scripts/sync_vietnam_categories.py` (dry-run) and then `--apply` to create missing standard categories, inherit ACL grants, and reclassify documents cleanly.

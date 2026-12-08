@@ -37,3 +37,5 @@ python scripts/import_official_corpus.py --apply --approve    # (chỉ dữ li�
 `--apply` chỉ tạo bản nháp do tài khoản `curator` gửi; không tự duyệt. `--approve` duyệt bằng tài khoản
 `reviewer` theo đúng quy tắc duyệt hiện hành và ghi vào nhật ký rằng đây là dữ liệu thử. Chạy lại không
 nạp trùng (so mã băm PDF). Danh mục đã bị quản trị viên xóa không bị tạo lại.
+
+> **Mở rộng 31 loại văn bản chuẩn Việt Nam:** Từ đợt nâng cấp `0029`, `scripts/import_official_corpus.py` hỗ trợ đủ **31 thư mục chuẩn** (từ `Hien_phap/`, `Bo_luat/`, `Luat/`… tới `Van_ban_hop_nhat/`, `Cong_dien/`, `Cong_van/`, `Thong_bao/`, `Ket_luan/`, `Ke_hoach/`…). Nếu kho đã nạp trước đó có văn bản nằm dồn trong `CAC_LOAI_VAN_BAN_KHAC`, chạy `python scripts/sync_vietnam_categories.py` (xem trước) rồi `--apply` để tạo đủ danh mục chuẩn, kế thừa quyền ACL và tách văn bản về đúng danh mục.
