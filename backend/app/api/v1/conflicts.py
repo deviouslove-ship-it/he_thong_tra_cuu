@@ -70,7 +70,7 @@ class CreateConflictScanRequest(BaseModel):
     request_id: str = Field(min_length=8, max_length=64)
     document_ids: list[UUID] = Field(default_factory=list)
     category_id: UUID | None = None
-    doc_types: list[str] = Field(default_factory=list, max_length=30)
+    doc_types: list[str] = Field(default_factory=list, max_length=50)
     taxonomy_codes: list[str] = Field(default_factory=list, max_length=50)
     as_of_date: date | None = None
     include_expired: bool = False

@@ -1,13 +1,13 @@
 # Runbook — Tìm kiếm văn bản và truy xuất căn cứ cho chat
 
-Cập nhật 08/12/2026 (baseline Search v1 ngày 05/11/2026, đồng bộ cấu hình & schema `0001`–`0028`). Áp dụng cho `GET /api/v1/search`, `GET /api/v1/search/approximate`, `POST /api/v1/search/comprehensive`, trang “Tìm kiếm văn bản” và bước truy xuất căn cứ của chat. Các bất biến kiến trúc được kiểm tra tự động qua `scripts/validate_architecture_invariants.py`.
+Cập nhật 08/12/2026 (baseline Search v1 ngày 05/11/2026, đồng bộ cấu hình & schema `0001`–`0029`). Áp dụng cho `GET /api/v1/search`, `GET /api/v1/search/approximate`, `POST /api/v1/search/comprehensive`, trang “Tìm kiếm văn bản” và bước truy xuất căn cứ của chat. Các bất biến kiến trúc được kiểm tra tự động qua `scripts/validate_architecture_invariants.py`.
 
 ## 1. Điều kiện tiên quyết
 
 - PostgreSQL chạy, migration tự áp dụng khi backend khởi động (`apply_migrations`). Kiểm:
 
 ```sql
-SELECT name FROM schema_migrations ORDER BY name;      -- 0001 … 0028 (Search v1: 0006, 0007; RLS & perf: 0024–0027; hết hiệu lực: 0028)
+SELECT name FROM schema_migrations ORDER BY name;      -- 0001 … 0029 (Search v1: 0006, 0007; RLS & perf: 0024–0027; hết hiệu lực: 0028; thứ bậc VN: 0029)
 SELECT indexname FROM pg_indexes WHERE tablename = 'document_nodes';
 -- phải có document_nodes_search_word_gin, document_nodes_search_folded_gin và các chỉ mục stored tsvector của 0026
 -- và 0028: document_effective_intervals_expired_idx, node_effective_intervals_expired_idx, effectivity_snapshot_revisions_active_idx
@@ -71,7 +71,7 @@ Giới hạn và cơ chế trong mã:
   số hiệu (kèm Điều nếu có), “Điều N” (khi không có số hiệu khớp), đủ từ khóa (có dấu và
   không dấu), tiêu đề văn bản; kênh “một trong các từ” và nhãn bản ghi cũ chỉ chạy khi thiếu.
 - Cụm nghi vấn phổ quát (“là gì”, “như thế nào”, “bao nhiêu phần trăm”, “bao lâu”…) được loại khi tách cụm trong `relevance.py`, đồng thời giữ nguyên từ ghép tiếng Việt (không cắt cứng trên `"không"`, `"bị"`, `"cho"`); phần Điều/khoản/điểm và số hiệu được tách khỏi từ khóa khi đã có kênh riêng.
-- Trích đoạn tóm tắt (`chat_answer.py`) nhận diện cả tỷ lệ `%` nguyên và thập phân, ưu tiên số liệu gắn với chủ thể câu hỏi, chỉ trượt cửa sổ số liệu khi câu hỏi hỏi số liệu, ưu tiên điều hiệu lực/thay thế khi hỏi về hiệu lực, lọc dòng chấm biểu mẫu và chỉ bật cảnh báo *"chưa xác minh hiệu lực"* với 8 loại văn bản quy phạm. Mặc định (`include_expired=false`) loại văn bản `repealed`/`replaced` và ẩn điều khoản `repealed` trong văn bản hết hiệu lực một phần, đồng thời giữ văn bản `suspended` có nhãn cảnh báo rõ và xếp sau văn bản còn hiệu lực; khi người dùng bật `include_expired=true`, văn bản hết hiệu lực được đưa vào truy xuất và gắn nhãn rõ.
+- Trích đoạn tóm tắt (`chat_answer.py`) nhận diện cả tỷ lệ `%` nguyên và thập phân, ưu tiên số liệu gắn với chủ thể câu hỏi, chỉ trượt cửa sổ số liệu khi câu hỏi hỏi số liệu, ưu tiên điều hiệu lực/thay thế khi hỏi về hiệu lực, lọc dòng chấm biểu mẫu và chỉ bật cảnh báo *"chưa xác minh hiệu lực"* với 11 loại văn bản quy phạm. Mặc định (`include_expired=false`) loại văn bản `repealed`/`replaced` và ẩn điều khoản `repealed` trong văn bản hết hiệu lực một phần, đồng thời giữ văn bản `suspended` có nhãn cảnh báo rõ và xếp sau văn bản còn hiệu lực; khi người dùng bật `include_expired=true`, văn bản hết hiệu lực được đưa vào truy xuất và gắn nhãn rõ.
 
 ## 4. Vận hành
 
@@ -192,6 +192,6 @@ Case `approved_by=null` bị tách vào `hucau_metrics`; không có case duyệt
 
 - Duyệt Gold [Không triển khai – xem ADR-010], chốt p95 trên máy đích; định nghĩa `exact_phrase_precision` (tử số: khoản
   gắn `exact_phrase` có đúng cụm từ; mẫu số: tổng khoản gắn `exact_phrase`; ca âm = 0).
-- Danh mục `doc_type` đã được chuẩn hóa tập trung gồm **19 loại** tại `backend/app/documents/doc_types.py` và `frontend/src/components/documentDisplay.ts` (gồm 8 loại quy phạm có cảnh báo hiệu lực và 11 loại hành chính/điều hành/hợp nhất); các bản ghi cũ dạng free-text vẫn hiển thị an toàn qua nhãn fallback.
+- Danh mục `doc_type` đã được chuẩn hóa tập trung gồm **31 loại chuẩn hệ thống văn bản Việt Nam** tại `backend/app/documents/doc_types.py` và `frontend/src/components/documentDisplay.ts` (gồm 11 loại VBQPPL có cảnh báo hiệu lực, 3 loại điều hành/hợp nhất và 17 loại hành chính/văn bản Đảng/nội bộ); các bản ghi cũ dạng free-text vẫn hiển thị an toàn qua nhãn fallback.
 - OCR cho PDF scan (đã nối Tesseract OCR kèm rà soát từng trang ở migration `0015_ocr_page_review.sql` và `documents/ocr.py` từ 08/11/2026); highlight bbox trong PDF (**[Không triển khai]** — trình xem mở đúng trang PDF kèm trích đoạn nguyên văn).
 - Rate limit tìm kiếm đã hỗ trợ store dùng chung RAM-only qua `EVIDENCE_STATE_STORE_URL` (Valkey/Redis tắt RDB/AOF); `ResultSetStore`, phiên chat và trạng thái tổng hợp giữ trong RAM từng worker và được định tuyến cố định bằng sticky cookie (`lb_policy cookie` trong `deploy/r760-production/Caddyfile.example`) khi chạy nhiều worker; semaphore giới hạn đồng thời tại chỗ và cooldown 60 s của model `unreachable` vẫn tính theo từng process.

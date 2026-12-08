@@ -16,10 +16,11 @@ from datetime import date
 from ..vietnamese_nlp.unicode_norm import canonical_document_number, unicode_nfc
 
 TYPE_WORDS: dict[str, str] = {
-    "bộ luật": "law", "luật": "law", "pháp lệnh": "ordinance", "nghị quyết": "resolution",
-    "nghị định": "decree", "thông tư liên tịch": "joint_circular", "thông tư": "circular",
-    "quyết định": "decision", "chỉ thị": "directive", "văn bản hợp nhất": "consolidated",
-    "công văn": "official_letter",
+    "hiến pháp": "constitution", "bộ luật": "law", "luật": "law", "pháp lệnh": "ordinance",
+    "sắc lệnh": "decree_law", "lệnh": "order", "nghị quyết liên tịch": "joint_resolution",
+    "nghị quyết": "resolution", "nghị định": "decree", "thông tư liên tịch": "joint_circular",
+    "thông tư": "circular", "quyết định": "decision", "chỉ thị": "directive",
+    "văn bản hợp nhất": "consolidated", "công điện": "telegram", "công văn": "official_letter",
 }
 _TYPE_ALT = "|".join(
     sorted((re.escape(word) for word in TYPE_WORDS), key=len, reverse=True)

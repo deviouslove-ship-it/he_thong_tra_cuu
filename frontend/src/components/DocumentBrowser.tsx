@@ -12,6 +12,8 @@ import type {
   BrowseDocumentItem,
   RelatedDocumentItem,
 } from "../types";
+import { DOC_TYPE_GROUPS, groupCategories } from "./categoryGroups";
+import { getDocTypeGroupKey, getDocTypeIcon } from "./categoryIcons";
 import { DOC_TYPE_LABELS, formatVnDate } from "./documentDisplay";
 import { STATUS_LABELS } from "./effectivityLabels";
 
@@ -315,10 +317,14 @@ export function DocumentBrowser({
             value={effectiveDocType}
           >
             <option value="">Tất cả loại văn bản</option>
-            {Object.entries(DOC_TYPE_LABELS).map(([value, label]) => (
-              <option key={value} value={value}>
-                {label}
-              </option>
+            {DOC_TYPE_GROUPS.map((group) => (
+              <optgroup key={group.key} label={group.label}>
+                {group.options.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {opt.label}
+                  </option>
+                ))}
+              </optgroup>
             ))}
           </select>
         </label>
@@ -333,10 +339,14 @@ export function DocumentBrowser({
               value={categoryId}
             >
               <option value="">Tất cả danh mục</option>
-              {categories.map((cat) => (
-                <option key={cat.id} value={cat.id}>
-                  {cat.name}
-                </option>
+              {groupCategories(categories).map((group) => (
+                <optgroup key={group.key} label={group.label}>
+                  {group.items.map((cat) => (
+                    <option key={cat.id} value={cat.id}>
+                      {cat.name}
+                    </option>
+                  ))}
+                </optgroup>
               ))}
             </select>
           </label>
@@ -413,9 +423,15 @@ export function DocumentBrowser({
                         {isSelected ? " (Đã chọn)" : ""}
                       </strong>
                       <span>{item.title}</span>
-                      <small>
-                        {DOC_TYPE_LABELS[item.doc_type] ?? item.doc_type}
-                        {item.relation_reason ? ` · ${item.relation_reason}` : ""}
+                      <small className="doc-browser-type-line" data-group={getDocTypeGroupKey(item.doc_type)}>
+                        {(() => {
+                          const TypeIcon = getDocTypeIcon(item.doc_type);
+                          return <TypeIcon aria-hidden="true" className="doc-type-inline-icon" size={13} strokeWidth={1.85} />;
+                        })()}
+                        <span>
+                          {DOC_TYPE_LABELS[item.doc_type] ?? item.doc_type}
+                          {item.relation_reason ? ` · ${item.relation_reason}` : ""}
+                        </span>
                       </small>
                     </button>
                   </li>
@@ -461,9 +477,15 @@ export function DocumentBrowser({
                         {isSelected ? " (Đã chọn)" : ""}
                       </strong>
                       <span>{doc.display_title ?? doc.title}</span>
-                      <small>
-                        {DOC_TYPE_LABELS[doc.doc_type] ?? doc.doc_type}
-                        {doc.issuing_body ? ` · ${doc.issuing_body}` : ""}
+                      <small className="doc-browser-type-line" data-group={getDocTypeGroupKey(doc.doc_type)}>
+                        {(() => {
+                          const TypeIcon = getDocTypeIcon(doc.doc_type);
+                          return <TypeIcon aria-hidden="true" className="doc-type-inline-icon" size={13} strokeWidth={1.85} />;
+                        })()}
+                        <span>
+                          {DOC_TYPE_LABELS[doc.doc_type] ?? doc.doc_type}
+                          {doc.issuing_body ? ` · ${doc.issuing_body}` : ""}
+                        </span>
                       </small>
                     </button>
                   </li>
@@ -507,8 +529,12 @@ export function DocumentBrowser({
                           {item.document_number ?? item.title}
                           {isSelected ? " (Đã chọn)" : ""}
                         </strong>
-                        <span className="tag">
-                          {DOC_TYPE_LABELS[item.doc_type] ?? item.doc_type}
+                        <span className="tag doc-type-tag" data-group={getDocTypeGroupKey(item.doc_type)}>
+                          {(() => {
+                            const TypeIcon = getDocTypeIcon(item.doc_type);
+                            return <TypeIcon aria-hidden="true" className="doc-type-inline-icon" size={12} strokeWidth={1.9} />;
+                          })()}
+                          <span>{DOC_TYPE_LABELS[item.doc_type] ?? item.doc_type}</span>
                         </span>
                         {item.effective_status &&
                           (item.effective_status === "suspended" ||

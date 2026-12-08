@@ -630,28 +630,41 @@ def test_doc_types_central_catalog_and_effectivity_warning_scope() -> None:
         requires_effectivity_warning,
     )
 
-    for code in ("law", "code", "ordinance", "decree_law", "decree", "circular",
-                 "joint_circular", "decision"):
+    for code in ("constitution", "code", "law", "ordinance", "decree_law", "order",
+                 "joint_resolution", "decree", "circular", "joint_circular", "decision"):
         assert requires_effectivity_warning(code) is True, code
 
-    for code in ("resolution", "directive", "consolidated", "official_letter",
-                 "report", "plan", "proposal", "notice", "guideline", "minutes", "other", None):
+    for code in ("resolution", "directive", "consolidated", "conclusion", "regulation",
+                 "statute", "charter", "program", "scheme", "action_plan", "plan",
+                 "telegram", "communique", "official_letter", "notice", "guideline",
+                 "report", "proposal", "minutes", "other", None):
         assert requires_effectivity_warning(code) is False, code
 
+    assert prompt_family_for("constitution") == "normative"
+    assert prompt_family_for("joint_resolution") == "normative"
     assert prompt_family_for("resolution") == "normative"
     assert prompt_family_for("consolidated") == "normative"
+    assert prompt_family_for("telegram") == "administrative"
+    assert prompt_family_for("conclusion") == "administrative"
     assert prompt_family_for("report") == "administrative"
     assert prompt_family_for("plan") == "administrative"
     assert prompt_family_for("official_letter") == "administrative"
 
-    # Guard against province code "-SL" being misread as Sắc lệnh when another type is present.
+    # Guard against sub-unit/province suffixes ("-SL", "-PL") being misread as doc types.
     assert doc_type_from_number("12/2026/QĐ-UBND-SL") == "decision"
+    assert doc_type_from_number("10610/VPCP-PL") == "official_letter"
+    assert doc_type_from_number("12394/VPCP-PL") == "official_letter"
     assert doc_type_from_number("45/BC-SL") == "report"
     assert doc_type_from_number("12/BC-TTg") == "report"
     assert doc_type_from_number("10/SL") == "decree_law"
+    assert doc_type_from_number("01/2025/L-CTN") == "order"
+    assert doc_type_from_number("01/2025/NQLT-UBTVQH-CP-ĐCTUBTWMTTQVN") == "joint_resolution"
+    assert doc_type_from_number("64/CĐ-TTg") == "telegram"
+    assert doc_type_from_number("120-KL/TW") == "conclusion"
     assert doc_type_from_number("18/KH-UBND") == "plan"
     assert doc_type_from_number("25/TTr-BTC") == "proposal"
     assert doc_type_from_number("99/TB-VPCP") == "notice"
+    assert doc_type_from_number("589/TB-_VPCP") == "notice"
     assert doc_type_from_number("04/HD-BNV") == "guideline"
     assert doc_type_from_number("02/BB-HĐ") == "minutes"
 

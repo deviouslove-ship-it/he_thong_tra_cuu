@@ -24,6 +24,7 @@ import {
 import { AiInterpretation } from "../components/AiInterpretation";
 import { ClassificationBanner } from "../components/ClassificationBadge";
 import { DocumentCard } from "../components/DocumentCard";
+import { GroupedCategoryPicker } from "../components/GroupedCategoryPicker";
 import { PageTextPanel } from "../components/PageTextPanel";
 import {
   detectPageTextIntent,
@@ -1241,12 +1242,6 @@ export function EvidenceChat({
     }
   }
 
-  function toggleCategory(id: string) {
-    setSelectedCategories((prev) =>
-      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id],
-    );
-  }
-
   const scopeLabel =
     scopeMode === "ALL_AUTHORIZED"
       ? prefsEnabled && defaultCategoryIds.length > 0
@@ -1398,20 +1393,18 @@ export function EvidenceChat({
                       onChange={() => setScopeMode("SELECTED")}
                       type="radio"
                     />{" "}
-                    Chọn danh mục
+                    Chọn danh mục{selectedCategories.length > 0 ? ` (${selectedCategories.length})` : ""}
                   </label>
                   {scopeMode === "SELECTED" && (
-                    <div className="category-pills">
-                      {categories.map((cat) => (
-                        <label className="fact-chip" key={cat.id}>
-                          <input
-                            checked={selectedCategories.includes(cat.id)}
-                            onChange={() => toggleCategory(cat.id)}
-                            type="checkbox"
-                          />
-                          <span>{cat.name}</span>
-                        </label>
-                      ))}
+                    <div className="chat-category-picker-wrap">
+                      <GroupedCategoryPicker
+                        categories={categories}
+                        compact
+                        maxHeight={210}
+                        onChange={setSelectedCategories}
+                        selectedIds={selectedCategories}
+                        showDocCounts
+                      />
                     </div>
                   )}
                 </div>

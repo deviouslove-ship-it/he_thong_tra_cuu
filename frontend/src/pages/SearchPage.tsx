@@ -9,12 +9,12 @@ import {
   runComprehensiveSearch,
   type ComprehensiveResult,
 } from "../api/client";
+import { DOC_TYPE_GROUPS } from "../components/categoryGroups";
 import { CLASSIFICATION_OPTIONS } from "../components/classification";
 import { ClassificationBanner } from "../components/ClassificationBadge";
 import { DocumentCard } from "../components/DocumentCard";
+import { GroupedCategoryPicker } from "../components/GroupedCategoryPicker";
 import {
-  DOC_TYPE_CODES,
-  DOC_TYPE_LABELS,
   formatVnDate,
   fromSearchDocument,
   fromSearchItem,
@@ -47,7 +47,6 @@ const KIND_OPTIONS: Array<{ value: SearchKind; label: string; hint: string }> = 
     hint: "Điều khoản chứa nguyên vẹn cụm từ đã nhập (có hoặc không dấu).",
   },
 ];
-const DOC_TYPE_OPTIONS = DOC_TYPE_CODES;
 const RELEVANT_TIERS = ["direct", "related", "unscored"];
 const PAGE_SIZE = 10;
 const PAGE_SIZE_OPTIONS = [5, 10, 20, 50] as const;
@@ -452,22 +451,14 @@ export function SearchPage({
               {categories.length > 0 && (
                 <fieldset className="search-filter-field search-filter-categories">
                   <legend>Danh mục</legend>
-                  <div className="category-pills">
-                    {categories.map((category) => (
-                      <label className="fact-chip" key={category.id}>
-                        <input
-                          checked={form.categoryIds.includes(category.id)}
-                          onChange={() => update({
-                            categoryIds: form.categoryIds.includes(category.id)
-                              ? form.categoryIds.filter((id) => id !== category.id)
-                              : [...form.categoryIds, category.id],
-                          })}
-                          type="checkbox"
-                        />
-                        <span>{category.name}</span>
-                      </label>
-                    ))}
-                  </div>
+                  <GroupedCategoryPicker
+                    categories={categories}
+                    compact
+                    maxHeight={260}
+                    onChange={(nextIds) => update({ categoryIds: nextIds })}
+                    selectedIds={form.categoryIds}
+                    showDocCounts
+                  />
                 </fieldset>
               )}
               <label className="field-label">
@@ -475,8 +466,12 @@ export function SearchPage({
                 <select onChange={(event) => update({ docType: event.target.value })}
                         value={form.docType}>
                   <option value="">Tất cả loại văn bản</option>
-                  {DOC_TYPE_OPTIONS.map((value) => (
-                    <option key={value} value={value}>{DOC_TYPE_LABELS[value]}</option>
+                  {DOC_TYPE_GROUPS.map((group) => (
+                    <optgroup key={group.key} label={group.label}>
+                      {group.options.map((opt) => (
+                        <option key={opt.value} value={opt.value}>{opt.label}</option>
+                      ))}
+                    </optgroup>
                   ))}
                 </select>
               </label>

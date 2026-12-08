@@ -84,6 +84,8 @@ async def test_auth_admin_review_and_audit_flow_on_postgresql(tmp_path: Path) ->
                 "0025_perf_auth_rls_triggers.sql",
                 "0026_search_tsvector_and_df_cache.sql",
                 "0027_corpus_term_df_refresh.sql",
+                "0028_expired_documents_and_expiry_reports.sql",
+                "0029_vietnam_document_hierarchy_rules.sql",
             ]
             assert await apply_migrations(conn) == []
 

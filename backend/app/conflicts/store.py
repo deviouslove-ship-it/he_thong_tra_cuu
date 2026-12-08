@@ -14,6 +14,7 @@ import asyncpg
 from ..audit import append_audit
 from ..auth_acl.policy import Permission, Principal
 from ..config import Settings
+from ..documents.doc_types import DOC_TYPE_BY_CODE
 from ..effectivity.service import can_review
 from ..storage.authorized_search import ALLOWED_DOCUMENTS_SQL
 from ..storage.security_context import (
@@ -37,21 +38,7 @@ _ALLOWED_SEVERITIES = frozenset({"high", "medium", "low"})
 _ALLOWED_REVIEW_STATUSES = frozenset(
     {"pending", "confirmed", "dismissed", "linked_amendment"}
 )
-_ALLOWED_DOC_TYPES = frozenset(
-    {
-        "code",
-        "law",
-        "ordinance",
-        "resolution",
-        "decree",
-        "joint_circular",
-        "circular",
-        "decision",
-        "directive",
-        "consolidated",
-        "other",
-    }
-)
+_ALLOWED_DOC_TYPES = frozenset(DOC_TYPE_BY_CODE)
 _RULE_CODE_RE = re.compile(r"^[A-Za-z0-9_.-]{1,100}$")
 
 

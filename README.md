@@ -115,12 +115,12 @@ quyền hay trạng thái duyệt.
 - **Rà soát mâu thuẫn, chồng chéo & thứ bậc hiệu lực**: quét trực tiếp 2–20 văn bản hoặc 1 danh mục
   được cấp quyền; phát hiện trái ngược tiềm ẩn, chồng chéo, ngoại lệ/chi tiết hóa và quan hệ sửa
   đổi đã ghi nhận; đánh giá thứ bậc hiệu lực tham khảo từ bảng quy tắc `legal_authority_rules`
-  (23 quy tắc VBQPPL mặc định và quy tắc cơ quan nội bộ) kèm giải thích *lex superior / posterior /
+  (36 quy tắc VBQPPL & hành chính mặc định từ `0018` + `0029`, và quy tắc cơ quan nội bộ) kèm giải thích *lex superior / posterior /
   specialis*; tùy chọn phân tích AI chạy nền theo hàng đợi (`ConflictScanWorker`) qua mô hình AI cục bộ / LAN đã phân công. Mọi phát hiện đều mang tính gợi ý tham khảo và
   cần chuyên viên thẩm định.
 - **Admin Portal**: [Quản lý văn bản](docs/HUONG_DAN_SU_DUNG_VA_CAU_HINH_AI.md#quản-lý-văn-bản)
   hỗ trợ tìm/lọc, chi tiết, lịch sử phiên bản, sửa OCR, tạm ngừng và xóa mềm theo quyền.
-  Cổng quản trị còn có tài liệu & duyệt nguồn (19 loại văn bản tập trung gồm cả nhóm quy phạm và văn bản hành chính như Báo cáo, Kế hoạch, Tờ trình, Thông báo, Hướng dẫn, Biên bản; hỗ trợ phân trang **Tải thêm bản nháp** với tổng đếm `X-Total-Count` và **Xác nhận tất cả tác vụ mở** 2 bước có cảnh báo trang OCR rỗng), danh mục,
+  Cổng quản trị còn có tài liệu & duyệt nguồn (31 loại văn bản chuẩn Việt Nam gồm đủ nhóm quy phạm và hành chính/Đảng như Hiến pháp, Lệnh, Nghị quyết liên tịch, Công điện, Kết luận, Quy định, Quy chế, Chương trình, Đề án, Kế hoạch, Báo cáo, Tờ trình, Thông báo, Hướng dẫn, Biên bản; hỗ trợ đồng bộ danh mục qua `scripts/sync_vietnam_categories.py`, phân trang **Tải thêm bản nháp** với tổng đếm `X-Total-Count` và **Xác nhận tất cả tác vụ mở** 2 bước có cảnh báo trang OCR rỗng), danh mục,
   tài khoản RBAC/ABAC, **Hiệu lực văn bản** (cho phép `REVIEWER`/`SYS_ADMIN` đánh dấu/thu hồi hết hiệu lực toàn bộ không giới hạn ngày kết thúc, lọc văn bản nhanh và duyệt hàng đợi **Đề xuất báo hết hiệu lực** từ người dùng), **Thẩm định mâu thuẫn** (hiển thị trong Admin Portal cho `REVIEWER` —
   Kiểm duyệt viên; endpoint hậu kiểm của backend cũng nhận `CURATOR`/`REVIEWER` qua
   `require_document_reviewer` — để xác nhận/bỏ qua và tạo đề xuất sửa đổi luôn ở trạng thái
@@ -140,9 +140,9 @@ quyền hay trạng thái duyệt.
 - **Tách văn bản hết hiệu lực & quan hệ hiệu lực cấp Điều/Khoản/Điểm**: mặc định toàn app (Hỏi đáp, Tìm kiếm, Diễn giải AI, So sánh/Duyệt kho/Gợi ý liên quan và Rà soát mâu thuẫn) tách các văn bản hết hiệu lực toàn bộ (`repealed` / `replaced`) và ẩn từng điều khoản `repealed` trong văn bản hết hiệu lực một phần, đồng thời giữ văn bản **Tạm ngưng hiệu lực** (`suspended`) có nhãn rõ và xếp sau văn bản còn hiệu lực; người dùng có thể tích **Bao gồm văn bản đã hết hiệu lực** khi cần hoặc gửi **Đề xuất báo hết hiệu lực** cho `REVIEWER`/`SYS_ADMIN` thẩm định (tăng tốc bởi các chỉ mục bán phần ở migration `0028`). Hỗ trợ đề xuất thay thế, sửa đổi, bổ sung và bãi bỏ;
   người có quyền duyệt xác nhận quan hệ và ngày áp dụng riêng của từng mục. Quan hệ thay thế có
   thể mang ngày hiệu lực lùi về trước; tra cứu theo thời điểm dùng ngày áp dụng đó. Cảnh báo
-  *"hiệu lực chưa được xác minh"* chỉ hiển thị cho **8 loại văn bản quy phạm** (`Luật`, `Bộ luật`,
-  `Pháp lệnh`, `Sắc lệnh`, `Nghị định`, `Thông tư`, `Thông tư liên tịch`, `Quyết định`); các loại
-  hành chính, `Nghị quyết`, `Chỉ thị`, `Văn bản hợp nhất` không hiện cảnh báo chưa xác minh nhưng
+  *"hiệu lực chưa được xác minh"* chỉ hiển thị cho **11 loại văn bản quy phạm** (`Hiến pháp`, `Bộ luật`,
+  `Luật`, `Pháp lệnh`, `Sắc lệnh`, `Lệnh`, `Nghị quyết liên tịch`, `Nghị định`, `Thông tư`, `Thông tư liên tịch`, `Quyết định`); các loại
+  hành chính/Đảng, `Nghị quyết`, `Chỉ thị`, `Văn bản hợp nhất` không hiện cảnh báo chưa xác minh nhưng
   vẫn cảnh báo nếu bị đánh dấu đã bãi bỏ/thay thế/tạm ngưng.
 - **Bảo mật truyền tải & 100% Web LAN (`ADR-012`)**: mọi bản triển khai mạng LAN bắt buộc HTTPS (TLS 1.2+) kèm HSTS và chặn truy cập HTTP (`426 HTTPS_REQUIRED`), hỗ trợ CA nội bộ tự tạo (`tools\Trust-LAN-CA.bat`) hoặc chứng chỉ PEM cơ quan; đã gỡ bỏ hoàn toàn vỏ desktop Windows Tauri (`src-tauri/`).
 - **Phân cấp độ mật & phân quyền tra cứu**: 4 bậc độ mật (`0 = Thường`, `1 = Mật`, `2 = Tối mật`, `3 = Tuyệt mật`) với hạn hiệu lực clearance, lọc *No Read Up* trên mọi kênh tìm kiếm/hỏi đáp/so sánh/rà soát mâu thuẫn/hiệu lực, PostgreSQL `ROW LEVEL SECURITY`, mã hóa tệp nguồn `AES-256-GCM` và ngưỡng `EVIDENCE_MAX_AI_CLASSIFICATION_RANK`.

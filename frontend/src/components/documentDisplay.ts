@@ -51,23 +51,35 @@ export interface DocView {
 }
 
 export const DOC_TYPE_LABELS: Record<string, string> = {
-  law: "Luật",
+  constitution: "Hiến pháp",
   code: "Bộ luật",
+  law: "Luật",
   ordinance: "Pháp lệnh",
   decree_law: "Sắc lệnh",
+  order: "Lệnh",
   resolution: "Nghị quyết",
+  joint_resolution: "Nghị quyết liên tịch",
   decree: "Nghị định",
   circular: "Thông tư",
   joint_circular: "Thông tư liên tịch",
   decision: "Quyết định",
   directive: "Chỉ thị",
   consolidated: "Văn bản hợp nhất",
-  official_letter: "Công văn",
-  report: "Báo cáo",
+  conclusion: "Kết luận",
+  regulation: "Quy định",
+  statute: "Quy chế",
+  charter: "Điều lệ",
+  program: "Chương trình",
+  scheme: "Đề án",
+  action_plan: "Phương án",
   plan: "Kế hoạch",
-  proposal: "Tờ trình",
+  telegram: "Công điện",
+  communique: "Thông cáo",
+  official_letter: "Công văn",
   notice: "Thông báo",
   guideline: "Hướng dẫn",
+  report: "Báo cáo",
+  proposal: "Tờ trình",
   minutes: "Biên bản",
   other: "Văn bản khác",
 };
@@ -80,10 +92,13 @@ export const DOC_TYPE_OPTIONS: ReadonlyArray<{ value: string; label: string }> =
 export const ALLOWED_DOC_TYPES: ReadonlySet<string> = new Set(DOC_TYPE_CODES);
 
 export const EFFECTIVITY_WARNING_DOC_TYPES: ReadonlySet<string> = new Set([
-  "law",
+  "constitution",
   "code",
+  "law",
   "ordinance",
   "decree_law",
+  "order",
+  "joint_resolution",
   "decree",
   "circular",
   "joint_circular",
@@ -113,9 +128,9 @@ export function guessUploadMetaFromFilename(filename: string): {
       .replace(/-HDND$/, "-HĐND");
     docNumber = `${withYear[1]}/${withYear[2]}/${tail}`;
   } else {
-    const noYear = /(?:^|[^0-9])(\d{1,5})[/\-_](QĐ|QD|TT|NĐ|ND|NQ|CT|CV|VPCP|BC|KH|TTr|TB|HD|BB|SL)[-_]([A-Za-zĐđ0-9\-_]+)/i.exec(stem);
+    const noYear = /(?:^|[^0-9])(\d{1,5})[/\-_](QĐ|QD|TT|NĐ|ND|NQLT|NQ|CT|CĐ|CD|KL|CV|VPCP|TTg|BC|KH|CTr|ĐA|DA|PA|TC|QC|TTr|TB|HD|BB|SL|L)[-_]([A-Za-zĐđ0-9\-_]+)/i.exec(stem);
     if (noYear) {
-      const code = noYear[2].toUpperCase().replace("QD", "QĐ").replace("ND", "NĐ");
+      const code = noYear[2].toUpperCase().replace("QD", "QĐ").replace("ND", "NĐ").replace("CD", "CĐ");
       const tail = noYear[3].replace(/_+/g, "-").toUpperCase();
       docNumber = `${noYear[1]}/${code}-${tail}`;
     }
@@ -125,21 +140,32 @@ export function guessUploadMetaFromFilename(filename: string): {
   let docType: string | undefined;
   if (upperNum.includes("VBHN")) docType = "consolidated";
   else if (upperNum.includes("TTLT")) docType = "joint_circular";
-  else if (/(?:\/|-)QH\d*(?:-|$)/.test(upperNum)) docType = "law";
-  else if (upperNum.includes("UBTVQH") || /(?:\/|-)PL(?:-|$)/.test(upperNum)) docType = "ordinance";
-  else if (/(?:\/|-)NQ(?:-|$)/.test(upperNum)) docType = "resolution";
-  else if (/(?:\/|-)(?:NĐ|ND)(?:-|$)/.test(upperNum)) docType = "decree";
-  else if (/(?:\/|-)TTR(?:-|$)/.test(upperNum)) docType = "proposal";
-  else if (/(?:\/|-)TT(?:-|$)/.test(upperNum)) docType = "circular";
-  else if (/(?:\/|-)(?:QĐ|QD)(?:-|$)/.test(upperNum)) docType = "decision";
-  else if (/(?:\/|-)CT(?:-|$)/.test(upperNum)) docType = "directive";
-  else if (upperNum.includes("/VPCP") || /(?:\/|-)CV(?:-|$)/.test(upperNum)) docType = "official_letter";
-  else if (/(?:\/|-)BC(?:-|$)/.test(upperNum)) docType = "report";
-  else if (/(?:\/|-)KH(?:-|$)/.test(upperNum)) docType = "plan";
-  else if (/(?:\/|-)TB(?:-|$)/.test(upperNum)) docType = "notice";
-  else if (/(?:\/|-)HD(?:-|$)/.test(upperNum)) docType = "guideline";
-  else if (/(?:\/|-)BB(?:-|$)/.test(upperNum)) docType = "minutes";
+  else if (/(?:\/|\d-)NQLT(?:-|$)/.test(upperNum)) docType = "joint_resolution";
+  else if (/(?:\/|\d-)QH\d*(?:-|$)/.test(upperNum)) docType = "law";
+  else if (upperNum.includes("UBTVQH") || /(?:\/|\d-)PL(?:-|$)/.test(upperNum)) docType = "ordinance";
+  else if (/(?:\/|\d-)L(?:-|$)/.test(upperNum)) docType = "order";
+  else if (/(?:\/|\d-)NQ(?:-|$)/.test(upperNum)) docType = "resolution";
+  else if (/(?:\/|\d-)(?:NĐ|ND)(?:-|$)/.test(upperNum)) docType = "decree";
+  else if (/(?:\/|\d-)TTR(?:-|$)/.test(upperNum)) docType = "proposal";
+  else if (/(?:\/|\d-)TT(?:-|$)/.test(upperNum)) docType = "circular";
+  else if (/(?:\/|\d-)(?:QĐ|QD)(?:-|$)/.test(upperNum)) docType = "decision";
+  else if (/(?:\/|\d-)CT(?:-|$)/.test(upperNum)) docType = "directive";
+  else if (/(?:\/|\d-)(?:CĐ|CD)(?:-|$)/.test(upperNum)) docType = "telegram";
+  else if (/(?:\/|\d-)TB(?:-|_|$)/.test(upperNum)) docType = "notice";
+  else if (/(?:\/|\d-)KL(?:-|$)/.test(upperNum)) docType = "conclusion";
+  else if (/(?:\/|\d-)BC(?:-|$)/.test(upperNum)) docType = "report";
+  else if (/(?:\/|\d-)KH(?:-|$)/.test(upperNum)) docType = "plan";
+  else if (/(?:\/|\d-)CTR(?:-|$)/.test(upperNum)) docType = "program";
+  else if (/(?:\/|\d-)(?:ĐA|DA)(?:-|$)/.test(upperNum)) docType = "scheme";
+  else if (/(?:\/|\d-)PA(?:-|$)/.test(upperNum)) docType = "action_plan";
+  else if (/(?:\/|\d-)TC(?:-|$)/.test(upperNum)) docType = "communique";
+  else if (/(?:\/|\d-)QC(?:-|$)/.test(upperNum)) docType = "statute";
+  else if (/(?:\/|\d-)HD(?:-|$)/.test(upperNum)) docType = "guideline";
+  else if (/(?:\/|\d-)BB(?:-|$)/.test(upperNum)) docType = "minutes";
+  else if (upperNum.includes("/VPCP") || upperNum.includes("/TTG-") || /(?:\/|\d-)CV(?:-|$)/.test(upperNum)) docType = "official_letter";
   else if (/(?:^|\d)(?:\/|-)SL(?:$|[-/])/.test(upperNum)) docType = "decree_law";
+  else if (foldedStem.includes("hien-phap") || foldedStem.includes("hien_phap")) docType = "constitution";
+  else if (foldedStem.includes("nghi-quyet-lien-tich") || foldedStem.includes("nghi_quyet_lien_tich")) docType = "joint_resolution";
   else if (foldedStem.includes("nghi-quyet") || foldedStem.includes("nghi_quyet")) docType = "resolution";
   else if (foldedStem.includes("nghi-dinh") || foldedStem.includes("nghi_dinh")) docType = "decree";
   else if (foldedStem.includes("thong-tu-lien-tich")) docType = "joint_circular";
@@ -149,6 +175,15 @@ export function guessUploadMetaFromFilename(filename: string): {
   else if (foldedStem.includes("bo-luat") || foldedStem.includes("bo_luat")) docType = "code";
   else if (foldedStem.includes("phap-lenh") || foldedStem.includes("phap_lenh")) docType = "ordinance";
   else if (foldedStem.includes("sac-lenh") || foldedStem.includes("sac_lenh")) docType = "decree_law";
+  else if (foldedStem.includes("cong-dien") || foldedStem.includes("cong_dien")) docType = "telegram";
+  else if (foldedStem.includes("thong-cao") || foldedStem.includes("thong_cao")) docType = "communique";
+  else if (foldedStem.includes("ket-luan") || foldedStem.includes("ket_luan")) docType = "conclusion";
+  else if (foldedStem.includes("quy-dinh") || foldedStem.includes("quy_dinh")) docType = "regulation";
+  else if (foldedStem.includes("quy-che") || foldedStem.includes("quy_che")) docType = "statute";
+  else if (foldedStem.includes("dieu-le") || foldedStem.includes("dieu_le")) docType = "charter";
+  else if (foldedStem.includes("chuong-trinh") || foldedStem.includes("chuong_trinh")) docType = "program";
+  else if (foldedStem.includes("de-an") || foldedStem.includes("de_an")) docType = "scheme";
+  else if (foldedStem.includes("phuong-an") || foldedStem.includes("phuong_an")) docType = "action_plan";
   else if (foldedStem.includes("cong-van") || foldedStem.includes("cong_van")) docType = "official_letter";
   else if (foldedStem.includes("bao-cao") || foldedStem.includes("bao_cao")) docType = "report";
   else if (foldedStem.includes("ke-hoach") || foldedStem.includes("ke_hoach")) docType = "plan";

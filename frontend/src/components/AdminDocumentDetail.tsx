@@ -13,9 +13,11 @@ import type {
   AdminDocumentDetail, AdminDocumentMetadata, AdminDocumentPatch, AdminDocumentSummary,
   AdminUserItem, AuthorizedCategory, ClassificationLevel, DocumentAclResponse,
 } from "../types";
+import { DOC_TYPE_GROUPS } from "./categoryGroups";
 import { CLASSIFICATION_OPTIONS } from "./classification";
 import { ClassificationBadge } from "./ClassificationBadge";
 import { DraftReviewPanel } from "./DraftReviewPanel";
+import { GroupedCategoryPicker } from "./GroupedCategoryPicker";
 import { OcrAiPanel } from "./OcrAiPanel";
 import {
   DOC_TYPE_LABELS, DOCUMENT_AVAILABILITY_LABELS, DOCUMENT_REVIEW_LABELS,
@@ -712,7 +714,13 @@ export function AdminDocumentDetailPanel({
                 {key === "doc_type" ? <select value={metadata[key]} disabled={unavailable}
                   onChange={(event) => setMetadata({ ...metadata, [key]: event.target.value })}>
                   {!DOC_TYPE_LABELS[metadata[key]] && <option value={metadata[key]}>Loại hiện tại</option>}
-                  {Object.entries(DOC_TYPE_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+                  {DOC_TYPE_GROUPS.map((group) => (
+                    <optgroup key={group.key} label={group.label}>
+                      {group.options.map((opt) => (
+                        <option key={opt.value} value={opt.value}>{opt.label}</option>
+                      ))}
+                    </optgroup>
+                  ))}
                 </select> : <input value={metadata[key] ?? ""} required={key === "title"} disabled={unavailable}
                   maxLength={METADATA_LIMITS[key as keyof typeof METADATA_LIMITS]}
                   type={key === "publication_date" || key === "effective_from" ? "date" : key === "official_url" ? "url" : "text"}
@@ -964,14 +972,16 @@ export function AdminDocumentDetailPanel({
             </label>
             <fieldset className="field-set" disabled={unavailable}>
               <legend>Danh mục áp dụng</legend>
-              <div className="category-pills">
-                {availableCategories.map((category) => <label className="fact-chip" key={category.id}>
-                  <input type="checkbox" checked={categoryIds.includes(category.id)} onChange={(event) =>
-                    setReviewCategories(event.target.checked
-                      ? [...categoryIds, category.id] : categoryIds.filter((id) => id !== category.id))} />
-                  <span>{category.name}</span>
-                </label>)}
-              </div>
+              <GroupedCategoryPicker
+                categories={availableCategories}
+                compact
+                disabled={unavailable}
+                highlightDocType={detail.document.doc_type}
+                maxHeight={200}
+                onChange={setReviewCategories}
+                selectedIds={categoryIds}
+                showDocCounts
+              />
             </fieldset>
             <div className="action-group">
               {(detail.open_review_tasks > 0 || !reviewNote.trim() || !categoryIds.length) && (

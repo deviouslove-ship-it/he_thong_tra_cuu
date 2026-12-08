@@ -4,6 +4,8 @@ import type {
   AdminDocumentAction, AdminDocumentList, AdminDocumentSummary, AuthorizedCategory,
 } from "../types";
 import { AdminDocumentDetailPanel } from "./AdminDocumentDetail";
+import { DOC_TYPE_GROUPS } from "./categoryGroups";
+import { getDocTypeGroupKey, getDocTypeIcon } from "./categoryIcons";
 import { ClassificationBadge } from "./ClassificationBadge";
 import {
   DOC_TYPE_LABELS, DOCUMENT_AVAILABILITY_LABELS, DOCUMENT_REVIEW_LABELS, formatVnDate,
@@ -210,7 +212,15 @@ export function AdminDocumentManager({ accessToken, categories, canCurate, canRe
           {options ? <select value={input[key] ?? ""} disabled={busy}
             onChange={(event) => setInput({ ...input, [key]: event.target.value })}>
             <option value="">{key === "availability" ? "Chưa xóa mềm" : "Tất cả"}</option>
-            {Object.entries(options).map(([value, name]) => <option key={value} value={value}>{name}</option>)}
+            {key === "doc_type"
+              ? DOC_TYPE_GROUPS.map((group) => (
+                  <optgroup key={group.key} label={group.label}>
+                    {group.options.map((opt) => (
+                      <option key={opt.value} value={opt.value}>{opt.label}</option>
+                    ))}
+                  </optgroup>
+                ))
+              : Object.entries(options).map(([value, name]) => <option key={value} value={value}>{name}</option>)}
           </select> : <input type={type ?? "text"} value={input[key] ?? ""} maxLength={200} disabled={busy}
             onChange={(event) => setInput({ ...input, [key]: event.target.value })} />}
         </label>)}
@@ -279,9 +289,15 @@ export function AdminDocumentManager({ accessToken, categories, canCurate, canRe
               ? [...previous, item.id] : previous.filter((id) => id !== item.id))} />}
           <div className="compact-admin-main">
             <strong>{item.title}</strong>
-            <span className="compact-admin-sub">
-              {[item.document_number, DOC_TYPE_LABELS[item.doc_type] ?? "Văn bản khác",
-                item.issuing_body, formatVnDate(item.publication_date)].filter(Boolean).join(" · ")}
+            <span className="compact-admin-sub doc-manager-meta-line" data-group={getDocTypeGroupKey(item.doc_type)}>
+              {(() => {
+                const TypeIcon = getDocTypeIcon(item.doc_type);
+                return <TypeIcon aria-hidden="true" className="doc-type-inline-icon" size={13} strokeWidth={1.85} />;
+              })()}
+              <span>
+                {[item.document_number, DOC_TYPE_LABELS[item.doc_type] ?? "Văn bản khác",
+                  item.issuing_body, formatVnDate(item.publication_date)].filter(Boolean).join(" · ")}
+              </span>
             </span>
             <div className="capability-pills">
               <ClassificationBadge

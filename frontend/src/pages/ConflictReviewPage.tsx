@@ -13,6 +13,8 @@ import {
   listConflictScans,
   runComprehensiveSearch,
 } from "../api/client";
+import { DOC_TYPE_GROUPS, groupCategories } from "../components/categoryGroups";
+import { getDocTypeIcon, getGroupIcon } from "../components/categoryIcons";
 import { ConflictFindingCard } from "../components/ConflictFindingCard";
 import { DocumentBrowser, type SelectedBrowserDoc } from "../components/DocumentBrowser";
 import { DOC_TYPE_LABELS, formatVnDate } from "../components/documentDisplay";
@@ -882,10 +884,14 @@ function focusTopicDocuments<
                 {categories.length === 0 && (
                   <option value="">Chưa có danh mục được cấp quyền</option>
                 )}
-                {categories.map((cat) => (
-                  <option key={cat.id} value={cat.id}>
-                    {cat.name} ({cat.code})
-                  </option>
+                {groupCategories(categories).map((group) => (
+                  <optgroup key={group.key} label={group.label}>
+                    {group.items.map((cat) => (
+                      <option key={cat.id} value={cat.id}>
+                        {cat.name} ({cat.code})
+                      </option>
+                    ))}
+                  </optgroup>
                 ))}
               </select>
             </label>
@@ -964,17 +970,46 @@ function focusTopicDocuments<
           {scopeMode === "category" && !categoryMatchesDocType && (
             <fieldset className="field-set">
               <legend>Lọc loại văn bản (tùy chọn)</legend>
-              <div className="category-pills">
-                {Object.entries(DOC_TYPE_LABELS).map(([value, label]) => (
-                  <label className="fact-chip" key={value}>
-                    <input
-                      checked={docTypes.includes(value)}
-                      onChange={() => setDocTypes((prev) => toggleStringItem(prev, value))}
-                      type="checkbox"
-                    />
-                    <span>{label}</span>
-                  </label>
-                ))}
+              <div className="cat-picker-groups" style={{ maxHeight: "240px" }}>
+                {DOC_TYPE_GROUPS.map((group) => {
+                  const GroupIcon = getGroupIcon(group.key);
+                  return (
+                    <div className="cat-picker-group" data-group={group.key} key={group.key}>
+                      <div className="cat-picker-group-header cat-picker-group-header-static">
+                        <span aria-hidden="true" className="cat-picker-group-icon">
+                          <GroupIcon size={13} strokeWidth={1.9} />
+                        </span>
+                        <span className="cat-picker-group-title">{group.label}</span>
+                        <span className="cat-picker-group-badge">{group.options.length}</span>
+                      </div>
+                      <div className="category-pills cat-picker-pills">
+                        {group.options.map((opt) => {
+                          const OptIcon = getDocTypeIcon(opt.value);
+                          const checked = docTypes.includes(opt.value);
+                          return (
+                            <label
+                              className={`fact-chip cat-picker-chip${checked ? " is-checked" : ""}`}
+                              key={opt.value}
+                            >
+                              <input
+                                checked={checked}
+                                onChange={() => setDocTypes((prev) => toggleStringItem(prev, opt.value))}
+                                type="checkbox"
+                              />
+                              <OptIcon
+                                aria-hidden="true"
+                                className="cat-picker-chip-icon"
+                                size={13}
+                                strokeWidth={1.85}
+                              />
+                              <span>{opt.label}</span>
+                            </label>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  );
+                })}
               </div>
             </fieldset>
           )}

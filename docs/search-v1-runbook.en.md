@@ -4,14 +4,14 @@ English counterpart of `docs/search-v1-runbook.md`. The Vietnamese file is the o
 
 # Runbook — Search for administrative documents (văn bản) and evidence (căn cứ) retrieval for chat
 
-Updated 2026-12-08 (Search v1 baseline 2026-11-05, synced to current configuration & migrations `0001`–`0028`). Applies to `GET /api/v1/search`, `GET /api/v1/search/approximate`, `POST /api/v1/search/comprehensive`, the “Tìm kiếm văn bản” (“Search administrative documents”) page, and the evidence-retrieval step of chat. Architecture invariants are enforced via `scripts/validate_architecture_invariants.py`.
+Updated 2026-12-08 (Search v1 baseline 2026-11-05, synced to current configuration & migrations `0001`–`0029`). Applies to `GET /api/v1/search`, `GET /api/v1/search/approximate`, `POST /api/v1/search/comprehensive`, the “Tìm kiếm văn bản” (“Search administrative documents”) page, and the evidence-retrieval step of chat. Architecture invariants are enforced via `scripts/validate_architecture_invariants.py`.
 
 ## 1. Prerequisites
 
 - PostgreSQL is running, and migrations apply themselves when the backend starts (`apply_migrations`). Check:
 
 ```sql
-SELECT name FROM schema_migrations ORDER BY name;      -- 0001 … 0028 (Search v1: 0006, 0007; RLS & perf: 0024–0027; expired: 0028)
+SELECT name FROM schema_migrations ORDER BY name;      -- 0001 … 0029 (Search v1: 0006, 0007; RLS & perf: 0024–0027; expired: 0028; VN hierarchy: 0029)
 SELECT indexname FROM pg_indexes WHERE tablename = 'document_nodes';
 -- must include document_nodes_search_word_gin, document_nodes_search_folded_gin, and 0026 stored tsvector GIN indexes
 -- plus 0028 partial indexes: document_effective_intervals_expired_idx, node_effective_intervals_expired_idx, effectivity_snapshot_revisions_active_idx
@@ -63,7 +63,7 @@ Code-level limits and runtime behavior:
 
 - A query in quotation marks uses the phrase search of the search page. A query without quotation marks uses these channels: the document number (together with the Article (Điều) when one is present), “Điều N” (“Article N”) (when no document number matches), all keywords (with diacritics and without), and the title of the administrative document (văn bản). The “one of the words” channel and the label of a legacy record run only when results are short.
 - Universal interrogative phrases (“là gì”, “như thế nào”, “bao nhiêu phần trăm”, “bao lâu”…) are stripped during segmentation in `relevance.py` while keeping Vietnamese compound words intact (avoiding hard splits on `"không"`, `"bị"`, `"cho"`); Article/clause/point citations and document numbers are separated into dedicated channels.
-- Summary excerpt selection (`chat_answer.py`) recognizes both integer and decimal `%` figures, prioritizes subject-aligned figures, slides to figure windows only on figure questions, prioritizes effectivity/replacement clauses on effectivity questions, filters dotted form templates, and restricts unverified-effectivity warnings to the 8 statutory document types. By default (`include_expired=false`), wholly `repealed`/`replaced` documents and `repealed` clauses are excluded while `suspended` documents stay visible with a clear badge ranked after active documents; enabling `include_expired=true` includes expired documents with clear status labels.
+- Summary excerpt selection (`chat_answer.py`) recognizes both integer and decimal `%` figures, prioritizes subject-aligned figures, slides to figure windows only on figure questions, prioritizes effectivity/replacement clauses on effectivity questions, filters dotted form templates, and restricts unverified-effectivity warnings to the 11 statutory document types. By default (`include_expired=false`), wholly `repealed`/`replaced` documents and `repealed` clauses are excluded while `suspended` documents stay visible with a clear badge ranked after active documents; enabling `include_expired=true` includes expired documents with clear status labels.
 
 ## 4. Operations
 
@@ -173,6 +173,6 @@ A case with `approved_by=null` is split into `hucau_metrics`. If no case has bee
 ## 9. Still waiting on the owner
 
 - Approve Gold [Not implemented — see ADR-010], and fix p95 on the target machine. Define `exact_phrase_precision` (the numerator: clauses (Khoản) tagged `exact_phrase` that contain the exact phrase; the denominator: every clause tagged `exact_phrase`; a negative case = 0).
-- Controlled `doc_type` values are centralized as **19 types** in `backend/app/documents/doc_types.py` and `frontend/src/components/documentDisplay.ts` (8 statutory types with unverified-effectivity warnings plus 11 administrative/executive/consolidated types); legacy free-text records remain safely displayed via fallback labels.
+- Controlled `doc_type` values are centralized as **31 Vietnamese document types** in `backend/app/documents/doc_types.py` and `frontend/src/components/documentDisplay.ts` (11 statutory types with unverified-effectivity warnings, 3 executive/consolidated types, and 17 administrative/Party/internal types); legacy free-text records remain safely displayed via fallback labels.
 - OCR for a scanned PDF (Tesseract OCR is wired, with a review of each page, in migration `0015_ocr_page_review.sql` and `documents/ocr.py` as of 2026-11-08). Highlighting a bbox inside the PDF is **[Not implemented]** — the viewer opens the correct PDF page together with the verbatim excerpt.
 - Search rate limiting now supports a shared RAM-only store via `EVIDENCE_STATE_STORE_URL` (Valkey/Redis with RDB/AOF disabled); `ResultSetStore`, chat sessions, and synthesis states stay in per-worker RAM and rely on sticky cookie routing (`lb_policy cookie` in `deploy/r760-production/Caddyfile.example`) in multi-worker clusters; per-worker concurrency semaphores and the 60 s model-unreachable cooldown remain per process.

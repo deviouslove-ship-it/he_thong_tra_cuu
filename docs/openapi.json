@@ -1667,7 +1667,7 @@
             "items": {
               "type": "string"
             },
-            "maxItems": 30,
+            "maxItems": 50,
             "title": "Doc Types",
             "type": "array"
           },
@@ -2748,7 +2748,7 @@
             "items": {
               "type": "string"
             },
-            "maxItems": 30,
+            "maxItems": 50,
             "title": "Doc Types",
             "type": "array"
           },

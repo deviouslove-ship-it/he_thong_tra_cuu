@@ -1,11 +1,13 @@
-import { useCallback, useEffect, useRef, useState } from "react";
-import { Check, Pencil, Plus } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Check, Pencil, Plus, Search, X } from "lucide-react";
 
 import {
   createAuthorityRule,
   listAuthorityRules,
   updateAuthorityRule,
 } from "../api/client";
+import { DOC_TYPE_GROUPS, foldVietnameseSearch } from "./categoryGroups";
+import { getDocTypeGroupKey, getDocTypeIcon } from "./categoryIcons";
 import { DOC_TYPE_LABELS } from "./documentDisplay";
 import type { AuthorityRuleView } from "../types";
 
@@ -26,6 +28,10 @@ const ISSUING_BODY_LABELS: Record<string, string> = {
   directive_prime_minister: "Thủ tướng Chính phủ",
   directive_ministry_or_province: "Bộ, cơ quan ngang Bộ hoặc UBND/HĐND cấp tỉnh",
   directive_department_or_local: "Cấp Sở, Huyện hoặc đơn vị trực thuộc",
+  resolution_supreme_court_council: "Hội đồng Thẩm phán TAND tối cao",
+  circular_judicial_audit: "Chánh án TANDTC / Viện trưởng VKSNDTC / Tổng Kiểm toán nhà nước",
+  decision_state_audit: "Tổng Kiểm toán nhà nước",
+  telegram_prime_minister: "Thủ tướng Chính phủ",
 };
 
 function formatIssuingBodySummary(rule: AuthorityRuleView): string {
@@ -51,6 +57,7 @@ function isAbortError(caught: unknown): boolean {
 export function AuthorityRulesPanel({ accessToken }: AuthorityRulesPanelProps) {
   const [rules, setRules] = useState<AuthorityRuleView[]>([]);
   const [includeInactive, setIncludeInactive] = useState(true);
+  const [ruleFilter, setRuleFilter] = useState("");
   const [loading, setLoading] = useState(false);
   const [busy, setBusy] = useState(false);
   const [statusMsg, setStatusMsg] = useState<string>();
@@ -212,6 +219,18 @@ export function AuthorityRulesPanel({ accessToken }: AuthorityRulesPanelProps) {
     }
   }
 
+  const filteredRules = useMemo(() => {
+    const q = foldVietnameseSearch(ruleFilter);
+    if (!q) return rules;
+    return rules.filter((rule) => {
+      const label = foldVietnameseSearch(rule.authority_tier_label);
+      const docLabel = foldVietnameseSearch(DOC_TYPE_LABELS[rule.doc_type] ?? rule.doc_type);
+      const code = foldVietnameseSearch(rule.rule_code);
+      const issuer = foldVietnameseSearch(formatIssuingBodySummary(rule));
+      return label.includes(q) || docLabel.includes(q) || code.includes(q) || issuer.includes(q);
+    });
+  }, [rules, ruleFilter]);
+
   return (
     <div className="admin-grid conflict-authority-panel" aria-label="Quản lý thứ bậc văn bản">
       <section className="admin-card" aria-label="Thêm quy tắc thứ bậc văn bản">
@@ -249,10 +268,14 @@ export function AuthorityRulesPanel({ accessToken }: AuthorityRulesPanelProps) {
                 required
                 value={docType}
               >
-                {Object.entries(DOC_TYPE_LABELS).map(([value, label]) => (
-                  <option key={value} value={value}>
-                    {label}
-                  </option>
+                {DOC_TYPE_GROUPS.map((group) => (
+                  <optgroup key={group.key} label={group.label}>
+                    {group.options.map((opt) => (
+                      <option key={opt.value} value={opt.value}>
+                        {opt.label}
+                      </option>
+                    ))}
+                  </optgroup>
                 ))}
               </select>
             </label>
@@ -349,18 +372,41 @@ export function AuthorityRulesPanel({ accessToken }: AuthorityRulesPanelProps) {
       </section>
 
       <section className="admin-card" aria-label="Danh sách quy tắc thứ bậc">
-        <div className="compact-card-header">
+        <div className="compact-card-header authority-rules-header">
           <div>
             <h2>Quy tắc thứ bậc hiện có ({rules.length})</h2>
           </div>
-          <label className="checkbox-row">
-            <input
-              checked={includeInactive}
-              onChange={(event) => setIncludeInactive(event.target.checked)}
-              type="checkbox"
-            />
-            <span>Hiển thị cả quy tắc đã tắt</span>
-          </label>
+          <div className="authority-rules-toolbar">
+            <div className="cat-picker-search authority-rules-search">
+              <Search aria-hidden="true" className="ui-icon cat-picker-search-icon" size={14} strokeWidth={1.75} />
+              <input
+                aria-label="Lọc nhanh quy tắc thứ bậc"
+                className="cat-picker-search-input"
+                onChange={(event) => setRuleFilter(event.target.value)}
+                placeholder="Lọc quy tắc, loại văn bản..."
+                type="search"
+                value={ruleFilter}
+              />
+              {ruleFilter && (
+                <button
+                  aria-label="Xóa lọc quy tắc"
+                  className="cat-picker-clear-query"
+                  onClick={() => setRuleFilter("")}
+                  type="button"
+                >
+                  <X aria-hidden="true" size={13} strokeWidth={2} />
+                </button>
+              )}
+            </div>
+            <label className="checkbox-row">
+              <input
+                checked={includeInactive}
+                onChange={(event) => setIncludeInactive(event.target.checked)}
+                type="checkbox"
+              />
+              <span>Hiển thị cả quy tắc đã tắt</span>
+            </label>
+          </div>
         </div>
 
         {editingRule && (
@@ -464,44 +510,59 @@ export function AuthorityRulesPanel({ accessToken }: AuthorityRulesPanelProps) {
         ) : rules.length === 0 ? (
           <p className="evidence-meta">Chưa có quy tắc thứ bậc nào.</p>
         ) : (
-          <div className="admin-list">
-            {rules.map((rule) => (
-              <div className="compact-admin-item" key={rule.id}>
-                <div className="compact-admin-main">
-                  <div className="compact-admin-title">
-                    <strong>{rule.authority_tier_label}</strong>
-                    <span className="compact-badge">Bậc {rule.authority_rank}</span>
-                    <span className={rule.is_active ? "compact-badge active" : "compact-badge locked"}>
-                      {rule.is_active ? "Đang bật" : "Đã tắt"}
-                    </span>
+          <div className="admin-list authority-rules-list">
+            {filteredRules.map((rule) => {
+              const groupKey = getDocTypeGroupKey(rule.doc_type);
+              const RuleIcon = getDocTypeIcon(rule.doc_type);
+              return (
+                <article
+                  className={`authority-rule-card${rule.is_active ? "" : " is-inactive"}`}
+                  data-group={groupKey}
+                  key={rule.id}
+                >
+                  <div aria-hidden="true" className="admin-cat-icon-box">
+                    <RuleIcon size={16} strokeWidth={1.85} />
                   </div>
-                  <div className="compact-admin-sub">
-                    Loại: <strong>{DOC_TYPE_LABELS[rule.doc_type] ?? rule.doc_type}</strong>
-                    {rule.issuing_body_pattern ? (
-                      <>
-                        {" · "}Cơ quan ban hành: <strong>{formatIssuingBodySummary(rule)}</strong>
-                      </>
-                    ) : (
-                      " · Quy tắc mặc định theo loại văn bản"
-                    )}
-                    {" · "}Ưu tiên: {rule.match_priority}
-                    {rule.is_ambiguous_without_issuer ? " · Cần rõ cơ quan ban hành" : ""}
+                  <div className="authority-rule-main">
+                    <div className="authority-rule-title-row">
+                      <strong>{rule.authority_tier_label}</strong>
+                      <span className="compact-badge">Bậc {rule.authority_rank}</span>
+                      <span className={rule.is_active ? "compact-badge active" : "compact-badge locked"}>
+                        {rule.is_active ? "Đang bật" : "Đã tắt"}
+                      </span>
+                    </div>
+                    <div className="compact-admin-sub">
+                      Loại: <strong>{DOC_TYPE_LABELS[rule.doc_type] ?? rule.doc_type}</strong>
+                      {rule.issuing_body_pattern ? (
+                        <>
+                          {" · "}Cơ quan ban hành: <strong>{formatIssuingBodySummary(rule)}</strong>
+                        </>
+                      ) : (
+                        " · Quy tắc mặc định theo loại văn bản"
+                      )}
+                      {" · "}Ưu tiên: {rule.match_priority}
+                      {rule.is_ambiguous_without_issuer ? " · Cần rõ cơ quan ban hành" : ""}
+                    </div>
+                    {rule.note && <div className="compact-admin-sub">{rule.note}</div>}
                   </div>
-                  {rule.note && <div className="compact-admin-sub">{rule.note}</div>}
-                </div>
-                <div className="form-actions">
-                  <button
-                    className="secondary-button"
-                    disabled={busy}
-                    onClick={() => startEdit(rule)}
-                    type="button"
-                  >
-                    <Pencil aria-hidden="true" className="ui-icon" size={15} strokeWidth={1.75} />
-                    Sửa
-                  </button>
-                </div>
-              </div>
-            ))}
+                  <div className="authority-rule-actions">
+                    <button
+                      className="secondary-button"
+                      disabled={busy}
+                      onClick={() => startEdit(rule)}
+                      title={`Sửa quy tắc ${rule.authority_tier_label}`}
+                      type="button"
+                    >
+                      <Pencil aria-hidden="true" className="ui-icon" size={14} strokeWidth={1.8} />
+                      Sửa
+                    </button>
+                  </div>
+                </article>
+              );
+            })}
+            {filteredRules.length === 0 && (
+              <p className="evidence-meta">Không có quy tắc nào khớp &ldquo;{ruleFilter}&rdquo;.</p>
+            )}
           </div>
         )}
       </section>

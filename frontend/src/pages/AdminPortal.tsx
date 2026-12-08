@@ -19,7 +19,6 @@ import {
   ShieldCheck,
   SlidersHorizontal,
   Tags,
-  Trash2,
   Unlock,
   UserPlus,
   Users,
@@ -55,11 +54,13 @@ import type {
   PdfDraftListItem,
   UserInfo,
 } from "../types";
+import { DOC_TYPE_GROUPS } from "../components/categoryGroups";
+import { AdminCategoryDirectory } from "../components/AdminCategoryDirectory";
+import { GroupedCategoryPicker } from "../components/GroupedCategoryPicker";
 import { CLASSIFICATION_OPTIONS } from "../components/classification";
 import { ClassificationBadge } from "../components/ClassificationBadge";
 import {
   ALLOWED_DOC_TYPES,
-  DOC_TYPE_OPTIONS,
   guessUploadMetaFromFilename,
 } from "../components/documentDisplay";
 import {
@@ -788,18 +789,6 @@ export function AdminPortal({
     return reviewCategoryIdsByDraft[versionId] ?? [];
   }
 
-  function toggleReviewCategory(versionId: string, categoryId: string) {
-    setReviewCategoryIdsByDraft((prev) => {
-      const current = prev[versionId] ?? [];
-      return {
-        ...prev,
-        [versionId]: current.includes(categoryId)
-          ? current.filter((id) => id !== categoryId)
-          : [...current, categoryId],
-      };
-    });
-  }
-
   function draftApproveBlockedReason(item: PdfDraftListItem): string | undefined {
     if (item.open_review_tasks > 0) {
       return `Còn ${item.open_review_tasks} tác vụ rà soát mở chưa xử lý.`;
@@ -1272,8 +1261,12 @@ export function AdminPortal({
                     required
                     value={docType}
                   >
-                    {DOC_TYPE_OPTIONS.map((option) => (
-                      <option key={option.value} value={option.value}>{option.label}</option>
+                    {DOC_TYPE_GROUPS.map((group) => (
+                      <optgroup key={group.key} label={group.label}>
+                        {group.options.map((opt) => (
+                          <option key={opt.value} value={opt.value}>{opt.label}</option>
+                        ))}
+                      </optgroup>
                     ))}
                   </select>
                 </label>
@@ -1371,8 +1364,12 @@ export function AdminPortal({
                             docType: event.target.value,
                             touched: { ...(item.touched ?? {}), docType: true },
                           })}>
-                        {DOC_TYPE_OPTIONS.map((option) => (
-                          <option key={option.value} value={option.value}>{option.label}</option>
+                        {DOC_TYPE_GROUPS.map((group) => (
+                          <optgroup key={group.key} label={group.label}>
+                            {group.options.map((opt) => (
+                              <option key={opt.value} value={opt.value}>{opt.label}</option>
+                            ))}
+                          </optgroup>
                         ))}
                       </select>
                     </label>
@@ -1533,20 +1530,19 @@ export function AdminPortal({
                         </label>
                         <fieldset className="field-set">
                           <legend>Danh mục áp dụng khi phê duyệt</legend>
-                          <div className="category-pills">
-                            {categories.map((cat) => (
-                              <label className="fact-chip" key={cat.id}>
-                                <input
-                                  checked={reviewCategoriesFor(item.document_version_id)
-                                    .includes(cat.id)}
-                                  onChange={() =>
-                                    toggleReviewCategory(item.document_version_id, cat.id)}
-                                  type="checkbox"
-                                />
-                                <span>{cat.name}</span>
-                              </label>
-                            ))}
-                          </div>
+                          <GroupedCategoryPicker
+                            categories={categories}
+                            compact
+                            highlightDocType={item.doc_type}
+                            maxHeight={200}
+                            onChange={(nextIds) =>
+                              setReviewCategoryIdsByDraft((prev) => ({
+                                ...prev,
+                                [item.document_version_id]: nextIds,
+                              }))}
+                            selectedIds={reviewCategoriesFor(item.document_version_id)}
+                            showDocCounts
+                          />
                         </fieldset>
                         {draftApproveBlockedReason(item) && (
                           <p className="evidence-meta" role="status">
@@ -1683,11 +1679,11 @@ export function AdminPortal({
       )}
 
       {tab === "categories" && isSysAdmin && (
-        <div className="admin-grid">
-          <section className="admin-card" aria-label="Tạo danh mục">
+        <div className="admin-cat-layout">
+          <section className="admin-card admin-cat-create-card" aria-label="Tạo danh mục">
             <div className="compact-card-header">
               <div>
-                <h2>Tạo danh mục tài liệu</h2>
+                <h2>{editingCategoryId ? "Sửa danh mục tài liệu" : "Tạo danh mục tài liệu"}</h2>
               </div>
               <button
                 className="secondary-button"
@@ -1734,7 +1730,11 @@ export function AdminPortal({
                 Mẫu: Thủ tục hành chính công
               </button>
             </div>
-            <form className="form-stack" noValidate onSubmit={(event) => { event.preventDefault(); void runMutation(() => handleCreateCategory(event)); }}>
+            <form
+              className="admin-cat-form-inline"
+              noValidate
+              onSubmit={(event) => { event.preventDefault(); void runMutation(() => handleCreateCategory(event)); }}
+            >
               <label className="field-label">
                 Mã danh mục
                 <input
@@ -1755,56 +1755,24 @@ export function AdminPortal({
                   value={catName}
                 />
               </label>
-              <div className="form-actions">
+              <div className="form-actions admin-cat-form-submit">
                 <button className="primary-button" disabled={busy} type="submit">
                   {editingCategoryId ? "Cập nhật danh mục" : "Tạo danh mục"}
                 </button>
               </div>
             </form>
           </section>
-          <section className="admin-card" aria-label="Danh sách danh mục">
-            <h2>Danh mục hiện có ({categories.length})</h2>
-            <div className="admin-list">
-              {categories.map((cat) => (
-                <div
-                  className="compact-admin-item"
-                  id={`admin-category-${cat.id}`}
-                  key={cat.id}
-                  style={cat.id === lastEditedCategoryId
-                    ? { outline: "2px solid var(--color-action)", outlineOffset: "2px" }
-                    : undefined}
-                >
-                  <div className="compact-admin-main">
-                    <div className="compact-admin-title">
-                      <strong>{cat.name}</strong>
-                      <span className="compact-badge">{cat.code}</span>
-                    </div>
-                    <div className="compact-admin-sub">
-                      Số văn bản hiệu lực: <strong>{cat.document_count ?? 0}</strong>
-                    </div>
-                  </div>
-                  <div className="form-actions">
-                    <button className="secondary-button" type="button" disabled={busy}
-                      onClick={() => {
-                        setEditingCategoryId(cat.id); setCatCode(cat.code); setCatName(cat.name);
-                      }}>
-                      <Pencil aria-hidden="true" className="ui-icon" size={15} strokeWidth={1.75} />
-                      Sửa danh mục
-                    </button>
-                    <button
-                      className="secondary-button"
-                      onClick={() => void runMutation(() => handleDeleteCategory(cat))}
-                      type="button"
-                    >
-                      <Trash2 aria-hidden="true" className="ui-icon" size={15} strokeWidth={1.75} />
-                      Xóa danh mục
-                    </button>
-                  </div>
-                </div>
-              ))}
-              {categories.length === 0 && <p>Chưa có danh mục nào.</p>}
-            </div>
-          </section>
+          <AdminCategoryDirectory
+            busy={busy}
+            categories={categories}
+            lastEditedCategoryId={lastEditedCategoryId}
+            onDelete={(cat) => void runMutation(() => handleDeleteCategory(cat))}
+            onEdit={(cat) => {
+              setEditingCategoryId(cat.id);
+              setCatCode(cat.code);
+              setCatName(cat.name);
+            }}
+          />
           {isSysAdmin && deletedCategories.length > 0 && (
             <section className="admin-card" aria-label="Danh mục đã xóa">
               <h2>Danh mục đã xóa ({deletedCategories.length})</h2>
@@ -2090,25 +2058,14 @@ export function AdminPortal({
               {uRoles.includes("REVIEWER") && (
                 <fieldset className="field-set">
                   <legend>Danh mục được xác nhận hiệu lực (người duyệt)</legend>
-                  <div className="category-pills">
-                    {categories.map((cat) => (
-                      <label className="fact-chip" key={cat.id}>
-                        <input
-                          aria-label={`Duyệt hiệu lực ${cat.name}`}
-                          checked={uReviewCats.includes(cat.id)}
-                          onChange={() =>
-                            setUReviewCats((prev) =>
-                              prev.includes(cat.id)
-                                ? prev.filter((id) => id !== cat.id)
-                                : [...prev, cat.id],
-                            )
-                          }
-                          type="checkbox"
-                        />
-                        <span>{cat.name}</span>
-                      </label>
-                    ))}
-                  </div>
+                  <GroupedCategoryPicker
+                    categories={categories}
+                    getCheckboxAriaLabel={(cat) => `Duyệt hiệu lực ${cat.name}`}
+                    maxHeight={280}
+                    onChange={setUReviewCats}
+                    selectedIds={uReviewCats}
+                    showDocCounts
+                  />
                 </fieldset>
               )}
               <fieldset className="field-set">
@@ -2122,26 +2079,15 @@ export function AdminPortal({
                   />
                   <span>Truy cập tất cả danh mục</span>
                 </label>
-                <div className="category-pills">
-                  {categories.map((cat) => (
-                    <label className="fact-chip" key={cat.id}>
-                      <input
-                        aria-label={`Tra cứu ${cat.name}`}
-                        checked={uCategoryIds.includes(cat.id)}
-                        disabled={uAllCategories}
-                        onChange={() =>
-                          setUCategoryIds((prev) =>
-                            prev.includes(cat.id)
-                              ? prev.filter((id) => id !== cat.id)
-                              : [...prev, cat.id],
-                          )
-                        }
-                        type="checkbox"
-                      />
-                      <span>{cat.name}</span>
-                    </label>
-                  ))}
-                </div>
+                <GroupedCategoryPicker
+                  categories={categories}
+                  disabled={uAllCategories}
+                  getCheckboxAriaLabel={(cat) => `Tra cứu ${cat.name}`}
+                  maxHeight={280}
+                  onChange={setUCategoryIds}
+                  selectedIds={uCategoryIds}
+                  showDocCounts
+                />
               </fieldset>
               <div className="compact-form-grid">
                 <label className="field-label">

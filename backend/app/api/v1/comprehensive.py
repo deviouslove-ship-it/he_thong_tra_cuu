@@ -32,7 +32,7 @@ class ComprehensiveSearchRequest(BaseModel):
 
     q: str = Field(min_length=1, max_length=500)
     category_ids: list[UUID] = Field(default_factory=list, max_length=100)
-    doc_types: list[str] = Field(default_factory=list, max_length=30)
+    doc_types: list[str] = Field(default_factory=list, max_length=50)
     as_of_date: date | None = None
     # default = D9 sections; all = "Tìm toàn bộ"; history = "Đối chiếu lịch sử".
     display: Literal["default", "all", "history"] = "default"

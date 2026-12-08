@@ -2,6 +2,7 @@ import { useState } from "react";
 
 import { submitExpiryReport } from "../api/client";
 import type { Excerpt, TextSpan } from "../types";
+import { getDocTypeGroupKey, getDocTypeIcon } from "./categoryIcons";
 import { ClassificationBadge } from "./ClassificationBadge";
 import { EffectivityBadges } from "./EffectivityBadges";
 import {
@@ -161,6 +162,8 @@ export function DocumentCard({
   const date = formatVnDate(document.publicationDate);
   const firstPage = document.clauses.find((clause) => clause.page)?.page;
   const headingId = `doc-${document.key}`;
+  const DocTypeIcon = getDocTypeIcon(document.docType);
+  const docTypeGroup = getDocTypeGroupKey(document.docType);
   const isAlreadyExpired =
     document.effectivity?.status === "repealed" || document.effectivity?.status === "replaced";
 
@@ -194,7 +197,10 @@ export function DocumentCard({
         <div className="doc-card-ident">
           <p className="doc-card-type">
             {index !== undefined && <span className="doc-card-index">{index}.</span>}
-            {document.docTypeLabel}
+            <span className="doc-type-inline-badge" data-group={docTypeGroup}>
+              <DocTypeIcon aria-hidden="true" className="doc-type-inline-icon" size={14} strokeWidth={1.9} />
+              <span>{document.docTypeLabel}</span>
+            </span>
             <ClassificationBadge
               level={document.classificationLevel}
               rank={document.classificationRank}
