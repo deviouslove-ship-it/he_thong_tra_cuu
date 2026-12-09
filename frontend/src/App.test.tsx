@@ -66,7 +66,7 @@ it("renders the updated system branding, login subtitle, and 2-line versioned fo
 
   const footer = screen.getByRole("contentinfo");
   expect(footer).toHaveTextContent("© 2026 Tuấn Anh. Phát hành theo giấy phép Apache-2.0.");
-  expect(footer).toHaveTextContent("Phiên bản 1.6.0 (28/11/2026)");
+  expect(footer).toHaveTextContent("Phiên bản 1.8.1 (09/12/2026)");
 
   fireEvent.click(screen.getByRole("button", { name: "Đăng nhập" }));
   const loginDialog = await screen.findByRole("dialog", { name: "Đăng nhập hệ thống" });
