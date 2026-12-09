@@ -39,6 +39,7 @@ from app.documents.reextract import apply_reextracted_draft  # noqa: E402
 from app.documents.tree_parser import parse_legal_tree  # noqa: E402
 from app.migrations.runner import apply_migrations  # noqa: E402
 from app.storage.postgres import create_pool  # noqa: E402
+from app.storage.security_context import set_system_security_context  # noqa: E402
 
 _MAX_BYTES = int(os.environ.get("EVIDENCE_MAX_UPLOAD_BYTES", str(32 * 1024 * 1024)))
 _MAX_PAGES = 1000
@@ -67,7 +68,8 @@ def _extracted(rows: list[Any]) -> list[ExtractedPage]:
 
 
 async def _reextract(pool: Any, version: Any, store_root: Path) -> dict[str, Any]:
-    async with pool.acquire() as conn:
+    async with pool.acquire() as conn, conn.transaction():
+        await set_system_security_context(conn)
         curator = await conn.fetchval(
             """SELECT COALESCE(dv.submitted_by, (
                  SELECT u.id FROM users u JOIN user_roles r ON r.user_id = u.id
@@ -102,17 +104,20 @@ async def run(apply: bool, only: set[str]) -> dict[str, Any]:
     try:
         async with pool.acquire() as conn:
             await apply_migrations(conn)
-            versions = await conn.fetch(
-                """SELECT dv.id, dv.review_status::text AS status, d.id AS document_id,
-                          d.title, d.document_number, dv.original_filename,
-                          (SELECT count(*) FROM document_nodes n
-                           WHERE n.document_version_id = dv.id) AS nodes,
-                          (SELECT count(*) FROM document_nodes n
-                           WHERE n.document_version_id = dv.id
-                             AND NOT node_source_text_valid(n.id)) AS unanchored
-                   FROM document_versions dv JOIN documents d ON d.id = dv.document_id
-                   WHERE d.deleted_at IS NULL ORDER BY dv.captured_at NULLS LAST, dv.id""",
-            )
+            async with conn.transaction():
+                await set_system_security_context(conn)
+                versions = await conn.fetch(
+                    """SELECT dv.id, dv.review_status::text AS status, d.id AS document_id,
+                              d.title, d.document_number, d.issuing_body, dv.publication_date,
+                              dv.original_filename,
+                              (SELECT count(*) FROM document_nodes n
+                               WHERE n.document_version_id = dv.id) AS nodes,
+                              (SELECT count(*) FROM document_nodes n
+                               WHERE n.document_version_id = dv.id
+                                 AND NOT node_source_text_valid(n.id)) AS unanchored
+                       FROM document_versions dv JOIN documents d ON d.id = dv.document_id
+                       WHERE d.deleted_at IS NULL ORDER BY dv.captured_at NULLS LAST, dv.id""",
+                )
         for version in versions:
             entry: dict[str, Any] = {
                 "version_id": str(version["id"]), "file": version["original_filename"],
@@ -125,7 +130,8 @@ async def run(apply: bool, only: set[str]) -> dict[str, Any]:
                 entry["action"] = "skipped_not_editable"
                 report["versions"].append(entry)
                 continue
-            async with pool.acquire() as conn:
+            async with pool.acquire() as conn, conn.transaction():
+                await set_system_security_context(conn)
                 rows = await _pages(conn, version["id"])
             pages = _extracted(rows)
             if any(row["text_original"] is None for row in rows):
@@ -154,6 +160,7 @@ async def run(apply: bool, only: set[str]) -> dict[str, Any]:
                 report["versions"].append(entry)
                 continue
             async with pool.acquire() as conn, conn.transaction():
+                await set_system_security_context(conn)
                 await conn.fetchval(
                     "SELECT id FROM document_versions WHERE id=$1 FOR UPDATE", version["id"],
                 )
@@ -161,6 +168,8 @@ async def run(apply: bool, only: set[str]) -> dict[str, Any]:
                 _, unanchored = await write_nodes(
                     conn, document_id=version["document_id"], version_id=version["id"],
                     title=version["title"], document_number=version["document_number"],
+                    issuing_body=version["issuing_body"],
+                    publication_date=version["publication_date"],
                     page_ids={row["page_number"]: row["id"] for row in rows},
                     page_texts=page_texts, nodes=nodes,
                 )

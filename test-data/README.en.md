@@ -8,7 +8,7 @@ English counterpart of `test-data/README.md`. The Vietnamese file is the origina
 
 Official administrative documents (văn bản) used to try the application, copied from the source directory supplied by the owner. Each subdirectory is one category (danh mục). Each file sits in the correct root folder of that category.
 
-> **Note since v1.6.0 (`0019_local_only_cleanup.sql`):** `categories.remote_processing_allowed` and remote AI processing were removed completely. `scripts/import_official_corpus.py` no longer passes `remote_processing_allowed` to `create_category()`, so creating new categories works normally on the `0019+` schema (`--no-remote` is retained only as a backward-compatible CLI no-op).
+> **Note since v1.6.0 (`0019_local_only_cleanup.sql`):** `categories.remote_processing_allowed` and remote AI processing were removed completely. `scripts/import_official_corpus.py` no longer passes `remote_processing_allowed` to `create_category()` and the obsolete `--no-remote` CLI flag has been removed, so creating new categories works normally on the `0019+` schema.
 
 | Directory | Category (danh mục) (code) | Files |
 |---|---|---|

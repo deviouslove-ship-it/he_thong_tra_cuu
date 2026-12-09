@@ -14,6 +14,7 @@ from ..audit import append_audit
 from ..auth_acl.policy import Principal
 from ..model_registry.profiles import profile_fingerprint
 from ..model_registry.runtime import RegistryRuntime, _profile_from_row
+from ..storage.security_context import set_staff_security_context
 from .management_access import lock_review_version
 from .management_read import _record
 from .management_write import apply_version_change_in_tx
@@ -170,6 +171,7 @@ async def create_proposal(
     if not ai_enabled:
         raise ReviewError("OCR_AI_DISABLED", 503)
     async with pool.acquire() as conn, conn.transaction():
+        await set_staff_security_context(conn, actor)
         version = await lock_review_version(conn, version_id)
         if version is None or version["document_id"] != document_id:
             raise ReviewError("DOCUMENT_NOT_FOUND", 404)
@@ -325,6 +327,7 @@ async def get_proposal(pool: Any, principal: Principal, proposal_id: UUID) -> di
     """Return an admin OCR AI proposal with line diff against the current page text."""
     actor = UUID(principal.id)
     async with pool.acquire() as conn, conn.transaction(isolation="repeatable_read", readonly=True):
+        await set_staff_security_context(conn, actor)
         prop = await conn.fetchrow(
             """SELECT * FROM document_ocr_ai_proposals
                WHERE id = $1 AND purpose = 'admin_correction'""",
@@ -355,6 +358,7 @@ async def cancel_proposal(pool: Any, principal: Principal, proposal_id: UUID) ->
     """Cancel a queued or running OCR AI proposal."""
     actor = UUID(principal.id)
     async with pool.acquire() as conn, conn.transaction():
+        await set_staff_security_context(conn, actor)
         prop = await conn.fetchrow(
             """SELECT * FROM document_ocr_ai_proposals
                WHERE id = $1 AND purpose = 'admin_correction' FOR UPDATE""",
@@ -426,6 +430,7 @@ async def reject_proposal(
     actor = UUID(principal.id)
     cleaned_note = note.strip() if note else None
     async with pool.acquire() as conn, conn.transaction():
+        await set_staff_security_context(conn, actor)
         prop = await conn.fetchrow(
             """SELECT * FROM document_ocr_ai_proposals
                WHERE id = $1 AND purpose = 'admin_correction' FOR UPDATE""",
@@ -503,7 +508,8 @@ async def apply_candidate(
         if snapshot["status"] == "ready" and (
             snapshot["prompt_version"] != PROMPT_VERSION or not await model_validator(snapshot)
         ):
-            async with pool.acquire() as conn:
+            async with pool.acquire() as conn, conn.transaction():
+                await set_staff_security_context(conn, actor)
                 await conn.execute(
                     """UPDATE document_ocr_ai_proposals SET status='stale',
                        error_code='OCR_AI_MODEL_CHANGED' WHERE id=$1 AND status='ready'""",
@@ -511,6 +517,7 @@ async def apply_candidate(
                 )
             raise ReviewError("OCR_AI_MODEL_CHANGED", 409)
     async with pool.acquire() as conn, conn.transaction():
+        await set_staff_security_context(conn, actor)
         prop = await conn.fetchrow(
             "SELECT * FROM document_ocr_ai_proposals WHERE id = $1 FOR UPDATE",
             proposal_id,

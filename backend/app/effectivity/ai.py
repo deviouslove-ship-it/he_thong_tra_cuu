@@ -13,6 +13,7 @@ from datetime import date
 from typing import Any
 from uuid import UUID
 
+from ..storage.security_context import set_staff_security_context
 from .extract import extract_relations, find_doc_refs, number_key
 from .store import load_node_texts, match_target
 
@@ -23,7 +24,8 @@ _ACTIONS = {"modify", "replace", "add", "repeal", "repeal_partial", "suspend"}
 async def propose_with_ai(
     pool: Any, runtime: Any, *, document_id: UUID, principal_id: UUID, limit: int = 20,
 ) -> dict[str, int]:
-    async with pool.acquire() as connection:
+    async with pool.acquire() as connection, connection.transaction():
+        await set_staff_security_context(connection, principal_id)
         meta = await connection.fetchrow(
             """SELECT d.id, d.title, d.document_number, dv.id AS version_id, dv.effective_from
                FROM documents d JOIN document_versions dv ON dv.document_id = d.id
@@ -79,6 +81,7 @@ async def propose_with_ai(
         if outcome.content is None:
             continue
         async with pool.acquire() as connection, connection.transaction():
+            await set_staff_security_context(connection, principal_id)
             for item in json.loads(outcome.content):
                 node_id, sentence = batch[item["i"] - 1]
                 refs = [ref for ref in find_doc_refs(sentence)

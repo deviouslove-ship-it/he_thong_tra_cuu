@@ -233,7 +233,10 @@ export default function App() {
     setSessionEpoch((current) => current + 1);
   }, []);
 
+  const loggingOutRef = useRef(false);
+
   const handleUnauthorized = useCallback((code?: string) => {
+    if (loggingOutRef.current) return;
     clearSessionState();
     setAuthNotice(
       code === "PASSWORD_CHANGE_REQUIRED"
@@ -344,14 +347,19 @@ export default function App() {
 
   const handleLogout = useCallback(async () => {
     const token = session?.accessToken;
+    loggingOutRef.current = true;
     clearSessionState();
     setAuthNotice(undefined);
-    if (token) {
-      try {
+    try {
+      if (token) {
         await logoutSession(token);
-      } catch {
-        // Ignore network failure during logout; local state is already cleared.
       }
+    } catch {
+      // Ignore network failure during logout; local state is already cleared.
+    } finally {
+      window.setTimeout(() => {
+        loggingOutRef.current = false;
+      }, 1000);
     }
   }, [clearSessionState, session?.accessToken]);
 

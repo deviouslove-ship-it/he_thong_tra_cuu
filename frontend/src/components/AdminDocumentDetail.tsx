@@ -151,7 +151,13 @@ export function AdminDocumentDetailPanel({
   const [showReview, setShowReview] = useState(false);
   const [expireOpen, setExpireOpen] = useState(false);
   const [expireResult, setExpireResult] = useState<"repealed" | "replaced">("repealed");
-  const [expireFrom, setExpireFrom] = useState(() => new Date().toISOString().slice(0, 10));
+  const [expireFrom, setExpireFrom] = useState(() => {
+    const now = new Date();
+    const y = now.getFullYear();
+    const m = String(now.getMonth() + 1).padStart(2, "0");
+    const d = String(now.getDate()).padStart(2, "0");
+    return `${y}-${m}-${d}`;
+  });
   const [expireNote, setExpireNote] = useState("");
   const [attestations, setAttestations] = useState<EffectivityAttestationItem[]>([]);
   const canManageEffectivity = canReview || isSysAdmin;

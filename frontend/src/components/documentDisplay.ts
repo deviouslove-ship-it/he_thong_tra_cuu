@@ -168,7 +168,7 @@ export function guessUploadMetaFromFilename(filename: string): {
   else if (foldedStem.includes("nghi-quyet-lien-tich") || foldedStem.includes("nghi_quyet_lien_tich")) docType = "joint_resolution";
   else if (foldedStem.includes("nghi-quyet") || foldedStem.includes("nghi_quyet")) docType = "resolution";
   else if (foldedStem.includes("nghi-dinh") || foldedStem.includes("nghi_dinh")) docType = "decree";
-  else if (foldedStem.includes("thong-tu-lien-tich")) docType = "joint_circular";
+  else if (foldedStem.includes("thong-tu-lien-tich") || foldedStem.includes("thong_tu_lien_tich")) docType = "joint_circular";
   else if (foldedStem.includes("thong-tu") || foldedStem.includes("thong_tu")) docType = "circular";
   else if (foldedStem.includes("quyet-dinh") || foldedStem.includes("quyet_dinh")) docType = "decision";
   else if (foldedStem.includes("chi-thi") || foldedStem.includes("chi_thi")) docType = "directive";
@@ -209,7 +209,7 @@ export const DOCUMENT_REVIEW_LABELS = {  draft: "Bản nháp",
 export const DOCUMENT_AVAILABILITY_LABELS = {
   active: "Cho phép tra cứu bản đã duyệt",
   suspended: "Tạm ngừng tra cứu",
-  deleted: "Đã xóa mềm",
+  deleted: "Đã đưa vào thùng rác",
 };
 
 // L28: never show an internal comparison key ("dieu:4:", "phuluc::") to the reader.

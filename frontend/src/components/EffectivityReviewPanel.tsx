@@ -68,6 +68,8 @@ export function EffectivityReviewPanel({
   const [busy, setBusy] = useState(false);
   const [attestDoc, setAttestDoc] = useState("");
   const [attestQuery, setAttestQuery] = useState("");
+  const [attestPage, setAttestPage] = useState(1);
+  const [attestTotalPages, setAttestTotalPages] = useState(1);
   const [attestResult, setAttestResult] = useState("repealed");
   const [attestFrom, setAttestFrom] = useState(today());
   const [attestTo, setAttestTo] = useState("");
@@ -91,21 +93,40 @@ export function EffectivityReviewPanel({
     } catch {
       setExpiryReports([]);
     }
-    try {
-      const docs = await listAdminDocuments(
-        accessToken,
-        { review_status: "approved", ...(attestQuery.trim() ? { q: attestQuery.trim() } : {}) },
-        1,
-      );
-      setAttestDocs(Array.isArray(docs?.items) ? docs.items : []);
-    } catch {
-      setAttestDocs([]);
-    }
-  }, [accessToken, attestQuery, canReviewProposals]);
+  }, [accessToken, canReviewProposals]);
 
   useEffect(() => {
     void load();
   }, [load]);
+
+  useEffect(() => {
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      void (async () => {
+        try {
+          const docs = await listAdminDocuments(
+            accessToken,
+            { review_status: "approved", ...(attestQuery.trim() ? { q: attestQuery.trim() } : {}) },
+            attestPage,
+          );
+          if (cancelled) return;
+          setAttestDocs(Array.isArray(docs?.items) ? docs.items : []);
+          const total = typeof docs?.total === "number" ? docs.total : 0;
+          const size = typeof docs?.page_size === "number" && docs.page_size > 0 ? docs.page_size : 20;
+          setAttestTotalPages(Math.max(1, Math.ceil(total / size)));
+        } catch {
+          if (!cancelled) {
+            setAttestDocs([]);
+            setAttestTotalPages(1);
+          }
+        }
+      })();
+    }, 300);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [accessToken, attestQuery, attestPage]);
 
   const handleReviewExpiryReport = async (
     report: ExpiryReportItem,
@@ -388,7 +409,10 @@ export function EffectivityReviewPanel({
             placeholder="Gõ số hiệu hoặc từ khóa để lọc danh sách…"
             type="search"
             value={attestQuery}
-            onChange={(event) => setAttestQuery(event.target.value)}
+            onChange={(event) => {
+              setAttestQuery(event.target.value);
+              setAttestPage(1);
+            }}
           />
         </label>
         <label className="field-label">
@@ -401,6 +425,27 @@ export function EffectivityReviewPanel({
               </option>
             ))}
           </select>
+          {attestTotalPages > 1 && (
+            <div className="action-group" style={{ marginTop: 6 }}>
+              <button
+                className="secondary-button"
+                disabled={attestPage <= 1}
+                onClick={() => setAttestPage((p) => Math.max(1, p - 1))}
+                type="button"
+              >
+                ‹ Trang trước
+              </button>
+              <span className="evidence-meta">Trang {attestPage}/{attestTotalPages}</span>
+              <button
+                className="secondary-button"
+                disabled={attestPage >= attestTotalPages}
+                onClick={() => setAttestPage((p) => Math.min(attestTotalPages, p + 1))}
+                type="button"
+              >
+                Trang sau ›
+              </button>
+            </div>
+          )}
         </label>
         <label className="field-label">
           Kết quả

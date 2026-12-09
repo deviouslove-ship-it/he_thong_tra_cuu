@@ -77,7 +77,8 @@ async def apply_reextracted_draft(
         anchored = unresolved = invalidated = 0
         if pages_restored or state["invalid"] or state["total"] != len(prepared.nodes):
             document = await conn.fetchrow(
-                """SELECT d.id, d.title, d.document_number FROM documents d
+                """SELECT d.id, d.title, d.document_number, d.issuing_body, dv.publication_date
+                   FROM documents d
                    JOIN document_versions dv ON dv.document_id = d.id WHERE dv.id=$1""",
                 version_id,
             )
@@ -87,6 +88,8 @@ async def apply_reextracted_draft(
             anchored, unresolved = await write_nodes(
                 conn, document_id=document["id"], version_id=version_id,
                 title=document["title"], document_number=document["document_number"],
+                issuing_body=document["issuing_body"],
+                publication_date=document["publication_date"],
                 page_ids=page_ids,
                 page_texts={page.page_number: page.text for page in prepared.pages},
                 nodes=prepared.nodes,

@@ -42,6 +42,8 @@ SOURCE_SUFFIXES = {
     ".cjs",
     ".rs",
     ".ps1",
+    ".bat",
+    ".cmd",
     ".json",
     ".yaml",
     ".yml",
@@ -67,6 +69,21 @@ def main() -> int:
     parser.add_argument("--root", type=Path, default=ROOT)
     root = parser.parse_args().root.resolve()
     failures: list[str] = []
+    root_files = [
+        p
+        for p in root.iterdir()
+        if p.is_file() and p.suffix in SOURCE_SUFFIXES and ".local." not in p.name
+    ]
+    for path in sorted(root_files):
+        try:
+            content = path.read_text(encoding="utf-8")
+        except (OSError, UnicodeError):
+            failures.append(f"unreadable UTF-8 source: {path.relative_to(root)}")
+            continue
+        if FORBIDDEN_PROVIDER.search(content):
+            failures.append(f"secret-like literal: {path.relative_to(root)}")
+        if FORBIDDEN_PATH.search(content):
+            failures.append(f"absolute filesystem literal: {path.relative_to(root)}")
     for directory in SOURCE_DIRS:
         for parent, directories, files in os.walk(root / directory, followlinks=False):
             directories[:] = [

@@ -6,30 +6,85 @@
   stop   : tat may chu web+API, Ollama va PostgreSQL (du lieu giu nguyen).
   status : xem dang chay hay khong.
 
-  Duong dan lay tu vi tri file nay. Thu muc cai dat (Programs\EvidenceRAG) lay tu bien moi truong
-  EVIDENCE_PROGRAMS_ROOT, neu khong co thi dung thu muc Programs cung o dia voi du an.
+  Duong dan lay tu vi tri file nay (khong hardcode o dia/duong dan tuyet doi).
+  Thu muc cai dat chua EvidenceRAG\ duoc xac dinh theo thu tu:
+    1) Tham so -ProgramsRoot hoac bien moi truong EVIDENCE_PROGRAMS_ROOT
+    2) Thu muc tuong doi ke ben repo: ..\evidence-dev, ..\, .\
+    3) Thu muc Programs cung o dia voi repo
 #>
 param(
     [ValidateSet('start', 'stop', 'status')][string]$Action = 'start',
     [int]$Port = 8000,
-    [string]$Database = 'evidence_rerank_eval',
+    [string]$Database = '',
+    [string]$ProgramsRoot = $env:EVIDENCE_PROGRAMS_ROOT,
+    [string]$DocumentStore = $env:EVIDENCE_DOCUMENT_STORE_ROOT,
     [switch]$NoBrowser
 )
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 
 $repo = $PSScriptRoot
-$programs = $env:EVIDENCE_PROGRAMS_ROOT
-if ([string]::IsNullOrWhiteSpace($programs)) { $programs = Join-Path (Split-Path -Qualifier $repo) 'Programs' }
+$repoParent = Split-Path -Parent $repo
+
+function Resolve-ProgramsRoot([string]$Explicit) {
+    if (-not [string]::IsNullOrWhiteSpace($Explicit)) {
+        return [IO.Path]::GetFullPath($Explicit).TrimEnd('\', '/')
+    }
+    $candidates = @(
+        (Join-Path $repoParent 'evidence-dev'),
+        $repoParent,
+        $repo,
+        (Join-Path (Split-Path -Qualifier $repo) 'Programs')
+    )
+    foreach ($cand in $candidates) {
+        if ([string]::IsNullOrWhiteSpace($cand)) { continue }
+        $eragCand = Join-Path $cand 'EvidenceRAG'
+        if ((Test-Path -LiteralPath (Join-Path $eragCand 'postgresql') -PathType Container) -or
+            (Test-Path -LiteralPath (Join-Path $eragCand 'secrets\postgres-dev.password') -PathType Leaf)) {
+            return [IO.Path]::GetFullPath($cand).TrimEnd('\', '/')
+        }
+    }
+    foreach ($cand in $candidates) {
+        if ([string]::IsNullOrWhiteSpace($cand)) { continue }
+        if (Test-Path -LiteralPath (Join-Path $cand 'EvidenceRAG') -PathType Container) {
+            return [IO.Path]::GetFullPath($cand).TrimEnd('\', '/')
+        }
+    }
+    return [IO.Path]::GetFullPath((Join-Path (Split-Path -Qualifier $repo) 'Programs')).TrimEnd('\', '/')
+}
+
+$programs = Resolve-ProgramsRoot $ProgramsRoot
 $erag = Join-Path $programs 'EvidenceRAG'
-$pgBin = Join-Path $erag 'postgresql\18.6\bin'
+$pgCtlFound = Get-ChildItem -Path (Join-Path $erag 'postgresql') -Filter 'pg_ctl.exe' -Recurse -Depth 2 -ErrorAction SilentlyContinue |
+    Sort-Object FullName -Descending | Select-Object -First 1 -ExpandProperty FullName
+$pgBin = if ($pgCtlFound) { Split-Path -Parent $pgCtlFound } else { Join-Path $erag 'postgresql\18.6\bin' }
 $pgData = Join-Path $erag 'data\postgres-dev'
 $pgPasswordFile = Join-Path $erag 'secrets\postgres-dev.password'
-$python = Join-Path $erag 'backend-venv\Scripts\python.exe'
-$ollama = Join-Path $erag 'tools\ollama\ollama.exe'
-$repoModels = Join-Path $repo 'models\ollama'
-$ollamaModels = if (Test-Path -LiteralPath $repoModels) { $repoModels } else { Join-Path $erag 'models\ollama' }
-$docStore = Join-Path $erag 'data\rerank-eval\document-store'
+$pythonCandidates = @(
+    (Join-Path $erag 'backend-venv\Scripts\python.exe'),
+    (Join-Path $repo 'backend\.venv\Scripts\python.exe'),
+    (Join-Path $repo '.venv\Scripts\python.exe')
+)
+$python = ($pythonCandidates | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1)
+if (-not $python) { $python = $pythonCandidates[0] }
+
+$ollamaCandidates = @(
+    $env:EVIDENCE_OLLAMA_EXE,
+    (Join-Path $erag 'tools\ollama\ollama.exe'),
+    (Join-Path $erag 'runtime\ollama\ollama.exe'),
+    (Get-Command 'ollama' -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source)
+) | Where-Object { -not [string]::IsNullOrWhiteSpace($_) }
+$ollama = ($ollamaCandidates | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1)
+
+$ollamaModelCandidates = @(
+    $env:OLLAMA_MODELS,
+    (Join-Path $repo 'models\ollama'),
+    (Join-Path $erag 'models\ollama'),
+    (Join-Path $repoParent 'ollama-models')
+) | Where-Object { -not [string]::IsNullOrWhiteSpace($_) }
+$ollamaModels = ($ollamaModelCandidates | Where-Object { Test-Path -LiteralPath $_ -PathType Container } | Select-Object -First 1)
+if (-not $ollamaModels) { $ollamaModels = Join-Path $erag 'models\ollama' }
+
 $webRoot = Join-Path $repo 'frontend\dist'
 $logDir = Join-Path $erag 'audit'
 $repoHash = [Security.Cryptography.SHA256]::Create()
@@ -57,7 +112,17 @@ function Get-Health {
 }
 function Save-OwnedProcess([string]$Name, $Process) {
     if ($Process.HasExited) { return }
-    $state = @{ repo = $repo; pid = $Process.Id; executable = $Process.Path; started = $Process.StartTime.ToUniversalTime().ToString('o') }
+    $fresh = Get-Process -Id $Process.Id -ErrorAction SilentlyContinue
+    if (-not $fresh -or $fresh.HasExited) { return }
+    $exe = $fresh.Path
+    if ($exe -and $exe -like '*\ntdll.dll') { $exe = $null }
+    $state = @{
+        repo = $repo
+        pid = $fresh.Id
+        name = $fresh.ProcessName
+        executable = $exe
+        started = $fresh.StartTime.ToUniversalTime().ToString('o')
+    }
     [IO.File]::WriteAllText("$ownerPrefix-$Name.json", ($state | ConvertTo-Json -Compress), (New-Object Text.UTF8Encoding($false)))
 }
 function Get-OwnedProcess([string]$Name) {
@@ -65,7 +130,9 @@ function Get-OwnedProcess([string]$Name) {
         $state = Get-Content -LiteralPath "$ownerPrefix-$Name.json" -Raw -ErrorAction Stop | ConvertFrom-Json
         if ($state.repo -ne $repo) { return $null }
         $process = Get-Process -Id ([int]$state.pid) -ErrorAction Stop
-        if ($process.Path -ne $state.executable -or $process.StartTime.ToUniversalTime().ToString('o') -ne $state.started) { return $null }
+        if ($process.StartTime.ToUniversalTime().ToString('o') -ne $state.started) { return $null }
+        if ($state.name -and $process.ProcessName -ne $state.name) { return $null }
+        if ($state.executable -and $state.executable -notlike '*\ntdll.dll' -and $process.Path -and ($process.Path -ine $state.executable)) { return $null }
         return $process
     } catch { return $null }
 }
@@ -107,10 +174,14 @@ if ($Action -eq 'stop') {
 }
 
 # ---- start ----
-foreach ($needed in @($python, (Join-Path $pgBin 'pg_ctl.exe'), $pgPasswordFile, (Join-Path $webRoot 'index.html'))) {
-    if (-not (Test-Path -LiteralPath $needed)) { throw "Thieu: $needed" }
+if (-not (Test-Path -LiteralPath $erag -PathType Container)) {
+    throw "Khong tim thay thu muc runtime EvidenceRAG tai: $erag. Dat bien moi truong EVIDENCE_PROGRAMS_ROOT hoac truyen -ProgramsRoot <thu_muc_chua_EvidenceRAG>."
 }
-if (-not (Test-Path -LiteralPath $docStore)) { throw "Thieu kho tai lieu thu nghiem: $docStore" }
+foreach ($needed in @($python, (Join-Path $pgBin 'pg_ctl.exe'), $pgPasswordFile, (Join-Path $webRoot 'index.html'))) {
+    if (-not (Test-Path -LiteralPath $needed)) {
+        throw "Thieu: $needed (ProgramsRoot=$programs; co the dat EVIDENCE_PROGRAMS_ROOT hoac truyen -ProgramsRoot)"
+    }
+}
 New-Item -ItemType Directory -Force -Path $logDir | Out-Null
 
 Write-Host "[1/4] PostgreSQL..."
@@ -123,8 +194,55 @@ if (-not (Test-Port $pgPort)) {
     Save-OwnedProcess 'postgres' (Get-Process -Id $postgresId)
 }
 
+$pgPassword = (Get-Content -LiteralPath $pgPasswordFile -Raw).Trim()
+$psqlExe = Join-Path $pgBin 'psql.exe'
+$availableDbs = @()
+if (Test-Path -LiteralPath $psqlExe -PathType Leaf) {
+    $prevPgPassword = $env:PGPASSWORD
+    try {
+        $env:PGPASSWORD = $pgPassword
+        $rawDbs = & $psqlExe -h 127.0.0.1 -p $pgPort -U evidence_dev_admin -d postgres -tAc "SELECT datname FROM pg_database WHERE NOT datistemplate ORDER BY datname;" 2>$null
+        if ($LASTEXITCODE -eq 0 -and $rawDbs) {
+            $availableDbs = @($rawDbs | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+        }
+    } finally {
+        if ($null -eq $prevPgPassword) { Remove-Item Env:PGPASSWORD -ErrorAction SilentlyContinue } else { $env:PGPASSWORD = $prevPgPassword }
+    }
+}
+
+if ([string]::IsNullOrWhiteSpace($Database)) {
+    if ($availableDbs -contains 'evidence_rerank_eval') {
+        $Database = 'evidence_rerank_eval'
+    } elseif ($availableDbs -contains 'evidence_audit_700') {
+        $Database = 'evidence_audit_700'
+    } elseif ($availableDbs | Where-Object { $_ -like 'evidence_*' } | Select-Object -First 1) {
+        $Database = ($availableDbs | Where-Object { $_ -like 'evidence_*' } | Select-Object -First 1)
+    } else {
+        $Database = 'postgres'
+    }
+} elseif ($availableDbs.Count -gt 0 -and -not ($availableDbs -contains $Database)) {
+    throw ("Database '{0}' khong ton tai trong PostgreSQL. Cac database hien co: {1}" -f $Database, ($availableDbs -join ', '))
+}
+
+if (-not [string]::IsNullOrWhiteSpace($DocumentStore)) {
+    $docStore = [IO.Path]::GetFullPath($DocumentStore)
+} else {
+    $docStoreCandidates = @()
+    if ($Database -eq 'evidence_rerank_eval') {
+        $docStoreCandidates += (Join-Path $erag 'data\rerank-eval\document-store')
+    } elseif ($Database -eq 'evidence_audit_700') {
+        $docStoreCandidates += (Join-Path $programs 'tmp\audit-doc-store-700')
+    }
+    $docStoreCandidates += (Join-Path $erag 'data\document-store')
+    $docStore = ($docStoreCandidates | Where-Object { Test-Path -LiteralPath $_ -PathType Container } | Select-Object -First 1)
+    if (-not $docStore) {
+        $docStore = Join-Path $erag 'data\document-store'
+        New-Item -ItemType Directory -Force -Path $docStore | Out-Null
+    }
+}
+
 Write-Host "[2/4] Ollama (embedding va mo rong tu khoa)..."
-if (Test-Path -LiteralPath $ollama) {
+if ($ollama -and (Test-Path -LiteralPath $ollama)) {
     if (-not (Test-Port $ollamaPort)) {
         $env:OLLAMA_MODELS = $ollamaModels
         $env:OLLAMA_HOST = "127.0.0.1:$ollamaPort"
@@ -159,11 +277,9 @@ if (-not ($health -and $health.status -eq 'ok')) {
     $env:DEV_ALLOW_IN_MEMORY_STORE = 'false'
     $env:PYTHONPATH = Join-Path $repo 'backend'
     $env:PYTHONIOENCODING = 'utf-8'
-    # Keys typed in Admin Portal > AI are kept encrypted (Windows DPAPI) in this folder.
-    $env:EVIDENCE_SECRET_STORE_DIR = Join-Path $erag 'secrets\ai-keys'
     if ($ocrExe) { $env:EVIDENCE_OCR_EXECUTABLE = $ocrExe } else { Remove-Item Env:EVIDENCE_OCR_EXECUTABLE -ErrorAction SilentlyContinue }
     foreach ($name in 'EVIDENCE_RERANK_BACKEND', 'EVIDENCE_CROSS_ENCODER_URL', 'EVIDENCE_RERANK_DEFAULT',
-        'EVIDENCE_SEMANTIC_RELATIVE_THRESHOLD', 'EVIDENCE_BOOTSTRAP_PASSWORD', 'DEEPSEEK_API_KEY') {
+        'EVIDENCE_SEMANTIC_RELATIVE_THRESHOLD', 'EVIDENCE_BOOTSTRAP_PASSWORD') {
         Remove-Item -LiteralPath "Env:$name" -ErrorAction SilentlyContinue
     }
     $backendProcess = Start-Process -FilePath $python -PassThru `
@@ -171,15 +287,16 @@ if (-not ($health -and $health.status -eq 'ok')) {
         -WorkingDirectory (Join-Path $repo 'backend') -WindowStyle Hidden `
         -RedirectStandardOutput (Join-Path $logDir 'test-app-backend.out.log') `
         -RedirectStandardError (Join-Path $logDir 'test-app-backend.err.log')
-    Save-OwnedProcess 'backend' $backendProcess
     for ($i = 0; $i -lt 90; $i++) {
         Start-Sleep -Seconds 1
+        if ($backendProcess.HasExited) { break }
         $health = Get-Health
         if ($health -and $health.status -eq 'ok') { break }
     }
     if (-not ($health -and $health.status -eq 'ok')) {
         throw "May chu khong len. Xem $(Join-Path $logDir 'test-app-backend.err.log')"
     }
+    Save-OwnedProcess 'backend' $backendProcess
 }
 
 Write-Host "[4/4] Mo trinh duyet..."
@@ -187,6 +304,6 @@ if (-not $NoBrowser) { Start-Process $url }
 
 Write-Host ""
 Write-Host "UNG DUNG DANG CHAY: $url"
-Write-Host "Du lieu thu nghiem: 100 van ban, tim kiem toan dien mac dinh RRF thuan."
+Write-Host "Database: $Database | ProgramsRoot: $programs | DocumentStore: $docStore"
 Write-Host "Tai khoan: chuyenvien (hoi dap/tim kiem), admin (quan tri), curator (nap van ban), reviewer (duyet)."
 Write-Host "Cua so nay co the dong; ung dung van chay. De tat: bam Dung-ung-dung-test.bat"

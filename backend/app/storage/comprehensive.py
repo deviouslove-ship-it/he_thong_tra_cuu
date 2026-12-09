@@ -73,17 +73,17 @@ def _concept_hits_sql(mode: str) -> str:
     tsquery = f"""(SELECT to_tsquery('simple'::regconfig,
                           string_agg({engine}('simple'::regconfig, phrase)::text, ' | '))
                   FROM unnest($2::text[]) AS phrase)"""
-    folded = f"to_tsvector('simple'::regconfig, n.text_folded) @@ {tsquery}"
+    folded = f"n.tsv_folded @@ {tsquery}"
     if mode == "phrase":
         match = folded
     else:
-        indexed = f"to_tsvector('simple'::regconfig, n.text_indexed) @@ {tsquery}"
+        indexed = f"n.tsv_indexed @@ {tsquery}"
         match = f"({folded} OR {indexed})"
-    rank = f"ts_rank_cd(to_tsvector('simple'::regconfig, n.text_folded), {tsquery})"
+    rank = f"ts_rank_cd(n.tsv_folded, {tsquery})"
     if mode != "phrase":
         rank = (
             "GREATEST(" + rank
-            + f", ts_rank_cd(to_tsvector('simple'::regconfig, n.text_indexed), {tsquery}))"
+            + f", ts_rank_cd(n.tsv_indexed, {tsquery}))"
         )
     return f"""
 WITH concept_ids AS MATERIALIZED (
@@ -163,6 +163,8 @@ class Candidate:
     excerpt: tuple[int, int] = (0, 0)
     highlights: tuple[tuple[int, int], ...] = ()
     title_match: bool = False
+    date_match: bool = False
+    metadata_match: int = 0
 
 
 @dataclass
@@ -410,6 +412,48 @@ class ComprehensiveSearch:
                     phrase_only=request.mode == "phrase",
                     doc_number_filter=doc_number_filter,
                 )
+                if (
+                    parsed.date_hint is not None
+                    and not doc_number_filter
+                    and not parsed.short_document_number
+                ):
+                    date_hits = await self._date_exact_hits(
+                        connection, parsed, versions, limit=200
+                    )
+                    if date_hits:
+                        seen_exact = {node_id for node_id, _ in ranked["exact"]}
+                        merged = [
+                            pair for pair in date_hits if pair[0] not in seen_exact
+                        ] + ranked["exact"]
+                        ranked["exact"] = merged[: self.search._count_cap]
+                if (
+                    request.mode != "phrase"
+                    and not doc_number_filter
+                    and not parsed.short_document_number
+                    and len(parsed.terms) >= 2
+                ):
+                    meta_hits = await self._metadata_exact_hits(
+                        connection, parsed, versions, limit=200
+                    )
+                    if meta_hits:
+                        seen_exact = {node_id for node_id, _ in ranked["exact"]}
+                        extra = [pair for pair in meta_hits if pair[0] not in seen_exact]
+                        if extra:
+                            ranked["exact"] = (extra + ranked["exact"])[: self.search._count_cap]
+                if (
+                    not ranked["exact"]
+                    and request.mode != "phrase"
+                    and not doc_number_filter
+                    and not parsed.short_document_number
+                    and len(parsed.terms) >= 4
+                ):
+                    relaxed_hits = await self._relaxed_exact_hits(
+                        connection, parsed, versions, limit=80
+                    )
+                    if relaxed_hits:
+                        ranked["exact"] = relaxed_hits
+                        info["mode"] = "relaxed"
+                info["count"] = len(ranked["exact"])
                 channel_info["exact"] = info
             if versions and "semantic" in channels:
                 index = cached_index if index_loaded else await active_index(connection)
@@ -534,7 +578,22 @@ class ComprehensiveSearch:
                             )
                         )
                     else:
-                        hidden_expired_probe = len(expired_only)
+                        expired_hits: list[tuple[str, str]] = []
+                        if parsed.date_hint is not None:
+                            expired_hits = await self._date_exact_hits(
+                                connection, parsed, expired_only, limit=1
+                            )
+                        if not expired_hits:
+                            expired_hits, _ = await self._exact(
+                                connection, parsed, request, expired_only, as_of,
+                                limit=1, phrase_only=request.mode == "phrase",
+                                doc_number_filter="",
+                            )
+                        if not expired_hits and request.mode != "phrase" and len(parsed.terms) >= 2:
+                            expired_hits = await self._metadata_exact_hits(
+                                connection, parsed, expired_only, limit=1
+                            )
+                        hidden_expired_probe = len(expired_hits)
             max_result_rank = 0
             if eff_clearance >= 1 and fused:
                 doc_uuids = list({UUID(item.document_id) for item in fused})
@@ -550,7 +609,24 @@ class ComprehensiveSearch:
             assess_inputs, terms, fused, concepts,
             number_key=resolved_number_key or parsed.document_number,
             query_text=parsed.original,
+            date_hint=parsed.date_hint,
+            date_doc_type=parsed.date_doc_type,
         )
+        # Drop pure semantic noise (e.g. out-of-vocabulary/gibberish queries) when no
+        # lexical/concept hit exists and every candidate is weak with 0 lexical overlap.
+        if (
+            fused
+            and not ranked["exact"]
+            and not ranked["concept"]
+            and all(
+                item.tier == "weak"
+                and item.relevance == 0.0
+                and not item.title_match
+                and not item.date_match
+                for item in fused
+            )
+        ):
+            fused = []
         # If one or more documents matched a short doc number (e.g. "Thông tư 01/2024"
         # across multiple ministries), promote their matched candidates to direct number matches.
         if short_matched_doc_numbers and terms.empty:
@@ -597,7 +673,18 @@ class ComprehensiveSearch:
         # then effectivity section and relevance tier, preserving RRF/rerank order within.
         fused.sort(key=lambda item: (
             0 if (item.match == "number" and item.section != "terminated") else 1,
-            0 if (item.title_match and item.section != "terminated") else 1,
+            0 if ((item.title_match or item.date_match) and item.section != "terminated") else 1,
+            0 if (
+                item.metadata_match >= 2
+                and item.tier == "direct"
+                and item.section != "terminated"
+            ) else (
+                1 if (
+                    item.metadata_match == 1
+                    and item.tier == "direct"
+                    and item.section != "terminated"
+                ) else 2
+            ),
             order.index(item.section),
             TIER_ORDER.get(item.tier, 3),
         ))
@@ -740,6 +827,8 @@ class ComprehensiveSearch:
         *,
         number_key: str | None = None,
         query_text: str = "",
+        date_hint: date | None = None,
+        date_doc_type: str | None = None,
     ) -> int:
         if inputs is None:
             return 0
@@ -748,6 +837,10 @@ class ComprehensiveSearch:
         approved = bool(selected) and all(item.get("status") == "approved" for item in selected)
         query_folded = " ".join(re.findall(r"[0-9a-z]+", fold_text(query_text)))
         query_tokens = {tok for tok in query_folded.split() if len(tok) >= 2}
+        cleaned_text = " ".join(terms.phrases) if terms.phrases else ""
+        cleaned_folded = " ".join(re.findall(r"[0-9a-z]+", fold_text(cleaned_text)))
+        cleaned_tokens = {tok for tok in cleaned_folded.split() if len(tok) >= 2}
+        query_years = {tok for tok in query_folded.split() if re.fullmatch(r"(?:19|20)\d{2}", tok)}
 
         def work() -> int:
             count = 0
@@ -755,6 +848,17 @@ class ComprehensiveSearch:
                 row = rows.get(item.node_id)
                 if row is None:
                     continue
+                pub_date = row.get("publication_date") if hasattr(row, "get") else None
+                issuing_body = (row.get("issuing_body") if hasattr(row, "get") else None) or ""
+                doc_type = (row.get("doc_type") if hasattr(row, "get") else None) or ""
+                metadata_texts: list[str] = []
+                if issuing_body:
+                    metadata_texts.append(str(issuing_body))
+                if pub_date is not None and hasattr(pub_date, "year"):
+                    metadata_texts.append(
+                        f"{pub_date.year} {pub_date.day:02d}/{pub_date.month:02d}/{pub_date.year} "
+                        f"{pub_date.day}/{pub_date.month}/{pub_date.year}"
+                    )
                 if plan is not None:
                     headings = [
                         row[key] for key in ("parent1", "parent2", "parent3") if row[key]
@@ -768,7 +872,8 @@ class ComprehensiveSearch:
                                    headings=headings, title=row["title"] or "",
                                    ranks=item.ranks, approved_concept=approved,
                                    semantic_similarity=item.semantic_similarity,
-                                   rerank_score=item.rerank_score)
+                                   rerank_score=item.rerank_score,
+                                   metadata_texts=metadata_texts)
                     item.tier, item.match = found.tier, found.match
                     item.relevance = found.score
                     item.matched = tuple(found.matched)
@@ -776,8 +881,16 @@ class ComprehensiveSearch:
                     item.listing = found.listing
                     item.excerpt = (found.excerpt_start, found.excerpt_end)
                     item.highlights = tuple(found.highlights)
-                if query_folded and _is_title_match(
-                    query_folded, query_tokens, row["title"] or ""
+                if (
+                    (
+                        query_folded
+                        and _is_title_match(query_folded, query_tokens, row["title"] or "")
+                    )
+                    or (
+                        cleaned_folded
+                        and cleaned_folded != query_folded
+                        and _is_title_match(cleaned_folded, cleaned_tokens, row["title"] or "")
+                    )
                 ):
                     item.title_match = True
                     if item.tier != "direct":
@@ -785,6 +898,31 @@ class ComprehensiveSearch:
                         if item.match == "none":
                             item.match = "phrase"
                     item.relevance = max(item.relevance, 0.95)
+                if (
+                    date_hint is not None
+                    and pub_date == date_hint
+                    and (date_doc_type is None or doc_type == date_doc_type)
+                ):
+                    item.date_match = True
+                    if item.tier != "direct":
+                        item.tier = "direct"
+                        if item.match == "none":
+                            item.match = "terms"
+                    item.relevance = max(item.relevance, 0.92)
+                if not item.listing and issuing_body and query_folded:
+                    body_folded = " ".join(re.findall(r"[0-9a-z]+", fold_text(str(issuing_body))))
+                    if len(body_folded) >= 5 and f" {body_folded} " in f" {query_folded} ":
+                        year_hit = (
+                            pub_date is not None
+                            and hasattr(pub_date, "year")
+                            and str(pub_date.year) in query_years
+                        )
+                        if year_hit:
+                            item.metadata_match = 2
+                            if item.tier == "related":
+                                item.tier = "direct"
+                        elif item.tier == "direct":
+                            item.metadata_match = 1
                 if number_key and row["document_number"] and canonical_document_number(
                         row["document_number"]) == number_key:
                     # The user named this document: its clauses are what was asked for.
@@ -1196,6 +1334,193 @@ class ComprehensiveSearch:
         capped = len(rows) > cap
         hits = [(str(row["node_id"]), str(row["document_id"])) for row in rows[:cap]]
         return hits, {"count": len(hits), "capped": capped, "count_cap": cap, "mode": kind}
+
+    async def _date_exact_hits(
+        self,
+        connection: Any,
+        parsed: SearchQuery,
+        versions: list[UUID],
+        *,
+        limit: int = 200,
+    ) -> list[tuple[str, str]]:
+        """Match nodes of documents whose publication_date matches ``parsed.date_hint``."""
+        if parsed.date_hint is None or not versions:
+            return []
+        date_versions = await self.search._date_matched_version_ids(
+            connection, versions, parsed.date_hint, doc_type=parsed.date_doc_type
+        )
+        if not date_versions and parsed.date_doc_type is not None:
+            date_versions = await self.search._date_matched_version_ids(
+                connection, versions, parsed.date_hint, doc_type=None
+            )
+        if not date_versions:
+            return []
+        rows = await self.search._fetch_rows(
+            connection,
+            f"""SELECT n.id AS node_id, n.document_id
+                FROM document_nodes n
+                JOIN document_versions dv ON dv.id = n.document_version_id
+                  AND dv.review_status = 'approved' AND dv.retired_at IS NULL
+                JOIN documents d ON d.id = n.document_id
+                  AND d.deleted_at IS NULL AND d.suspended_at IS NULL
+                JOIN source_spans ss ON ss.id = n.source_span_id
+                JOIN source_pages sp ON sp.id = ss.page_id
+                  AND sp.document_version_id = dv.id AND sp.text_quality = 'usable'
+                WHERE n.document_version_id = ANY($1::uuid[])
+                  AND n.review_status = 'approved'
+                ORDER BY {stable_order_sql(
+                    'd.document_number', 'dv.original_file_sha256', 'n.path', 'n.id'
+                )}
+                LIMIT $2""",
+            (date_versions, limit),
+        )
+        return [(str(row["node_id"]), str(row["document_id"])) for row in rows]
+
+    async def _metadata_exact_hits(
+        self,
+        connection: Any,
+        parsed: SearchQuery,
+        versions: list[UUID],
+        *,
+        limit: int = 200,
+    ) -> list[tuple[str, str]]:
+        """Match documents whose metadata (issuing_body/year/title) + clause cover all terms."""
+        folded_terms = fold_text(parsed.terms_text).strip()
+        if not folded_terms or not versions:
+            return []
+        tokens = [tok for tok in dict.fromkeys(folded_terms.split()) if tok]
+        if len(tokens) < 2:
+            return []
+        years = [int(tok) for tok in tokens if re.fullmatch(r"(?:19|20)\d{2}", tok)]
+        # Fast pre-filter to documents that have metadata (issuing_body/year/title)
+        # intersecting the query so we never scan the whole corpus.
+        raw_tokens = [
+            tok for tok in dict.fromkeys(parsed.terms_text.casefold().split())
+            if tok and "'" not in tok and "\\" not in tok
+        ]
+        all_prefilter_tokens = list(dict.fromkeys([*tokens, *raw_tokens]))[:24]
+        prefilter_tsq = (
+            " | ".join(
+                f"'{t}'"
+                for t in all_prefilter_tokens
+                if re.fullmatch(r"[0-9a-zà-ỹđ]+", t)
+            )
+            or "''"
+        )
+        candidate_versions = [
+            row["version_id"]
+            for row in await connection.fetch(
+                """SELECT dv.id AS version_id
+                   FROM document_versions dv
+                   JOIN documents d ON d.id = dv.document_id
+                     AND d.deleted_at IS NULL AND d.suspended_at IS NULL
+                   WHERE dv.id = ANY($1::uuid[])
+                     AND (
+                       ($2::int[] IS NOT NULL
+                        AND EXTRACT(YEAR FROM dv.publication_date)::int = ANY($2::int[]))
+                       OR (
+                         d.issuing_body IS NOT NULL
+                         AND to_tsvector('simple'::regconfig, lower(d.issuing_body))
+                             @@ to_tsquery('simple'::regconfig, $3::text)
+                       )
+                     )
+                   LIMIT 400""",
+                versions,
+                years or None,
+                prefilter_tsq,
+            )
+        ]
+        if not candidate_versions:
+            return []
+        rows = await self.search._fetch_rows(
+            connection,
+            f"""SELECT n.id AS node_id, n.document_id
+                FROM document_nodes n
+                JOIN document_versions dv ON dv.id = n.document_version_id
+                  AND dv.review_status = 'approved' AND dv.retired_at IS NULL
+                JOIN documents d ON d.id = n.document_id
+                  AND d.deleted_at IS NULL AND d.suspended_at IS NULL
+                JOIN source_spans ss ON ss.id = n.source_span_id
+                JOIN source_pages sp ON sp.id = ss.page_id
+                  AND sp.document_version_id = dv.id AND sp.text_quality = 'usable'
+                WHERE n.document_version_id = ANY($1::uuid[])
+                  AND n.review_status = 'approved'
+                  AND (
+                    to_tsvector('simple'::regconfig, concat_ws(' ',
+                        d.title, d.document_number, d.issuing_body,
+                        COALESCE(to_char(dv.publication_date, 'YYYY DD/MM/YYYY'), ''),
+                        n.text_indexed
+                    )) @@ plainto_tsquery('simple'::regconfig, $2::text)
+                    OR to_tsvector('simple'::regconfig, concat_ws(' ',
+                        lower(translate(COALESCE(d.title, ''),
+                            'àáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđÀÁẠẢÃÂẦẤẬẨẪĂẰẮẶẲẴÈÉẸẺẼÊỀẾỆỂỄÌÍỊỈĨÒÓỌỎÕÔỒỐỘỔỖƠỜỚỢỞỠÙÚỤỦŨƯỪỨỰỬỮỲÝỴỶỸĐ',
+                            'aaaaaaaaaaaaaaaaaeeeeeeeeeeeiiiiiooooooooooooooooouuuuuuuuuuuyyyyydaaaaaaaaaaaaaaaaaeeeeeeeeeeeiiiiiooooooooooooooooouuuuuuuuuuuyyyyyd')),
+                        lower(translate(COALESCE(d.issuing_body, ''),
+                            'àáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđÀÁẠẢÃÂẦẤẬẨẪĂẰẮẶẲẴÈÉẸẺẼÊỀẾỆỂỄÌÍỊỈĨÒÓỌỎÕÔỒỐỘỔỖƠỜỚỢỞỠÙÚỤỦŨƯỪỨỰỬỮỲÝỴỶỸĐ',
+                            'aaaaaaaaaaaaaaaaaeeeeeeeeeeeiiiiiooooooooooooooooouuuuuuuuuuuyyyyyd')),
+                        COALESCE(to_char(dv.publication_date, 'YYYY DD/MM/YYYY'), ''),
+                        n.text_folded
+                    )) @@ plainto_tsquery('simple'::regconfig, $3::text)
+                  )
+                ORDER BY {stable_order_sql(
+                    'd.document_number', 'dv.original_file_sha256', 'n.path', 'n.id'
+                )}
+                LIMIT $4""",
+            (candidate_versions, parsed.terms_text, folded_terms, limit),
+        )
+        return [(str(row["node_id"]), str(row["document_id"])) for row in rows]
+
+    async def _relaxed_exact_hits(
+        self,
+        connection: Any,
+        parsed: SearchQuery,
+        versions: list[UUID],
+        *,
+        limit: int = 80,
+    ) -> list[tuple[str, str]]:
+        """Fallback when strict AND returns 0 on a long query: require >=65% distinct terms."""
+        folded_tokens = [
+            tok for tok in dict.fromkeys(fold_text(parsed.terms_text).split())
+            if re.fullmatch(r"[0-9a-z/]+", tok) and len(tok) >= 2
+        ][:20]
+        if len(folded_tokens) < 4 or not versions:
+            return []
+        min_matched = max(3, int((len(folded_tokens) * 0.65) + 0.999))
+        or_expr = " | ".join(f"'{tok}'" for tok in folded_tokens)
+        rows = await self.search._fetch_rows(
+            connection,
+            f"""WITH matched AS (
+                    SELECT n.id AS node_id, n.document_id, n.document_version_id, n.path,
+                           (SELECT count(*) FROM unnest($2::text[]) AS t
+                            WHERE n.tsv_folded @@ to_tsquery('simple'::regconfig, '''' || t || '''')
+                               OR n.tsv_indexed
+                                  @@ to_tsquery('simple'::regconfig, '''' || t || '''')
+                           ) AS matched_terms,
+                           ts_rank_cd(
+                               n.tsv_folded, to_tsquery('simple'::regconfig, $3::text)
+                           ) AS rank_score
+                    FROM document_nodes n
+                    WHERE n.document_version_id = ANY($1::uuid[])
+                      AND n.review_status = 'approved'
+                      AND n.source_span_id IS NOT NULL
+                      AND (n.tsv_folded @@ to_tsquery('simple'::regconfig, $3::text)
+                           OR n.tsv_indexed @@ to_tsquery('simple'::regconfig, $3::text))
+                )
+                SELECT m.node_id, m.document_id
+                FROM matched m
+                JOIN document_versions dv ON dv.id = m.document_version_id
+                  AND dv.review_status = 'approved' AND dv.retired_at IS NULL
+                JOIN documents d ON d.id = m.document_id
+                  AND d.deleted_at IS NULL AND d.suspended_at IS NULL
+                WHERE m.matched_terms >= $4
+                ORDER BY m.matched_terms DESC, m.rank_score DESC,
+                         {stable_order_sql(
+                             'd.document_number', 'dv.original_file_sha256', 'm.path', 'm.node_id'
+                         )}
+                LIMIT $5""",
+            (versions, folded_tokens, or_expr, min_matched, limit),
+        )
+        return [(str(row["node_id"]), str(row["document_id"])) for row in rows]
 
     async def _concepts(
         self, parsed: SearchQuery, request: ComprehensiveRequest, channels: tuple[str, ...],
@@ -1766,11 +2091,13 @@ WHERE n.id = ANY($1::uuid[]) AND n.document_version_id = ANY($2::uuid[])
 # Texts used only to judge relevance inside the server; nothing here is returned.
 _RELEVANCE_SQL = """
 SELECT n.id::text AS node_id, n.text_original, d.title, d.document_number,
+       d.issuing_body, d.doc_type, dv.publication_date,
        n.label_original, n.node_type::text AS node_type,
        p1.label_original AS parent1, p2.label_original AS parent2,
        p3.label_original AS parent3
 FROM document_nodes n
 JOIN documents d ON d.id = n.document_id
+JOIN document_versions dv ON dv.id = n.document_version_id
 LEFT JOIN document_nodes p1 ON p1.id = n.parent_id
 LEFT JOIN document_nodes p2 ON p2.id = p1.parent_id
 LEFT JOIN document_nodes p3 ON p3.id = p2.parent_id

@@ -4,17 +4,19 @@ English counterpart of `docs/search-v1-runbook.md`. The Vietnamese file is the o
 
 # Runbook — Search for administrative documents (văn bản) and evidence (căn cứ) retrieval for chat
 
-Updated 2026-12-08 (Search v1 baseline 2026-11-05, synced to current configuration & migrations `0001`–`0029`). Applies to `GET /api/v1/search`, `GET /api/v1/search/approximate`, `POST /api/v1/search/comprehensive`, the “Tìm kiếm văn bản” (“Search administrative documents”) page, and the evidence-retrieval step of chat. Architecture invariants are enforced via `scripts/validate_architecture_invariants.py`.
+Updated 2026-12-09 (Search v1 baseline 2026-11-05, synced to current configuration & migrations `0001`–`0030`). Applies to `GET /api/v1/search`, `GET /api/v1/search/approximate`, `POST /api/v1/search/comprehensive`, the “Tìm kiếm văn bản” (“Search administrative documents”) page, and the evidence-retrieval step of chat. Architecture invariants are enforced via `scripts/validate_architecture_invariants.py`.
 
 ## 1. Prerequisites
 
 - PostgreSQL is running, and migrations apply themselves when the backend starts (`apply_migrations`). Check:
 
 ```sql
-SELECT name FROM schema_migrations ORDER BY name;      -- 0001 … 0029 (Search v1: 0006, 0007; RLS & perf: 0024–0027; expired: 0028; VN hierarchy: 0029)
+SELECT name FROM schema_migrations ORDER BY name;      -- 0001 … 0030 (Search v1: 0006, 0007; RLS & perf: 0024–0027; expired: 0028; VN hierarchy: 0029; index cleanup & perf: 0030)
 SELECT indexname FROM pg_indexes WHERE tablename = 'document_nodes';
--- must include document_nodes_search_word_gin, document_nodes_search_folded_gin, and 0026 stored tsvector GIN indexes
+-- must include 0026 stored tsvector GIN indexes: document_nodes_tsv_indexed_gin, document_nodes_tsv_folded_gin
+-- plus 0030 document_nodes_parent_id_idx (0030 drops redundant 0006 expression GIN indexes)
 -- plus 0028 partial indexes: document_effective_intervals_expired_idx, node_effective_intervals_expired_idx, effectivity_snapshot_revisions_active_idx
+-- plus 0030 supporting indexes: document_versions_publication_date_idx, curator_review_tasks_version_status_idx, node_amendments_source_node_id_idx, node_amendments_target_node_id_idx, audit_events_action_occurred_at_idx, audit_events_principal_occurred_at_idx
 ```
 
 - There must be an approved administrative document (văn bản): `document_versions.review_status='approved'`, `document_nodes.review_status='approved'`, `source_provenance.verified_at IS NOT NULL`, and the user has permission on the category or the administrative document. If any of that is missing, the response is `NO_AUTHORIZED_DOCUMENTS` — that is the design, not a fault.
@@ -53,8 +55,8 @@ Code-level limits and runtime behavior:
 
 ### 3.1. The search page
 
-- Quotation marks mean a phrase search: `exact_phrase` (diacritics kept) and `phrase_folded` (diacritics folded); if the phrase is absent, the search falls through to all-words and returns `PHRASE_NOT_FOUND`. Without quotation marks the search is all-words, with diacritics or without. Query preprocessing strips conversational prefixes (*"Cho tôi biết…"*, *"Cho em hỏi…"*, *"tìm quy định…"*), normalizes hyphenated dates (`DD-MM-YYYY` → `DD/MM/YYYY`), and matches both full document numbers (`15/2020/NĐ-CP`, `ND`, lowercase) and short document numbers without issuing-body suffixes (`Luật 59/2014`, `thông tư 56/2024`, `Văn bản hợp nhất 6/2026`) to bring the matching document to the top.
-- Default effectivity filtering (`include_expired=false`): automatically excludes wholly expired documents (`repealed` / `replaced`) and hides individually `repealed` clauses inside partially-expired (`modified`) documents, while keeping `suspended` (**Tạm ngưng hiệu lực**) documents visible with a clear badge and ranked after active documents. Setting `include_expired=true` includes expired documents.
+- Quotation marks mean a phrase search: `exact_phrase` (diacritics kept) and `phrase_folded` (diacritics folded); if the phrase is absent, the search falls through to all-words and returns `PHRASE_NOT_FOUND`. Without quotation marks the search is all-words, with diacritics or without. Query preprocessing strips conversational prefixes (*"Cho tôi biết…"*, *"Hãy cho tôi xem…"*, *"Vui lòng tóm tắt…"*, *"Mở giúp tôi…"*), filler phrases (*"ban hành"*, *"năm"* before a 4-digit year, and trailing interrogative *"không"* while preserving mid-sentence negation), normalizes hyphenated/dotted dates (`DD-MM-YYYY`, `DD.MM.YYYY` → `DD/MM/YYYY`), parses `<doc_type> <date>` as a publication-date hint instead of a document number, matches both full document numbers (`15/2020/NĐ-CP`, `ND`, lowercase) and short document numbers without issuing-body suffixes (`Luật 59/2014`, `thông tư 56/2024`, `Văn bản hợp nhất 6/2026`), and boosts issuing-body + year metadata matches (`metadata_match`) to bring the right document to the top.
+- Default effectivity filtering (`include_expired=false`): automatically excludes wholly expired documents (`repealed` / `replaced`) and hides individually `repealed` clauses inside partially-expired (`modified`) documents, while keeping `suspended` (**Tạm ngưng hiệu lực**) documents visible with a clear badge and ranked after active documents. When no active document matches, the hidden-expired probe checks actual expired matches (preventing false expired-document alerts on unmatched queries) and suppresses pure weak semantic-only noise when exact/concept/relation signals are absent. Setting `include_expired=true` includes expired documents.
 - Active pagination `result_set` snapshots do not expire when unrelated new documents are approved concurrently; the backend still fails closed (`410 RESULT_SET_EXPIRED`) whenever any previously authorized document is suspended, soft-deleted, or ACL-revoked.
 - Under `EVIDENCE_SEARCH_COUNT_CAP`: `totals` and the order are exact. Over the threshold: `totals.capped=true` and `totals.clauses=N`; ranking is inside the first N clauses (Khoản); the interface shows “hơn N khoản” (“more than N clauses”), pagination states only the current page, and the clause count of each administrative document shows “ít nhất” (“at least”). Once the threshold has been passed, `PHRASE_NOT_FOUND` is not returned.
 - The audit records `capped` so that N can be adjusted: the target is that about 95% of real searches are counted in full.
@@ -107,9 +109,8 @@ The search page always calls the same-origin backend API.
 SET enable_seqscan = off;
 EXPLAIN (COSTS OFF)
 SELECT 1 FROM document_nodes n
-WHERE to_tsvector('simple'::regconfig, n.text_indexed)
-      @@ plainto_tsquery('simple'::regconfig, 'báo cáo');
--- plan phải chứa document_nodes_search_word_gin
+WHERE n.tsv_indexed @@ plainto_tsquery('simple'::regconfig, 'báo cáo');
+-- plan must use document_nodes_tsv_indexed_gin (and document_nodes_tsv_folded_gin for n.tsv_folded)
 ```
 
 Do not add a b-tree on `document_nodes(document_version_id)`: the planner will use it instead of the GIN index and the query will take seconds.
@@ -166,7 +167,7 @@ A case with `approved_by=null` is split into `hucau_metrics`. If no case has bee
 
 ## 8. Backup and rollback
 
-- Migration 0006 only adds indexes. Roll it back with `0006_search_index.down.sql`. Do not roll the schema back before there is a backup.
+- Migration `0030` drops redundant `0006` expression GIN indexes and adds supporting indexes; roll it back with `0030_search_perf_and_missing_indexes.down.sql` before rolling back earlier migrations (`0006_search_index.down.sql`). Do not roll the schema back before there is a backup.
 - Do not delete `document_nodes`, `source_spans`, or `source_pages` in order to “clean up” search.
 - To turn the search page off for a while: hide the navigation item in the frontend, or block `/api/v1/search` at the reverse proxy. Chat keeps working.
 

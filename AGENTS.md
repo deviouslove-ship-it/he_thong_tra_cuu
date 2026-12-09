@@ -7,7 +7,7 @@ Judgment rules not fully caught by static lints:
 4. Evidence & effectivity integrity: `quote_exact` must come verbatim from `document_nodes.text_original`; never fabricate `verification="verified"` without human `effectivity_attestations`.
 5. Async PostgreSQL tests must use `httpx.AsyncClient(transport=httpx.ASGITransport(app=app), ...)` — never synchronous `TestClient` inside `async def` tests.
 
-Required checks (`E:\Programs\EvidenceRAG\backend-venv\Scripts\python.exe`):
+Required checks (`<PROGRAMS_ROOT>\EvidenceRAG\backend-venv\Scripts\python.exe` or `backend\.venv\Scripts\python.exe`):
 - `python -m ruff check backend/app backend/tests scripts`
 - `python -m mypy --config-file backend/pyproject.toml backend/app`
 - `python -m pytest backend/tests -q`

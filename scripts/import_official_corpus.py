@@ -354,7 +354,10 @@ async def run(args: argparse.Namespace) -> dict[str, Any]:
                 item.warnings.extend(converted.warnings)
                 digest = sha256_bytes(converted.pdf)
                 if pool is not None:
-                    async with pool.acquire() as conn:
+                    from app.storage.security_context import set_system_security_context
+
+                    async with pool.acquire() as conn, conn.transaction():
+                        await set_system_security_context(conn)
                         known = await conn.fetchval(
                             "SELECT id FROM document_versions WHERE original_file_sha256=$1", digest,
                         )
@@ -437,8 +440,6 @@ def main() -> None:
                         help="test corpora only: submit and approve as a different REVIEWER")
     parser.add_argument("--grant-user", default="chuyenvien",
                         help="username that receives query access to the categories ('' = none)")
-    parser.add_argument("--no-remote", action="store_true",
-                        help="create categories with remote AI processing disallowed")
     parser.add_argument("--only", nargs="*", help="limit to these folder names")
     parser.add_argument("--limit", type=int, help="process only the first N files (pilot)")
     # A trusted operator loads books the 200-page upload limit of the web form would refuse.

@@ -4,7 +4,7 @@
 
 Văn bản chính thức dùng để thử ứng dụng, sao chép từ thư mục nguồn do owner cung cấp. Mỗi thư mục con là một danh mục; tệp nằm đúng thư mục gốc của nó.
 
-> **Lưu ý từ v1.6.0 (`0019_local_only_cleanup.sql`):** Cột `categories.remote_processing_allowed` và chế độ xử lý từ xa đã bị loại bỏ hoàn toàn. `scripts/import_official_corpus.py` đã bỏ tham số `remote_processing_allowed` khỏi lời gọi `create_category()` để tạo danh mục mới bình thường trên schema `0019+` (cờ `--no-remote` chỉ giữ lại như no-op để tương thích ngược dòng lệnh).
+> **Lưu ý từ v1.6.0 (`0019_local_only_cleanup.sql`):** Cột `categories.remote_processing_allowed` và chế độ xử lý từ xa đã bị loại bỏ hoàn toàn. `scripts/import_official_corpus.py` đã bỏ tham số `remote_processing_allowed` khỏi lời gọi `create_category()` và gỡ cờ `--no-remote` cũ để tạo danh mục mới bình thường trên schema `0019+`.
 
 | Thư mục | Danh mục (mã) | Tệp |
 |---|---|---|

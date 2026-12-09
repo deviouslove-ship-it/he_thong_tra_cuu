@@ -19,16 +19,14 @@ from __future__ import annotations
 import argparse
 import ipaddress
 import json
+import math
 import os
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
-
-import psutil
-import torch
-from transformers import AutoModelForCausalLM, AutoTokenizer
+from urllib.parse import urlsplit
 
 PREFIX = (
     "<|im_start|>system\nJudge whether the Document meets the requirements based on the Query "
@@ -46,9 +44,14 @@ MAX_DOCUMENTS = 200
 
 class Scorer:
     def __init__(self, model_dir: Path, *, max_length: int, batch_size: int, threads: int | None):
+        import torch
+        from transformers import AutoModelForCausalLM, AutoTokenizer
+
         if threads:
             torch.set_num_threads(threads)
+        self._torch = torch
         self.name = model_dir.name
+        self.backend = "transformers"
         self.max_length = max_length
         self.batch_size = batch_size
         self.tokenizer = AutoTokenizer.from_pretrained(str(model_dir), padding_side="left")
@@ -70,6 +73,7 @@ class Scorer:
                                   max_length=self.max_length)
 
     def score(self, query: str, documents: list[str], instruction: str | None) -> list[float]:
+        torch = self._torch
         instruction = instruction or DEFAULT_INSTRUCTION
         pairs = [f"<Instruct>: {instruction}\n<Query>: {query}\n<Document>: {doc}"
                  for doc in documents]
@@ -89,7 +93,86 @@ class Scorer:
         return scores
 
 
-def handler(scorer: Scorer) -> type[BaseHTTPRequestHandler]:
+class OllamaScorer:
+    """Score query-document pairs via a loopback Ollama Qwen3-Reranker GGUF model."""
+
+    def __init__(self, ollama_url: str, model: str, *, max_length: int, timeout: float = 30.0):
+        import httpx
+
+        parts = urlsplit(ollama_url)
+        host = parts.hostname or ""
+        if parts.scheme != "http" or (host != "localhost" and not ipaddress.ip_address(host).is_loopback):
+            raise SystemExit("--ollama-url must be a loopback http:// URL")
+        self.ollama_url = ollama_url.rstrip("/")
+        self.name = model
+        self.backend = "ollama"
+        self.max_length = max_length
+        self._client = httpx.Client(timeout=timeout, trust_env=False)
+        self.lock = threading.Lock()
+
+    @staticmethod
+    def _yes_probability(payload: dict[str, Any]) -> float:
+        logprobs = payload.get("logprobs")
+        if isinstance(logprobs, list) and logprobs:
+            first = logprobs[0]
+            top = first.get("top_logprobs") if isinstance(first, dict) else None
+            if isinstance(top, list):
+                yes_lp: float | None = None
+                no_lp: float | None = None
+                for entry in top:
+                    if not isinstance(entry, dict):
+                        continue
+                    tok = str(entry.get("token", "")).strip().lower()
+                    lp = entry.get("logprob")
+                    if not isinstance(lp, int | float):
+                        continue
+                    if tok == "yes" and (yes_lp is None or lp > yes_lp):
+                        yes_lp = float(lp)
+                    elif tok == "no" and (no_lp is None or lp > no_lp):
+                        no_lp = float(lp)
+                if yes_lp is not None and no_lp is not None:
+                    m = max(yes_lp, no_lp)
+                    py = math.exp(yes_lp - m)
+                    pn = math.exp(no_lp - m)
+                    return py / (py + pn)
+                if yes_lp is not None:
+                    return min(1.0, max(0.0, math.exp(yes_lp)))
+                if no_lp is not None:
+                    return min(1.0, max(0.0, 1.0 - math.exp(no_lp)))
+        text = str(payload.get("response", "")).strip().lower()
+        if text.startswith("yes"):
+            return 0.9
+        if text.startswith("no"):
+            return 0.1
+        return 0.5
+
+    def score(self, query: str, documents: list[str], instruction: str | None) -> list[float]:
+        instruction = instruction or DEFAULT_INSTRUCTION
+        scores: list[float] = []
+        with self.lock:
+            for doc in documents:
+                prompt = (
+                    f"{PREFIX}<Instruct>: {instruction}\n"
+                    f"<Query>: {query[:500]}\n<Document>: {doc[:1200]}{SUFFIX}"
+                )
+                resp = self._client.post(
+                    f"{self.ollama_url}/api/generate",
+                    json={
+                        "model": self.name,
+                        "prompt": prompt,
+                        "raw": True,
+                        "stream": False,
+                        "logprobs": True,
+                        "top_logprobs": 10,
+                        "options": {"num_predict": 1, "temperature": 0},
+                    },
+                )
+                resp.raise_for_status()
+                scores.append(round(self._yes_probability(resp.json()), 6))
+        return scores
+
+
+def handler(scorer: Any) -> type[BaseHTTPRequestHandler]:
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *_: Any) -> None:  # no request text in logs
             return
@@ -106,11 +189,22 @@ def handler(scorer: Scorer) -> type[BaseHTTPRequestHandler]:
             if self.path != "/health":
                 self._send(404, {"error": "not_found"})
                 return
-            self._send(200, {
-                "status": "ok", "model": scorer.name, "threads": torch.get_num_threads(),
-                "dtype": "float32", "max_length": scorer.max_length,
-                "rss_mb": round(psutil.Process().memory_info().rss / 1048576, 1),
-            })
+            info: dict[str, Any] = {
+                "status": "ok",
+                "model": scorer.name,
+                "backend": getattr(scorer, "backend", "transformers"),
+                "max_length": scorer.max_length,
+            }
+            try:
+                import psutil
+
+                info["rss_mb"] = round(psutil.Process().memory_info().rss / 1048576, 1)
+            except ImportError:
+                pass
+            if hasattr(scorer, "_torch"):
+                info["threads"] = scorer._torch.get_num_threads()
+                info["dtype"] = "float32"
+            self._send(200, info)
 
         def do_POST(self) -> None:  # noqa: N802
             if self.path != "/rerank":
@@ -142,18 +236,24 @@ def handler(scorer: Scorer) -> type[BaseHTTPRequestHandler]:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("--model-dir", default=os.environ.get("EVIDENCE_CROSS_ENCODER_MODEL_DIR"))
+    parser.add_argument("--ollama-url", default=os.environ.get("EVIDENCE_RERANK_OLLAMA_URL"))
+    parser.add_argument("--ollama-model", default="qwen3-reranker:0.6b")
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8791)
     parser.add_argument("--max-length", type=int, default=1024)
     parser.add_argument("--batch-size", type=int, default=8)
     parser.add_argument("--threads", type=int, default=None)
     args = parser.parse_args()
-    if not args.model_dir or not Path(args.model_dir).is_dir():
-        raise SystemExit("--model-dir (or EVIDENCE_CROSS_ENCODER_MODEL_DIR) must name a folder")
     if not ipaddress.ip_address(args.host).is_loopback:
         raise SystemExit("The reranker binds to a loopback address only")
-    scorer = Scorer(Path(args.model_dir), max_length=args.max_length,
-                    batch_size=args.batch_size, threads=args.threads)
+    scorer: Any
+    if args.ollama_url:
+        scorer = OllamaScorer(args.ollama_url, args.ollama_model, max_length=args.max_length)
+    else:
+        if not args.model_dir or not Path(args.model_dir).is_dir():
+            raise SystemExit("--model-dir or --ollama-url is required")
+        scorer = Scorer(Path(args.model_dir), max_length=args.max_length,
+                        batch_size=args.batch_size, threads=args.threads)
     server = ThreadingHTTPServer((args.host, args.port), handler(scorer))
     print(json.dumps({"listening": f"{args.host}:{args.port}", "model": scorer.name}), flush=True)
     server.serve_forever()

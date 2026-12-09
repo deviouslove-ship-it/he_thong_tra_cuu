@@ -211,7 +211,7 @@ export function AdminDocumentManager({ accessToken, categories, canCurate, canRe
           {label}
           {options ? <select value={input[key] ?? ""} disabled={busy}
             onChange={(event) => setInput({ ...input, [key]: event.target.value })}>
-            <option value="">{key === "availability" ? "Chưa xóa mềm" : "Tất cả"}</option>
+            <option value="">{key === "availability" ? "Đang lưu trữ" : "Tất cả"}</option>
             {key === "doc_type"
               ? DOC_TYPE_GROUPS.map((group) => (
                   <optgroup key={group.key} label={group.label}>

@@ -79,7 +79,10 @@ async def seed() -> dict[str, int]:
                 content = path.read_bytes()
                 if sha256_bytes(content) != entry['sha256'] or len(content) != entry['size_bytes']:
                     raise RuntimeError('CORPUS_INTEGRITY_MISMATCH')
-                async with pool.acquire() as conn:
+                from app.storage.security_context import set_system_security_context
+
+                async with pool.acquire() as conn, conn.transaction():
+                    await set_system_security_context(conn)
                     exists = await conn.fetchval(
                         'SELECT 1 FROM document_versions WHERE original_file_sha256=$1',
                         entry['sha256'],

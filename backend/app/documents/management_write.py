@@ -67,11 +67,12 @@ async def change_availability(
                                    "document_number": row["document_number"],
                                    "title": row["title"],
                                })
-        if changed:
-            from ..storage.relevance import refresh_corpus_stats
+        changed_count = len(changed)
+    if changed_count:
+        from .review import _schedule_corpus_stats_refresh
 
-            await refresh_corpus_stats(conn)
-    return len(changed)
+        _schedule_corpus_stats_refresh(pool)
+    return changed_count
 
 
 def _page(row: Any) -> ExtractedPage:
@@ -258,6 +259,16 @@ async def apply_version_change_in_tx(
         k: v for k, v in changes.items() if k not in _CLASSIFICATION_FIELDS
     }
     if not content_changes and ocr_page is None and prepared is None:
+        next_revision = revision
+        if classification_updates:
+            next_revision = int(
+                await conn.fetchval(
+                    """UPDATE document_versions
+                       SET source_review_revision = source_review_revision + 1
+                       WHERE id=$1 RETURNING source_review_revision""",
+                    version_id,
+                )
+            )
         resolved_level_out = (
             new_level if classification_updates else row["classification_level"]
         )
@@ -266,7 +277,7 @@ async def apply_version_change_in_tx(
         )
         return {
             "version_id": version_id,
-            "revision": revision,
+            "revision": next_revision,
             "status": version["review_status"],
             "classification_level": resolved_level_out,
             "classification_rank": resolved_rank_out,
@@ -404,6 +415,8 @@ async def apply_version_change_in_tx(
         version_id=target_id,
         title=metadata["title"],
         document_number=metadata["document_number"],
+        issuing_body=metadata.get("issuing_body"),
+        publication_date=changes.get("publication_date", row["publication_date"]),
         page_ids=page_ids,
         page_texts={page.page_number: page.text for page in pages},
         nodes=nodes,

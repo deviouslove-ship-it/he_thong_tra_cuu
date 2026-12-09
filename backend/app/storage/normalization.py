@@ -19,6 +19,8 @@ from ..vietnamese_nlp.unicode_norm import (
     fold_text,
     normalize_text,
 )
+from .relevance import date_index_tokens
+from .security_context import set_system_security_context
 
 logger = logging.getLogger(__name__)
 
@@ -43,7 +45,8 @@ async def normalization_status_connection(connection: Any) -> dict[str, Any]:
 
 
 async def normalization_status(pool: Any) -> dict[str, Any]:
-    async with pool.acquire() as connection:
+    async with pool.acquire() as connection, connection.transaction():
+        await set_system_security_context(connection)
         return await normalization_status_connection(connection)
 
 
@@ -67,13 +70,15 @@ async def backfill_normalization(
     updated = 0
     async with pool.acquire() as connection:
         if dry_run:
-            stale = int(
-                await connection.fetchval(
-                    "SELECT count(*) FROM document_nodes WHERE normalization_revision <> $1",
-                    NORMALIZER_REVISION,
+            async with connection.transaction():
+                await set_system_security_context(connection)
+                stale = int(
+                    await connection.fetchval(
+                        "SELECT count(*) FROM document_nodes WHERE normalization_revision <> $1",
+                        NORMALIZER_REVISION,
+                    )
+                    or 0
                 )
-                or 0
-            )
             return {
                 "current_revision": NORMALIZER_REVISION,
                 "scanned": stale,
@@ -81,30 +86,53 @@ async def backfill_normalization(
                 "dry_run": True,
             }
         while True:
-            rows = await connection.fetch(
-                """SELECT id, text_original
-                   FROM document_nodes
-                   WHERE normalization_revision <> $1
-                   ORDER BY id
-                   LIMIT $2""",
-                NORMALIZER_REVISION,
-                batch_size,
-            )
-            if not rows:
-                break
-            scanned += len(rows)
             async with connection.transaction():
+                await set_system_security_context(connection)
+                rows = await connection.fetch(
+                    """SELECT n.id, n.text_original, n.label_original,
+                              d.title, d.document_number, d.issuing_body, dv.publication_date
+                       FROM document_nodes n
+                       JOIN documents d ON d.id = n.document_id
+                       JOIN document_versions dv ON dv.id = n.document_version_id
+                       WHERE n.normalization_revision <> $1
+                       ORDER BY n.id
+                       LIMIT $2""",
+                    NORMALIZER_REVISION,
+                    batch_size,
+                )
+                if not rows:
+                    break
+                scanned += len(rows)
                 for row in rows:
+                    exact_text = row["text_original"] or ""
+                    date_tokens = date_index_tokens(
+                        f"{row['title'] or ''} {exact_text}",
+                        publication_date=row["publication_date"],
+                    )
+                    indexed = " ".join(
+                        part
+                        for part in (
+                            row["title"],
+                            row["document_number"],
+                            row["issuing_body"],
+                            date_tokens,
+                            row["label_original"],
+                            exact_text,
+                        )
+                        if part
+                    )
                     await connection.execute(
                         """UPDATE document_nodes
-                           SET text_normalized = $2,
-                               text_folded = $3,
-                               normalization_revision = $4
+                           SET text_indexed = $2,
+                               text_normalized = $3,
+                               text_folded = $4,
+                               normalization_revision = $5
                            WHERE id = $1
-                             AND normalization_revision <> $4""",
+                             AND normalization_revision <> $5""",
                         row["id"],
-                        normalize_text(row["text_original"]),
-                        fold_text(row["text_original"]),
+                        indexed,
+                        normalize_text(exact_text),
+                        fold_text(exact_text),
                         NORMALIZER_REVISION,
                     )
                     updated += 1

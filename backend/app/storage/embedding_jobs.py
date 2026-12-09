@@ -170,24 +170,43 @@ async def embedding_overview(
         await set_system_security_context(connection)
         active = await active_index(connection)
         indices = await connection.fetch(
-            """SELECT i.id, i.model_id, i.model_revision, i.dimensions, i.index_revision,
+            """WITH latest_versions AS MATERIALIZED (
+                 SELECT DISTINCT ON (v.document_id) v.id AS version_id
+                 FROM document_versions v
+                 JOIN documents d ON d.id = v.document_id AND d.deleted_at IS NULL
+                 WHERE v.review_status = 'approved' AND v.retired_at IS NULL
+                 ORDER BY v.document_id, v.version_number DESC
+               ),
+               top_indices AS MATERIALIZED (
+                 SELECT id FROM embedding_indices
+                 ORDER BY index_revision DESC LIMIT 50
+               ),
+               raw_counts AS (
+                 SELECT e.embedding_index_id, count(*)::bigint AS cnt
+                 FROM node_embeddings e
+                 JOIN top_indices ti ON ti.id = e.embedding_index_id
+                 GROUP BY e.embedding_index_id
+               ),
+               active_counts AS (
+                 SELECT e.embedding_index_id, count(*)::bigint AS cnt
+                 FROM node_embeddings e
+                 JOIN top_indices ti ON ti.id = e.embedding_index_id
+                 JOIN document_nodes n ON n.id = e.document_node_id
+                   AND n.review_status = 'approved'
+                 JOIN latest_versions lv ON lv.version_id = n.document_version_id
+                 GROUP BY e.embedding_index_id
+               )
+               SELECT i.id, i.model_id, i.model_revision, i.dimensions, i.index_revision,
                       i.profile_key, i.status, i.is_active, i.node_count, i.created_at,
                       i.completed_at, i.activated_at, i.retired_at, i.verified_at,
                       i.last_error,
-                      (SELECT count(*) FROM node_embeddings e
-                       WHERE e.embedding_index_id = i.id) AS raw_vectors,
-                      (SELECT count(*) FROM node_embeddings e
-                       JOIN document_nodes n ON n.id = e.document_node_id
-                       JOIN documents d ON d.id = n.document_id AND d.deleted_at IS NULL
-                       JOIN LATERAL (
-                         SELECT v.id FROM document_versions v
-                         WHERE v.document_id = n.document_id
-                           AND v.review_status = 'approved' AND v.retired_at IS NULL
-                         ORDER BY v.version_number DESC LIMIT 1) latest
-                         ON latest.id = n.document_version_id
-                       WHERE e.embedding_index_id = i.id
-                         AND n.review_status = 'approved') AS active_vectors
-               FROM embedding_indices i ORDER BY i.index_revision DESC LIMIT 50"""
+                      COALESCE(rc.cnt, 0) AS raw_vectors,
+                      COALESCE(ac.cnt, 0) AS active_vectors
+               FROM embedding_indices i
+               JOIN top_indices ti ON ti.id = i.id
+               LEFT JOIN raw_counts rc ON rc.embedding_index_id = i.id
+               LEFT JOIN active_counts ac ON ac.embedding_index_id = i.id
+               ORDER BY i.index_revision DESC"""
         )
         jobs = await connection.fetch(_JOB_SELECT + " ORDER BY j.created_at DESC LIMIT 20")
         eligible = await eligible_count(connection)

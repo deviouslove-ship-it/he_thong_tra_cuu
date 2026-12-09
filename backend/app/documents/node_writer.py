@@ -14,6 +14,7 @@ from dataclasses import dataclass
 from typing import Any
 from uuid import UUID, uuid4
 
+from ..storage.relevance import date_index_tokens
 from ..vietnamese_nlp.unicode_norm import NORMALIZER_REVISION, fold_text, normalize_text
 from .spans import PageTextLocator
 from .tree_parser import ParsedNode
@@ -66,6 +67,8 @@ async def write_nodes(
     page_ids: dict[int, UUID],
     page_texts: dict[int, str],
     nodes: list[ParsedNode],
+    issuing_body: str | None = None,
+    publication_date: Any = None,
 ) -> tuple[int, int]:
     """Insert nodes and their spans; returns (anchored, unanchored)."""
     anchors_by_node = anchor_nodes(page_texts, nodes)
@@ -91,8 +94,20 @@ async def write_nodes(
             exact_text = node.text_original
             page_start, page_end = node.page_start, node.page_end
             unanchored += 1
+        date_tokens = date_index_tokens(
+            f"{title} {exact_text}", publication_date=publication_date
+        )
         indexed = " ".join(
-            part for part in (title, document_number, node.label_original, exact_text) if part
+            part
+            for part in (
+                title,
+                document_number,
+                issuing_body,
+                date_tokens,
+                node.label_original,
+                exact_text,
+            )
+            if part
         )
         parent_id = node_ids[node.parent_index] if node.parent_index is not None else None
         await connection.execute(

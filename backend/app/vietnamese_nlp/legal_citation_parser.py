@@ -34,12 +34,24 @@ _DOCUMENT_RE = re.compile(
     r"\b(?P<number>(?:bộ luật|pháp lệnh|nghị quyết|nghị định|thông tư liên tịch|"
     r"thông tư|quyết định|chỉ thị|văn bản hợp nhất|công văn|luật|nđ|nd|tt|qd|qđ)"
     r"(?:\s+số)?\s*[-:]?\s*"
-    r"\d+[/\-]\d+(?:/[a-zđ0-9]+(?:-[a-zđ0-9]+)*)?)\b",
+    r"\d+[/\-]\d+(?:/[a-zđ0-9]+(?:-[a-zđ0-9]+)*|-\d{4})?)\b",
     re.IGNORECASE,
 )
 _DOCUMENT_BODY_RE = re.compile(
-    r"\d+[/\-]\d+(?:/[a-zđ0-9]+(?:-[a-zđ0-9]+)*)?", re.IGNORECASE
+    r"\d+[/\-]\d+(?:/[a-zđ0-9]+(?:-[a-zđ0-9]+)*|-\d{4})?", re.IGNORECASE
 )
+_CALENDAR_DATE_RE = re.compile(r"^(\d{1,2})[/\-.](\d{1,2})[/\-.]((?:19|20)\d{2})$")
+
+
+def is_calendar_date(value: str | None) -> bool:
+    """True when ``value`` is a valid DD/MM/YYYY, DD-MM-YYYY, or DD.MM.YYYY date."""
+    if not value:
+        return False
+    match = _CALENDAR_DATE_RE.fullmatch(value.strip())
+    if match is None:
+        return False
+    day, month = int(match.group(1)), int(match.group(2))
+    return 1 <= day <= 31 and 1 <= month <= 12
 
 
 @dataclass(frozen=True)
@@ -100,7 +112,11 @@ def parse_legal_references(text: str) -> ParsedReferences:
             )
         )
     for match in _DOCUMENT_RE.finditer(text):
-        document_numbers.append(match.group("number"))
+        raw_doc = match.group("number")
+        body = reference_document_number(raw_doc)
+        if body and is_calendar_date(body):
+            continue
+        document_numbers.append(raw_doc)
     return ParsedReferences(tuple(references), tuple(dict.fromkeys(document_numbers)))
 
 

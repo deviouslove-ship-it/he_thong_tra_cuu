@@ -11,6 +11,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from ...audit import append_audit
 from ...auth_acl.policy import Permission, Principal
 from ...storage.search import SearchQueryError
+from ...storage.security_context import set_staff_security_context
 from ...synthesis.service import SynthesisService, load_settings, save_settings
 from ...vietnamese_nlp.unicode_norm import fold_text
 from .dependencies import get_principal, no_store
@@ -174,7 +175,8 @@ async def create_rule(
 async def label_proposals(
     request: Request, principal: Annotated[Principal, Depends(require_reviewer)],
 ) -> list[dict[str, Any]]:
-    async with database_pool(request).acquire() as connection:
+    async with database_pool(request).acquire() as connection, connection.transaction():
+        await set_staff_security_context(connection, UUID(principal.id))
         rows = await connection.fetch(
             """SELECT l.node_id::text AS node_id, t.code, t.name, l.source, l.model_version,
                       COALESCE(n.citation_label, n.label_original) AS label,
@@ -202,6 +204,7 @@ async def review_labels(
     batch = uuid4()
     updated = 0
     async with database_pool(request).acquire() as connection, connection.transaction():
+        await set_staff_security_context(connection, reviewer)
         for item in body.items:
             allowed = await connection.fetchval(
                 """SELECT EXISTS (SELECT 1 FROM document_nodes n

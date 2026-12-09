@@ -894,30 +894,44 @@ export async function listAdminDraftsPage(
   if (limit !== 50 || offset > 0) params.set("limit", String(limit));
   if (offset > 0) params.set("offset", String(offset));
   const query = params.toString();
-  const response = await fetch(
-    `/api/v1/admin/documents/drafts${query ? `?${query}` : ""}`,
-    {
-      method: "GET",
-      headers: { Accept: "application/json", ...bearerHeader(accessToken) },
-    },
-  );
-  const text = await response.text();
-  if (!response.ok) {
-    let parsed: { code?: string; message?: string; trace_id?: string } = {};
-    try { parsed = text ? JSON.parse(text) : {}; } catch { /* ignore */ }
-    throw new ApiRequestError(
-      parsed.message ?? `HTTP ${response.status}`,
-      response.status,
-      parsed.code ?? "HTTP_ERROR",
-      parsed.trace_id,
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(), queryTimeoutMs);
+  try {
+    const response = await fetch(
+      `${API_BASE}/api/v1/admin/documents/drafts${query ? `?${query}` : ""}`,
+      {
+        method: "GET",
+        headers: { Accept: "application/json", ...bearerHeader(accessToken) },
+        signal: controller.signal,
+      },
     );
+    const text = await response.text();
+    if (!response.ok) {
+      let parsed: { code?: string; message?: string; trace_id?: string } = {};
+      try { parsed = text ? JSON.parse(text) : {}; } catch { /* ignore */ }
+      const err = new ApiRequestError(
+        parsed.message ?? `HTTP ${response.status}`,
+        response.status,
+        parsed.code ?? "HTTP_ERROR",
+        parsed.trace_id,
+      );
+      if (err.status === 401) unauthorizedHandler?.(err.code);
+      throw err;
+    }
+    const items = (text ? JSON.parse(text) : []) as PdfDraftListItem[];
+    const headerTotal = Number(response.headers.get("X-Total-Count"));
+    const total = Number.isFinite(headerTotal) && headerTotal >= items.length
+      ? headerTotal
+      : offset + items.length;
+    return { items, total };
+  } catch (caught) {
+    if (controller.signal.aborted) {
+      throw new ApiRequestError("Máy chủ phản hồi quá lâu. Hãy thử lại sau.", 408, "CLIENT_TIMEOUT");
+    }
+    throw caught;
+  } finally {
+    window.clearTimeout(timer);
   }
-  const items = (text ? JSON.parse(text) : []) as PdfDraftListItem[];
-  const headerTotal = Number(response.headers.get("X-Total-Count"));
-  const total = Number.isFinite(headerTotal) && headerTotal >= items.length
-    ? headerTotal
-    : offset + items.length;
-  return { items, total };
 }
 
 export function uploadAdminDraft(

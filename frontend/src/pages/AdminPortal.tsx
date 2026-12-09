@@ -380,12 +380,12 @@ export function AdminPortal({
         setRegistry(await getAdminModelRegistry(accessToken));
       }
       if (isAuditor) {
-        await refreshAudit();
+        setAudit(await listAdminAuditEvents(accessToken, {}));
       }
     } catch (caught) {
       setErrorMsg(caught instanceof Error ? caught.message : "Không thể tải dữ liệu quản trị.");
     }
-  }, [accessToken, canCurate, canReview, isAuditor, isSysAdmin, refreshAudit]);
+  }, [accessToken, canCurate, canReview, isAuditor, isSysAdmin]);
 
   const loadMoreDrafts = async () => {
     if (draftsLoadingMore || drafts.length >= draftsTotal) return;
@@ -409,9 +409,11 @@ export function AdminPortal({
   }, [refreshAll]);
 
   useEffect(() => {
-    if (tab === "ai_audit" && aiSubTab === "audit" && isAuditor) {
+    if (tab !== "ai_audit" || aiSubTab !== "audit" || !isAuditor) return undefined;
+    const timer = window.setTimeout(() => {
       void refreshAudit();
-    }
+    }, 300);
+    return () => window.clearTimeout(timer);
   }, [tab, aiSubTab, isAuditor, refreshAudit]);
 
   // L38: after saving/restoring, bring the affected category row back into view.
@@ -741,7 +743,7 @@ export function AdminPortal({
               item.docNumber,
               item.officialUrl,
               item.classificationLevel,
-              docRegistryNo,
+              "",
               docExplicitAclOnly,
               item.publicationDate,
               item.issuingBody,

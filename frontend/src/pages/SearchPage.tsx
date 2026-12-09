@@ -222,6 +222,7 @@ export function SearchPage({
   const weakAbortRef = useRef<AbortController | null>(null);
   const searchSeqRef = useRef(0);
   const pageSeqRef = useRef(0);
+  const lastSearchedQueryRef = useRef("");
 
   useEffect(() => {
     return () => {
@@ -234,6 +235,12 @@ export function SearchPage({
   const search = useCallback(async (next: SearchForm = form, nextExcluded = excluded) => {
     const q = next.q.trim();
     if (!accessToken || !q) return;
+    let effectiveExcluded = nextExcluded;
+    if (lastSearchedQueryRef.current && lastSearchedQueryRef.current !== q) {
+      effectiveExcluded = [];
+      setExcluded([]);
+    }
+    lastSearchedQueryRef.current = q;
     searchAbortRef.current?.abort();
     pageAbortRef.current?.abort();
     weakAbortRef.current?.abort();
@@ -251,7 +258,7 @@ export function SearchPage({
         display: next.display,
         mode: next.kind === "semantic" ? "auto" : next.kind,
         channels: next.kind === "semantic" ? undefined : ["exact"],
-        excluded_concepts: nextExcluded,
+        excluded_concepts: effectiveExcluded,
         category_ids: next.categoryIds.length ? next.categoryIds : undefined,
         classification_levels: next.classificationLevels.length
           ? next.classificationLevels : undefined,
@@ -261,7 +268,7 @@ export function SearchPage({
         ...(next.publicationTo ? { publication_date_to: next.publicationTo } : {}),
         view: "documents", page_size: pageSize, clauses_per_document: 3,
         tier: RELEVANT_TIERS,
-        ...(next.includeExpired ? { include_expired: true } : {}),
+        include_expired: next.includeExpired,
         ...(next.kind === "semantic" && next.aiExpand ? { ai_expand: true } : {}),
       }, { signal: controller.signal });
       if (controller.signal.aborted || seq !== searchSeqRef.current) return;

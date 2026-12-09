@@ -47,7 +47,13 @@ _TOKEN_RE = re.compile(
 )
 # A date (DD/MM/YYYY) or grouped/decimal figure ("5.700.000", "12,5") is one token.
 _FIGURE_RE = re.compile(r"\d{1,2}/\d{1,2}/\d{4}|\d+(?:[.,]\d+)+")
-_HYPHEN_DATE_RE = re.compile(r"\b(\d{1,2})-(\d{1,2})-(\d{4})\b")
+_HYPHEN_DATE_RE = re.compile(r"\b(\d{1,2})[-.](\d{1,2})[-.]((?:19|20)\d{2})\b")
+_VN_TEXT_DATE_RE = re.compile(
+    r"\bng[àa]y\s+(\d{1,2})\s+th[áa]ng\s+(\d{1,2})\s+n[ăa]m\s+((?:19|20)\d{2})\b",
+    re.IGNORECASE,
+)
+_SLASH_DATE_RE = re.compile(r"\b(\d{1,2})/(\d{1,2})/((?:19|20)\d{2})\b")
+_YEAR_4_RE = re.compile(r"^(?:19|20)\d{2}$")
 _FIGURE_SLOT_RE = re.compile("\u0000(\\d+)\u0000")
 _SPLIT_RE = re.compile(r"[,;:.!?()\[\]{}\"“”'‘’«»/\\|…–—\-]+|\s-\s")
 _DOC_NUMBER_RE = re.compile(
@@ -72,7 +78,7 @@ _SHORT_DOC_TYPE_REF_RE = re.compile(
 
 
 def normalize_query_dates(text: str) -> str:
-    """Normalize valid DD-MM-YYYY dates to DD/MM/YYYY so hyphen and slash dates match equally."""
+    """Normalize valid DD-MM-YYYY / DD.MM.YYYY dates to DD/MM/YYYY."""
 
     def _replace(match: re.Match[str]) -> str:
         day, month, year = int(match.group(1)), int(match.group(2)), int(match.group(3))
@@ -81,6 +87,34 @@ def normalize_query_dates(text: str) -> str:
         return match.group(0)
 
     return _HYPHEN_DATE_RE.sub(_replace, text)
+
+
+def date_index_tokens(text: str, *, publication_date: Any = None) -> str:
+    """Return supplementary canonical date tokens (DD/MM/YYYY, D/M/YYYY, year) for indexing.
+
+    Never alters ``text_original``; appended only to ``text_indexed`` / ``text_folded``
+    so hyphenated (22-11-2024), dotted (22.11.2024), and Vietnamese prose dates
+    (ngày 22 tháng 11 năm 2024) all match slash queries identically.
+    """
+    tokens: list[str] = []
+
+    def _add(day: int, month: int, year: int) -> None:
+        if not (1 <= day <= 31 and 1 <= month <= 12 and 1900 <= year <= 2100):
+            return
+        for tok in (
+            f"{day:02d}/{month:02d}/{year}",
+            f"{day}/{month}/{year}",
+            str(year),
+        ):
+            if tok not in tokens:
+                tokens.append(tok)
+
+    if publication_date is not None and hasattr(publication_date, "day"):
+        _add(publication_date.day, publication_date.month, publication_date.year)
+    for regex in (_HYPHEN_DATE_RE, _VN_TEXT_DATE_RE, _SLASH_DATE_RE):
+        for match in regex.finditer(text or ""):
+            _add(int(match.group(1)), int(match.group(2)), int(match.group(3)))
+    return " ".join(tokens)
 # A document number typed with a stray space inside its type code ("QH 15" for
 # "QH15", "QĐ - UBND" for "QĐ-UBND") is the same number: the space is typing noise,
 # not a separate citation.  The first alternative is the "code letters + space +
@@ -118,22 +152,34 @@ _LISTING_TITLE_RE = re.compile(r"\bdanh muc\b.*\b(?:van ban|vbqppl)\b|\bhe thong
 # Function words and question/conversational words: they separate phrases and never count
 # as domain evidence.
 _SPLIT_PHRASES = tuple(sorted((
+    ("hãy", "cho", "tôi", "xem"), ("hãy", "cho", "em", "xem"), ("hãy", "cho", "mình", "xem"),
+    ("hãy", "cho", "xem"), ("cho", "tôi", "xem"), ("cho", "em", "xem"), ("cho", "mình", "xem"),
+    ("cho", "xem"), ("vui", "lòng", "tóm", "tắt"), ("vui", "lòng", "cho", "biết"),
+    ("vui", "lòng", "cho", "xem"), ("vui", "lòng", "tìm"), ("xin", "vui", "lòng"),
+    ("vui", "lòng"), ("mở", "giúp", "tôi"), ("mở", "giúp", "em"), ("mở", "giúp", "mình"),
+    ("mở", "giúp"), ("tóm", "tắt", "giúp", "tôi"), ("tóm", "tắt", "giúp"), ("tóm", "tắt"),
+    ("liệt", "kê", "giúp"), ("liệt", "kê"), ("giải", "thích", "giúp"), ("giải", "thích"),
+    ("trình", "bày"), ("kể", "tên"), ("kiểm", "tra", "giúp"), ("đọc", "giúp"),
+    ("tìm", "giúp", "tôi"), ("xem", "giúp", "tôi"),
     ("cho", "tôi", "biết", "quy", "định", "về"), ("cho", "tôi", "biết", "về"),
     ("cho", "tôi", "biết"), ("cho", "em", "biết"), ("cho", "mình", "biết"),
     ("cho", "tôi", "hỏi"), ("cho", "em", "hỏi"), ("cho", "mình", "hỏi"), ("cho", "hỏi"),
-    ("tôi", "muốn", "biết"), ("tôi", "muốn", "tìm"), ("xin", "hỏi"),
+    ("tôi", "muốn", "biết"), ("tôi", "muốn", "tìm"), ("xin", "hỏi", "về"), ("xin", "hỏi"),
     ("tìm", "quy", "định", "về"), ("tìm", "quy", "định"), ("tìm", "kiếm"),
     ("tìm", "hiểu", "về"), ("tìm", "hiểu"), ("tìm", "giúp"),
     ("tra", "cứu", "thông", "tin", "về"), ("tra", "cứu", "quy", "định", "về"),
     ("tra", "cứu", "quy", "định"), ("tra", "cứu", "về"), ("tra", "cứu"),
     ("xem", "giúp"), ("thông", "tin", "về"), ("nội", "dung", "về"),
+    ("được", "ban", "hành"), ("ban", "hành", "ngày"), ("ban", "hành"), ("ký", "ngày"),
+    ("về", "việc"), ("hiện", "tại"),
     ("như", "thế", "nào"), ("thế", "nào"), ("ra", "sao"), ("là", "gì"),
     ("bao", "nhiêu", "phần", "trăm"), ("bao", "nhiêu"), ("bao", "lâu"),
     ("đối", "với"), ("liên", "quan", "đến"), ("liên", "quan", "tới"),
     ("quy", "định", "về"), ("quy", "định"),
     ("văn", "bản", "nào"), ("hay", "không"), ("được", "không"), ("phải", "không"),
     ("đúng", "không"), ("những", "gì"),
-    ("gồm", "những"), ("bao", "gồm"), ("có", "phải"), ("như", "vậy"), ("cho", "biết"),
+    ("gồm", "những"), ("bao", "gồm"), ("có", "phải"), ("như", "vậy"),
+    ("cho", "biết", "về"), ("cho", "biết"),
     ("hiện", "nay"), ("hiện", "hành"), ("theo", "đó"), ("vấn", "đề"), ("thế", "nào", "là"),
     ("có", "những"), ("những", "nội", "dung", "gì"), ("cụ", "thể"),
 ), key=len, reverse=True))
@@ -144,6 +190,7 @@ _SPLIT_WORDS = frozenset({
     "đã", "sẽ", "đang", "mọi", "mỗi", "một", "ở", "vào", "để", "nên", "vậy", "thế",
     "nhé", "ạ", "ơi", "như", "thuộc", "mà", "gồm", "rằng", "nhưng", "cũng", "còn", "phải",
     "tìm", "biết", "em", "mình", "anh", "chị", "bạn", "giúp", "muốn", "xem",
+    "hãy", "mở", "nêu",
 })
 
 # Tier thresholds on the weighted unit coverage (0..1).  Not tuned to any question.
@@ -224,6 +271,10 @@ class QueryTerms:
 
 
 def _split_segment(tokens: list[str]) -> list[list[str]]:
+    # Strip trailing yes/no interrogative particle "không" ("... có áp dụng không?")
+    # without deleting semantic negation in mid-sentence ("không được phép", "không áp dụng").
+    if len(tokens) >= 2 and tokens[-1] == "không":
+        tokens = tokens[:-1]
     segments: list[list[str]] = []
     current: list[str] = []
     index = 0
@@ -235,6 +286,18 @@ def _split_segment(tokens: list[str]) -> list[list[str]]:
                 segments.append(current)
             current = []
             index += len(matched)
+            continue
+        # Strip filler "năm" immediately before a 4-digit year ("năm 2024" -> "2024"),
+        # while preserving meaningful durations ("5 năm", "hàng năm").
+        if (
+            tokens[index] == "năm"
+            and index + 1 < len(tokens)
+            and _YEAR_4_RE.fullmatch(tokens[index + 1])
+        ):
+            if current:
+                segments.append(current)
+            current = []
+            index += 1
             continue
         if tokens[index] in _SPLIT_WORDS:
             if current:
@@ -305,8 +368,7 @@ SELECT u.ordinality::int AS position,
        (SELECT count(*) FROM (
             SELECT 1 FROM document_nodes n
             WHERE n.document_version_id = ANY($1::uuid[]) AND n.review_status = 'approved'
-              AND to_tsvector('simple'::regconfig, n.text_folded)
-                  @@ phraseto_tsquery('simple'::regconfig, u.phrase)
+              AND n.tsv_folded @@ phraseto_tsquery('simple'::regconfig, u.phrase)
             LIMIT $3) found) AS df
 FROM unnest($2::text[]) WITH ORDINALITY AS u(phrase, ordinality)
 """
@@ -585,6 +647,7 @@ def assess(
     approved_concept: bool = False,
     semantic_similarity: float | None = None,
     rerank_score: float | None = None,
+    metadata_texts: Iterable[str] = (),
 ) -> Assessment:
     """Tier, match kind, matched phrases and a verbatim excerpt of one clause.
 
@@ -596,7 +659,7 @@ def assess(
     channel_set = set(channel_ranks)
     result.listing = is_listing(text, title)
     own = _tokens(text)
-    heading_tokens = [_tokens(item) for item in headings if item]
+    heading_tokens = [_tokens(item) for item in (*headings, *metadata_texts) if item]
     title_tokens = _tokens(title)
     occurrences: list[tuple[int, int, float, str]] = []  # start, end, weight, unit key
     found: dict[tuple[str, ...], tuple[float, list[int]]] = {

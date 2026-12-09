@@ -207,12 +207,12 @@ async def test_search_postgres_tiers_acl_and_pagination() -> None:
                     """EXPLAIN (COSTS OFF)
                        SELECT 1 FROM document_nodes n
                        WHERE n.document_id = ANY($1::uuid[])
-                         AND to_tsvector('simple'::regconfig, n.text_indexed)
+                         AND n.tsv_indexed
                              @@ plainto_tsquery('simple'::regconfig, 'báo cáo')""",
                     [exact_a, exact_b, separated],
                 )
         plan = "\n".join(row[0] for row in plan_rows)
-        assert "document_nodes_search_word_gin" in plan, plan
+        assert "document_nodes_tsv_indexed_gin" in plan, plan
 
         exact = await service.search_documents(
             principal_id=principal,

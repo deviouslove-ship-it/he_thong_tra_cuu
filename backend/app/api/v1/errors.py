@@ -260,7 +260,7 @@ _MESSAGES = {
     ),
     "INVALID_CLASSIFICATION_LEVEL": "Cấp độ mật không hợp lệ.",
     "INVALID_SOURCE_URL": (
-        "Đường dẫn nguồn chính thức không hợp lệ (chỉ chấp nhận địa chỉ HTTP/HTTPS công khai)."
+        "Đường dẫn nguồn chính thức không hợp lệ (chỉ chấp nhận địa chỉ HTTPS công khai)."
     ),
     "TURN_INVALIDATED": "Lượt tra cứu không còn hợp lệ do phiên hoặc phạm vi đã thay đổi.",
 }

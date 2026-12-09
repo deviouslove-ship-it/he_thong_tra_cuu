@@ -1,16 +1,18 @@
 # Runbook — Tìm kiếm văn bản và truy xuất căn cứ cho chat
 
-Cập nhật 08/12/2026 (baseline Search v1 ngày 05/11/2026, đồng bộ cấu hình & schema `0001`–`0029`). Áp dụng cho `GET /api/v1/search`, `GET /api/v1/search/approximate`, `POST /api/v1/search/comprehensive`, trang “Tìm kiếm văn bản” và bước truy xuất căn cứ của chat. Các bất biến kiến trúc được kiểm tra tự động qua `scripts/validate_architecture_invariants.py`.
+Cập nhật 09/12/2026 (baseline Search v1 ngày 05/11/2026, đồng bộ cấu hình & schema `0001`–`0030`). Áp dụng cho `GET /api/v1/search`, `GET /api/v1/search/approximate`, `POST /api/v1/search/comprehensive`, trang “Tìm kiếm văn bản” và bước truy xuất căn cứ của chat. Các bất biến kiến trúc được kiểm tra tự động qua `scripts/validate_architecture_invariants.py`.
 
 ## 1. Điều kiện tiên quyết
 
 - PostgreSQL chạy, migration tự áp dụng khi backend khởi động (`apply_migrations`). Kiểm:
 
 ```sql
-SELECT name FROM schema_migrations ORDER BY name;      -- 0001 … 0029 (Search v1: 0006, 0007; RLS & perf: 0024–0027; hết hiệu lực: 0028; thứ bậc VN: 0029)
+SELECT name FROM schema_migrations ORDER BY name;      -- 0001 … 0030 (Search v1: 0006, 0007; RLS & perf: 0024–0027; hết hiệu lực: 0028; thứ bậc VN: 0029; dọn chỉ mục & tối ưu tra cứu: 0030)
 SELECT indexname FROM pg_indexes WHERE tablename = 'document_nodes';
--- phải có document_nodes_search_word_gin, document_nodes_search_folded_gin và các chỉ mục stored tsvector của 0026
--- và 0028: document_effective_intervals_expired_idx, node_effective_intervals_expired_idx, effectivity_snapshot_revisions_active_idx
+-- phải có các chỉ mục stored tsvector của 0026: document_nodes_tsv_indexed_gin, document_nodes_tsv_folded_gin
+-- và chỉ mục 0030: document_nodes_parent_id_idx (0030 đã gỡ cặp expression GIN dư thừa của 0006)
+-- cùng 0028: document_effective_intervals_expired_idx, node_effective_intervals_expired_idx, effectivity_snapshot_revisions_active_idx
+-- và 0030 trên bảng liên quan: document_versions_publication_date_idx, curator_review_tasks_version_status_idx, node_amendments_source_node_id_idx, node_amendments_target_node_id_idx, audit_events_action_occurred_at_idx, audit_events_principal_occurred_at_idx
 ```
 
 - Phải có văn bản đã duyệt: `document_versions.review_status='approved'`,
@@ -56,8 +58,8 @@ Giới hạn và cơ chế trong mã:
 
 - Có ngoặc kép → tìm cụm từ: `exact_phrase` (đúng dấu), `phrase_folded` (không dấu); không
   có cụm từ thì chuyển sang đủ từ và trả `PHRASE_NOT_FOUND`. Không ngoặc kép → đủ từ, có
-  dấu hoặc không dấu. Bộ phân tích tự lược các tiền tố hội thoại (*"Cho tôi biết…"*, *"Cho em hỏi…"*, *"tìm quy định…"*), chuẩn hóa ngày dạng gạch ngang (`DD-MM-YYYY` → `DD/MM/YYYY`), nhận diện cả số hiệu đầy đủ (`15/2020/NĐ-CP`, `ND`, chữ thường) lẫn số hiệu ngắn kèm loại văn bản chưa có ký hiệu cơ quan (`Luật 59/2014`, `thông tư 56/2024`, `Văn bản hợp nhất 6/2026`) để đưa đúng văn bản lên đầu.
-- Hiệu lực mặc định (`include_expired=false`): tự động loại văn bản hết hiệu lực toàn bộ (`repealed` / `replaced`) và ẩn từng điều khoản `repealed` trong văn bản hết hiệu lực một phần (`modified`); giữ văn bản `suspended` (**Tạm ngưng hiệu lực**) có gắn nhãn rõ và xếp sau văn bản còn hiệu lực. Khi bật `include_expired=true`, toàn bộ văn bản hết hiệu lực sẽ hiển thị lại.
+  dấu hoặc không dấu. Bộ phân tích tự lược các tiền tố hội thoại (*"Cho tôi biết…"*, *"Hãy cho tôi xem…"*, *"Vui lòng tóm tắt…"*, *"Mở giúp tôi…"*), từ đệm (*"ban hành"*, *"năm"* đứng trước năm 4 chữ số, *"không"* nghi vấn cuối câu mà vẫn giữ phủ định giữa câu), chuẩn hóa ngày dạng gạch ngang/dấu chấm (`DD-MM-YYYY`, `DD.MM.YYYY` → `DD/MM/YYYY`), tách riêng gợi ý ngày ban hành kèm loại văn bản (không nhận nhầm ngày thành số hiệu), nhận diện cả số hiệu đầy đủ (`15/2020/NĐ-CP`, `ND`, chữ thường) lẫn số hiệu ngắn kèm loại văn bản (`Luật 59/2014`, `thông tư 56/2024`, `Văn bản hợp nhất 6/2026`), và cộng điểm ưu tiên siêu dữ liệu cơ quan ban hành + năm (`metadata_match`) để đưa đúng văn bản lên đầu.
+- Hiệu lực mặc định (`include_expired=false`): tự động loại văn bản hết hiệu lực toàn bộ (`repealed` / `replaced`) và ẩn từng điều khoản `repealed` trong văn bản hết hiệu lực một phần (`modified`); giữ văn bản `suspended` (**Tạm ngưng hiệu lực**) có gắn nhãn rõ và xếp sau văn bản còn hiệu lực. Khi không có kết quả khớp, bộ dò hết hiệu lực chỉ cảnh báo có văn bản hết hiệu lực bị ẩn khi thực sự có văn bản hết hiệu lực khớp truy vấn (và loại bỏ nhiễu thuần ngữ nghĩa yếu không có khớp từ khóa/khái niệm/quan hệ). Khi bật `include_expired=true`, toàn bộ văn bản hết hiệu lực sẽ hiển thị lại.
 - Phiên phân trang (`result_set`) không bị hết hạn khi có văn bản mới khác được phê duyệt song song; hệ thống chỉ trả `410 RESULT_SET_EXPIRED` (fail-closed) khi có văn bản thuộc tập quyền cũ bị tạm ngừng, xóa mềm hoặc thu hồi quyền.
 - Dưới `EVIDENCE_SEARCH_COUNT_CAP`: `totals` và thứ tự chính xác. Vượt ngưỡng:
   `totals.capped=true`, `totals.clauses=N`; xếp hạng trong N khoản đầu tiên; giao diện ghi
@@ -115,9 +117,8 @@ Trang tìm kiếm luôn gọi API backend cùng origin.
 SET enable_seqscan = off;
 EXPLAIN (COSTS OFF)
 SELECT 1 FROM document_nodes n
-WHERE to_tsvector('simple'::regconfig, n.text_indexed)
-      @@ plainto_tsquery('simple'::regconfig, 'báo cáo');
--- plan phải chứa document_nodes_search_word_gin
+WHERE n.tsv_indexed @@ plainto_tsquery('simple'::regconfig, 'báo cáo');
+-- plan phải chứa document_nodes_tsv_indexed_gin (tương tự document_nodes_tsv_folded_gin cho n.tsv_folded)
 ```
 
 Không thêm b-tree trên `document_nodes(document_version_id)`: planner sẽ dùng nó thay GIN
@@ -182,8 +183,7 @@ Case `approved_by=null` bị tách vào `hucau_metrics`; không có case duyệt
 
 ## 8. Sao lưu và rollback
 
-- Migration 0006 chỉ thêm chỉ mục; rollback bằng `0006_search_index.down.sql`. Không
-  rollback schema khi chưa sao lưu.
+- Migration `0030` gỡ cặp expression GIN dư thừa của `0006` và bổ sung các chỉ mục hỗ trợ; rollback bằng `0030_search_perf_and_missing_indexes.down.sql` trước khi rollback các bản trước (`0006_search_index.down.sql`). Không rollback schema khi chưa sao lưu.
 - Không xóa `document_nodes`, `source_spans`, `source_pages` để “làm sạch” tìm kiếm.
 - Tạm tắt trang tìm kiếm: ẩn mục điều hướng ở frontend hoặc chặn `/api/v1/search` ở reverse
   proxy; chat vẫn hoạt động.

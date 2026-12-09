@@ -13,9 +13,14 @@ from app.effectivity.resolver import (
     at_date,
     resolve_intervals,
 )
-from app.storage.authorized_search import query_document_number_key, query_short_document_number
-from app.storage.relevance import analyze_terms, normalize_query_dates
+from app.storage.authorized_search import (
+    query_document_number_key,
+    query_publication_date_hint,
+    query_short_document_number,
+)
+from app.storage.relevance import analyze_terms, date_index_tokens, normalize_query_dates
 from app.storage.search import MAX_TERMS, parse_search_query
+from app.vietnamese_nlp.legal_citation_parser import is_calendar_date, parse_legal_references
 
 
 def test_open_ended_expired_attestation_stays_expired_forever() -> None:
@@ -136,3 +141,54 @@ def test_bug7_import_official_corpus_matches_create_category_signature() -> None
     assert spec is not None and spec.loader is not None
     source = script_path.read_text(encoding="utf-8")
     assert "remote_processing_allowed" not in source
+
+
+def test_audit_bug1_date_with_doctype_not_misparsed_as_doc_number() -> None:
+    assert is_calendar_date("15/10/2024") is True
+    assert is_calendar_date("22-11-2024") is True
+    assert is_calendar_date("15/2024/NĐ-CP") is False
+    for q, exp_date, exp_type in (
+        ("Nghị định 15/10/2024", date(2024, 10, 15), "decree"),
+        ("Nghị định ngày 05/07/2024", date(2024, 7, 5), "decree"),
+        ("Quyết định 22-11-2024", date(2024, 11, 22), "decision"),
+        ("Thông tư 10-08-2024", date(2024, 8, 10), "circular"),
+        ("22-11-2024", date(2024, 11, 22), None),
+    ):
+        assert parse_legal_references(q).document_numbers == (), q
+        assert query_document_number_key(q) is None, q
+        assert query_publication_date_hint(q) == (exp_date, exp_type), q
+        parsed = parse_search_query(q)
+        assert parsed.document_number is None
+        assert parsed.date_hint == exp_date
+        assert parsed.date_doc_type == exp_type
+
+    tokens = date_index_tokens("Hà Nội, ngày 22-11-2024", publication_date=date(2024, 11, 22))
+    assert "22/11/2024" in tokens
+    assert "2024" in tokens
+
+
+def test_audit_bug2_and_3_filler_words_trailing_khong_and_openers() -> None:
+    clean = analyze_terms("quản lý vũ khí vật liệu nổ")
+    assert "ban" not in " ".join(
+        analyze_terms("Thông tư ban hành quản lý vũ khí vật liệu nổ").phrases
+    )
+    # Trailing interrogative "không" is stripped; mid-sentence negation is preserved.
+    q_yesno = parse_search_query(
+        "chế độ trợ cấp lưu trú công tác có áp dụng cho cán bộ biệt phái không",
+        mode="keywords",
+    )
+    assert "không" not in q_yesno.terms
+    q_neg = parse_search_query("hành vi không được phép thực hiện", mode="keywords")
+    assert "không" in q_neg.terms
+
+    # Filler "năm" before a 4-digit year is stripped while keeping the year token.
+    q_year = parse_search_query("Thông tư của Bộ Công an năm 2024 về vũ khí", mode="keywords")
+    assert "năm" not in q_year.terms
+    assert "2024" in q_year.terms
+
+    # Conversational openers are stripped before exact title.
+    title = "Nghị định quy định chi tiết chế độ trợ cấp lưu trú công tác cho cán bộ biệt phái"
+    base_phrases = analyze_terms(title).phrases
+    for opener in ("Hãy cho tôi xem ", "Vui lòng tóm tắt ", "Mở giúp tôi "):
+        assert analyze_terms(opener + title).phrases == base_phrases
+    assert clean.phrases == ["quản lý vũ khí vật liệu nổ"]

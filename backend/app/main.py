@@ -290,7 +290,13 @@ def create_app() -> FastAPI:
         allow_credentials=True,
         allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
         allow_headers=cors_headers,
-        expose_headers=["X-Turn-Id"],
+        expose_headers=[
+            "X-Turn-Id",
+            "X-Total-Count",
+            "X-Source-Format",
+            "Content-Disposition",
+            "Retry-After",
+        ],
     )
     app.state.settings = cors_settings
     app.state.pdf_slots = asyncio.Semaphore(2)

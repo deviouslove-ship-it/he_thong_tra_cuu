@@ -79,6 +79,8 @@ async def main_async(args: argparse.Namespace) -> dict[str, Any]:
     restored = await asyncpg.connect(os.environ["RESTORED_DATABASE_URL"])
     report: dict[str, Any] = {}
     try:
+        for conn in (source, restored):
+            await conn.execute("SELECT set_config('app.is_system', 'true', false)")
         t_src, t_res = await tables(source), await tables(restored)
         report["tables"] = {"count": len(t_src), "rows_total": sum(t_src.values()),
                             "identical_row_counts": t_src == t_res,

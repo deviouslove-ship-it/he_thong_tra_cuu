@@ -56,18 +56,21 @@ async def ensure_labels(
            WHERE n.id = ANY($1::uuid[]) AND run.node_id IS NULL""",
         ids, revision,
     )
+    compiled_rules = [
+        (rule["taxonomy_id"], rule["id"], rule["scope"], _folded(rule["phrase_folded"]))
+        for rule in rules
+    ]
     labelled = 0
     for row in pending:
         heading = _folded(str(row["heading"])[:160])
         text = _folded(row["text_original"])
-        for rule in rules:
-            haystack = heading if rule["scope"] == "heading" else text
-            needle = _folded(rule["phrase_folded"])
+        for taxonomy_id, rule_id, scope, needle in compiled_rules:
+            haystack = heading if scope == "heading" else text
             if needle and f" {needle} " in f" {haystack} ":
                 result = await connection.execute(
                     """INSERT INTO node_labels (node_id, taxonomy_id, source, status, rule_id)
                        VALUES ($1, $2, 'rule', 'auto', $3) ON CONFLICT DO NOTHING""",
-                    row["id"], rule["taxonomy_id"], rule["id"],
+                    row["id"], taxonomy_id, rule_id,
                 )
                 labelled += int(result.endswith(" 1"))
         await connection.execute(
@@ -88,8 +91,14 @@ async def ensure_labels_pooled(
 ) -> dict[str, int]:
     """Run rule labels inside a short transaction, then AI label calls outside any DB txn."""
 
+    from ..storage.security_context import set_staff_security_context, set_system_security_context
+
     ids = [UUID(item) for item in node_ids]
     async with pool.acquire() as connection, connection.transaction():
+        if principal_id is not None:
+            await set_staff_security_context(connection, principal_id)
+        else:
+            await set_system_security_context(connection)
         rule_result = await ensure_labels(
             connection, node_ids, runtime=None, principal_id=principal_id, ai_budget=0
         )

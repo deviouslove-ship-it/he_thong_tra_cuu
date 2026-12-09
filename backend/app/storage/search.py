@@ -63,6 +63,7 @@ from .authorized_search import (
     PostgresAuthorizedNodeSearch,
     parse_classification_rank_filter,
     query_document_number_key,
+    query_publication_date_hint,
     query_short_document_number,
 )
 from .relevance import _SPLIT_WORDS as _FILLER_WORDS
@@ -122,6 +123,8 @@ class SearchQuery:
     normalization_revision: str = NORMALIZER_REVISION
     short_document_number: str | None = None
     inferred_doc_type: str | None = None
+    date_hint: date | None = None
+    date_doc_type: str | None = None
     trimmed_terms: bool = False
 
     @property
@@ -242,6 +245,11 @@ def parse_search_query(raw: str, mode: str = "auto") -> SearchQuery:
     short_match = query_short_document_number(date_normalized) if doc_num is None else None
     short_doc_num = short_match[0] if short_match else None
     inferred_type = short_match[1] if short_match else None
+    date_hint, date_doc_type = (
+        query_publication_date_hint(original)
+        if doc_num is None and short_doc_num is None
+        else (None, None)
+    )
     if resolved == "phrase":
         phrase = quoted or date_normalized
         if len(phrase) > MAX_PHRASE_CHARS:
@@ -260,6 +268,8 @@ def parse_search_query(raw: str, mode: str = "auto") -> SearchQuery:
             document_number=doc_num,
             short_document_number=short_doc_num,
             inferred_doc_type=inferred_type,
+            date_hint=date_hint,
+            date_doc_type=date_doc_type,
             trimmed_terms=trimmed,
         )
 
@@ -281,6 +291,8 @@ def parse_search_query(raw: str, mode: str = "auto") -> SearchQuery:
         document_number=doc_num,
         short_document_number=short_doc_num,
         inferred_doc_type=inferred_type,
+        date_hint=date_hint,
+        date_doc_type=date_doc_type,
         trimmed_terms=trimmed,
     )
 
@@ -594,6 +606,74 @@ FROM (
 """ + _APPROX_WHERE_SQL + """
 LIMIT /*limit*/
 ) capped
+"""
+
+_MATCHED_DATE_VERSIONS_SQL = """
+SELECT dv.id AS version_id
+FROM document_versions dv
+JOIN documents d ON d.id = dv.document_id
+WHERE dv.id = ANY($1::uuid[])
+  AND dv.publication_date = $2::date
+  AND ($3::text IS NULL OR d.doc_type = $3::text)
+"""
+
+_DATE_DIRECT_PAGE_SQL = """
+WITH base AS (
+    SELECT n.id AS node_id, n.document_id, n.document_version_id,
+           COALESCE(n.citation_label, n.label_original) AS label,
+           n.text_original, n.text_normalized, n.text_folded, n.page_start,
+           d.document_number, d.title, d.doc_type, d.issuing_body,
+           d.classification_level, d.classification_rank,
+           sv.official_url, sv.original_file_sha256 AS source_hash,
+           COALESCE(sp.page_number, n.page_start) AS page_number,
+           COALESCE(eff.status, 'unknown') AS amendment_state,
+           2 AS tier, 1.0::float AS score
+    FROM document_nodes n
+    JOIN document_versions sv ON sv.id = n.document_version_id
+      AND sv.review_status = 'approved' AND sv.retired_at IS NULL
+    JOIN documents d ON d.id = n.document_id
+      AND d.deleted_at IS NULL AND d.suspended_at IS NULL
+    JOIN source_spans ss ON ss.id = n.source_span_id
+    JOIN source_pages sp
+      ON sp.id = ss.page_id AND sp.document_version_id = sv.id
+     AND sp.text_quality = 'usable'
+    LEFT JOIN LATERAL (""" + EFFECTIVE_STATUS_LATERAL.format(as_of="$2") + """
+    ) eff ON TRUE
+    WHERE n.document_version_id = ANY($1::uuid[])
+      AND n.review_status = 'approved'
+      AND (NOT $3::boolean OR COALESCE(eff.status, 'unknown') = 'active')
+      """ + _EXPIRED_CLAUSE_FILTER + """
+), doc_counts AS (
+    SELECT document_id, count(*)::int AS matched_clause_count,
+           min(page_number) AS first_page
+    FROM base GROUP BY document_id
+), doc_order AS (
+    SELECT document_id, matched_clause_count,
+           row_number() OVER (ORDER BY document_id) AS doc_rank
+    FROM doc_counts
+), numbered AS (
+    SELECT b.*, dc.matched_clause_count, dc.doc_rank,
+           row_number() OVER (
+               PARTITION BY b.document_id ORDER BY b.page_start NULLS LAST, b.node_id
+           ) AS clause_rank
+    FROM base b JOIN doc_order dc ON dc.document_id = b.document_id
+), totals AS (
+    SELECT count(DISTINCT document_id)::int AS total_documents,
+           count(*)::int AS total_clauses
+    FROM base
+)
+SELECT t.total_documents, t.total_clauses, FALSE AS phrase_found,
+       n.node_id, n.document_id, n.document_version_id, n.label,
+       n.text_original, n.text_normalized, n.text_folded, n.page_start,
+       n.document_number, n.title, n.doc_type, n.issuing_body,
+       n.classification_level, n.classification_rank,
+       n.official_url, n.source_hash, n.page_number, n.amendment_state,
+       n.tier, n.score, n.matched_clause_count,
+       (n.clause_rank BETWEEN $6 AND $7) AS include_clause
+FROM totals t
+LEFT JOIN numbered n ON n.doc_rank BETWEEN $4 AND $5
+  AND n.clause_rank <= $7
+ORDER BY n.doc_rank, n.clause_rank
 """
 
 _SNAPSHOT_SQL = """
@@ -981,6 +1061,36 @@ class SearchService:
                     connection, document_page_sql(base_sql, kind, candidate_limit),
                     window_params,
                 )
+            if (
+                not rows[0]["total_clauses"]
+                and parsed.date_hint is not None
+                and not doc_number_filter
+                and not parsed.short_document_number
+            ):
+                date_versions = await self._date_matched_version_ids(
+                    connection, versions, parsed.date_hint, doc_type=parsed.date_doc_type
+                )
+                if not date_versions and parsed.date_doc_type is not None:
+                    date_versions = await self._date_matched_version_ids(
+                        connection, versions, parsed.date_hint, doc_type=None
+                    )
+                if date_versions:
+                    date_sql = _DATE_DIRECT_PAGE_SQL.replace(
+                        _EXPIRED_CLAUSE_FILTER, "" if include_expired else _CLAUSE_NOT_EXPIRED_SQL
+                    )
+                    rows = await self._fetch_rows(
+                        connection,
+                        date_sql,
+                        (
+                            date_versions,
+                            as_of_date,
+                            only_active,
+                            (page - 1) * page_size + 1,
+                            page * page_size,
+                            clause_end - clause_page_size + 1,
+                            clause_end,
+                        ),
+                    )
             totals["documents"] = int(rows[0]["total_documents"])
             totals["clauses"] = int(rows[0]["total_clauses"])
             if totals["clauses"] > self._count_cap:
@@ -1119,6 +1229,26 @@ class SearchService:
                 _MATCHED_SHORT_NUMBER_VERSIONS_SQL,
                 list(version_ids),
                 short_key,
+                doc_type,
+            )
+        ]
+
+    @staticmethod
+    async def _date_matched_version_ids(
+        connection: Any,
+        version_ids: list[UUID],
+        pub_date: date,
+        *,
+        doc_type: str | None = None,
+    ) -> list[UUID]:
+        if not version_ids:
+            return []
+        return [
+            row["version_id"]
+            for row in await connection.fetch(
+                _MATCHED_DATE_VERSIONS_SQL,
+                list(version_ids),
+                pub_date,
                 doc_type,
             )
         ]

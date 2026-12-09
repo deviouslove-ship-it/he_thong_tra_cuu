@@ -1017,11 +1017,21 @@ div.status-pill {
   color: var(--color-text-secondary);
 }
 
-.checkbox-row {
-  display: flex;
+.checkbox-row,
+.checkbox-inline {
+  display: inline-flex;
+  flex-direction: row;
   align-items: center;
   gap: 8px;
   font-size: 0.86rem;
+  cursor: pointer;
+}
+
+.checkbox-row input[type="checkbox"],
+.checkbox-inline input[type="checkbox"] {
+  width: auto;
+  flex: 0 0 auto;
+  margin: 0;
 }
 
 .form-actions {
@@ -1311,14 +1321,7 @@ div.status-pill {
   opacity: 0.6;
 }
 
-/* Responsive Breakpoints across PC & Compact Windows */
-@media (max-width: 760px) {
-  .app-topbar {
-    flex-wrap: wrap;
-    height: auto;
-    padding-block: 8px;
-  }
-}
+/* Mobile topbar wrap rule placed below compact desktop media query (~L3150). */
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
@@ -2949,19 +2952,17 @@ div.status-pill {
 }
 
 .search-pagination {
-  position: sticky;
-  bottom: 0;
-  z-index: 4;
+  position: static;
+  margin-top: var(--space-3);
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: var(--space-2);
   padding: 10px 14px;
-  border-top: 1px solid var(--color-border);
-  border-radius: 0 0 var(--radius-md) var(--radius-md);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
   background: var(--color-surface);
-  box-shadow: 0 -2px 8px rgb(15 23 42 / 6%);
 }
 
 .search-page-size-picker {
@@ -2977,7 +2978,7 @@ div.status-pill {
   border: 1px solid var(--color-border);
   border-radius: var(--radius-sm);
   background: var(--color-surface);
-  color: var(--color-text);
+  color: var(--color-text-primary);
   font: inherit;
 }
 
@@ -4509,7 +4510,7 @@ div.status-pill {
 
 .admin-users-table-card {
   padding: 0;
-  overflow: hidden;
+  overflow-x: auto;
   min-width: 0;
 }
 
@@ -4606,7 +4607,14 @@ div.status-pill {
 
 .admin-users-table-card .ui-data-table td {
   padding: 10px 10px;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
+}
+
+.admin-users-table-card .ui-data-table th:first-child,
+.admin-users-table-card .ui-data-table td:first-child,
+.admin-users-table-card .ui-data-table th:last-child,
+.admin-users-table-card .ui-data-table td:last-child {
+  white-space: nowrap;
 }
 
 .admin-users-table-card .ui-data-table th:nth-child(4),
@@ -4772,7 +4780,7 @@ div.status-pill {
   flex: 2 1 220px;
 }
 
-.doc-browser-controls input,
+.doc-browser-controls input:not([type="checkbox"]),
 .doc-browser-controls select {
   width: 100%;
   min-width: 0;
@@ -5924,4 +5932,13 @@ div.status-pill {
 .doc-type-inline-icon {
   color: var(--cat-icon-fg, #475569);
   flex-shrink: 0;
+}
+
+@media (max-width: 760px) {
+  .app-topbar {
+    flex-wrap: wrap;
+    height: auto;
+    min-height: 50px;
+    padding-block: 8px;
+  }
 }

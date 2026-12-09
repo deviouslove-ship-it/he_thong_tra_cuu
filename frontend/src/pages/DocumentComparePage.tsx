@@ -532,6 +532,12 @@ export function DocumentComparePage({ accessToken, preset }: DocumentComparePage
     const idx = visibleItems.findIndex((item) => item.item_key === key);
     if (idx >= 0 && idx + 1 > renderedCount) {
       setRenderedCount(idx + 1);
+      window.requestAnimationFrame(() => {
+        const el = document.getElementById(`compare-item-${key}`);
+        if (el && typeof el.scrollIntoView === "function") {
+          el.scrollIntoView({ behavior: "smooth", block: "nearest" });
+        }
+      });
     }
   }
 
@@ -1036,7 +1042,7 @@ export function DocumentComparePage({ accessToken, preset }: DocumentComparePage
                               key={key}
                               onClick={() => ensureItemRendered(key)}
                             >
-                              {keyIndex > 0 ? ", " : " "}[{key}]
+                              {keyIndex > 0 ? ", " : " "}[{formatStructuralKeyVi(key) || key}]
                             </a>
                           ))}
                         </small>

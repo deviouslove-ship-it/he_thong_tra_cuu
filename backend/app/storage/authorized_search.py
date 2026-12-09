@@ -27,6 +27,7 @@ from ..effectivity.store import (
 from ..evidence.mapper import to_evidence_ref
 from ..schemas import AmendmentStatus, EvidenceRef, Scope, ScopeMode
 from ..vietnamese_nlp.legal_citation_parser import (
+    is_calendar_date,
     parse_legal_references,
     reference_document_number,
 )
@@ -250,6 +251,51 @@ _SHORT_DOC_NUMBER_RE = re.compile(
     rf"\b(?P<label>{_SHORT_DOC_TYPE_PATTERN})\s+(?:s[ốo]\s*)?(?P<num>\d{{1,5}})\s*/\s*(?P<year>\d{{4}})(?![/\dA-Za-zÀ-ỹĐđ-])",
     re.IGNORECASE | re.UNICODE,
 )
+_DATE_WITH_TYPE_RE = re.compile(
+    rf"\b(?P<label>{_SHORT_DOC_TYPE_PATTERN})\s+"
+    r"(?:(?:ban\s+h[àa]nh|k[ýy])\s+)?(?:ng[àa]y\s+)?"
+    r"(?:(?P<d1>\d{1,2})\s*[/\-.]\s*(?P<m1>\d{1,2})\s*[/\-.]\s*(?P<y1>(?:19|20)\d{2})"
+    r"|(?P<d2>\d{1,2})\s+th[áa]ng\s+(?P<m2>\d{1,2})\s+n[ăa]m\s+(?P<y2>(?:19|20)\d{2}))\b",
+    re.IGNORECASE | re.UNICODE,
+)
+_BARE_DATE_RE = re.compile(
+    r"\b(?:(?:ng[àa]y\s+)?(?P<d1>\d{1,2})\s*[/\-.]\s*(?P<m1>\d{1,2})\s*[/\-.]\s*(?P<y1>(?:19|20)\d{2})"
+    r"|ng[àa]y\s+(?P<d2>\d{1,2})\s+th[áa]ng\s+(?P<m2>\d{1,2})\s+n[ăa]m\s+(?P<y2>(?:19|20)\d{2}))\b",
+    re.IGNORECASE | re.UNICODE,
+)
+
+
+def _safe_date(day_s: str, month_s: str, year_s: str) -> date | None:
+    try:
+        return date(int(year_s), int(month_s), int(day_s))
+    except ValueError:
+        return None
+
+
+def query_publication_date_hint(raw: str) -> tuple[date | None, str | None]:
+    """Extract ``(publication_date, optional_doc_type)`` from a query mentioning a date."""
+    if not raw:
+        return None, None
+    typed = _DATE_WITH_TYPE_RE.search(raw)
+    if typed is not None:
+        parsed_date = _safe_date(
+            typed.group("d1") or typed.group("d2"),
+            typed.group("m1") or typed.group("m2"),
+            typed.group("y1") or typed.group("y2"),
+        )
+        if parsed_date is not None:
+            label_key = " ".join(typed.group("label").casefold().split())
+            return parsed_date, _SHORT_DOC_TYPE_LOOKUP.get(label_key)
+    bare = _BARE_DATE_RE.search(raw)
+    if bare is not None:
+        parsed_date = _safe_date(
+            bare.group("d1") or bare.group("d2"),
+            bare.group("m1") or bare.group("m2"),
+            bare.group("y1") or bare.group("y2"),
+        )
+        if parsed_date is not None:
+            return parsed_date, None
+    return None, None
 
 
 def query_short_document_number(raw: str) -> tuple[str, str | None] | None:
@@ -285,7 +331,11 @@ def query_document_number_key(raw: str) -> str | None:
     parsed = parse_legal_references(normalized)
     if len(parsed.document_numbers) == 1:
         number = reference_document_number(parsed.document_numbers[0])
-        if number and not re.fullmatch(r"\d{1,5}/\d{4}", number.strip()):
+        if (
+            number
+            and not is_calendar_date(number)
+            and not re.fullmatch(r"\d{1,5}/\d{4}", number.strip())
+        ):
             return canonical_document_number(number)
     bare = re.search(
         r"\b\d{1,4}/\d{4}/[0-9A-Za-zÀ-ỹĐđ]+(?:-[0-9A-Za-zÀ-ỹĐđ]+)*\b",
@@ -297,7 +347,7 @@ def query_document_number_key(raw: str) -> str | None:
             r"\b\d{1,6}/[A-Za-zÀ-ỹĐđ][0-9A-Za-zÀ-ỹĐđ]*(?:-[0-9A-Za-zÀ-ỹĐđ]+)*\b",
             normalized,
         )
-    if bare is not None:
+    if bare is not None and not is_calendar_date(bare.group(0)):
         return canonical_document_number(bare.group(0))
     # A số hiệu the curator typed at upload need not match NN/YYYY/XX ("BC-TEST-15").
     return symbol_number_key(normalized)
@@ -379,10 +429,8 @@ WITH number_docs AS MATERIALIZED (
      FROM document_nodes n
      WHERE $3::text <> ''
        AND n.document_version_id = ANY($1::uuid[]) AND n.review_status = 'approved'
-       AND (to_tsvector('simple'::regconfig, n.text_indexed)
-                @@ plainto_tsquery('simple'::regconfig, $3::text)
-         OR to_tsvector('simple'::regconfig, n.text_folded)
-                @@ plainto_tsquery('simple'::regconfig, $4::text))
+       AND (n.tsv_indexed @@ plainto_tsquery('simple'::regconfig, $3::text)
+         OR n.tsv_folded @@ plainto_tsquery('simple'::regconfig, $4::text))
      LIMIT $9)
     UNION ALL
     (SELECT n.id, 3
@@ -406,10 +454,8 @@ WITH number_docs AS MATERIALIZED (
      FROM document_nodes n
      WHERE (SELECT found FROM primary_count) < $10 AND $5::text <> ''
        AND n.document_version_id = ANY($1::uuid[]) AND n.review_status = 'approved'
-       AND (to_tsvector('simple'::regconfig, n.text_indexed)
-                @@ to_tsquery('simple'::regconfig, $5::text)
-         OR to_tsvector('simple'::regconfig, n.text_folded)
-                @@ to_tsquery('simple'::regconfig, $6::text))
+       AND (n.tsv_indexed @@ to_tsquery('simple'::regconfig, $5::text)
+         OR n.tsv_folded @@ to_tsquery('simple'::regconfig, $6::text))
      LIMIT $9)
     UNION ALL
     -- Old records may not have their label in text_indexed yet.
@@ -605,6 +651,9 @@ class PostgresAuthorizedNodeSearch:
         category_ids = list(scope.category_ids)
         document_types = list(scope.document_types)
         as_of_date = scope.as_of_date
+        from .relevance import normalize_query_dates
+
+        query = normalize_query_dates(query)
         parsed = parse_legal_references(query)
         number_key = query_document_number_key(query) or ""
         article = parsed.references[0].article if parsed.is_unique_local_reference else None

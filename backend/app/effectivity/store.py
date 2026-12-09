@@ -11,8 +11,6 @@ from typing import Any
 from uuid import UUID
 
 from ..schemas import AmendmentStatus, EffectivityView, VerificationState
-from ..storage.search_paging import number_key_sql as _shared_number_key_sql
-from ..storage.security_context import set_system_security_context
 from .extract import (
     TRUNCATED_NUMBER_RE,
     DocRef,
@@ -86,6 +84,9 @@ EFFECTIVE_STATUS_LATERAL = """
 
 
 def _number_key_sql(column: str) -> str:
+    """SQL search key matching ``extract.number_key``; deferred import breaks storage cycle."""
+    from ..storage.search_paging import number_key_sql as _shared_number_key_sql
+
     return _shared_number_key_sql(column)
 
 
@@ -799,6 +800,8 @@ async def publish_snapshot(connection: Any, *, actor_id: UUID | None) -> dict[st
     prev_rank = await connection.fetchval(
         "SELECT COALESCE(current_setting('app.clearance_rank', true), '')"
     )
+    from ..storage.security_context import set_system_security_context
+
     await set_system_security_context(connection)
     try:
         return await _publish_snapshot_inner(connection, actor_id=actor_id)
@@ -1061,7 +1064,7 @@ async def load_effectivity(
     for document_id in doc_list:
         documents.setdefault(str(document_id), EffectivityView(
             as_of_date=as_of, data_date=data_date,
-            notes=["Chưa có dữ liệu hiệu lực (snapshot chưa xuất bản)."],
+            notes=["Chưa có dữ liệu hiệu lực (bản chốt hiệu lực chưa xuất bản)."],
             pending_proposals=pending.get(document_id, 0),
         ))
     nodes: dict[str, EffectivityView] = {}

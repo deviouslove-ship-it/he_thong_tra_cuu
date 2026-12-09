@@ -53,7 +53,10 @@ def _schedule_corpus_stats_refresh(pool: Any) -> None:
         try:
             while True:
                 _CORPUS_REFRESH_DIRTY.discard(pool_key)
-                async with pool.acquire() as conn, conn.transaction():
+                if getattr(pool, "_closing", False) or getattr(pool, "_closed", False):
+                    return
+                async with pool.acquire(timeout=5.0) as conn, conn.transaction():
+                    await conn.execute("SET LOCAL lock_timeout = '3000'")
                     await refresh_corpus_stats(conn)
                 if pool_key not in _CORPUS_REFRESH_DIRTY:
                     break
@@ -667,23 +670,80 @@ async def _publish_managed_version(connection: Any, version: Any) -> None:
 
 
 async def _reopen_node_effectivity(connection: Any, version: Any) -> None:
-    # A relation reviewed against an earlier tree cannot silently change which
-    # text it affects. Carry it into the existing review queue and preserve
-    # the original approved record as history.
+    # Preserve already-reviewed relations when a version revision does NOT change the
+    # clause's ``text_original`` (e.g. pure metadata edit: title/number/issuing_body/dates).
+    # Only reopen to 'draft' / 'needs_reverify' when the underlying clause text changed
+    # or the node can no longer be mapped 1-to-1 on the new tree.
     retired_nodes = """
-        SELECT n.id, regexp_replace(n.path, '^[0-9]+:?', '') AS legal_path
+        SELECT n.id, regexp_replace(n.path, '^[0-9]+:?', '') AS legal_path,
+               n.text_original, v.version_number
         FROM document_nodes n JOIN document_versions v ON v.id=n.document_version_id
         WHERE v.document_id=$1 AND v.original_file_sha256=$2 AND v.retired_at IS NOT NULL
     """
+    # 1. Carry forward OUTGOING reviewed relations (source_node_id on retired v1 -> v2).
+    #    When source clause text is unchanged, preserve review_status/reviewer/extraction_key
+    #    so extract_version_relations hits ON CONFLICT and publish_snapshot keeps the relation.
+    #    Deduplicate by (next_source_node, extraction_key) preferring the newest retired version
+    #    so multi-revision histories (v1 -> v2 -> v3) never collide on unique extraction_key.
+    await connection.execute(
+        f"""WITH retired AS ({retired_nodes}), carried AS MATERIALIZED (
+              SELECT DISTINCT ON (replacement.id, COALESCE(a.extraction_key, a.id::text))
+                     a.*, gen_random_uuid() AS next_id, replacement.id AS next_source_node
+              FROM node_amendments a JOIN retired ON retired.id=a.source_node_id
+              JOIN LATERAL (
+                SELECT (array_agg(n.id))[1] AS id,
+                       (array_agg(n.text_original))[1] AS new_text
+                FROM document_nodes n
+                WHERE n.document_version_id=$3
+                  AND (
+                    (retired.legal_path<>''
+                     AND regexp_replace(n.path, '^[0-9]+:?', '')=retired.legal_path)
+                    OR (retired.legal_path='' AND n.text_original=retired.text_original)
+                  )
+                HAVING count(*)=1
+              ) replacement ON TRUE
+              WHERE a.superseded_by IS NULL
+                AND a.review_status IN ('approved', 'rejected')
+                AND replacement.new_text = retired.text_original
+              ORDER BY replacement.id, COALESCE(a.extraction_key, a.id::text),
+                       retired.version_number DESC, a.reviewed_at DESC NULLS LAST
+            ), cloned AS (
+              INSERT INTO node_amendments
+                (id, source_node_id, source_document_id, target_document_id, target_node_id,
+                 scope, action, valid_from, valid_to, evidence_source, review_status,
+                 reviewed_by, reviewed_at, review_note, target_number, target_doc_type,
+                 target_issue_date, target_path, target_expression, resolution_state,
+                 condition_text, proposed_by, confidence, source_quote, source_page,
+                 extraction_key, model_version)
+              SELECT next_id, next_source_node, COALESCE(source_document_id, $1),
+                     target_document_id, target_node_id, scope, action, valid_from, valid_to,
+                     evidence_source, review_status, reviewed_by, reviewed_at, review_note,
+                     target_number, target_doc_type, target_issue_date, target_path,
+                     target_expression, resolution_state, condition_text, proposed_by,
+                     confidence, source_quote, source_page, extraction_key, model_version
+              FROM carried
+              ON CONFLICT (source_node_id, extraction_key) WHERE extraction_key IS NOT NULL
+              DO NOTHING
+              RETURNING id
+            )
+            UPDATE node_amendments a SET superseded_by=c.next_id
+            FROM carried c JOIN cloned cl ON cl.id=c.next_id WHERE a.id=c.id""",
+        version["document_id"], version["original_file_sha256"], version["id"],
+    )
+    # 2. Carry forward INCOMING node-level relations (target_node_id on retired v1 -> v2).
     await connection.execute(
         f"""WITH retired AS ({retired_nodes}), pending AS MATERIALIZED (
               SELECT a.*, gen_random_uuid() AS next_id, replacement.id AS next_node,
+                     (replacement.id IS NOT NULL
+                      AND replacement.new_text = retired.text_original) AS unchanged,
                      retired.legal_path, sn.document_id AS originating_document
               FROM node_amendments a JOIN retired ON retired.id=a.target_node_id
               JOIN document_nodes sn ON sn.id=a.source_node_id
               JOIN document_versions sv ON sv.id=sn.document_version_id
               LEFT JOIN LATERAL (
-                SELECT (array_agg(n.id))[1] AS id FROM document_nodes n
+                SELECT (array_agg(n.id))[1] AS id,
+                       (array_agg(n.text_original))[1] AS new_text
+                FROM document_nodes n
                 WHERE n.document_version_id=$3 AND retired.legal_path<>''
                   AND regexp_replace(n.path, '^[0-9]+:?', '')=retired.legal_path
                 HAVING count(*)=1
@@ -694,29 +754,53 @@ async def _reopen_node_effectivity(connection: Any, version: Any) -> None:
             ), reopened AS (
               INSERT INTO node_amendments
                 (id, source_node_id, source_document_id, target_document_id, target_node_id,
-                 scope, action, valid_from, valid_to, evidence_source, target_number,
-                 target_doc_type, target_issue_date, target_path, target_expression,
-                 resolution_state, condition_text, proposed_by, source_quote, source_page)
+                 scope, action, valid_from, valid_to, evidence_source, review_status,
+                 reviewed_by, reviewed_at, review_note, target_number, target_doc_type,
+                 target_issue_date, target_path, target_expression, resolution_state,
+                 condition_text, proposed_by, confidence, source_quote, source_page,
+                 model_version)
               SELECT next_id, source_node_id, COALESCE(source_document_id, originating_document),
                      $1, next_node, 'node', action, valid_from, valid_to, evidence_source,
+                     CASE WHEN unchanged THEN review_status ELSE 'draft' END,
+                     CASE WHEN unchanged THEN reviewed_by ELSE NULL END,
+                     CASE WHEN unchanged THEN reviewed_at ELSE NULL END,
+                     CASE WHEN unchanged THEN review_note ELSE NULL END,
                      target_number, target_doc_type, target_issue_date,
                      COALESCE(target_path, NULLIF(legal_path,'')), target_expression,
                      CASE WHEN next_node IS NULL THEN 'unresolved' ELSE 'resolved' END,
-                     condition_text, 'rule', source_quote, source_page
+                     condition_text, proposed_by, confidence, source_quote, source_page,
+                     model_version
               FROM pending RETURNING id
             )
             UPDATE node_amendments a SET superseded_by=p.next_id
             FROM pending p JOIN reopened r ON r.id=p.next_id WHERE a.id=p.id""",
         version["document_id"], version["original_file_sha256"], version["id"],
     )
+    # 3. Node-level effectivity attestations: re-point when unchanged; needs_reverify if changed.
     await connection.execute(
-        f"""WITH retired AS ({retired_nodes})
+        f"""WITH retired AS ({retired_nodes}), mapped AS (
+              SELECT retired.id AS old_id, replacement.id AS new_id,
+                     (replacement.id IS NOT NULL
+                      AND replacement.new_text = retired.text_original) AS unchanged
+              FROM retired
+              LEFT JOIN LATERAL (
+                SELECT (array_agg(n.id))[1] AS id,
+                       (array_agg(n.text_original))[1] AS new_text
+                FROM document_nodes n
+                WHERE n.document_version_id=$3 AND retired.legal_path<>''
+                  AND regexp_replace(n.path, '^[0-9]+:?', '')=retired.legal_path
+                HAVING count(*)=1
+              ) replacement ON TRUE
+            )
             UPDATE effectivity_attestations a
-            SET status='needs_reverify', status_reason='document_version_corrected',
-                status_changed_at=now()
-            FROM retired
-            WHERE a.target_node_id=retired.id AND a.status='valid' AND a.superseded_by IS NULL""",
-        version["document_id"], version["original_file_sha256"],
+            SET target_node_id = CASE WHEN m.unchanged THEN m.new_id ELSE a.target_node_id END,
+                status = CASE WHEN m.unchanged THEN a.status ELSE 'needs_reverify' END,
+                status_reason = CASE WHEN m.unchanged THEN a.status_reason
+                                     ELSE 'document_version_corrected' END,
+                status_changed_at = CASE WHEN m.unchanged THEN a.status_changed_at ELSE now() END
+            FROM mapped m
+            WHERE a.target_node_id=m.old_id AND a.status='valid' AND a.superseded_by IS NULL""",
+        version["document_id"], version["original_file_sha256"], version["id"],
     )
 
 

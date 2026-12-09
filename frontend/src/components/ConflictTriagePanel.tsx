@@ -392,7 +392,7 @@ export function ConflictTriagePanel({ accessToken }: ConflictTriagePanelProps) {
 
       {!loading && items.length === 0 ? (
         reviewCategoryCount === 0 ? (
-          <p className="status-pill status-warn" role="status">
+          <p className="status-pill status-warning" role="status">
             Tài khoản hiện chưa được cấp quyền thẩm định cho danh mục nào. Hãy liên hệ Quản trị hệ
             thống để cấp danh mục duyệt hiệu lực và mâu thuẫn.
           </p>

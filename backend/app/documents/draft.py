@@ -323,7 +323,8 @@ async def persist_draft(
                     )
             _, unanchored_nodes = await write_nodes(
                 connection, document_id=document_id, version_id=version_id, title=title,
-                document_number=document_number, page_ids=page_ids,
+                document_number=document_number, issuing_body=issuing_body,
+                publication_date=publication_date, page_ids=page_ids,
                 page_texts={page.page_number: page.text for page in prepared.pages},
                 nodes=prepared.nodes,
             )
