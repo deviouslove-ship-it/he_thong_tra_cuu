@@ -290,4 +290,5 @@ it("shows a helpful hint when the user has zero authorized categories", async ()
   expect(
     await screen.findByText(/Tài khoản hiện chưa được gán danh mục văn bản nào/),
   ).toBeInTheDocument();
+  expect(screen.queryByText("Câu hỏi mẫu:")).not.toBeInTheDocument();
 });

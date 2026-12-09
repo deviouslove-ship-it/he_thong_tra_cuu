@@ -1999,18 +1999,6 @@ div.status-pill {
   font-size: 0.85rem;
 }
 
-.sample-prompts {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-}
-
-.sample-prompts-title {
-  color: var(--color-text-secondary);
-  font-size: 0.88rem;
-}
-
 .chat-progress {
   margin: 0;
   color: var(--color-text-secondary);
@@ -3141,8 +3129,9 @@ div.status-pill {
   background-color: var(--color-highlight-fill);
 }
 
+.chat-technical,
 .chat-pane-right .chat-technical {
-  margin-top: auto;
+  display: none;
 }
 
 @media (max-width: 1150px), (max-height: 760px) {

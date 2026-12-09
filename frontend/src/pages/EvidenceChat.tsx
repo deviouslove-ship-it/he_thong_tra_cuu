@@ -42,7 +42,6 @@ import {
 } from "../components/documentDisplay";
 import { FactChips } from "../components/FactChips";
 import { localDateISO } from "../localDate";
-import { SAMPLE_PROMPTS } from "../samplePrompts";
 import { makeClientRequestId } from "../requestId";
 import type { AuthorizedCategory, EvidenceRef, QueryResponse } from "../types";
 
@@ -86,9 +85,6 @@ const COVERAGE_STATE_LABELS: Record<string, string> = {
   failed: "không đạt",
   unknown: "chưa xác định",
 };
-
-// General questions that do not depend on a particular document being loaded.
-const STARTER_SUGGESTIONS = SAMPLE_PROMPTS;
 
 function newIdempotencyKey(): string {
   const cryptoApi = globalThis.crypto as Crypto | undefined;
@@ -1454,25 +1450,6 @@ export function EvidenceChat({
       >
         <section aria-label="Hỏi đáp" className="chat-pane chat-pane-left" hidden={!showChatPane}>
           <div className="chat-messages" ref={messagesRef}>
-            {history.length === 0 && (
-              <div className="sample-prompts" aria-label="Gợi ý câu hỏi mẫu">
-                <span className="sample-prompts-title">Câu hỏi mẫu:</span>
-                {STARTER_SUGGESTIONS.map((item) => (
-                  <button
-                    className="ai-prompt-chip"
-                    disabled={busy || memoryBusy || !effectiveToken}
-                    key={item}
-                    onClick={() => {
-                      setQuestion(item);
-                      void runQuery(item);
-                    }}
-                    type="button"
-                  >
-                    {item}
-                  </button>
-                ))}
-              </div>
-            )}
             {history.map((entry) => (
               <ChatTurn
                 accessToken={effectiveToken}
