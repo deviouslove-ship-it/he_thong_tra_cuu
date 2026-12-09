@@ -1,5 +1,15 @@
 import { useEffect, useRef, useState } from "react";
 import {
+  ArrowLeft,
+  Clock3,
+  FileUp,
+  PauseCircle,
+  Pencil,
+  PlayCircle,
+  RefreshCw,
+  RotateCcw,
+} from "lucide-react";
+import {
   ApiRequestError, approveAdminDraft, fetchAdminDocumentOriginal, fetchAdminDocumentPdf,
   getAdminDocument,
   changeAdminDocumentAvailability, createEffectivityAttestation, getAdminDocumentAcl,
@@ -532,7 +542,10 @@ export function AdminDocumentDetailPanel({
   const pageSize = detail?.node_page_size ?? 25;
 
   return <section className="admin-card admin-document-detail" aria-label="Hồ sơ văn bản">
-    <button type="button" className="secondary-button" onClick={onBack} disabled={busy}>Về danh sách văn bản</button>
+    <button type="button" className="secondary-button" onClick={onBack} disabled={busy}>
+      <ArrowLeft aria-hidden="true" className="ui-icon" size={15} strokeWidth={1.75} />
+      Về danh sách văn bản
+    </button>
     <header className="document-detail-header">
       <p className="evidence-meta">{summary.document_number ?? "Chưa có số hiệu"}</p>
       <h2 tabIndex={-1} ref={heading}>{summary.title}</h2>
@@ -610,23 +623,36 @@ export function AdminDocumentDetailPanel({
               setEditRegistryNo(detail.document.secret_registry_no ?? "");
               setEditExplicitAcl(Boolean(detail.document.explicit_acl_only));
               startEdit("metadata");
-            }}>Sửa thông tin</button>
+            }}>
+            <Pencil aria-hidden="true" className="ui-icon" size={14} strokeWidth={1.75} />
+            Sửa thông tin
+          </button>
           <button className="secondary-button" type="button" disabled={unavailable}
-            onClick={() => startEdit("reprocess")}>Xử lý lại từ tệp gốc</button>
+            onClick={() => startEdit("reprocess")}>
+            <RefreshCw aria-hidden="true" className="ui-icon" size={14} strokeWidth={1.75} />
+            Xử lý lại từ tệp gốc
+          </button>
           {(summary.review_status === "approved" || summary.review_status === "rejected") &&
             <button className="secondary-button" type="button" disabled={unavailable}
               onClick={() => setMode("upload")}>
+              <FileUp aria-hidden="true" className="ui-icon" size={14} strokeWidth={1.75} />
               {summary.review_status === "rejected"
                 ? "Nộp lại bản mới từ tệp"
                 : "Thêm phiên bản từ tệp mới"}
             </button>}
           {summary.availability === "active" && (
             <button className="secondary-button" type="button" disabled={unavailable}
-              onClick={() => void handleAvailability("suspend")}>Tạm ngừng tra cứu</button>
+              onClick={() => void handleAvailability("suspend")}>
+              <PauseCircle aria-hidden="true" className="ui-icon" size={14} strokeWidth={1.75} />
+              Tạm ngừng tra cứu
+            </button>
           )}
           {summary.availability === "suspended" && (
             <button className="secondary-button" type="button" disabled={unavailable}
-              onClick={() => void handleAvailability("resume")}>Mở lại tra cứu</button>
+              onClick={() => void handleAvailability("resume")}>
+              <PlayCircle aria-hidden="true" className="ui-icon" size={14} strokeWidth={1.75} />
+              Mở lại tra cứu
+            </button>
           )}
         </div>}
         {canManageEffectivity && summary.review_status === "approved" && !mode && (
@@ -641,6 +667,7 @@ export function AdminDocumentDetailPanel({
                 }}
                 type="button"
               >
+                <Clock3 aria-hidden="true" className="ui-icon" size={14} strokeWidth={1.75} />
                 Đánh dấu hết hiệu lực toàn bộ
               </button>
             ) : activeExpiredAttestation ? (
@@ -650,6 +677,7 @@ export function AdminDocumentDetailPanel({
                 onClick={() => void handleRevokeExpired()}
                 type="button"
               >
+                <RotateCcw aria-hidden="true" className="ui-icon" size={14} strokeWidth={1.75} />
                 Thu hồi trạng thái hết hiệu lực
               </button>
             ) : null}

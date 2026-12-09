@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { ChevronLeft, ChevronRight, Eye, Filter, RefreshCw, RotateCcw } from "lucide-react";
 import { changeAdminDocumentAvailability, listAdminDocuments, submitAdminDraft } from "../api/client";
 import type {
   AdminDocumentAction, AdminDocumentList, AdminDocumentSummary, AuthorizedCategory,
@@ -226,9 +227,15 @@ export function AdminDocumentManager({ accessToken, categories, canCurate, canRe
         </label>)}
       </div>
       <div className="action-group">
-        <button className="primary-button" disabled={busy} type="submit">Áp dụng bộ lọc</button>
+        <button className="primary-button" disabled={busy} type="submit">
+          <Filter aria-hidden="true" className="ui-icon" size={14} strokeWidth={1.75} />
+          Áp dụng bộ lọc
+        </button>
         <button className="secondary-button" disabled={busy} type="button"
-          onClick={() => { setInput({}); applyFilters({}); }}>Bỏ bộ lọc</button>
+          onClick={() => { setInput({}); applyFilters({}); }}>
+          <RotateCcw aria-hidden="true" className="ui-icon" size={14} strokeWidth={1.75} />
+          Bỏ bộ lọc
+        </button>
       </div>
     </form>
     <hr className="section-divider" />
@@ -237,7 +244,10 @@ export function AdminDocumentManager({ accessToken, categories, canCurate, canRe
     {loadError && <p className="admin-banner error" role="alert">{loadError}</p>}
     {!result && !loadError && <p role="status">Đang tải danh sách văn bản…</p>}
     {loadError && <button className="secondary-button" type="button"
-      onClick={() => setRefresh((value) => value + 1)}>Tải lại danh sách</button>}
+      onClick={() => setRefresh((value) => value + 1)}>
+      <RefreshCw aria-hidden="true" className="ui-icon" size={14} strokeWidth={1.75} />
+      Tải lại danh sách
+    </button>}
     {result && <>
       <div className="compact-admin-row document-bulk-toolbar">
         <strong>{result.total} văn bản</strong>
@@ -313,16 +323,25 @@ export function AdminDocumentManager({ accessToken, categories, canCurate, canRe
             </div>
           </div>
           <button type="button" className="secondary-button" disabled={busy || Boolean(pending)}
-            aria-label={`Chi tiết ${item.document_number || item.title}`} onClick={() => setOpen(item)}>Chi tiết</button>
+            aria-label={`Chi tiết ${item.document_number || item.title}`} onClick={() => setOpen(item)}>
+            <Eye aria-hidden="true" className="ui-icon" size={14} strokeWidth={1.75} />
+            Chi tiết
+          </button>
         </li>)}
       </ul>
       {result.total > result.page_size && <nav className="document-pagination" aria-label="Phân trang văn bản">
         <button type="button" className="secondary-button" disabled={page === 1 || busy || Boolean(pending)}
-          onClick={() => turnPage(page - 1)}>Trang trước</button>
+          onClick={() => turnPage(page - 1)}>
+          <ChevronLeft aria-hidden="true" className="ui-icon" size={14} strokeWidth={1.85} />
+          Trang trước
+        </button>
         <span>Trang {page}/{Math.ceil(result.total / result.page_size)}</span>
         <button type="button" className="secondary-button"
           disabled={page * result.page_size >= result.total || busy || Boolean(pending)}
-          onClick={() => turnPage(page + 1)}>Trang sau</button>
+          onClick={() => turnPage(page + 1)}>
+          Trang sau
+          <ChevronRight aria-hidden="true" className="ui-icon" size={14} strokeWidth={1.85} />
+        </button>
       </nav>}
     </>}
   </section>;

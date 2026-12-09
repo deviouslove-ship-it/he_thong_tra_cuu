@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { Check, Database, Save } from "lucide-react";
 
 import {
   testAdminModelProfile,
@@ -37,7 +38,7 @@ function Limits({ accessToken, registry, stage, onChanged }: {
 }) {
   const isOcr = stage === "ocr";
   const maxTimeout = isOcr ? 300 : 30;
-  const maxTokens = isOcr ? 8192 : 2048;
+  const maxTokens = isOcr || stage === "report" ? 8192 : 2048;
   const maxAttemptsLimit = isOcr ? 1 : 10;
   const current = registry.stage_policies?.find((item) => item.mode === LOCAL_MODE && item.stage === stage);
   const [attempts, setAttempts] = useState(String(current?.max_attempts ?? (isOcr ? 1 : 2)));
@@ -84,7 +85,10 @@ function Limits({ accessToken, registry, stage, onChanged }: {
         </label>
       </div>
       <div className="form-actions">
-        <button className="secondary-button" type="submit">Lưu giới hạn</button>
+        <button className="secondary-button" type="submit">
+          <Save aria-hidden="true" className="ui-icon" size={14} strokeWidth={1.75} />
+          Lưu giới hạn
+        </button>
         {message && <small className="evidence-meta" role="status">{message}</small>}
       </div>
       <p className="evidence-meta">Ô để trống dùng mặc định của máy chủ.</p>
@@ -170,6 +174,7 @@ function Row({ accessToken, registry, fn, onChanged }: {
         {select(choice, setChoice, `Model cho ${fn.label}`, options, "Chọn model…")}
         <button className="primary-button" disabled={busy || !dirty}
                 onClick={() => void apply(false)} type="button">
+          <Check aria-hidden="true" className="ui-icon" size={15} strokeWidth={1.85} />
           {busy ? "Đang kiểm tra…" : "Kiểm tra & Áp dụng"}
         </button>
         {offerForce && (
@@ -243,6 +248,7 @@ export function AssignmentsPanel({
             </span>
           </div>
           <button className="secondary-button" onClick={onOpenEmbedding} type="button">
+            <Database aria-hidden="true" className="ui-icon" size={14} strokeWidth={1.75} />
             Mở mục Embedding
           </button>
         </div>

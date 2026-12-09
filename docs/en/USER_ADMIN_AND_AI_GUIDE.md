@@ -2,7 +2,7 @@
 
 **Language / Ngôn ngữ:** [Tiếng Việt](../HUONG_DAN_SU_DUNG_VA_CAU_HINH_AI.md) · English
 
-English counterpart of `docs/HUONG_DAN_SU_DUNG_VA_CAU_HINH_AI.md` (the Vietnamese original). Checked against the interface and source on 2026-12-09 (version `1.8.2` — local/LAN-only AI). Button names below follow the Vietnamese interface in the current source, given in English with the Vietnamese label in quotes where it helps; a running package may be a different build. See the [system description](SYSTEM_DESCRIPTION.md) for architecture and limits. Perform administration, model changes, restore or configuration changes only with the right permission and after understanding their effect on the system.
+English counterpart of `docs/HUONG_DAN_SU_DUNG_VA_CAU_HINH_AI.md` (the Vietnamese original). Checked against the interface and source on 2026-12-09 (version `1.8.3` — local/LAN-only AI). Button names below follow the Vietnamese interface in the current source, given in English with the Vietnamese label in quotes where it helps; a running package may be a different build. See the [system description](SYSTEM_DESCRIPTION.md) for architecture and limits. Perform administration, model changes, restore or configuration changes only with the right permission and after understanding their effect on the system.
 
 ## Contents
 
@@ -41,6 +41,14 @@ English counterpart of `docs/HUONG_DAN_SU_DUNG_VA_CAU_HINH_AI.md` (the Vietnames
 4. **Bổ sung phân tích AI** (Add AI analysis) is off by default so deterministic results return promptly; when enabled, the scan runs in the background queue using configured local/LAN AI models and checkpoints progress after every AI-screened pair.
 5. Click **Bắt đầu rà soát mâu thuẫn** (Start conflict scan). Use **Hủy lượt quét** while queued/running. **Lượt quét gần đây** (Recent scans) stays compact (5 latest runs in a scrollable box with collapse/expand), displays each run's *Category / Topic / Documents* scope, and provides safe **Xóa** (Delete) and bulk **Dọn lượt lỗi/hủy/hết hạn** / **Xóa lịch sử đã xong** controls (preserving runs linked to amendment drafts).
 6. Filter findings by type (**Tất cả**, **Trái ngược tiềm ẩn**, **Chồng chéo**, **Ngoại lệ / chi tiết hóa**, **Đã có quan hệ sửa đổi**). Each card shows the **Phân tích từ AI** callout (when available), color-coded conflict highlights directly inside Side A / Side B with a legend, original file links, effectivity badges, **Đánh giá thứ bậc hiệu lực tham khảo**, and **So sánh chi tiết 2 văn bản này**.
+
+### Report Synthesis (`Tổng hợp & Báo cáo`)
+
+1. Open the **Tổng hợp & Báo cáo** (Report Synthesis) tab in the navigation bar.
+2. Choose one of 3 source modes: **Kết hợp (Kho + Tệp riêng)** (Combined), **Chỉ Kho hệ thống** (System corpus only), or **Chỉ tệp máy tính** (Personal files only), up to **20 documents per run**.
+3. Enter the synthesis request and toggle **Đề xuất phương án (AI tham khảo)** as needed.
+4. For system sources, filter by category/document type/date and click **Tìm nguồn phù hợp** to inspect and select exact documents before running. For personal files, upload **PDF, Word (`.docx`, `.doc`), Excel (`.xlsx`), CSV, or TXT** — files live strictly in per-user RAM (60-minute TTL, erased on logout) and are never added to the shared corpus.
+5. Click **Bắt đầu tổng hợp** and monitor live progress (with a **Dừng** cancel button). Review the metrics table, grounded points with clickable source citations, and the separate **AI reference proposals** block, then click **Sao chép báo cáo** to copy the full Markdown report.
 
 ### Read one PDF page from Q&A
 
@@ -103,7 +111,7 @@ The LAN Portable that ships with Ollama uses its own port, and the launcher may 
 
 | What to change | Action | Effect on vectors |
 |---|---|---|
-| Model for **Diễn giải AI** / **OCR AI** | In **2. Phân công AI**, choose the AI interpretation or `ocr` row (`ollama_local` vision profile on loopback only, up to 300s timeout), test and apply | Does not recreate vectors/index. |
+| Model for **Diễn giải AI** / **Tổng hợp & Báo cáo** / **OCR AI** | In **2. Phân công AI**, choose `summarize` (AI interpretation), `report` (Report Synthesis — falls back to `summarize` if unassigned, supports up to 8,192 output tokens), or `ocr` (`ollama_local` vision profile on loopback only, up to 300s timeout), test and apply | Does not recreate vectors/index. |
 | Model for semantic search | Create a profile with the embedding role; open **Embedding (tìm theo nghĩa)** | Preflight and confirm a job that creates/fills vectors, verify the new index, then switch; the old index is kept during the build and after the switch. |
 
 To change embedding: under **Chọn / đổi model embedding** (Choose / change embedding model), choose a profile, batch size, and choose **Tạo chỉ mục mới từ đầu** (Create new index from scratch) only if really needed; press **Kiểm tra kết nối** (Test connection). Review the dimension, the number of nodes to create, the estimate and the checks. If they pass, confirm creating the job. Follow progress and errors and use pause/resume/retry/cancel according to the state. The worker must be on; if it fails, the serving index is kept. Newly approved nodes may need **Kiểm tra và bổ sung vector còn thiếu** (Check and fill missing vectors). Do not delete the old index by hand to "fix" an error.

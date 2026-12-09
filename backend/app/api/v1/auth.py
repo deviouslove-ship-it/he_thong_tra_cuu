@@ -177,6 +177,9 @@ async def logout(
     memory = getattr(request.app.state, "memory", None)
     if memory is not None:
         memory.delete_principal(principal_id)
+    report_service = getattr(request.app.state, "report_service", None)
+    if report_service is not None:
+        report_service.store.purge_principal(principal_id)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 

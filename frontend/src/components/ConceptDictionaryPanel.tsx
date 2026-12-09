@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { CheckCircle2, Plus, XCircle } from "lucide-react";
 
 import {
   listConcepts,
@@ -162,6 +163,7 @@ export function ConceptDictionaryPanel({
             disabled={busy || !term.trim() || !expansion.trim()}
             type="submit"
           >
+            <Plus aria-hidden="true" className="ui-icon" size={15} strokeWidth={1.75} />
             Thêm đề xuất
           </button>
         </form>
@@ -211,6 +213,7 @@ export function ConceptDictionaryPanel({
                 onClick={() => void handleReview("approve")}
                 type="button"
               >
+                <CheckCircle2 aria-hidden="true" className="ui-icon" size={14} strokeWidth={1.75} />
                 Duyệt đã chọn ({selected.size})
               </button>
               <button
@@ -219,6 +222,7 @@ export function ConceptDictionaryPanel({
                 onClick={() => void handleReview("reject")}
                 type="button"
               >
+                <XCircle aria-hidden="true" className="ui-icon" size={14} strokeWidth={1.75} />
                 Từ chối đã chọn
               </button>
             </>

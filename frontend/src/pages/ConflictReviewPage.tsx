@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ChevronDown, ChevronUp, Eye, Scale, Trash2, XCircle } from "lucide-react";
+import { ChevronDown, ChevronUp, Eye, Scale, Search, Trash2, X, XCircle } from "lucide-react";
 
 import {
   ApiRequestError,
@@ -804,7 +804,7 @@ function focusTopicDocuments<
                         onClick={() => removePickedDocument(doc.id)}
                         type="button"
                       >
-                        ×
+                        <X aria-hidden="true" className="ui-icon" size={12} strokeWidth={2} />
                       </button>
                     </span>
                   ))}
@@ -836,6 +836,7 @@ function focusTopicDocuments<
                 disabled={topicSearching || !topicQuery.trim()}
                 type="submit"
               >
+                <Search aria-hidden="true" className="ui-icon" size={15} strokeWidth={1.75} />
                 {topicSearching ? "Đang tìm văn bản…" : "Tìm văn bản liên quan"}
               </button>
             </form>
@@ -864,7 +865,7 @@ function focusTopicDocuments<
                         onClick={() => removePickedDocument(doc.id)}
                         type="button"
                       >
-                        ×
+                        <X aria-hidden="true" className="ui-icon" size={12} strokeWidth={2} />
                       </button>
                     </span>
                   ))}

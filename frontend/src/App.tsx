@@ -7,6 +7,7 @@ import {
   Clock3,
   Cpu,
   FileCheck2,
+  FileSpreadsheet,
   FolderKanban,
   GitCompareArrows,
   KeyRound,
@@ -41,6 +42,7 @@ import { AdminPortal, type AdminTab } from "./pages/AdminPortal";
 import { ConflictReviewPage } from "./pages/ConflictReviewPage";
 import { DocumentComparePage } from "./pages/DocumentComparePage";
 import { EvidenceChat } from "./pages/EvidenceChat";
+import { ReportSynthesisPage } from "./pages/ReportSynthesisPage";
 import { SearchPage } from "./pages/SearchPage";
 import {
   THEME_OPTIONS,
@@ -92,11 +94,12 @@ function clearStoredToken(): void {
   }
 }
 
-const USER_VIEW_TITLES: Record<"chat" | "search" | "compare" | "conflicts", string> = {
+const USER_VIEW_TITLES: Record<"chat" | "search" | "compare" | "conflicts" | "report", string> = {
   chat: "Hỏi đáp có căn cứ",
   search: "Tìm kiếm văn bản",
   compare: "So sánh văn bản",
   conflicts: "Rà soát mâu thuẫn",
+  report: "Tổng hợp & Báo cáo",
 };
 
 const ADMIN_TAB_TITLES: Record<AdminTab, string> = {
@@ -117,7 +120,7 @@ function defaultAdminTabForUser(user: UserInfo): AdminTab {
   return "ai_audit";
 }
 
-const USER_VIEWS = ["chat", "search", "compare", "conflicts"] as const;
+const USER_VIEWS = ["chat", "search", "compare", "conflicts", "report"] as const;
 type UserView = (typeof USER_VIEWS)[number];
 // F5: remember the last screen so a reload does not always return to Hỏi đáp.
 const LAST_VIEW_KEY = "evidence_last_view";
@@ -379,7 +382,8 @@ export default function App() {
     setMobileNavOpen(false);
   }, []);
 
-  const openUserView = useCallback((nextView: "chat" | "search" | "compare" | "conflicts") => {
+  const openUserView = useCallback(
+    (nextView: "chat" | "search" | "compare" | "conflicts" | "report") => {
     setSurface("user");
     if (nextView !== "search") {
       clearUrlSearchParams();
@@ -532,6 +536,20 @@ export default function App() {
               >
                 <Scale aria-hidden="true" className="ui-icon" size={17} strokeWidth={1.75} />
                 <span className="sidebar-item-label">Rà soát mâu thuẫn</span>
+              </button>
+              <button
+                aria-current={surface === "user" && userView === "report" ? "page" : undefined}
+                className={
+                  surface === "user" && userView === "report"
+                    ? "sidebar-item active"
+                    : "sidebar-item"
+                }
+                onClick={() => openUserView("report")}
+                title="Tổng hợp & Báo cáo"
+                type="button"
+              >
+                <FileSpreadsheet aria-hidden="true" className="ui-icon" size={17} strokeWidth={1.75} />
+                <span className="sidebar-item-label">Tổng hợp &amp; Báo cáo</span>
               </button>
             </nav>
           )}
@@ -1020,6 +1038,11 @@ export default function App() {
                   />
                 </div>
               )}
+              {userView === "report" && (
+                <div className="user-view">
+                  <ReportSynthesisPage accessToken={session?.accessToken} />
+                </div>
+              )}
             </>
           )}
           </Fragment>
@@ -1028,7 +1051,7 @@ export default function App() {
 
         <footer className="app-footer">
           <div>© 2026 Tuấn Anh. Phát hành theo giấy phép Apache-2.0.</div>
-          <div className="app-footer-version">Phiên bản 1.8.2 (09/12/2026)</div>
+          <div className="app-footer-version">Phiên bản 1.8.3 (09/12/2026)</div>
         </footer>
       </div>
     </div>

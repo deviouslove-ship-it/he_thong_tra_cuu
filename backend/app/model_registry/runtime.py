@@ -254,7 +254,11 @@ def validate_profile(
     adapter = profile.adapter.strip().lower()
     if adapter not in _SUPPORTED_ADAPTERS:
         raise ProfileValidationError("ADAPTER_UNSUPPORTED")
-    if stage not in profile.capabilities:
+    stage_supported = (
+        stage in profile.capabilities
+        or (stage == "report" and "summarize" in profile.capabilities)
+    )
+    if not stage_supported:
         raise ProfileValidationError("MODEL_CAPABILITY_UNAVAILABLE")
 
     try:

@@ -316,9 +316,9 @@ export function AiAnswerView({
             title="Mỗi ý AI đã được kiểm tra bằng mã đối chiếu số liệu, ngày tháng, số hiệu và phủ định với căn cứ gốc"
           >
             {reviewCount === 0 ? (
-              <CheckCircle2 aria-hidden="true" size={13} strokeWidth={2.2} />
+              <CheckCircle2 aria-hidden="true" className="ui-icon" size={13} strokeWidth={1.85} />
             ) : (
-              <AlertTriangle aria-hidden="true" size={13} strokeWidth={2.2} />
+              <AlertTriangle aria-hidden="true" className="ui-icon" size={13} strokeWidth={1.85} />
             )}
             {reviewCount === 0
               ? `Đã đối chiếu ${verifiedCount}/${totalClaims} ý`

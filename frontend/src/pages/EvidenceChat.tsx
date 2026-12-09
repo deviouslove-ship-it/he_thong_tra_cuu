@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
-import { Search, Send } from "lucide-react";
+import { ChevronLeft, ChevronRight, Search, Send } from "lucide-react";
 import {
   ApiRequestError,
   cancelAgentTurn,
@@ -2006,7 +2006,8 @@ export function EvidenceChat({
                 }}
                 type="button"
               >
-                ‹ Trang trước
+                <ChevronLeft aria-hidden="true" className="ui-icon" size={14} strokeWidth={1.85} />
+                Trang trước
               </button>
               <span className="search-page-indicator">
                 Trang {currentDocPage} / {totalDocPages} ({pageStartIndex + 1}–{Math.min(visibleMainDocuments.length, pageStartIndex + pagedMainDocuments.length)} / {visibleMainDocuments.length} văn bản)
@@ -2020,7 +2021,8 @@ export function EvidenceChat({
                 }}
                 type="button"
               >
-                Trang sau ›
+                Trang sau
+                <ChevronRight aria-hidden="true" className="ui-icon" size={14} strokeWidth={1.85} />
               </button>
             </nav>
           )}

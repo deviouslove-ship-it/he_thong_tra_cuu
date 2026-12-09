@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { ChevronDown, Flag, GitCompareArrows, Send } from "lucide-react";
 
 import { submitExpiryReport } from "../api/client";
 import type { Excerpt, TextSpan } from "../types";
@@ -227,6 +228,7 @@ export function DocumentCard({
               title="Gửi đề xuất báo văn bản này đã hết hiệu lực toàn bộ để cán bộ duyệt kiểm tra"
               type="button"
             >
+              <Flag aria-hidden="true" className="ui-icon" size={14} strokeWidth={1.75} />
               Đề xuất báo hết hiệu lực
             </button>
           )}
@@ -237,6 +239,7 @@ export function DocumentCard({
               title="So sánh văn bản này với văn bản khác hoặc giữa các phiên bản"
               type="button"
             >
+              <GitCompareArrows aria-hidden="true" className="ui-icon" size={14} strokeWidth={1.75} />
               So sánh
             </button>
           )}
@@ -296,6 +299,7 @@ export function DocumentCard({
                 onClick={() => void handleSubmitExpiryReport()}
                 type="button"
               >
+                <Send aria-hidden="true" className="ui-icon" size={14} strokeWidth={1.75} />
                 {reportBusy ? "Đang gửi…" : "Gửi đề xuất"}
               </button>
               <button
@@ -358,6 +362,7 @@ export function DocumentCard({
           {onLoadMore ? (
             <button className="secondary-button" disabled={loadingMore} onClick={onLoadMore}
                     type="button">
+              <ChevronDown aria-hidden="true" className="ui-icon" size={14} strokeWidth={1.75} />
               {loadingMore ? "Đang tải…" : `Xem thêm ${document.moreClauses} điều khoản khớp`}
             </button>
           ) : (

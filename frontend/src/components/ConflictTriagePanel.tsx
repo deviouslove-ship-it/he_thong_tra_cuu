@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { CheckCircle2, Sparkles, XCircle } from "lucide-react";
 
 import {
   buildConflictHighlights,
@@ -132,7 +133,10 @@ function FindingTriageItem({
       {aiSummary && (
         <div className="conflict-ai-summary" role="note" aria-label="Phân tích bổ sung từ AI">
           <div className="conflict-ai-summary-head">
-            <strong>Phân tích từ AI</strong>
+            <strong>
+              <Sparkles aria-hidden="true" className="ui-icon" size={14} strokeWidth={1.85} />{" "}
+              Phân tích từ AI
+            </strong>
             <span className="tag">
               {aiSummary.verified ? "Đã kiểm chứng trích dẫn" : "Tham khảo"}
             </span>
@@ -283,6 +287,7 @@ function FindingTriageItem({
             onClick={() => void submitDecision("confirm")}
             type="button"
           >
+            <CheckCircle2 aria-hidden="true" className="ui-icon" size={15} strokeWidth={1.75} />
             Xác nhận
           </button>
           <button
@@ -291,6 +296,7 @@ function FindingTriageItem({
             onClick={() => void submitDecision("dismiss")}
             type="button"
           >
+            <XCircle aria-hidden="true" className="ui-icon" size={15} strokeWidth={1.75} />
             Bỏ qua
           </button>
         </div>

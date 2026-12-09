@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Check, Copy, Sparkles } from "lucide-react";
+import { Check, Copy, GitCompareArrows, Sparkles } from "lucide-react";
 
 import {
   ApiRequestError,
@@ -787,6 +787,7 @@ export function DocumentComparePage({ accessToken, preset }: DocumentComparePage
             onClick={() => void runCompare()}
             type="button"
           >
+            <GitCompareArrows aria-hidden="true" className="ui-icon" size={15} strokeWidth={1.75} />
             {busy ? "Đang so sánh…" : "So sánh"}
           </button>
         </div>

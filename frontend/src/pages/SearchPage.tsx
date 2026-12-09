@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Search, SlidersHorizontal } from "lucide-react";
+import { ChevronLeft, ChevronRight, Search, SlidersHorizontal } from "lucide-react";
 
 import {
   ApiRequestError,
@@ -799,12 +799,14 @@ export function SearchPage({
                 <div className="search-pagination-nav">
                   <button className="secondary-button" disabled={busy || result.page <= 1}
                           onClick={() => void goTo(result.page - 1)} type="button">
-                    ‹ Trang trước
+                    <ChevronLeft aria-hidden="true" className="ui-icon" size={14} strokeWidth={1.85} />
+                    Trang trước
                   </button>
                   <span className="search-page-indicator">Trang {result.page} / {totalPages}</span>
                   <button className="secondary-button" disabled={busy || !result.has_more}
                           onClick={() => void goTo(result.page + 1)} type="button">
-                    Trang sau ›
+                    Trang sau
+                    <ChevronRight aria-hidden="true" className="ui-icon" size={14} strokeWidth={1.85} />
                   </button>
                 </div>
               )}
@@ -852,12 +854,14 @@ export function SearchPage({
                          className="search-pagination">
                       <button className="secondary-button" disabled={weak.page <= 1}
                               onClick={() => void loadWeak(weak.page - 1)} type="button">
-                        ‹ Trang trước
+                        <ChevronLeft aria-hidden="true" className="ui-icon" size={14} strokeWidth={1.85} />
+                        Trang trước
                       </button>
                       <span className="search-page-indicator">Trang {weak.page}</span>
                       <button className="secondary-button" disabled={!weak.has_more}
                               onClick={() => void loadWeak(weak.page + 1)} type="button">
-                        Trang sau ›
+                        Trang sau
+                        <ChevronRight aria-hidden="true" className="ui-icon" size={14} strokeWidth={1.85} />
                       </button>
                     </nav>
                   )}

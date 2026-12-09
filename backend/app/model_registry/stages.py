@@ -11,7 +11,7 @@ from dataclasses import dataclass
 
 # Order = order shown to administrators.
 STAGES: tuple[str, ...] = (
-    "answer", "summarize", "expand", "relation", "label", "ocr", "embedding", "rerank",
+    "answer", "summarize", "report", "expand", "relation", "label", "ocr", "embedding", "rerank",
 )
 # Stages the application calls (G1–G4 wired every stage).  All stages run locally.
 ACTIVE_STAGES: frozenset[str] = frozenset(STAGES)

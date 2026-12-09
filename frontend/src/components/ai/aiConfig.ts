@@ -47,7 +47,10 @@ export const AI_FUNCTIONS: AiFunction[] = [
   { stage: "answer", label: "Hỏi đáp: chọn căn cứ",
     hint: "Chọn điều khoản trả lời câu hỏi của người dùng.", editable: true },
   { stage: "summarize", label: "Diễn giải AI",
-    hint: "Viết câu trả lời ngắn từ các căn cứ đã chọn.", editable: true },
+    hint: "Viết Tổng quan AI và câu trả lời từ các căn cứ đã chọn.", editable: true },
+  { stage: "report", label: "Tổng hợp & Báo cáo",
+    hint: "Tổng hợp báo cáo nhiều tài liệu; chưa gán riêng sẽ dùng chung model Diễn giải AI.",
+    editable: true },
   { stage: "expand", label: "Tìm kiếm: mở rộng khái niệm",
     hint: "Gợi ý từ đồng nghĩa cho câu hỏi để tìm đủ hơn.", editable: true },
   { stage: "relation", label: "Hiệu lực: nhận diện quan hệ văn bản",
@@ -311,7 +314,8 @@ export const STATUS_TEXT: Record<ProfileStatus, string> = {
 /** Local profiles that may be assigned to ``stage``. */
 export function eligibleProfiles(registry: ModelRegistryState, stage: string): RegistryProfile[] {
   return registry.profiles.filter((profile) =>
-    profile.capabilities.includes(stage)
+    (profile.capabilities.includes(stage)
+      || (stage === "report" && profile.capabilities.includes("summarize")))
     && profile.privacy_zone !== "public"
     && (stage !== "ocr" || profile.adapter === "ollama_local"));
 }

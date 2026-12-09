@@ -1,0 +1,941 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  AlertTriangle,
+  Check,
+  CheckCircle2,
+  ClipboardCopy,
+  FileSpreadsheet,
+  FileText,
+  FolderSearch,
+  Lightbulb,
+  Loader2,
+  Sparkles,
+  Square,
+  Trash2,
+  Upload,
+  X,
+} from "lucide-react";
+
+import { listAuthorizedCategories } from "../api/client";
+import {
+  cancelReportRun,
+  clearReportTempFiles,
+  createReportRun,
+  deleteReportRun,
+  deleteReportTempFile,
+  discoverReportSources,
+  getReportRun,
+  listReportRuns,
+  listReportTempFiles,
+  uploadReportTempFiles,
+  type DiscoveredReportDoc,
+  type ReportCitation,
+  type ReportRunView,
+  type TempReportFile,
+} from "../api/reports";
+import { DOC_TYPE_GROUPS } from "../components/categoryGroups";
+import { FormattedClaimText } from "../components/FormattedClaimText";
+import { GroupedCategoryPicker } from "../components/GroupedCategoryPicker";
+import type { AuthorizedCategory } from "../types";
+
+const MAX_SOURCES = 20;
+const ACCEPTED_TEMP_FILES = ".pdf,.docx,.doc,.txt,.xlsx,.csv";
+
+type SourceMode = "system" | "combined" | "personal";
+
+interface ReportSynthesisPageProps {
+  accessToken?: string;
+}
+
+function formatFileSize(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+export function ReportSynthesisPage({ accessToken }: ReportSynthesisPageProps) {
+  const [sourceMode, setSourceMode] = useState<SourceMode>("combined");
+  const [categories, setCategories] = useState<AuthorizedCategory[]>([]);
+  const [categoriesLoaded, setCategoriesLoaded] = useState(false);
+  const [selectedCategoryIds, setSelectedCategoryIds] = useState<string[]>([]);
+  const [docType, setDocType] = useState("");
+  const [asOfDate, setAsOfDate] = useState("");
+  const [includeExpired, setIncludeExpired] = useState(false);
+
+  const [prompt, setPrompt] = useState("");
+  const [includeProposals, setIncludeProposals] = useState(true);
+
+  const [discoveredDocs, setDiscoveredDocs] = useState<DiscoveredReportDoc[]>([]);
+  const [selectedDocIds, setSelectedDocIds] = useState<string[]>([]);
+  const [discoverInfo, setDiscoverInfo] = useState<string>();
+  const [discoverBusy, setDiscoverBusy] = useState(false);
+
+  const [tempFiles, setTempFiles] = useState<TempReportFile[]>([]);
+  const [selectedTempIds, setSelectedTempIds] = useState<string[]>([]);
+  const [uploadBusy, setUploadBusy] = useState(false);
+
+  const [runs, setRuns] = useState<ReportRunView[]>([]);
+  const [activeRun, setActiveRun] = useState<ReportRunView | null>(null);
+  const [startingRun, setStartingRun] = useState(false);
+  const [error, setError] = useState<string>();
+  const [copied, setCopied] = useState(false);
+  const [activeCitation, setActiveCitation] = useState<ReportCitation | null>(null);
+
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const pollTimerRef = useRef<number | null>(null);
+
+  const loadInitialState = useCallback(async (token: string, signal: AbortSignal) => {
+    try {
+      const [cats, temps, runList] = await Promise.all([
+        listAuthorizedCategories(token, { signal }).catch(() => [] as AuthorizedCategory[]),
+        listReportTempFiles(token, { signal }).catch(() => ({ items: [], max_files: MAX_SOURCES })),
+        listReportRuns(token, { signal }).catch(() => ({ items: [] })),
+      ]);
+      if (signal.aborted) return;
+      setCategories(cats);
+      setCategoriesLoaded(true);
+      setTempFiles(temps.items);
+      setSelectedTempIds(temps.items.map((f) => f.file_id));
+      setRuns(runList.items);
+      if (runList.items.length > 0 && !activeRun) {
+        const latest = await getReportRun(token, runList.items[0].run_id, { signal }).catch(
+          () => null,
+        );
+        if (!signal.aborted && latest) {
+          setActiveRun(latest);
+        }
+      }
+    } catch {
+      // Handled per-request above.
+    }
+  }, [activeRun]);
+
+  useEffect(() => {
+    if (!accessToken) {
+      setCategories([]);
+      setCategoriesLoaded(false);
+      setTempFiles([]);
+      setSelectedTempIds([]);
+      setRuns([]);
+      setActiveRun(null);
+      return undefined;
+    }
+    const controller = new AbortController();
+    void loadInitialState(accessToken, controller.signal);
+    return () => controller.abort();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [accessToken]);
+
+  // Poll active run while queued or running.
+  useEffect(() => {
+    if (pollTimerRef.current !== null) {
+      window.clearTimeout(pollTimerRef.current);
+      pollTimerRef.current = null;
+    }
+    if (
+      !accessToken ||
+      !activeRun ||
+      (activeRun.status !== "queued" && activeRun.status !== "running")
+    ) {
+      return undefined;
+    }
+    let cancelled = false;
+    const poll = async () => {
+      try {
+        const updated = await getReportRun(accessToken, activeRun.run_id);
+        if (cancelled) return;
+        setActiveRun(updated);
+        setRuns((prev) =>
+          prev.map((item) => (item.run_id === updated.run_id ? { ...item, ...updated } : item)),
+        );
+      } catch {
+        // Keep last visible state and let next tick retry.
+      }
+    };
+    pollTimerRef.current = window.setTimeout(() => void poll(), 1200);
+    return () => {
+      cancelled = true;
+      if (pollTimerRef.current !== null) {
+        window.clearTimeout(pollTimerRef.current);
+        pollTimerRef.current = null;
+      }
+    };
+  }, [accessToken, activeRun]);
+
+  const effectiveDocIds = useMemo(
+    () => (sourceMode === "personal" ? [] : selectedDocIds),
+    [sourceMode, selectedDocIds],
+  );
+  const effectiveTempIds = useMemo(
+    () => (sourceMode === "system" ? [] : selectedTempIds),
+    [sourceMode, selectedTempIds],
+  );
+  const totalSelectedSources = effectiveDocIds.length + effectiveTempIds.length;
+  const isOverLimit = totalSelectedSources > MAX_SOURCES;
+  const isRunning = activeRun?.status === "queued" || activeRun?.status === "running";
+
+  const handleDiscover = async () => {
+    if (!accessToken) return;
+    const q = prompt.trim();
+    if (q.length < 2) {
+      setError("Hãy nhập nội dung yêu cầu tổng hợp trước khi tìm nguồn từ Kho hệ thống.");
+      return;
+    }
+    setError(undefined);
+    setDiscoverBusy(true);
+    try {
+      const response = await discoverReportSources(accessToken, {
+        q,
+        category_ids: selectedCategoryIds.length ? selectedCategoryIds : undefined,
+        doc_types: docType ? [docType] : undefined,
+        as_of_date: asOfDate || undefined,
+        include_expired: includeExpired,
+        limit: MAX_SOURCES,
+      });
+      setDiscoveredDocs(response.items);
+      const room = Math.max(0, MAX_SOURCES - effectiveTempIds.length);
+      setSelectedDocIds(response.items.slice(0, room).map((d) => d.document_id));
+      setDiscoverInfo(
+        response.items.length > 0
+          ? `Tìm thấy ${response.total_found} văn bản.`
+          : "Không tìm thấy văn bản khớp.",
+      );
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Không thể tìm nguồn từ kho hệ thống.");
+    } finally {
+      setDiscoverBusy(false);
+    }
+  };
+
+  const handleUploadFiles = async (fileList: FileList | null) => {
+    if (!accessToken || !fileList || fileList.length === 0) return;
+    setError(undefined);
+    setUploadBusy(true);
+    try {
+      const res = await uploadReportTempFiles(accessToken, Array.from(fileList));
+      setTempFiles(res.items);
+      const newIds = res.uploaded.map((item) => item.file_id);
+      setSelectedTempIds((prev) => Array.from(new Set([...prev, ...newIds])));
+      if (sourceMode === "system") {
+        setSourceMode("combined");
+      }
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Không thể đọc tệp cá nhân tạm.");
+    } finally {
+      setUploadBusy(false);
+      if (fileInputRef.current) fileInputRef.current.value = "";
+    }
+  };
+
+  const handleRemoveTempFile = async (fileId: string) => {
+    if (!accessToken) return;
+    setError(undefined);
+    try {
+      await deleteReportTempFile(accessToken, fileId);
+      setTempFiles((prev) => prev.filter((item) => item.file_id !== fileId));
+      setSelectedTempIds((prev) => prev.filter((id) => id !== fileId));
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Không thể xóa tệp tạm.");
+    }
+  };
+
+  const handleClearTempFiles = async () => {
+    if (!accessToken) return;
+    setError(undefined);
+    try {
+      await clearReportTempFiles(accessToken);
+      setTempFiles([]);
+      setSelectedTempIds([]);
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Không thể xóa danh sách tệp tạm.");
+    }
+  };
+
+  const handleStartReport = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!accessToken) return;
+    const q = prompt.trim();
+    if (q.length < 3) {
+      setError("Vui lòng nhập yêu cầu tổng hợp báo cáo chi tiết hơn.");
+      return;
+    }
+    if (totalSelectedSources === 0) {
+      setError(
+        sourceMode === "personal"
+          ? "Vui lòng tải và chọn ít nhất 1 tệp cá nhân để tổng hợp."
+          : "Vui lòng chọn ít nhất 1 tài liệu từ Kho hệ thống hoặc tải tệp cá nhân.",
+      );
+      return;
+    }
+    if (isOverLimit) {
+      setError(`Mỗi lượt tổng hợp tối đa ${MAX_SOURCES} tài liệu. Vui lòng bỏ chọn bớt.`);
+      return;
+    }
+    setError(undefined);
+    setActiveCitation(null);
+    setStartingRun(true);
+    try {
+      const created = await createReportRun(accessToken, {
+        prompt: q,
+        document_ids: effectiveDocIds,
+        temp_file_ids: effectiveTempIds,
+        include_proposals: includeProposals,
+        as_of_date: asOfDate || undefined,
+      });
+      setActiveRun(created);
+      setRuns((prev) => [created, ...prev.filter((r) => r.run_id !== created.run_id)]);
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Không thể bắt đầu tổng hợp báo cáo.");
+    } finally {
+      setStartingRun(false);
+    }
+  };
+
+  const handleCancelRun = async () => {
+    if (!accessToken || !activeRun) return;
+    try {
+      const updated = await cancelReportRun(accessToken, activeRun.run_id);
+      setActiveRun(updated);
+      setRuns((prev) =>
+        prev.map((item) => (item.run_id === updated.run_id ? { ...item, ...updated } : item)),
+      );
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Không thể dừng lượt tổng hợp.");
+    }
+  };
+
+  const handleSelectRun = async (runId: string) => {
+    if (!accessToken) return;
+    setActiveCitation(null);
+    try {
+      const detail = await getReportRun(accessToken, runId);
+      setActiveRun(detail);
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Không thể tải báo cáo.");
+    }
+  };
+
+  const handleDeleteRun = async (runId: string) => {
+    if (!accessToken) return;
+    try {
+      await deleteReportRun(accessToken, runId);
+      setRuns((prev) => prev.filter((item) => item.run_id !== runId));
+      if (activeRun?.run_id === runId) {
+        setActiveRun(null);
+      }
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Không thể xóa lượt báo cáo.");
+    }
+  };
+
+  const handleCopyReport = async () => {
+    const text = activeRun?.result?.markdown_export;
+    if (!text) return;
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 2200);
+    } catch {
+      setError("Trình duyệt không cho phép sao chép tự động; hãy bôi đen và Ctrl+C.");
+    }
+  };
+
+  const toggleDocId = (id: string) => {
+    setSelectedDocIds((prev) =>
+      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id],
+    );
+  };
+
+  const toggleTempId = (id: string) => {
+    setSelectedTempIds((prev) =>
+      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id],
+    );
+  };
+
+  const report = activeRun?.result ?? null;
+  const progressPct =
+    activeRun && activeRun.progress_total > 0
+      ? Math.min(100, Math.round((activeRun.progress_done / activeRun.progress_total) * 100))
+      : 0;
+
+  return (
+    <div className="report-page">
+      <div className="report-layout">
+        <aside aria-label="Thiết lập nguồn và yêu cầu tổng hợp" className="report-left-pane">
+          <form className="report-form" onSubmit={(event) => void handleStartReport(event)}>
+            <div className="report-card">
+              <div className="report-card-head">
+                <h2>Nguồn dữ liệu</h2>
+                <span
+                  className={`report-counter-pill${isOverLimit ? " is-over" : ""}`}
+                  role="status"
+                >
+                  {totalSelectedSources} / {MAX_SOURCES}
+                </span>
+              </div>
+              <div className="search-segmented report-mode-switch" role="radiogroup" aria-label="Chế độ nguồn tổng hợp">
+                {(
+                  [
+                    ["combined", "Kết hợp"],
+                    ["system", "Kho hệ thống"],
+                    ["personal", "Tệp máy tính"],
+                  ] as const
+                ).map(([value, label]) => (
+                  <label
+                    className={`search-kind-option${sourceMode === value ? " active" : ""}`}
+                    key={value}
+                  >
+                    <input
+                      checked={sourceMode === value}
+                      name="report-source-mode"
+                      onChange={() => setSourceMode(value)}
+                      type="radio"
+                    />
+                    <span>{label}</span>
+                  </label>
+                ))}
+              </div>
+            </div>
+
+            <div className="report-card">
+              <h2>Yêu cầu tổng hợp</h2>
+              <label className="field-label">
+                Nội dung cần tổng hợp
+                <textarea
+                  maxLength={1500}
+                  onChange={(event) => setPrompt(event.target.value)}
+                  placeholder="Nhập nội dung cần tổng hợp, đối chiếu số liệu hoặc đề xuất phương án…"
+                  rows={3}
+                  value={prompt}
+                />
+              </label>
+              <label className="checkbox-inline">
+                <input
+                  checked={includeProposals}
+                  onChange={(event) => setIncludeProposals(event.target.checked)}
+                  type="checkbox"
+                />
+                <span>Đề xuất phương án (AI tham khảo)</span>
+              </label>
+            </div>
+
+            {sourceMode !== "personal" && (
+              <div className="report-card">
+                <div className="report-card-head">
+                  <h2>Kho hệ thống</h2>
+                  <button
+                    className="secondary-button"
+                    disabled={discoverBusy || !accessToken || prompt.trim().length < 2}
+                    onClick={() => void handleDiscover()}
+                    type="button"
+                  >
+                    <FolderSearch aria-hidden="true" className="ui-icon" size={15} strokeWidth={1.75} />
+                    {discoverBusy ? "Đang tìm…" : "Tìm nguồn phù hợp"}
+                  </button>
+                </div>
+
+                {categories.length > 0 && (
+                  <div className="report-field-block">
+                    <span className="report-sub-label">Danh mục</span>
+                    <GroupedCategoryPicker
+                      categories={categories}
+                      collapseLabel="Thu gọn"
+                      collapsible
+                      compact
+                      defaultCollapsed={categories.length > 10 && selectedCategoryIds.length === 0}
+                      maxHeight={210}
+                      onChange={setSelectedCategoryIds}
+                      selectedIds={selectedCategoryIds}
+                      showDocCounts
+                    />
+                  </div>
+                )}
+                {categoriesLoaded && categories.length === 0 && (
+                  <p className="evidence-meta zero-category-hint" role="status">
+                    Chưa được gán danh mục kho.
+                  </p>
+                )}
+
+                <div className="report-filter-grid">
+                  <label className="field-label">
+                    Loại văn bản
+                    <select
+                      onChange={(event) => setDocType(event.target.value)}
+                      value={docType}
+                    >
+                      <option value="">Tất cả loại văn bản</option>
+                      {DOC_TYPE_GROUPS.map((group) => (
+                        <optgroup key={group.key} label={group.label}>
+                          {group.options.map((opt) => (
+                            <option key={opt.value} value={opt.value}>
+                              {opt.label}
+                            </option>
+                          ))}
+                        </optgroup>
+                      ))}
+                    </select>
+                  </label>
+                  <label className="field-label">
+                    Hiệu lực tại ngày
+                    <input
+                      onChange={(event) => setAsOfDate(event.target.value)}
+                      type="date"
+                      value={asOfDate}
+                    />
+                  </label>
+                </div>
+
+                <label className="checkbox-inline">
+                  <input
+                    checked={includeExpired}
+                    onChange={(event) => setIncludeExpired(event.target.checked)}
+                    type="checkbox"
+                  />
+                  <span>Bao gồm văn bản đã hết hiệu lực</span>
+                </label>
+
+                {discoverInfo && <p className="evidence-meta">{discoverInfo}</p>}
+
+                {discoveredDocs.length > 0 && (
+                  <div className="report-source-list" role="list" aria-label="Văn bản kho tìm được">
+                    <div className="report-source-list-actions">
+                      <button
+                        className="cat-picker-link-btn"
+                        onClick={() =>
+                          setSelectedDocIds(
+                            discoveredDocs
+                              .slice(0, Math.max(0, MAX_SOURCES - effectiveTempIds.length))
+                              .map((d) => d.document_id),
+                          )
+                        }
+                        type="button"
+                      >
+                        Chọn tất cả ({discoveredDocs.length})
+                      </button>
+                      <button
+                        className="cat-picker-link-btn"
+                        onClick={() => setSelectedDocIds([])}
+                        type="button"
+                      >
+                        Bỏ chọn
+                      </button>
+                    </div>
+                    {discoveredDocs.map((doc) => {
+                      const checked = selectedDocIds.includes(doc.document_id);
+                      return (
+                        <label
+                          className={`report-source-item${checked ? " is-selected" : ""}`}
+                          key={doc.document_id}
+                        >
+                          <input
+                            checked={checked}
+                            onChange={() => toggleDocId(doc.document_id)}
+                            type="checkbox"
+                          />
+                          <div className="report-source-meta">
+                            <strong>
+                              {doc.doc_type_label}
+                              {doc.document_number ? ` ${doc.document_number}` : ""}
+                            </strong>
+                            <span>{doc.title}</span>
+                            <small>
+                              {[doc.issuing_body, doc.publication_date, `${doc.matched_clauses} mục khớp`]
+                                .filter(Boolean)
+                                .join(" · ")}
+                            </small>
+                          </div>
+                        </label>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {sourceMode !== "system" && (
+              <div className="report-card">
+                <div className="report-card-head">
+                  <h2>Tệp máy tính</h2>
+                  {tempFiles.length > 0 ? (
+                    <button
+                      className="cat-picker-link-btn"
+                      onClick={() => void handleClearTempFiles()}
+                      type="button"
+                    >
+                      Xóa tất cả ({tempFiles.length})
+                    </button>
+                  ) : (
+                    <span className="report-origin-badge is-temp">Lưu tạm phiên</span>
+                  )}
+                </div>
+                <div className="report-upload-row">
+                  <input
+                    accept={ACCEPTED_TEMP_FILES}
+                    aria-label="Chọn tệp cá nhân để tổng hợp"
+                    className="sr-only"
+                    multiple
+                    onChange={(event) => void handleUploadFiles(event.target.files)}
+                    ref={fileInputRef}
+                    type="file"
+                  />
+                  <button
+                    className="secondary-button"
+                    disabled={uploadBusy || !accessToken || tempFiles.length >= MAX_SOURCES}
+                    onClick={() => fileInputRef.current?.click()}
+                    type="button"
+                  >
+                    <Upload aria-hidden="true" className="ui-icon" size={15} strokeWidth={1.75} />
+                    {uploadBusy ? "Đang đọc tệp…" : "Chọn tệp (PDF, Word, Excel, CSV, TXT)"}
+                  </button>
+                </div>
+
+                {tempFiles.length > 0 && (
+                  <div className="report-source-list" role="list" aria-label="Tệp cá nhân tạm">
+                    {tempFiles.map((file) => {
+                      const checked = selectedTempIds.includes(file.file_id);
+                      return (
+                        <div
+                          className={`report-source-item report-temp-item${checked ? " is-selected" : ""}`}
+                          key={file.file_id}
+                          role="listitem"
+                        >
+                          <label className="report-temp-check">
+                            <input
+                              checked={checked}
+                              onChange={() => toggleTempId(file.file_id)}
+                              type="checkbox"
+                            />
+                            <div className="report-source-meta">
+                              <strong>
+                                <span className="report-format-tag">
+                                  {file.file_format.toUpperCase()}
+                                </span>{" "}
+                                {file.filename}
+                              </strong>
+                              <small>
+                                {formatFileSize(file.size_bytes)} · {file.section_count} mục
+                                {file.table_count > 0 ? ` · ${file.table_count} bảng số liệu` : ""}
+                              </small>
+                              {file.warnings.map((warn) => (
+                                <small className="report-item-warning" key={warn}>
+                                  <AlertTriangle aria-hidden="true" className="ui-icon" size={12} strokeWidth={1.85} />{" "}
+                                  {warn}
+                                </small>
+                              ))}
+                            </div>
+                          </label>
+                          <button
+                            aria-label={`Xóa tệp tạm ${file.filename}`}
+                            className="icon-ghost-btn"
+                            onClick={() => void handleRemoveTempFile(file.file_id)}
+                            title="Xóa tệp tạm này"
+                            type="button"
+                          >
+                            <Trash2 aria-hidden="true" size={14} strokeWidth={1.75} />
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {error && (
+              <p className="status-pill status-danger" role="alert">
+                {error}
+              </p>
+            )}
+
+            <div className="report-submit-bar">
+              <button
+                className="primary-button report-submit-btn"
+                disabled={
+                  startingRun ||
+                  isRunning ||
+                  !accessToken ||
+                  prompt.trim().length < 3 ||
+                  totalSelectedSources === 0 ||
+                  isOverLimit
+                }
+                type="submit"
+              >
+                <Sparkles aria-hidden="true" className="ui-icon" size={15} strokeWidth={1.75} />
+                {startingRun
+                  ? "Đang khởi tạo…"
+                  : `Bắt đầu tổng hợp (${totalSelectedSources} tài liệu)`}
+              </button>
+            </div>
+          </form>
+        </aside>
+
+        <section aria-label="Kết quả báo cáo tổng hợp" className="report-right-pane">
+          {runs.length > 0 && (
+            <div className="report-history-bar" aria-label="Các lượt tổng hợp trong phiên">
+              <div className="report-history-chips">
+                {runs.slice(0, 6).map((item) => {
+                  const isCurrent = activeRun?.run_id === item.run_id;
+                  return (
+                    <div
+                      className={`report-history-chip${isCurrent ? " active" : ""}`}
+                      key={item.run_id}
+                    >
+                      <button
+                        className="report-history-select"
+                        onClick={() => void handleSelectRun(item.run_id)}
+                        title={item.prompt}
+                        type="button"
+                      >
+                        {item.prompt.length > 36 ? `${item.prompt.slice(0, 35)}…` : item.prompt}
+                        {" "}({item.source_count})
+                      </button>
+                      <button
+                        aria-label={`Xóa lượt báo cáo ${item.prompt}`}
+                        className="report-history-del"
+                        onClick={() => void handleDeleteRun(item.run_id)}
+                        type="button"
+                      >
+                        <X aria-hidden="true" className="ui-icon" size={12} strokeWidth={2} />
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {!activeRun && (
+            <div className="report-empty-state">
+              <FileSpreadsheet aria-hidden="true" size={36} strokeWidth={1.5} />
+              <h2>Tổng hợp &amp; Báo cáo</h2>
+              <p>Chọn nguồn và nhập yêu cầu ở cột trái để tạo báo cáo.</p>
+            </div>
+          )}
+
+          {activeRun && (activeRun.status === "queued" || activeRun.status === "running") && (
+            <div className="report-progress-card" role="status">
+              <div className="report-progress-head">
+                <div className="report-progress-title">
+                  <Loader2 aria-hidden="true" className="ui-icon spin" size={18} />
+                  <strong>{activeRun.current_step}</strong>
+                </div>
+                <button
+                  className="secondary-button"
+                  onClick={() => void handleCancelRun()}
+                  type="button"
+                >
+                  <Square aria-hidden="true" className="ui-icon" size={13} strokeWidth={2} />
+                  Dừng
+                </button>
+              </div>
+              <div className="report-progress-track">
+                <div className="report-progress-fill" style={{ width: `${progressPct}%` }} />
+              </div>
+            </div>
+          )}
+
+          {activeRun && activeRun.status === "cancelled" && (
+            <div className="status-pill status-warning" role="status">
+              {activeRun.current_step || "Lượt tổng hợp đã được dừng."}
+            </div>
+          )}
+
+          {activeRun && activeRun.status === "failed" && (
+            <div className="status-pill status-danger" role="alert">
+              {activeRun.error_message || "Không thể hoàn tất tổng hợp báo cáo."}
+            </div>
+          )}
+
+          {report && (
+            <article className="report-document">
+              <header className="report-doc-header">
+                <div className="report-doc-title-wrap">
+                  <h1>{report.title}</h1>
+                  <p className="evidence-meta">{report.scope_summary}</p>
+                  <div className="report-doc-badges">
+                    <span className="status-pill status-success">
+                      <CheckCircle2 aria-hidden="true" className="ui-icon" size={13} strokeWidth={1.85} />
+                      Đã đối chiếu {report.verification_summary.checked}/
+                      {report.verification_summary.total} ý
+                    </span>
+                    {report.verification_summary.needs_review > 0 && (
+                      <span className="status-pill status-warning">
+                        <AlertTriangle aria-hidden="true" className="ui-icon" size={13} strokeWidth={1.85} />
+                        {report.verification_summary.needs_review} ý cần đối chiếu số liệu
+                      </span>
+                    )}
+                    <span className="report-origin-badge">
+                      {report.ai_used ? "Tổng hợp bằng AI cục bộ" : "Trích xuất xác định"}
+                    </span>
+                  </div>
+                </div>
+                <button
+                  className="primary-button"
+                  onClick={() => void handleCopyReport()}
+                  type="button"
+                >
+                  {copied ? (
+                    <>
+                      <Check aria-hidden="true" className="ui-icon" size={15} strokeWidth={2} />
+                      Đã sao chép
+                    </>
+                  ) : (
+                    <>
+                      <ClipboardCopy aria-hidden="true" className="ui-icon" size={15} strokeWidth={1.75} />
+                      Sao chép báo cáo
+                    </>
+                  )}
+                </button>
+              </header>
+
+              {report.model_notice && (
+                <p className="status-pill status-warning" role="status">
+                  {report.model_notice}
+                </p>
+              )}
+
+              <section className="report-section">
+                <h3>I. Khái quát chung</h3>
+                <p className="report-overview-text">
+                  <FormattedClaimText text={report.overview} />
+                </p>
+              </section>
+
+              {report.metrics_table &&
+                report.metrics_table.columns.length > 0 &&
+                report.metrics_table.rows.length > 0 && (
+                  <section className="report-section">
+                    <h3>II. {report.metrics_table.title}</h3>
+                    <div className="report-table-wrap">
+                      <table className="report-metrics-table">
+                        <thead>
+                          <tr>
+                            {report.metrics_table.columns.map((col, idx) => (
+                              <th key={`${col}-${idx}`}>{col}</th>
+                            ))}
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {report.metrics_table.rows.map((row, rIdx) => (
+                            <tr key={rIdx}>
+                              {row.map((cell, cIdx) => (
+                                <td key={cIdx}>{cell}</td>
+                              ))}
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </section>
+                )}
+
+              {report.sections.map((sec) => (
+                <section className="report-section" key={sec.key}>
+                  <h3>{sec.title}</h3>
+                  <ul className="report-items-list">
+                    {sec.items.map((item, idx) => (
+                      <li className="report-point-item" key={`${sec.key}-${idx}`}>
+                        <div className="report-point-body">
+                          {item.unit && <span className="report-unit-tag">{item.unit}</span>}
+                          <FormattedClaimText label={item.label ?? undefined} text={item.text} />
+                        </div>
+                        <div className="report-point-footer">
+                          {item.citations.map((cite, cIdx) => (
+                            <button
+                              className="report-cite-pill"
+                              key={`${cite.source_id}-${cIdx}`}
+                              onClick={() => setActiveCitation(cite)}
+                              type="button"
+                            >
+                              <FileText aria-hidden="true" size={12} strokeWidth={1.75} />
+                              {cite.source_label} · {cite.location}
+                            </button>
+                          ))}
+                          {item.verification === "needs_review" && item.check_note && (
+                            <span className="report-check-warn">{item.check_note}</span>
+                          )}
+                        </div>
+                      </li>
+                    ))}
+                  </ul>
+                </section>
+              ))}
+
+              {activeCitation && (
+                <aside className="report-citation-drawer" aria-label="Đối chiếu đoạn trích nguồn">
+                  <div className="report-card-head">
+                    <strong>
+                      Đối chiếu nguồn: {activeCitation.source_label} ({activeCitation.location})
+                    </strong>
+                    <button
+                      className="cat-picker-link-btn"
+                      onClick={() => setActiveCitation(null)}
+                      type="button"
+                    >
+                      Đóng
+                    </button>
+                  </div>
+                  <p className="report-citation-quote">“{activeCitation.quote_snippet}”</p>
+                </aside>
+              )}
+
+              {report.proposals.length > 0 && (
+                <section
+                  aria-label="Đề xuất phương án giải quyết tham khảo"
+                  className="report-proposals-box"
+                >
+                  <div className="report-proposals-head">
+                    <Lightbulb aria-hidden="true" size={18} strokeWidth={1.8} />
+                    <h3>Đề xuất phương án giải quyết (AI tham khảo)</h3>
+                  </div>
+                  <p className="report-proposals-disclaimer" role="note">
+                    {report.proposals_notice}
+                  </p>
+                  <ol className="report-proposals-list">
+                    {report.proposals.map((prop, idx) => (
+                      <li className="report-proposal-item" key={idx}>
+                        <div className="report-proposal-title-row">
+                          <strong>{prop.title}</strong>
+                          <span className="report-proposal-tag">Ưu tiên: {prop.priority}</span>
+                          <span className="report-proposal-tag">{prop.horizon}</span>
+                        </div>
+                        {prop.target_difficulty && (
+                          <p className="report-proposal-target">
+                            Nhắm tới khó khăn: {prop.target_difficulty}
+                          </p>
+                        )}
+                        <p className="report-proposal-action">{prop.action}</p>
+                      </li>
+                    ))}
+                  </ol>
+                </section>
+              )}
+
+              <section className="report-section">
+                <h3>Tài liệu nguồn đã sử dụng ({report.sources.length})</h3>
+                <div className="report-sources-grid">
+                  {report.sources.map((src) => (
+                    <div className="report-used-source-card" key={src.source_id}>
+                      <div className="report-used-source-top">
+                        <span
+                          className={`report-origin-badge${
+                            src.origin === "personal_temp" ? " is-temp" : " is-system"
+                          }`}
+                        >
+                          {src.origin === "personal_temp" ? "Tệp cá nhân tạm" : "Kho hệ thống"}
+                        </span>
+                        <small>{src.chunks_used} mục/bảng đã đọc</small>
+                      </div>
+                      <strong>{src.label}</strong>
+                      {src.title !== src.label && <p className="evidence-meta">{src.title}</p>}
+                    </div>
+                  ))}
+                </div>
+              </section>
+            </article>
+          )}
+        </section>
+      </div>
+    </div>
+  );
+}

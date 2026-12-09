@@ -3,16 +3,20 @@ import {
   AlertTriangle,
   BookOpen,
   CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
   Clock3,
   Cpu,
   Database,
   FileCheck2,
   FileUp,
+  Filter,
   FolderKanban,
   Landmark,
   LockKeyhole,
   Pencil,
   Plus,
+  RefreshCw,
   RotateCcw,
   Send,
   ShieldAlert,
@@ -2317,12 +2321,16 @@ export function AdminPortal({
                     }))} />
                 </label>
                 <div className="form-actions">
-                  <button className="secondary-button" type="submit">Áp dụng bộ lọc</button>
+                  <button className="secondary-button" type="submit">
+                    <Filter aria-hidden="true" className="ui-icon" size={14} strokeWidth={1.75} />
+                    Áp dụng bộ lọc
+                  </button>
                   <button
                     className="secondary-button"
                     onClick={() => void refreshAudit()}
                     type="button"
                   >
+                    <RefreshCw aria-hidden="true" className="ui-icon" size={14} strokeWidth={1.75} />
                     Làm mới nhật ký
                   </button>
                 </div>
@@ -2364,7 +2372,10 @@ export function AdminPortal({
                     disabled={(audit?.offset ?? auditQuery.offset) <= 0}
                     onClick={() => setAuditQuery((current) => ({
                       ...current, offset: Math.max(0, current.offset - 100),
-                    }))}>Trang trước</button>
+                    }))}>
+                    <ChevronLeft aria-hidden="true" className="ui-icon" size={14} strokeWidth={1.85} />
+                    Trang trước
+                  </button>
                   <button className="secondary-button" type="button"
                     disabled={
                       (audit?.offset ?? auditQuery.offset) + (audit?.events.length ?? 0)
@@ -2372,7 +2383,10 @@ export function AdminPortal({
                     }
                     onClick={() => setAuditQuery((current) => ({
                       ...current, offset: current.offset + 100,
-                    }))}>Trang sau</button>
+                    }))}>
+                    Trang sau
+                    <ChevronRight aria-hidden="true" className="ui-icon" size={14} strokeWidth={1.85} />
+                  </button>
                 </div>
               </div>
             </section>

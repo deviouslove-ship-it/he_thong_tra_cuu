@@ -1,3 +1,5 @@
+import { Check, X } from "lucide-react";
+
 interface Fact {
   key: string;
   value: string;
@@ -61,6 +63,7 @@ export function FactChips({ facts, onChange }: FactChipsProps) {
               title="Xác nhận dữ kiện này trước lượt tra cứu tiếp theo"
               type="button"
             >
+              <Check aria-hidden="true" className="ui-icon" size={12} strokeWidth={2} />
               Xác nhận
             </button>
           )}
@@ -75,7 +78,7 @@ export function FactChips({ facts, onChange }: FactChipsProps) {
               title="Xóa dữ kiện tạm khỏi lượt tra cứu"
               type="button"
             >
-              ×
+              <X aria-hidden="true" className="ui-icon" size={12} strokeWidth={2} />
             </button>
           )}
         </label>

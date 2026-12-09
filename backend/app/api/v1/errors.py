@@ -263,6 +263,25 @@ _MESSAGES = {
         "Đường dẫn nguồn chính thức không hợp lệ (chỉ chấp nhận địa chỉ HTTPS công khai)."
     ),
     "TURN_INVALIDATED": "Lượt tra cứu không còn hợp lệ do phiên hoặc phạm vi đã thay đổi.",
+    "REPORT_NO_SOURCES": "Vui lòng chọn ít nhất 1 tài liệu từ kho hoặc tải lên tệp cá nhân.",
+    "REPORT_TOO_MANY_SOURCES": (
+        "Mỗi lượt tổng hợp tối đa 20 tài liệu (tính cả kho hệ thống và tệp cá nhân)."
+    ),
+    "REPORT_TOO_MANY_TEMP_FILES": (
+        "Bạn chỉ có thể giữ tối đa 20 tệp tạm cùng lúc. Hãy xóa bớt tệp cũ trước khi tải thêm."
+    ),
+    "REPORT_TEMP_FILE_NOT_FOUND": "Không tìm thấy tệp tạm trong phiên làm việc hiện tại.",
+    "REPORT_DOCUMENT_NOT_FOUND": (
+        "Một hoặc nhiều văn bản không tồn tại hoặc nằm ngoài phạm vi được cấp quyền."
+    ),
+    "REPORT_RUN_NOT_FOUND": "Không tìm thấy lượt tổng hợp báo cáo trong phiên hiện tại.",
+    "REPORT_UNSUPPORTED_FILE": (
+        "Định dạng tệp chưa được hỗ trợ. Hỗ trợ PDF, DOCX, DOC, TXT, XLSX và CSV."
+    ),
+    "REPORT_FILE_TOO_LARGE": "Tệp vượt quá giới hạn dung lượng 25 MB cho tệp tạm.",
+    "REPORT_FILE_EMPTY": "Tệp không có nội dung văn bản hoặc bảng số liệu để tổng hợp.",
+    "REPORT_FILE_CORRUPTED": "Không thể đọc cấu trúc tệp. Vui lòng kiểm tra lại tệp nguồn.",
+    "REPORT_SYNTHESIS_FAILED": "Không thể hoàn tất báo cáo tổng hợp do lỗi xử lý.",
 }
 
 

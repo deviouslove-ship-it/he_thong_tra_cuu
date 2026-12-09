@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { RefreshCw, Sparkles } from "lucide-react";
 
 import {
   ApiRequestError, runSynthesis, type SynthesisPoint, type SynthesisResult,
@@ -98,12 +99,14 @@ export function SynthesisPanel({ accessToken, resultSetId, onlyRelevant = false,
       <div className="pager">
         <button className="primary-button" disabled={busy}
                 onClick={() => void run({ restart: true })} type="button">
+          <Sparkles aria-hidden="true" className="ui-icon" size={15} strokeWidth={1.75} />
           {onlyRelevant ? "Diễn giải AI" : "Tổng hợp"}
         </button>
         {result?.can_continue && (
           <>
             <button className="secondary-button" disabled={busy} onClick={() => void run({})}
                     type="button">
+              <RefreshCw aria-hidden="true" className="ui-icon" size={14} strokeWidth={1.75} />
               {onlyRelevant ? "Diễn giải tiếp" : "Tổng hợp tiếp"}
             </button>
             <button className="secondary-button" disabled={busy}

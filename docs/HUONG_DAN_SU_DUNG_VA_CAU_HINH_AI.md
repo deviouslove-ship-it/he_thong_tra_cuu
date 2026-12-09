@@ -2,7 +2,7 @@
 
 **Ngôn ngữ / Language:** Tiếng Việt · [English](en/USER_ADMIN_AND_AI_GUIDE.md)
 
-Đối chiếu giao diện và source ngày 09/12/2026 (phiên bản `1.8.2` — chỉ dùng AI cục bộ/LAN). Tên nút dưới đây thuộc source hiện tại; gói đang chạy có thể là bản khác. Xem [mô tả hệ thống](TAI_LIEU_MO_TA_HE_THONG.md) để hiểu kiến trúc và giới hạn. Chỉ thực hiện các thao tác quản trị, thay model, phục hồi hoặc thay cấu hình khi có quyền và sau khi hiểu ảnh hưởng tới hệ thống.
+Đối chiếu giao diện và source ngày 09/12/2026 (phiên bản `1.8.3` — chỉ dùng AI cục bộ/LAN). Tên nút dưới đây thuộc source hiện tại; gói đang chạy có thể là bản khác. Xem [mô tả hệ thống](TAI_LIEU_MO_TA_HE_THONG.md) để hiểu kiến trúc và giới hạn. Chỉ thực hiện các thao tác quản trị, thay model, phục hồi hoặc thay cấu hình khi có quyền và sau khi hiểu ảnh hưởng tới hệ thống.
 
 ## Mục lục
 
@@ -41,6 +41,14 @@
 4. Tùy chọn **Bổ sung phân tích AI** mặc định tắt để trả kết quả xác định tức thời; khi bật, lượt quét chạy nền theo hàng đợi bằng mô hình AI cục bộ / LAN đã cấu hình và cập nhật tiến độ sau từng cặp có gọi AI.
 5. Bấm **Bắt đầu rà soát mâu thuẫn**. Có thể bấm **Hủy lượt quét** khi đang chờ/đang xử lý. Khung **Lượt quét gần đây** hiển thị gọn 5 lượt mới nhất (có cuộn, nút **Thu gọn / Xem tất cả**), ghi rõ *Danh mục / Chủ đề / Văn bản* đã quét, kèm nút **Xóa** từng lượt đã kết thúc và **Dọn lượt lỗi/hủy/hết hạn** hoặc **Xóa lịch sử đã xong** (tự bảo vệ lượt đã gắn đề xuất sửa đổi).
 6. Dùng bộ lọc loại phát hiện (**Tất cả**, **Trái ngược tiềm ẩn**, **Chồng chéo**, **Ngoại lệ / chi tiết hóa**, **Đã có quan hệ sửa đổi**). Mỗi thẻ hiển thị khối **Phân tích từ AI** (khi có), đánh dấu màu trực tiếp các đoạn xung đột trên Vế A / Vế B kèm chú giải màu, nút mở tệp gốc, khối **Đánh giá thứ bậc hiệu lực tham khảo** và nút tắt **So sánh chi tiết 2 văn bản này**.
+
+### Tổng hợp & Báo cáo
+
+1. Mở tab **Tổng hợp & Báo cáo** trên thanh điều hướng.
+2. Chọn 1 trong 3 chế độ nguồn: **Kết hợp (Kho + Tệp riêng)**, **Chỉ Kho hệ thống**, hoặc **Chỉ tệp máy tính** (tối đa **20 tài liệu/lượt**).
+3. Nhập yêu cầu tổng hợp và bật/tắt tùy chọn **Đề xuất phương án (AI tham khảo)**.
+4. Nếu dùng Kho hệ thống, chọn Danh mục / Loại văn bản / Ngày hiệu lực rồi bấm **Tìm nguồn phù hợp** để rà và tích chọn đúng tài liệu. Nếu cần bổ sung hoặc chỉ dùng tệp cá nhân, tải trực tiếp các tệp **PDF, Word (`.docx`, `.doc`), Excel (`.xlsx`), CSV, TXT** — tệp chỉ lưu tạm trong RAM phiên làm việc (tối đa 60 phút, tự xóa khi đăng xuất), tuyệt đối không đưa vào kho chung.
+5. Bấm **Bắt đầu tổng hợp** và theo dõi tiến độ trực tiếp (có nút **Dừng**). Khi hoàn tất, đối chiếu bảng số liệu, các ý có căn cứ (bấm vào thẻ nguồn để xem đoạn trích gốc) và khối riêng **Đề xuất phương án giải quyết (AI tham khảo)**; dùng **Sao chép báo cáo** để đưa vào tài liệu biên tập.
 
 ### Đọc riêng một trang PDF trong Hỏi đáp
 
@@ -118,7 +126,7 @@ LAN Portable đi kèm Ollama sử dụng cổng riêng và launcher có thể đ
 
 | Việc cần đổi | Thao tác | Ảnh hưởng vector |
 |---|---|---|
-| Model cho **Diễn giải AI** / **OCR AI** | Trong **2. Phân công AI**, chọn dòng Diễn giải AI hoặc chức năng `ocr` (chỉ nhận hồ sơ `ollama_local` hỗ trợ vision trên loopback, tối đa 300 giây), kiểm tra và áp dụng | Không tự tạo lại vector/index. |
+| Model cho **Diễn giải AI** / **Tổng hợp & Báo cáo** / **OCR AI** | Trong **2. Phân công AI**, chọn dòng Diễn giải AI (`summarize`), Tổng hợp & Báo cáo (`report` — tự dùng chung model Diễn giải AI nếu chưa gán riêng, hỗ trợ giới hạn tới 8.192 token) hoặc `ocr` (chỉ nhận hồ sơ `ollama_local` hỗ trợ vision trên loopback, tối đa 300 giây), kiểm tra và áp dụng | Không tự tạo lại vector/index. |
 | Model tìm theo nghĩa | Tạo hồ sơ vai trò embedding; mở **Embedding (tìm theo nghĩa)** | Preflight và xác nhận tác vụ tạo/bổ sung vector, kiểm chỉ mục mới rồi chuyển; giữ chỉ mục cũ trong thời gian xây dựng và sau khi chuyển. |
 
 Để đổi embedding: tại **Chọn / đổi model embedding**, chọn hồ sơ, quy mô lô và chỉ chọn **Tạo chỉ mục mới từ đầu** khi thực sự cần; bấm **Kiểm tra kết nối**. Xem số chiều, số nút cần tạo, ước tính và các kiểm tra. Nếu đạt, xác nhận tạo tác vụ. Theo dõi tiến độ, lỗi và dùng tạm dừng/tiếp tục/thử lại/hủy theo trạng thái. Worker phải bật; nếu thất bại, chỉ mục đang phục vụ được giữ. Các nút duyệt mới có thể cần **Kiểm tra và bổ sung vector còn thiếu**. Không xóa thủ công chỉ mục cũ để “sửa” lỗi.

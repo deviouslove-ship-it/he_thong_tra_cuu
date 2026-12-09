@@ -37,6 +37,7 @@ from .api.v1.ocr_ai import router as ocr_ai_router
 from .api.v1.openapi import configure_openapi
 from .api.v1.original_response import original_file_response
 from .api.v1.page_text import router as page_text_router
+from .api.v1.reports import router as reports_router
 from .api.v1.synthesis import router as synthesis_router
 from .api.v1.user import require_user
 from .api.v1.user import router as user_router
@@ -60,6 +61,7 @@ from .memory.service import (
 from .migrations.runner import apply_migrations
 from .model_registry.profiles import OperatingMode
 from .model_registry.runtime import EndpointPolicy, RegistryRuntime
+from .reports.engine import ReportService
 from .schemas import (
     AnalyzeRequest,
     CitationResponse,
@@ -168,6 +170,12 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         )
         if pool is not None else None
     )
+    app.state.report_service = ReportService(
+        pool,
+        app.state.ai_runtime,
+        comprehensive_search=app.state.comprehensive_search,
+        max_ai_classification_rank=settings.max_ai_classification_rank,
+    )
     app.state.pipeline = FixedPipeline(
         dependencies=PipelineDependencies(
             search_authorized_nodes=app.state.search_authorized_nodes,
@@ -218,10 +226,18 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             worker_pool, app.state.ai_runtime, settings=settings
         )
         app.state.conflict_scan_worker.start()
-    cleanup = asyncio.create_task(_expire_sessions(app.state.memory, settings.session_ttl_seconds))
+    cleanup = asyncio.create_task(
+        _expire_sessions(
+            app.state.memory,
+            settings.session_ttl_seconds,
+            report_service=app.state.report_service,
+        )
+    )
     try:
         yield
     finally:
+        if getattr(app.state, "report_service", None) is not None:
+            await app.state.report_service.store.close()
         if app.state.conflict_scan_worker is not None:
             await app.state.conflict_scan_worker.stop()
         if app.state.ocr_ai_worker is not None:
@@ -245,10 +261,17 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             await app.state.db_pool.close()
 
 
-async def _expire_sessions(memory: EphemeralMemoryService, ttl_seconds: int) -> None:
+async def _expire_sessions(
+    memory: EphemeralMemoryService,
+    ttl_seconds: int,
+    *,
+    report_service: ReportService | None = None,
+) -> None:
     while True:
         await asyncio.sleep(max(1, min(ttl_seconds, 60)))
         memory.purge_expired()
+        if report_service is not None:
+            report_service.store.purge_expired()
 
 
 def create_app() -> FastAPI:
@@ -271,6 +294,7 @@ def create_app() -> FastAPI:
     app.include_router(synthesis_router)
     app.include_router(comparison_router)
     app.include_router(conflicts_router)
+    app.include_router(reports_router)
     configure_openapi(app)
     cors_settings = Settings.from_env()
     cors_headers = [

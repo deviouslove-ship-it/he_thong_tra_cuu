@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import { CheckCircle2, ChevronLeft, ChevronRight, ShieldCheck, XCircle } from "lucide-react";
 
 import {
   createEffectivityAttestation,
@@ -383,6 +384,7 @@ export function EffectivityReviewPanel({
                       onClick={() => void handleReviewExpiryReport(report, "approve")}
                       type="button"
                     >
+                      <CheckCircle2 aria-hidden="true" className="ui-icon" size={14} strokeWidth={1.75} />
                       Duyệt hết hiệu lực
                     </button>
                     <button
@@ -391,6 +393,7 @@ export function EffectivityReviewPanel({
                       onClick={() => void handleReviewExpiryReport(report, "reject")}
                       type="button"
                     >
+                      <XCircle aria-hidden="true" className="ui-icon" size={14} strokeWidth={1.75} />
                       Từ chối
                     </button>
                   </div>
@@ -433,7 +436,8 @@ export function EffectivityReviewPanel({
                 onClick={() => setAttestPage((p) => Math.max(1, p - 1))}
                 type="button"
               >
-                ‹ Trang trước
+                <ChevronLeft aria-hidden="true" className="ui-icon" size={14} strokeWidth={1.85} />
+                Trang trước
               </button>
               <span className="evidence-meta">Trang {attestPage}/{attestTotalPages}</span>
               <button
@@ -442,7 +446,8 @@ export function EffectivityReviewPanel({
                 onClick={() => setAttestPage((p) => Math.min(attestTotalPages, p + 1))}
                 type="button"
               >
-                Trang sau ›
+                Trang sau
+                <ChevronRight aria-hidden="true" className="ui-icon" size={14} strokeWidth={1.85} />
               </button>
             </div>
           )}
@@ -473,6 +478,7 @@ export function EffectivityReviewPanel({
         </label>
         <button className="primary-button" disabled={busy} onClick={() => void attest()}
                 type="button">
+          <ShieldCheck aria-hidden="true" className="ui-icon" size={15} strokeWidth={1.75} />
           Lưu bản xác nhận
         </button>
       </div>

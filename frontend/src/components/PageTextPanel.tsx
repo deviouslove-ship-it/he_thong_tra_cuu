@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { Check, Copy, ExternalLink, ScanText, Square } from "lucide-react";
 import { ApiRequestError, fetchDocumentVersionPdf } from "../api/client";
 import type { PageTextCandidateDoc, PageTextEntryState } from "./pageTextIntent";
 
@@ -191,6 +192,7 @@ export function PageTextPanel({
             onClick={() => onCancelTask(taskId)}
             type="button"
           >
+            <Square aria-hidden="true" className="ui-icon" size={13} strokeWidth={2} />
             Hủy đọc trang
           </button>
         )}
@@ -272,7 +274,17 @@ export function PageTextPanel({
           }}
           type="button"
         >
-          {copied ? "Đã sao chép" : "Sao chép nội dung trang"}
+          {copied ? (
+            <>
+              <Check aria-hidden="true" className="ui-icon" size={14} strokeWidth={2} />
+              Đã sao chép
+            </>
+          ) : (
+            <>
+              <Copy aria-hidden="true" className="ui-icon" size={14} strokeWidth={1.75} />
+              Sao chép nội dung trang
+            </>
+          )}
         </button>
         <span role="status">{copyMessage}</span>
         <button
@@ -281,6 +293,7 @@ export function PageTextPanel({
           onClick={() => void openOriginalPdf(candidate)}
           type="button"
         >
+          <ExternalLink aria-hidden="true" className="ui-icon" size={14} strokeWidth={1.75} />
           {pdfBusy ? "Đang mở trang gốc…" : "Mở trang gốc"}
         </button>
         {response.verified && (
@@ -289,6 +302,7 @@ export function PageTextPanel({
             onClick={() => onRequestAiRetry(candidate, response.page_number)}
             type="button"
           >
+            <ScanText aria-hidden="true" className="ui-icon" size={14} strokeWidth={1.75} />
             Đọc lại bằng OCR AI
           </button>
         )}

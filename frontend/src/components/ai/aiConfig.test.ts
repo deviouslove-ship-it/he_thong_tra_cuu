@@ -64,7 +64,8 @@ it("builds the payload of a new local profile with nothing asked beyond the four
   const form = { ...emptyForm(), name: "ollama-qwen", modelId: "qwen3:1.7b" };
   expect(buildPayload(form)).toEqual({
     profile_id: "ollama-qwen", adapter: "ollama_local", endpoint: "http://127.0.0.1:11434/v1",
-    model_id: "qwen3:1.7b", capabilities: ["answer", "summarize", "expand", "relation", "label", "rerank"],
+    model_id: "qwen3:1.7b",
+    capabilities: ["answer", "summarize", "report", "expand", "relation", "label", "rerank"],
     privacy_zone: "internal", revision: "v1", fallback: [], provider_approved: true,
     params: { json_mode: true, temperature: 0, max_tokens: 1024, reasoning_effort: "none" },
   });

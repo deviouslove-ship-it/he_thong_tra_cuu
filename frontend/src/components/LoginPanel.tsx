@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { KeyRound, LogIn } from "lucide-react";
 import { changePassword, loginWithPassword } from "../api/client";
 import type { LoginResponse, UserInfo } from "../types";
 import { loginFailureMessage } from "./loginMessages";
@@ -108,6 +109,7 @@ export function LoginPanel({
           </label>
           <div className="form-actions">
             <button className="primary-button" disabled={busy} type="submit">
+              <KeyRound aria-hidden="true" className="ui-icon" size={15} strokeWidth={1.75} />
               {busy ? "Đang cập nhật…" : "Lưu mật khẩu & tiếp tục"}
             </button>
           </div>
@@ -166,6 +168,7 @@ export function LoginPanel({
             disabled={busy || !username.trim() || !password}
             type="submit"
           >
+            <LogIn aria-hidden="true" className="ui-icon" size={15} strokeWidth={1.75} />
             {busy ? "Đang xác thực…" : "Đăng nhập"}
           </button>
         </div>
