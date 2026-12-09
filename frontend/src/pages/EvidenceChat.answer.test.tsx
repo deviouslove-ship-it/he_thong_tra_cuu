@@ -6,6 +6,7 @@ import { EvidenceChat } from "./EvidenceChat";
 afterEach(() => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
+  window.localStorage.clear();
 });
 
 const SESSION = {
@@ -161,10 +162,132 @@ it("removes a cached answer when AI reports that its evidence set expired", asyn
   vi.stubGlobal("fetch", fetcher);
   render(<EvidenceChat accessToken="token" />);
   const question = "Thủ tục bổ nhiệm, miễn nhiệm trong Công an nhân dân";
-  await ask(question);
-  fireEvent.click(screen.getByRole("button", { name: "Diễn giải AI" }));
+  fireEvent.change(screen.getByRole("textbox", { name: "Câu hỏi tra cứu" }), { target: { value: question } });
+  const submit = screen.getByRole("button", { name: "Tra cứu" });
+  await waitFor(() => expect(submit).toBeEnabled());
+  fireEvent.click(submit);
   expect(await screen.findByRole("alert")).toHaveTextContent("Hãy tra cứu lại");
   expect(screen.queryByRole("region", { name: "Câu trả lời" })).not.toBeInTheDocument();
   expect(screen.queryByRole("region", { name: "Văn bản liên quan" })).not.toBeInTheDocument();
   expect(screen.getByRole("textbox", { name: "Câu hỏi tra cứu" })).toHaveValue(question);
+});
+
+it("auto-runs AI Overview in the left pane with bold highlights and parallel source pills", async () => {
+  const fetcher = routes(BODY, []);
+  const fallback = fetcher.getMockImplementation()!;
+  fetcher.mockImplementation((url: string, init?: RequestInit) => {
+    if (url.endsWith("/api/v1/synthesis")) {
+      return Promise.resolve(new Response(JSON.stringify({
+        result_set_id: "rs_1",
+        mode: "focused",
+        answer: {
+          status: "answered",
+          question: "Thủ tục bổ nhiệm, miễn nhiệm trong Công an nhân dân",
+          focus: { aspects: ["trình tự, thủ tục"], subject: ["bổ nhiệm"], strict: false },
+          lead: {
+            text: "Thủ tục bổ nhiệm được quy định tại 01/VBHN-BCA trong thời hạn 10 ngày làm việc.",
+            evidence_ids: [`ev_${NODE_A}`],
+            status: "verified",
+            notes: [],
+            source: "ai",
+          },
+          points: [
+            {
+              label: "Thời hạn lập danh sách",
+              text: "Bộ Công an lập danh sách trong 10 ngày làm việc kể từ ngày bổ nhiệm.",
+              evidence_ids: [`ev_${NODE_A}`],
+              status: "verified",
+              notes: [],
+            },
+          ],
+          gaps: [],
+          notes: [],
+          verification: { verified: 2, needs_review: 0, total: 2 },
+          follow_ups: ["Tóm tắt nội dung chính của Văn bản hợp nhất 01/VBHN-BCA"],
+          documents: [documents[0]],
+          reviewed_documents: [],
+          evidence: [{
+            evidence_id: `ev_${NODE_A}`, quote_exact: QUOTE_A,
+            label: "Khoản 4 Điều 5", document_number: "01/VBHN-BCA",
+          }],
+          other_documents: [],
+          excluded: { other_aspect: 0, off_topic: 0, mentioned: 0 },
+          rejected: [],
+        },
+        layers: { verbatim: [], interpretation: [], suggestions: [] },
+        coverage: { used: 1, total: 1, groups_remaining: 0, partial: false, message: "Đã diễn giải 1 văn bản." },
+        can_continue: false,
+        model_calls: 1,
+        disclaimer: "Tổng quan AI đã đối chiếu căn cứ.",
+      }), { status: 200 }));
+    }
+    return fallback(url, init);
+  });
+  vi.stubGlobal("fetch", fetcher);
+  render(<EvidenceChat accessToken="token" />);
+  await ask("Thủ tục bổ nhiệm, miễn nhiệm trong Công an nhân dân");
+  expect(await screen.findByText("Thông tin tổng quan do AI tạo")).toBeInTheDocument();
+  expect(screen.getByText("Đã đối chiếu 2/2 ý")).toBeInTheDocument();
+  expect(screen.getByText("Thời hạn lập danh sách:")).toBeInTheDocument();
+  expect(screen.getAllByText("10 ngày làm việc").length).toBeGreaterThan(0);
+  expect(screen.getByRole("button", { name: /Nguồn AI viện dẫn \(1\)/ })).toBeInTheDocument();
+});
+
+it("allows user to toggle off auto AI Overview and trigger manually", async () => {
+  const fetcher = routes(BODY, []);
+  vi.stubGlobal("fetch", fetcher);
+  render(<EvidenceChat accessToken="token" />);
+  const toggle = screen.getByRole("checkbox", { name: /Tự động tổng quan AI/ });
+  expect(toggle).toBeChecked();
+  fireEvent.click(toggle);
+  expect(toggle).not.toBeChecked();
+  await ask("Thủ tục bổ nhiệm, miễn nhiệm trong Công an nhân dân");
+  expect(screen.getByRole("button", { name: "Diễn giải AI" })).toBeInTheDocument();
+  expect(fetcher).not.toHaveBeenCalledWith(
+    expect.stringContaining("/api/v1/synthesis"),
+    expect.anything(),
+  );
+});
+
+it("sends selected document type in scope and collapses category picker on Xong", async () => {
+  const turns: RequestInit[] = [];
+  const baseFetcher = routes(BODY, turns);
+  const fallback = baseFetcher.getMockImplementation()!;
+  baseFetcher.mockImplementation((url: string, init?: RequestInit) => {
+    if (url.endsWith("/api/v1/categories")) {
+      return Promise.resolve(new Response(JSON.stringify([
+        { id: "cat-1", code: "THONG_TU", name: "Thông tư", document_count: 10 },
+        { id: "cat-2", code: "CONG_VAN", name: "Công văn", document_count: 5 },
+      ]), { status: 200 }));
+    }
+    return fallback(url, init);
+  });
+  vi.stubGlobal("fetch", baseFetcher);
+  render(<EvidenceChat accessToken="token" />);
+
+  // Pick a document type filter
+  const docTypeSelect = await screen.findByLabelText("Lọc loại văn bản");
+  fireEvent.change(docTypeSelect, { target: { value: "circular" } });
+
+  // Open category picker, select a category, then click Xong to collapse it
+  fireEvent.click(await screen.findByRole("radio", { name: /Chọn danh mục/ }));
+  expect(await screen.findByRole("button", { name: "Xong" })).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("checkbox", { name: /Thông tư/ }));
+  fireEvent.click(screen.getByRole("button", { name: "Xong" }));
+  expect(screen.queryByRole("button", { name: "Xong" })).not.toBeInTheDocument();
+
+  await ask("thông tư mới nhất năm 2026");
+  expect(turns.length).toBeGreaterThanOrEqual(1);
+  const payload = JSON.parse(String(turns[0]?.body));
+  expect(payload.scope.document_types).toEqual(["circular"]);
+  expect(payload.scope.category_ids).toEqual(["cat-1"]);
+});
+
+it("shows a helpful hint when the user has zero authorized categories", async () => {
+  const fetcher = routes(BODY, []);
+  vi.stubGlobal("fetch", fetcher);
+  render(<EvidenceChat accessToken="token" />);
+  expect(
+    await screen.findByText(/Tài khoản hiện chưa được gán danh mục văn bản nào/),
+  ).toBeInTheDocument();
 });

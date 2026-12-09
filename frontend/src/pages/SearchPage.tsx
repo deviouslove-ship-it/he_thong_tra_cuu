@@ -58,8 +58,10 @@ const ERROR_MESSAGES: Record<string, string> = {
   QUERY_TOO_LONG: `Câu tìm kiếm quá dài. Rút gọn dưới ${QUERY_MAX_CHARS} ký tự.`,
   TOO_MANY_TERMS: "Câu tìm kiếm có quá nhiều từ. Giữ tối đa 20 từ.",
   RATE_LIMITED: "Bạn tìm kiếm quá nhanh. Thử lại sau vài giây.",
-  SEARCH_TIMEOUT: "Tìm kiếm mất quá nhiều thời gian. Thu hẹp bộ lọc rồi thử lại.",
-  CLIENT_TIMEOUT: "Tìm kiếm mất quá nhiều thời gian. Thu hẹp bộ lọc rồi thử lại.",
+  SEARCH_TIMEOUT:
+    "Tra cứu mất quá nhiều thời gian. Hãy rút gọn từ khóa, chọn loại văn bản hoặc chuyển sang chế độ «Tìm chính xác cụm từ».",
+  CLIENT_TIMEOUT:
+    "Tra cứu mất quá nhiều thời gian. Hãy rút gọn từ khóa, chọn loại văn bản hoặc chuyển sang chế độ «Tìm chính xác cụm từ».",
   RESULT_SET_EXPIRED: "Kết quả đã hết hạn hoặc kho văn bản đã thay đổi. Hãy tìm lại.",
   QUERY_EMPTY: "Hãy nhập nội dung cần tìm.",
 };
@@ -156,6 +158,7 @@ export function SearchPage({
 }: SearchPageProps) {
   const [form, setForm] = useState<SearchForm>(() => readForm(initialQuery));
   const [categories, setCategories] = useState<AuthorizedCategory[]>([]);
+  const [categoriesLoaded, setCategoriesLoaded] = useState(false);
   const [filtersOpen, setFiltersOpen] = useState(true);
   const [statusFilter, setStatusFilter] = useState("");
   const [verificationFilter, setVerificationFilter] = useState("");
@@ -174,12 +177,22 @@ export function SearchPage({
   useEffect(() => {
     if (!accessToken) {
       setCategories([]);
+      setCategoriesLoaded(false);
       return undefined;
     }
     const controller = new AbortController();
+    setCategoriesLoaded(false);
     listAuthorizedCategories(accessToken, { signal: controller.signal })
-      .then((items) => setCategories(items))
-      .catch(() => setCategories([]));
+      .then((items) => {
+        setCategories(items);
+        setCategoriesLoaded(true);
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) {
+          setCategories([]);
+          setCategoriesLoaded(false);
+        }
+      });
     return () => controller.abort();
   }, [accessToken]);
 
@@ -460,13 +473,22 @@ export function SearchPage({
                   <legend>Danh mục</legend>
                   <GroupedCategoryPicker
                     categories={categories}
+                    collapseLabel="Thu gọn"
+                    collapsible
                     compact
+                    defaultCollapsed={categories.length > 10 && form.categoryIds.length === 0}
                     maxHeight={260}
                     onChange={(nextIds) => update({ categoryIds: nextIds })}
                     selectedIds={form.categoryIds}
                     showDocCounts
                   />
                 </fieldset>
+              )}
+              {categoriesLoaded && categories.length === 0 && (
+                <p className="evidence-meta zero-category-hint" role="status">
+                  Tài khoản hiện chưa được gán danh mục văn bản nào. Nếu tìm kiếm trả về 0 văn bản,
+                  vui lòng liên hệ Quản trị viên để cấp quyền danh mục.
+                </p>
               )}
               <label className="field-label">
                 Loại văn bản
@@ -686,7 +708,7 @@ export function SearchPage({
                 <p className="search-summary">
                   {result.total_documents ?? 0} văn bản có điều khoản liên quan
                   {" "}({tiers.direct ?? 0} điều khoản khớp trực tiếp, {tiers.related ?? 0} có liên
-                  quan{tiers.unscored ? `, ${tiers.unscored} chưa phân loại` : ""})
+                  quan{tiers.unscored ? `, ${tiers.unscored} chưa chấm chi tiết (ngoài top 2.000)` : ""})
                   {weakCount > 0 ? `; ${weakCount} điều khoản chỉ khớp một phần` : ""}.
             </p>
             <p className="evidence-meta">

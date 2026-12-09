@@ -68,6 +68,7 @@ MAX_CONSECUTIVE_FAILURES = 5
 BACKOFF_SECONDS = (15.0, 30.0, 60.0, 120.0, 120.0)
 ERROR_HISTORY = 20
 SAMPLE_MIN_SIMILARITY = 0.95
+SAMPLE_CHECK_SIZE = 5
 COUNT_REFRESH_BATCHES = 50
 # Errors that retrying cannot fix: the job fails at once with a clear reason.
 PERMANENT_ERRORS = frozenset({
@@ -573,6 +574,7 @@ class EmbeddingWorker:
         self._wake = asyncio.Event()
         self._stopping = False
         self._task: asyncio.Task[None] | None = None
+        self._last_sample_detail: str | None = None
         self.current_job_id: str | None = None
         self.last_poll_at: datetime | None = None
         self.last_error: str | None = None
@@ -801,6 +803,19 @@ class EmbeddingWorker:
             await set_system_security_context(connection)
             total = await eligible_count(connection)
             done = total - await pending_count(connection, index_id)
+            actual_vectors = int(
+                await connection.fetchval(
+                    "SELECT count(*) FROM node_embeddings WHERE embedding_index_id = $1",
+                    index_id,
+                )
+                or 0
+            )
+            await connection.execute(
+                """UPDATE embedding_indices SET node_count = $2
+                   WHERE id = $1 AND is_active""",
+                index_id,
+                actual_vectors,
+            )
         await self._update(job_id, "total_nodes = $3, done_nodes = $4", total, done)
         return total, done
 
@@ -912,11 +927,14 @@ class EmbeddingWorker:
             await self._fail(job, report["problems"][0], ", ".join(report["problems"]))
             return "failed"
         sample = await self._sample_check(job, index, dimensions)
+        sample_detail = self._last_sample_detail
         if sample is not None:
             if sample in PERMANENT_ERRORS or sample == "EMBEDDING_SAMPLE_MISMATCH":
-                await self._fail(job, sample)
+                await self._fail(job, sample, sample_detail)
                 return "failed"
-            await self._record_error(job, sample, "kiểm tra mẫu", failed_batch=False)
+            await self._record_error(
+                job, sample, sample_detail or "kiểm tra mẫu", failed_batch=False
+            )
             waited = await self._wait(job_id, self.backoff_seconds[0])
             return "interrupted" if waited == "interrupted" else (
                 "stopped" if waited == "stopped" else "pending")
@@ -945,35 +963,59 @@ class EmbeddingWorker:
         return "completed"
 
     async def _sample_check(self, job: Any, index: Any, dimensions: int) -> str | None:
-        """Re-embed one stored node: the model must still produce the same vector."""
+        """Re-embed a small batch of stored nodes: the model must stay consistent."""
 
+        self._last_sample_detail = None
+        sql = """SELECT e.document_node_id::text AS node_id,
+                        e.embedding::text AS vector, n.citation_label, n.label_original,
+                        n.text_original, d.title, d.document_number,
+                        p1.label_original AS parent1,
+                        p2.label_original AS parent2,
+                        p3.label_original AS parent3
+                 FROM node_embeddings e
+                 JOIN document_nodes n ON n.id = e.document_node_id
+                 JOIN documents d ON d.id = n.document_id
+                 LEFT JOIN document_nodes p1 ON p1.id = n.parent_id
+                 LEFT JOIN document_nodes p2 ON p2.id = p1.parent_id
+                 LEFT JOIN document_nodes p3 ON p3.id = p2.parent_id
+                 WHERE e.embedding_index_id = $1
+                 ORDER BY (length(n.text_original) BETWEEN 80 AND 1200) DESC,
+                          e.embedded_at DESC
+                 LIMIT $2"""
         async with self.pool.acquire() as connection, connection.transaction():
             await set_system_security_context(connection)
-            row = await connection.fetchrow(
-                """SELECT e.embedding::text AS vector, n.citation_label, n.label_original,
-                          n.text_original, d.title, d.document_number,
-                          p1.label_original AS parent1,
-                          p2.label_original AS parent2,
-                          p3.label_original AS parent3
-                   FROM node_embeddings e
-                   JOIN document_nodes n ON n.id = e.document_node_id
-                   JOIN documents d ON d.id = n.document_id
-                   LEFT JOIN document_nodes p1 ON p1.id = n.parent_id
-                   LEFT JOIN document_nodes p2 ON p2.id = p1.parent_id
-                   LEFT JOIN document_nodes p3 ON p3.id = p2.parent_id
-                   WHERE e.embedding_index_id = $1
-                   ORDER BY e.embedded_at DESC LIMIT 1""",
-                index["id"],
-            )
-        if row is None:
+            if hasattr(connection, "fetch"):
+                rows = list(await connection.fetch(sql, index["id"], SAMPLE_CHECK_SIZE))
+            else:
+                one = await connection.fetchrow(sql, index["id"], 1)
+                rows = [one] if one is not None else []
+        if not rows:
             return "EMBEDDING_INDEX_EMPTY"
+        texts = [node_text(row) for row in rows]
         outcome: EmbeddingOutcome = await self.runtime.embed(
-            [node_text(row)], profile_key=job["profile_key"], purpose="index"
+            texts, profile_key=job["profile_key"], purpose="index"
         )
-        if not outcome.vectors:
+        if not outcome.vectors or len(outcome.vectors) != len(rows):
             return outcome.error or "EMBEDDING_UNAVAILABLE"
         if outcome.model_id != index["model_id"] or outcome.dimensions != dimensions:
+            self._last_sample_detail = (
+                f"expected={index['model_id']}/{dimensions}, "
+                f"got={outcome.model_id}/{outcome.dimensions}"
+            )
             return "EMBEDDING_MODEL_CHANGED"
-        if cosine(parse_vector(row["vector"]), outcome.vectors[0]) < self.sample_min_similarity:
-                return "EMBEDDING_SAMPLE_MISMATCH"
+        similarities = sorted(
+            cosine(parse_vector(row["vector"]), vector)
+            for row, vector in zip(rows, outcome.vectors, strict=True)
+        )
+        median_sim = similarities[len(similarities) // 2]
+        min_sim = similarities[0]
+        if median_sim < self.sample_min_similarity:
+            detail = (
+                f"model={index['model_id']} n={len(similarities)} "
+                f"median_cosine={median_sim:.4f} min_cosine={min_sim:.4f} "
+                f"threshold={self.sample_min_similarity:.2f}"
+            )
+            self._last_sample_detail = detail
+            _LOG.warning("embedding sample mismatch (%s)", detail)
+            return "EMBEDDING_SAMPLE_MISMATCH"
         return None

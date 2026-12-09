@@ -257,7 +257,7 @@ export const TIER_LABELS: Record<string, string> = {
   related: "Có liên quan",
   reference: "Chỉ nhắc đến",
   weak: "Khớp một phần",
-  unscored: "Chưa phân loại",
+  unscored: "Chưa chấm chi tiết",
 };
 
 export const SOURCE_FORMAT_LABELS: Record<string, string> = {

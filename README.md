@@ -93,19 +93,24 @@ quyền hay trạng thái duyệt.
 ## Chức năng
 
 - **Hỏi đáp có căn cứ**: giao diện hai khung; khung trái lưu lịch sử câu hỏi/trả lời trong phiên
-  (RAM), khung phải hiển thị câu trả lời và căn cứ. Căn cứ tự phân trang theo chiều cao khung
-  và tính lại khi khung đổi kích thước; bấm `[n]` trong câu trả lời để cuộn tới căn cứ tương ứng.
-  Câu trả lời ngắn có cấu trúc, mỗi văn bản một thẻ (loại, số hiệu,
-  ngày, cơ quan, trích yếu, Điều/Khoản hoặc Mục/Phần, trích dẫn nguyên văn ngắn, hiệu lực) và nút “Mở văn
-  bản gốc” (PDF mở tab riêng đúng trang, Word/TXT tải đúng tệp đã nạp); khớp theo cụm từ,
-  danh mục liệt kê văn bản tách riêng; hỗ trợ tóm tắt tổng quan cho câu hỏi rộng trên một văn bản; SSE có dừng/thử lại; bộ nhớ phiên chỉ trong RAM.
+  (RAM), tự động chạy **Tổng quan AI** song song theo mặc định sau mỗi câu hỏi (tô đậm số hiệu,
+  ngày/thời hạn, số liệu trọng tâm; hiển thị huy hiệu `Đã đối chiếu X/Y ý`, thẻ dẫn chứng
+  `[số hiệu · Điều]` nhảy trực tiếp sang nguồn tương ứng và câu hỏi gợi ý tiếp theo; có công tắc
+  **Tự động tổng quan AI** để tắt/bật và tự động tắt khi tài liệu vượt ngưỡng độ mật AI), khung phải
+  hiển thị thẻ căn cứ song song kèm bộ lọc **Tất cả / Nguồn AI viện dẫn**. Khung nhập hỗ trợ bộ chọn
+  danh mục thu gọn dạng chip và bộ lọc **Loại văn bản** trực tiếp. Căn cứ tự phân trang theo chiều
+  cao khung và tính lại khi khung đổi kích thước; bấm `[n]` hoặc thẻ dẫn chứng để cuộn tới căn cứ
+  tương ứng. Câu trả lời hỗ trợ 5 ý định câu hỏi (liệt kê văn bản, mới nhất, tổng quan quy định,
+  sửa đổi/bổ sung, số liệu/thời hạn), mỗi văn bản một thẻ (loại, số hiệu, ngày, cơ quan, trích yếu,
+  Điều/Khoản hoặc Mục/Phần, trích dẫn nguyên văn ngắn, hiệu lực) và nút “Mở văn bản gốc” (PDF mở
+  tab riêng đúng trang, Word/TXT tải đúng tệp đã nạp); SSE có dừng/thử lại; bộ nhớ phiên chỉ trong RAM.
 - **Đọc nội dung một trang PDF trong Hỏi đáp**: USER có thể yêu cầu nội dung trang PDF cụ thể
   của tài liệu đã chọn. Hệ thống ưu tiên chữ đã trích xuất/duyệt; khi thiếu chữ hoặc người dùng
   yêu cầu đọc lại từ ảnh, chỉ trang đó được gửi tới hồ sơ Ollama vision cục bộ đã phân công.
   Kết quả AI được đánh dấu chưa đối chiếu thủ công, có thể sao chép hoặc mở trang gốc; không
   tự sửa nguồn, tạo vector hay trở thành trích dẫn đã xác minh. OCR AI mặc định tắt và cần
   người vận hành bật rõ ràng.
-- **Tìm kiếm văn bản** (một trang, trên tìm toàn diện G2): **Tìm theo nghĩa (toàn diện)** (mặc định dùng từ điển `concept_terms` đã duyệt không tốn GPU, có tùy chọn bật mở rộng khái niệm bằng AI theo từng lượt), **Tìm đủ các từ**, **Tìm chính xác cụm từ**; tự lược tiền tố hội thoại (*"Hãy cho tôi xem…"*, *"Vui lòng tóm tắt…"*), từ đệm (*"ban hành"*, *"năm"* trước năm 4 chữ số, *"không"* nghi vấn cuối câu), nhận diện số hiệu ngắn (`Luật 59/2014`, `Thông tư 56/2024`), tách riêng ngày ban hành kèm loại văn bản (`Nghị định 15/10/2024`, `Quyết định 22-11-2024`), ưu tiên siêu dữ liệu cơ quan + năm, chọn lọc 20 từ khóa trọng tâm cho câu dài >20 từ; lọc danh mục, loại văn bản, cấp độ mật (trong giới hạn thẩm quyền), hiệu lực tại ngày, phạm vi thời gian và tùy chọn **Bao gồm văn bản đã hết hiệu lực** (`include_expired`, mặc định tắt — tách văn bản `repealed`/`replaced` và ẩn điều khoản `repealed`, chỉ cảnh báo hết hiệu lực khi thực sự có bản hết hiệu lực khớp truy vấn, vẫn giữ `suspended` có nhãn rõ); gộp theo văn bản, phân trang ổn định ngay cả khi có người duyệt văn bản mới song song; thẻ kết quả có nút **So sánh** và **Đề xuất báo hết hiệu lực**.
+- **Tìm kiếm văn bản** (một trang, trên tìm toàn diện G2): **Tìm theo nghĩa (toàn diện)** (mặc định dùng từ điển `concept_terms` đã duyệt không tốn GPU, có tùy chọn bật mở rộng khái niệm bằng AI theo từng lượt), **Tìm đủ các từ**, **Tìm chính xác cụm từ**; tự nhận diện ý định câu hỏi (`QueryIntent`: loại văn bản, năm ban hành, ý định *"mới nhất"* sắp xếp giảm dần theo ngày ban hành), tự lược tiền tố hội thoại (*"Hãy cho tôi xem…"*, *"Vui lòng tóm tắt…"*), từ đệm (*"ban hành"*, *"năm"* trước năm 4 chữ số, *"không"* nghi vấn cuối câu), lọc câu chân trang `"Nơi nhận:"` khỏi xếp hạng, nhận diện số hiệu ngắn (`Luật 59/2014`, `Thông tư 56/2024`), tách riêng ngày ban hành kèm loại văn bản (`Nghị định 15/10/2024`, `Quyết định 22-11-2024`), ưu tiên siêu dữ liệu cơ quan + năm có ngân sách truy vấn tránh quá thời gian, chọn lọc 20 từ khóa trọng tâm cho câu dài >20 từ; bộ chọn danh mục dạng thu gọn, lọc loại văn bản, cấp độ mật (trong giới hạn thẩm quyền), hiệu lực tại ngày, phạm vi thời gian và tùy chọn **Bao gồm văn bản đã hết hiệu lực** (`include_expired`, mặc định tắt — tách văn bản `repealed`/`replaced` và ẩn điều khoản `repealed`, chỉ cảnh báo hết hiệu lực khi thực sự có bản hết hiệu lực khớp truy vấn, vẫn giữ `suspended` có nhãn rõ); gộp theo văn bản, phân trang tất định ổn định ngay cả khi có người duyệt văn bản mới song song; thẻ kết quả có nút **So sánh** và **Đề xuất báo hết hiệu lực**.
 - **So sánh 2 văn bản & phiên bản**: 3 chế độ — so sánh hai phiên bản đã duyệt của cùng văn
   bản (gồm cả bản đã rút về lịch sử), so sánh văn bản gốc – sửa đổi/bổ sung hai chiều qua
   `node_amendments` (`GET /api/v1/nodes/{node_id}/diff`), và so sánh 2 văn bản cùng chủ đề;

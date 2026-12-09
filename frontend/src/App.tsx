@@ -1028,7 +1028,7 @@ export default function App() {
 
         <footer className="app-footer">
           <div>© 2026 Tuấn Anh. Phát hành theo giấy phép Apache-2.0.</div>
-          <div className="app-footer-version">Phiên bản 1.8.1 (09/12/2026)</div>
+          <div className="app-footer-version">Phiên bản 1.8.2 (09/12/2026)</div>
         </footer>
       </div>
     </div>

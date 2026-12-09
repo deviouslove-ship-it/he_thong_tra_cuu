@@ -126,14 +126,16 @@ def canonical_code(raw: str) -> str:
 
 def document_number(code: str) -> str:
     """01_2012_TT-BCA -> 01/2012/TT-BCA; 1670_BCA-V28 -> 1670/BCA-V28."""
+    from app.documents.metadata_extract import normalize_doc_number_diacritics
+
     code = re.sub(r"^(?:so|số)[_ ]+", "", code, flags=re.IGNORECASE)
     match = _NUMBER.match(code)
     if match:
-        return f"{match['no']}/{match['year']}/{match['kind']}"
-    match = _NUMBER_NO_YEAR.match(code)
-    if match:
-        return f"{match['no']}/{match['kind']}"
-    return code.replace("_", "/")
+        raw = f"{match['no']}/{match['year']}/{match['kind']}"
+    else:
+        match = _NUMBER_NO_YEAR.match(code)
+        raw = f"{match['no']}/{match['kind']}" if match else code.replace("_", "/")
+    return normalize_doc_number_diacritics(raw) or raw
 
 
 def read_record(path: Path) -> dict[str, str]:
@@ -171,7 +173,9 @@ def filename_title(name: str, label: str, number: str) -> str:
 
 
 def content_title(first_page: str) -> str | None:
-    """'THÔNG TƯ' + the subject lines that follow it, when the page has that shape."""
+    """Extract a clean accented title from page 1 (normative header or appendix/TTHC heading)."""
+    from app.documents.metadata_extract import extract_attachment_or_accented_title
+
     lines = [unicodedata.normalize("NFC", ln).strip() for ln in first_page.splitlines()]
     lines = [ln for ln in lines if ln][:40]
     for index, line in enumerate(lines):
@@ -186,7 +190,7 @@ def content_title(first_page: str) -> str | None:
         title = re.sub(r"\s+", " ", title)
         if len(subject) and 15 <= len(title) <= 400:
             return title
-    return None
+    return extract_attachment_or_accented_title(first_page)
 
 
 def discover(source: Path, only: set[str], limit: int | None) -> tuple[list[Item], list[str]]:

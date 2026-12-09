@@ -28,6 +28,7 @@ from ..auth_acl.classification import level_of
 from ..effectivity.store import clause_view
 from ..storage.comprehensive import _HYDRATE_SQL, ResultSet
 from ..storage.lookup_visibility import lookup_revision
+from ..storage.query_intent import extract_query_intent
 from ..storage.relevance import analyze_terms, word_plan
 from ..storage.search import SearchQueryError
 from ..storage.security_context import set_user_security_context
@@ -269,9 +270,11 @@ class SynthesisService:
             settings = await load_settings(connection)
         state = self._focus_states.get(key)
         if state is None or restart:
+            batch_cap = focused.effective_batch_clauses(
+                result_set.query, settings["max_evidence_per_batch"]
+            )
             state = focused.FocusState(plan=await self._focus_plan(
-                principal_id, result_set,
-                min(settings["max_evidence_per_batch"], focused.BATCH_CLAUSES)))
+                principal_id, result_set, batch_cap))
             self._focus_states[key] = state
             while len(self._focus_states) > MAX_STATES:
                 self._focus_states.popitem(last=False)
@@ -336,12 +339,18 @@ class SynthesisService:
     ) -> focused.FocusPlan:
         search = self.retrieval.comprehensive
         focus = analyze_question(result_set.query)
+        intent = extract_query_intent(result_set.query)
         window = [item for item in result_set.candidates
                   if item.tier in ("direct", "related")][:FOCUS_WINDOW]
         rows = await search.hydrate(principal_id, result_set, window)
         items = [(search.item_view(result_set, item, rows[item.node_id], position), item.ranks)
                  for position, item in enumerate(window, start=1) if item.node_id in rows]
-        subject_terms = analyze_terms(focus.subject_text) if focus.subject else None
+        subject_source = (
+            intent.cleaned_query
+            if intent.has_structural_filter
+            else focus.subject_text
+        )
+        subject_terms = analyze_terms(subject_source) if subject_source else None
         subject_plan = None
         ocr_nodes = {view["node_id"] for view, _ in items
                      if view.get("extraction_method") == "local_ocr"}

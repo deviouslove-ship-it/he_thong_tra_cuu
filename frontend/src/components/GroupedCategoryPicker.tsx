@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { ChevronDown, ChevronRight, Search, X } from "lucide-react";
+import { ChevronDown, ChevronRight, ChevronUp, Search, X } from "lucide-react";
 
 import {
   type CategoryGroupKey,
@@ -23,6 +23,12 @@ export interface GroupedCategoryPickerProps<T extends CategoryLike> {
   showSelectAll?: boolean;
   getCheckboxAriaLabel?: (cat: T) => string;
   searchPlaceholder?: string;
+  /** Allow collapsing the whole category picker into a single compact summary bar. */
+  collapsible?: boolean;
+  defaultCollapsed?: boolean;
+  collapsed?: boolean;
+  onCollapsedChange?: (next: boolean) => void;
+  collapseLabel?: string;
 }
 
 const DEFAULT_OPEN_KEYS: readonly CategoryGroupKey[] = [
@@ -43,9 +49,20 @@ export function GroupedCategoryPicker<T extends CategoryLike>({
   showSelectAll = true,
   getCheckboxAriaLabel,
   searchPlaceholder = "Lọc nhanh danh mục...",
+  collapsible = false,
+  defaultCollapsed = false,
+  collapsed,
+  onCollapsedChange,
+  collapseLabel = "Thu gọn",
 }: GroupedCategoryPickerProps<T>) {
   const [query, setQuery] = useState("");
   const [openOverrides, setOpenOverrides] = useState<Partial<Record<CategoryGroupKey, boolean>>>({});
+  const [internalCollapsed, setInternalCollapsed] = useState(defaultCollapsed);
+  const isCollapsed = collapsible && (collapsed !== undefined ? collapsed : internalCollapsed);
+  const setCollapsed = (next: boolean) => {
+    if (collapsed === undefined) setInternalCollapsed(next);
+    onCollapsedChange?.(next);
+  };
 
   const selectedSet = useMemo(() => new Set(selectedIds), [selectedIds]);
   const groups = useMemo(() => groupCategories(categories), [categories]);
@@ -119,13 +136,71 @@ export function GroupedCategoryPicker<T extends CategoryLike>({
   };
 
   const effectiveMaxHeight = maxHeight ?? (compact ? 220 : 270);
+  const selectedItems = useMemo(
+    () => categories.filter((cat) => selectedSet.has(cat.id)),
+    [categories, selectedSet],
+  );
+
+  if (isCollapsed) {
+    const preview = selectedItems.slice(0, 3);
+    const overflow = selectedItems.length - preview.length;
+    return (
+      <div
+        className={`cat-picker cat-picker-collapsed${compact ? " cat-picker-compact" : ""}`}
+        data-collapsed="true"
+        data-disabled={disabled ? "true" : undefined}
+      >
+        <div className="cat-picker-summary-bar">
+          <div className="cat-picker-summary-chips">
+            {preview.length === 0 ? (
+              <span className="cat-picker-summary-empty">
+                Tất cả danh mục ({categories.length})
+              </span>
+            ) : (
+              <>
+                {preview.map((cat) => (
+                  <span className="cat-picker-summary-chip" key={cat.id}>
+                    <span>{cat.name}</span>
+                    {!disabled && (
+                      <button
+                        aria-label={`Bỏ danh mục ${cat.name}`}
+                        className="cat-picker-summary-remove"
+                        onClick={() => toggleItem(cat.id)}
+                        type="button"
+                      >
+                        <X aria-hidden="true" size={11} strokeWidth={2.2} />
+                      </button>
+                    )}
+                  </span>
+                ))}
+                {overflow > 0 && (
+                  <span className="cat-picker-summary-more">+{overflow} khác</span>
+                )}
+              </>
+            )}
+          </div>
+          <button
+            aria-expanded={false}
+            className="cat-picker-toggle-btn"
+            disabled={disabled}
+            onClick={() => setCollapsed(false)}
+            type="button"
+          >
+            <ChevronDown aria-hidden="true" size={13} strokeWidth={2} />
+            {selectedItems.length > 0 ? `Sửa (${selectedItems.length})` : "Chọn danh mục"}
+          </button>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div
       className={`cat-picker${compact ? " cat-picker-compact" : ""}`}
+      data-collapsed="false"
       data-disabled={disabled ? "true" : undefined}
     >
-      {(categories.length > 6 || showSelectAll) && (
+      {(categories.length > 6 || showSelectAll || collapsible) && (
         <div className="cat-picker-toolbar">
           {categories.length > 6 && (
             <div className="cat-picker-search">
@@ -160,20 +235,29 @@ export function GroupedCategoryPicker<T extends CategoryLike>({
             <span className="cat-picker-counter">
               Đã chọn <strong>{selectedIds.length}</strong>/{categories.length}
             </span>
-            {showSelectAll && !disabled && (
-              <div className="cat-picker-quick-actions">
-                {selectedIds.length < categories.length && (
-                  <button className="cat-picker-link-btn" onClick={handleSelectAll} type="button">
-                    Chọn tất cả
-                  </button>
-                )}
-                {selectedIds.length > 0 && (
-                  <button className="cat-picker-link-btn" onClick={handleClearAll} type="button">
-                    Bỏ chọn
-                  </button>
-                )}
-              </div>
-            )}
+            <div className="cat-picker-quick-actions">
+              {showSelectAll && !disabled && selectedIds.length < categories.length && (
+                <button className="cat-picker-link-btn" onClick={handleSelectAll} type="button">
+                  Chọn tất cả
+                </button>
+              )}
+              {showSelectAll && !disabled && selectedIds.length > 0 && (
+                <button className="cat-picker-link-btn" onClick={handleClearAll} type="button">
+                  Bỏ chọn
+                </button>
+              )}
+              {collapsible && (
+                <button
+                  aria-expanded={true}
+                  className="cat-picker-collapse-btn"
+                  onClick={() => setCollapsed(true)}
+                  type="button"
+                >
+                  <ChevronUp aria-hidden="true" size={13} strokeWidth={2} />
+                  {collapseLabel}
+                </button>
+              )}
+            </div>
           </div>
         </div>
       )}

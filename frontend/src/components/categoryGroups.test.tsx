@@ -143,4 +143,38 @@ describe("categoryGroups, categoryIcons & GroupedCategoryPicker", () => {
     fireEvent.keyDown(document, { key: "Escape" });
     expect(screen.queryByRole("menu")).not.toBeInTheDocument();
   });
+
+  it("supports collapsible compact summary bar with removable chips and expand/collapse toggle", () => {
+    const categories = buildFull33Categories();
+    const thongTu = categories.find((c) => c.code === "THONG_TU")!;
+    const congDien = categories.find((c) => c.code === "CONG_DIEN")!;
+    const onChange = vi.fn();
+
+    render(
+      <GroupedCategoryPicker
+        categories={categories}
+        collapseLabel="Thu gọn"
+        collapsible
+        defaultCollapsed
+        onChange={onChange}
+        selectedIds={[thongTu.id, congDien.id]}
+      />,
+    );
+
+    // Collapsed view renders compact chips + Sửa (2), hiding the full search box
+    expect(screen.queryByLabelText("Lọc nhanh danh mục...")).not.toBeInTheDocument();
+    expect(screen.getByText("Thông tư")).toBeInTheDocument();
+    expect(screen.getByText("Công điện")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Sửa (2)" })).toBeInTheDocument();
+
+    // Removing a chip directly from the summary bar calls onChange without expanding
+    fireEvent.click(screen.getByRole("button", { name: "Bỏ danh mục Thông tư" }));
+    expect(onChange).toHaveBeenCalledWith([congDien.id]);
+
+    // Expanding shows the search input & Thu gọn button, and collapsing hides it again
+    fireEvent.click(screen.getByRole("button", { name: "Sửa (2)" }));
+    expect(screen.getByLabelText("Lọc nhanh danh mục...")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Thu gọn" }));
+    expect(screen.queryByLabelText("Lọc nhanh danh mục...")).not.toBeInTheDocument();
+  });
 });

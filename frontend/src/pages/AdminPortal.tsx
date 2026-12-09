@@ -301,6 +301,10 @@ export function AdminPortal({
   // L41: a rejection has its own required reason, separate from the review note.
   const [rejectReason, setRejectReason] = useState("");
   const [rejectingVersion, setRejectingVersion] = useState<string>();
+  const [rejectInlineError, setRejectInlineError] = useState<{
+    versionId: string;
+    message: string;
+  }>();
 
   // Category state
   const [catCode, setCatCode] = useState("");
@@ -838,19 +842,29 @@ export function AdminPortal({
 
   async function handleRejectDraft(item: PdfDraftListItem) {
     if (!rejectReason.trim()) {
-      setErrorMsg("Hãy nhập lý do từ chối riêng trước khi từ chối bản nháp.");
+      const msg = "Hãy nhập lý do từ chối riêng trước khi từ chối bản nháp.";
+      setErrorMsg(msg);
+      setRejectInlineError({ versionId: item.document_version_id, message: msg });
       return;
     }
     setErrorMsg(undefined);
+    setRejectInlineError(undefined);
     try {
       await rejectAdminDraft(accessToken, item.document_version_id,
         rejectReason.trim(), item.source_review_revision);
+      setDrafts((current) =>
+        current.filter((draft) => draft.document_version_id !== item.document_version_id),
+      );
+      setDraftsTotal((total) => Math.max(0, total - 1));
       setRejectReason("");
       setRejectingVersion(undefined);
+      setRejectInlineError(undefined);
       setStatusMsg("Đã từ chối phiên bản tài liệu.");
       await refreshAll();
     } catch (caught) {
-      setErrorMsg(caught instanceof Error ? caught.message : "Không thể từ chối.");
+      const msg = caught instanceof Error ? caught.message : "Không thể từ chối.";
+      setErrorMsg(msg);
+      setRejectInlineError({ versionId: item.document_version_id, message: msg });
     }
   }
 
@@ -1577,7 +1591,12 @@ export function AdminPortal({
                               aria-label="Lý do từ chối riêng"
                               disabled={busy}
                               maxLength={2000}
-                              onChange={(event) => setRejectReason(event.target.value)}
+                              onChange={(event) => {
+                                setRejectReason(event.target.value);
+                                if (rejectInlineError?.versionId === item.document_version_id) {
+                                  setRejectInlineError(undefined);
+                                }
+                              }}
                               placeholder="Lý do từ chối (bắt buộc)"
                               type="text"
                               value={rejectReason}
@@ -1585,6 +1604,11 @@ export function AdminPortal({
                             {!rejectReason.trim() && (
                               <p className="evidence-meta" role="status">
                                 Nhập lý do từ chối ở trên để mở khóa nút Xác nhận từ chối.
+                              </p>
+                            )}
+                            {rejectInlineError?.versionId === item.document_version_id && (
+                              <p className="status-pill status-danger" role="alert">
+                                {rejectInlineError.message}
                               </p>
                             )}
                             <div className="form-actions">
@@ -1606,6 +1630,7 @@ export function AdminPortal({
                                 onClick={() => {
                                   setRejectingVersion(undefined);
                                   setRejectReason("");
+                                  setRejectInlineError(undefined);
                                 }}
                                 type="button"
                               >
@@ -1619,6 +1644,7 @@ export function AdminPortal({
                             onClick={() => {
                               setRejectingVersion(item.document_version_id);
                               setRejectReason("");
+                              setRejectInlineError(undefined);
                             }}
                             type="button"
                           >

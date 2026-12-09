@@ -32,6 +32,7 @@ from uuid import UUID, uuid4
 
 from ..audit import append_audit
 from ..audit_batch import AuditBatchWriter, AuditUnavailableError
+from ..documents.doc_types import DOC_TYPE_LABELS
 from ..effectivity.resolver import EXPIRED_STATUSES
 from ..effectivity.store import CLAUSE_LEVEL_WARNING, clause_view, load_effectivity
 from ..schemas import EffectivityView
@@ -42,6 +43,7 @@ from .authorized_search import parse_classification_rank_filter
 from .cross_encoder import CrossEncoderClient, CrossEncoderError
 from .embeddings import active_index, format_query_for_embedding, semantic_candidates
 from .lookup_visibility import lookup_revision
+from .query_intent import QueryIntent, extract_query_intent
 from .relevance import TIER_ORDER, QueryTerms, analyze_terms, assess, unit_weights, word_plan
 from .search import SearchQuery, SearchQueryError, SearchService, parse_search_query
 from .search_paging import (
@@ -165,6 +167,7 @@ class Candidate:
     title_match: bool = False
     date_match: bool = False
     metadata_match: int = 0
+    publication_date: date | None = None
 
 
 @dataclass
@@ -310,17 +313,64 @@ class ComprehensiveSearch:
         parsed = parse_search_query(
             request.query, request.mode if request.mode in {"auto", "phrase", "keywords"}
             else "auto")
-        terms = analyze_terms(
-            request.terms_query
-            or (parsed.phrase if parsed.phrase and request.mode == "phrase" else request.query))
+        intent = (
+            extract_query_intent(
+                request.terms_query or request.query,
+                has_document_number=bool(
+                    parsed.document_number or parsed.short_document_number
+                ),
+                has_date_hint=parsed.date_hint is not None,
+            )
+            if request.mode != "phrase"
+            else QueryIntent(cleaned_query=request.query)
+        )
+        inferred_doc_types = (
+            list(intent.doc_types)
+            if not request.doc_types and intent.doc_types
+            else []
+        )
+        effective_doc_types = (
+            list(request.doc_types)
+            if request.doc_types
+            else (inferred_doc_types or None)
+        )
+        inferred_year = (
+            intent.year
+            if request.publication_date_from is None
+            and request.publication_date_to is None
+            and intent.year is not None
+            else None
+        )
+        effective_pub_from = (
+            request.publication_date_from
+            if request.publication_date_from is not None
+            else (date(inferred_year, 1, 1) if inferred_year is not None else None)
+        )
+        effective_pub_to = (
+            request.publication_date_to
+            if request.publication_date_to is not None
+            else (date(inferred_year, 12, 31) if inferred_year is not None else None)
+        )
+        terms_source = (
+            intent.cleaned_query
+            if intent.has_structural_filter and request.mode != "phrase"
+            else (
+                request.terms_query
+                or (parsed.phrase if parsed.phrase and request.mode == "phrase" else request.query)
+            )
+        )
+        terms = analyze_terms(terms_source)
         # The exact channel matches every term it is given, so a question word that the
         # corpus never contains ("hiện nay", "là bao nhiêu") used to drop the whole exact
         # channel to zero.  Search the significant words analyze_terms kept instead.
-        if not parsed.document_number and not parsed.short_document_number and not terms.empty:
-            significant = tuple(
-                token for segment in terms.segments for token in segment)
-            if significant:
-                parsed = replace(parsed, terms=significant[:search_module.MAX_TERMS])
+        if not parsed.document_number and not parsed.short_document_number:
+            if not terms.empty:
+                significant = tuple(
+                    token for segment in terms.segments for token in segment)
+                if significant:
+                    parsed = replace(parsed, terms=significant[:search_module.MAX_TERMS])
+            elif intent.has_structural_filter:
+                parsed = replace(parsed, terms=())
         as_of = request.as_of_date or date.today()
         display = request.display if request.display in {"default", "all", "history"} \
             else "default"
@@ -367,20 +417,23 @@ class ComprehensiveSearch:
             versions = (
                 await self.search._selected_version_ids(
                     connection, allowed, as_of, classification_ranks=rank_filter,
-                    publication_date_from=request.publication_date_from,
-                    publication_date_to=request.publication_date_to,
+                    publication_date_from=effective_pub_from,
+                    publication_date_to=effective_pub_to,
                     category_ids=request.category_ids,
-                    doc_types=request.doc_types,
+                    doc_types=effective_doc_types,
                     include_expired=effective_include_expired,
                 )
                 if allowed and (not request.classification_levels or rank_filter) else []
             )
-            scope = await self._scope(connection, versions, request)
+            scope = await self._scope(
+                connection, versions, request, doc_types_override=effective_doc_types
+            )
             ranked: dict[str, list[tuple[str, str]]] = {name: [] for name in CHANNELS}
             semantic_scores: dict[str, float] = {}
             channel_info: dict[str, dict[str, Any]] = {}
             resolved_number_key = parsed.document_number or ""
             short_matched_doc_numbers: set[str] = set()
+            structural_node_ids: set[str] = set()
             if versions and "exact" in channels:
                 exact_versions = versions
                 doc_number_filter = parsed.document_number or ""
@@ -407,11 +460,24 @@ class ComprehensiveSearch:
                             resolved_number_key = doc_number_filter
                         else:
                             doc_number_filter = parsed.short_document_number
-                ranked["exact"], info = await self._exact(
-                    connection, parsed, request, exact_versions, as_of,
-                    phrase_only=request.mode == "phrase",
-                    doc_number_filter=doc_number_filter,
-                )
+                if (
+                    parsed.terms
+                    or doc_number_filter
+                    or parsed.short_document_number
+                    or parsed.is_phrase
+                ):
+                    ranked["exact"], info = await self._exact(
+                        connection, parsed, request, exact_versions, as_of,
+                        phrase_only=request.mode == "phrase",
+                        doc_number_filter=doc_number_filter,
+                    )
+                else:
+                    ranked["exact"], info = [], {
+                        "count": 0,
+                        "capped": False,
+                        "count_cap": self.search._count_cap,
+                        "mode": "metadata",
+                    }
                 if (
                     parsed.date_hint is not None
                     and not doc_number_filter
@@ -430,16 +496,34 @@ class ComprehensiveSearch:
                     request.mode != "phrase"
                     and not doc_number_filter
                     and not parsed.short_document_number
-                    and len(parsed.terms) >= 2
+                    and (len(parsed.terms) >= 2 or intent.has_structural_filter)
                 ):
-                    meta_hits = await self._metadata_exact_hits(
-                        connection, parsed, versions, limit=200
+                    meta_hits, meta_structural = await self._metadata_exact_hits(
+                        connection,
+                        parsed,
+                        versions,
+                        limit=200,
+                        sort_latest=intent.sort_latest,
+                        structural_only=not parsed.terms and intent.has_structural_filter,
                     )
+                    if meta_structural:
+                        structural_node_ids.update(meta_structural)
                     if meta_hits:
                         seen_exact = {node_id for node_id, _ in ranked["exact"]}
-                        extra = [pair for pair in meta_hits if pair[0] not in seen_exact]
-                        if extra:
-                            ranked["exact"] = (extra + ranked["exact"])[: self.search._count_cap]
+                        lead_extra = [
+                            pair
+                            for pair in meta_hits
+                            if pair[0] not in seen_exact and pair[0] in meta_structural
+                        ]
+                        tail_extra = [
+                            pair
+                            for pair in meta_hits
+                            if pair[0] not in seen_exact and pair[0] not in meta_structural
+                        ]
+                        if lead_extra or tail_extra:
+                            ranked["exact"] = (
+                                lead_extra + ranked["exact"] + tail_extra
+                            )[: self.search._count_cap]
                 if (
                     not ranked["exact"]
                     and request.mode != "phrase"
@@ -551,15 +635,16 @@ class ComprehensiveSearch:
             assess_inputs = await self._fetch_assess_inputs(
                 connection, terms, fused, versions,
                 number_key=resolved_number_key or parsed.document_number,
+                force_fetch=bool(structural_node_ids or intent.sort_latest),
             )
             hidden_expired_probe = 0
             if not effective_include_expired and not fused and allowed:
                 all_versions = await self.search._selected_version_ids(
                     connection, allowed, as_of, classification_ranks=rank_filter,
-                    publication_date_from=request.publication_date_from,
-                    publication_date_to=request.publication_date_to,
+                    publication_date_from=effective_pub_from,
+                    publication_date_to=effective_pub_to,
                     category_ids=request.category_ids,
-                    doc_types=request.doc_types,
+                    doc_types=effective_doc_types,
                     include_expired=True,
                 )
                 expired_only = [vid for vid in all_versions if vid not in set(versions)]
@@ -583,15 +668,24 @@ class ComprehensiveSearch:
                             expired_hits = await self._date_exact_hits(
                                 connection, parsed, expired_only, limit=1
                             )
-                        if not expired_hits:
+                        if not expired_hits and parsed.terms:
                             expired_hits, _ = await self._exact(
                                 connection, parsed, request, expired_only, as_of,
                                 limit=1, phrase_only=request.mode == "phrase",
                                 doc_number_filter="",
                             )
-                        if not expired_hits and request.mode != "phrase" and len(parsed.terms) >= 2:
-                            expired_hits = await self._metadata_exact_hits(
-                                connection, parsed, expired_only, limit=1
+                        if (
+                            not expired_hits
+                            and request.mode != "phrase"
+                            and (len(parsed.terms) >= 2 or intent.has_structural_filter)
+                        ):
+                            expired_hits, _ = await self._metadata_exact_hits(
+                                connection,
+                                parsed,
+                                expired_only,
+                                limit=1,
+                                sort_latest=intent.sort_latest,
+                                structural_only=not parsed.terms and intent.has_structural_filter,
                             )
                         hidden_expired_probe = len(expired_hits)
             max_result_rank = 0
@@ -611,6 +705,7 @@ class ComprehensiveSearch:
             query_text=parsed.original,
             date_hint=parsed.date_hint,
             date_doc_type=parsed.date_doc_type,
+            structural_node_ids=structural_node_ids,
         )
         # Drop pure semantic noise (e.g. out-of-vocabulary/gibberish queries) when no
         # lexical/concept hit exists and every candidate is weak with 0 lexical overlap.
@@ -671,23 +766,35 @@ class ComprehensiveSearch:
         # Stable sort: exact/strong title matches on non-terminated documents rank first
         # (e.g. searching by a report's own title beats verified statutes that mention it),
         # then effectivity section and relevance tier, preserving RRF/rerank order within.
-        fused.sort(key=lambda item: (
-            0 if (item.match == "number" and item.section != "terminated") else 1,
-            0 if ((item.title_match or item.date_match) and item.section != "terminated") else 1,
-            0 if (
-                item.metadata_match >= 2
-                and item.tier == "direct"
-                and item.section != "terminated"
-            ) else (
-                1 if (
-                    item.metadata_match == 1
+        if intent.sort_latest:
+            fused.sort(key=lambda item: (
+                0 if (item.match == "number" and item.section != "terminated") else 1,
+                0 if item.section != "terminated" else 1,
+                TIER_ORDER.get(item.tier, 3),
+                0 if item.metadata_match >= 2 else (1 if item.metadata_match == 1 else 2),
+                -(item.publication_date.toordinal() if item.publication_date is not None else 0),
+                order.index(item.section),
+            ))
+        else:
+            fused.sort(key=lambda item: (
+                0 if (item.match == "number" and item.section != "terminated") else 1,
+                0 if (
+                    (item.title_match or item.date_match) and item.section != "terminated"
+                ) else 1,
+                0 if (
+                    item.metadata_match >= 2
                     and item.tier == "direct"
                     and item.section != "terminated"
-                ) else 2
-            ),
-            order.index(item.section),
-            TIER_ORDER.get(item.tier, 3),
-        ))
+                ) else (
+                    1 if (
+                        item.metadata_match == 1
+                        and item.tier == "direct"
+                        and item.section != "terminated"
+                    ) else 2
+                ),
+                order.index(item.section),
+                TIER_ORDER.get(item.tier, 3),
+            ))
         only = {name: sum(1 for item in fused if set(item.ranks) == {name}) for name in CHANNELS}
         has_user_filters = bool(
             request.category_ids
@@ -704,6 +811,16 @@ class ComprehensiveSearch:
             empty_message = (
                 "Văn bản hoặc điều khoản khớp truy vấn đã hết hiệu lực toàn bộ hoặc bị thay thế. "
                 "Tích chọn 'Bao gồm văn bản đã hết hiệu lực' để xem."
+            )
+        elif inferred_doc_types:
+            type_names = ", ".join(
+                DOC_TYPE_LABELS.get(code, code) for code in inferred_doc_types
+            )
+            year_note = f" năm {inferred_year}" if inferred_year is not None else ""
+            empty_message = (
+                f"Không tìm thấy {type_names}{year_note} nào phù hợp với truy vấn trong phạm vi "
+                f"được phép tra cứu ({scope['documents_in_scope']} văn bản thuộc loại này). "
+                "Có thể chọn «Tìm kiếm văn bản» để mở rộng sang các loại văn bản khác."
             )
         elif scope["documents_in_scope"] == 0 and not has_user_filters and not scope.get(
             "categories"
@@ -748,6 +865,9 @@ class ComprehensiveSearch:
                 "phrases": terms.phrases,
                 "mode": parsed.mode,
                 "trimmed_terms": parsed.trimmed_terms,
+                "inferred_doc_types": inferred_doc_types,
+                "inferred_year": inferred_year,
+                "sort_latest": intent.sort_latest,
             },
             "tiers": {name: sum(1 for item in fused if item.tier == name)
                       for name in ("direct", "related", "weak", "unscored")},
@@ -770,8 +890,8 @@ class ComprehensiveSearch:
             candidates=fused, effectivity=documents, node_effectivity=nodes, groups=groups,
             summary=summary, lookup_revision=revision, allowed_documents=frozenset(allowed),
             clearance_rank=max(0, eff_clearance),
-            publication_date_from=request.publication_date_from,
-            publication_date_to=request.publication_date_to,
+            publication_date_from=effective_pub_from,
+            publication_date_to=effective_pub_to,
             include_expired=effective_include_expired,
             result_document_ids=frozenset(UUID(item.document_id) for item in fused),
         )
@@ -802,10 +922,11 @@ class ComprehensiveSearch:
     async def _fetch_assess_inputs(
         connection: Any, terms: QueryTerms, fused: list[Candidate],
         versions: list[UUID], *, number_key: str | None = None,
+        force_fetch: bool = False,
     ) -> tuple[list[Candidate], dict[str, Any], Any] | None:
         if not fused or not versions:
             return None
-        if terms.empty and number_key is None:
+        if terms.empty and number_key is None and not force_fetch:
             return None
         head = fused[:RELEVANCE_LIMIT]
         rows = {row["node_id"]: row for row in await connection.fetch(
@@ -829,6 +950,7 @@ class ComprehensiveSearch:
         query_text: str = "",
         date_hint: date | None = None,
         date_doc_type: str | None = None,
+        structural_node_ids: set[str] | None = None,
     ) -> int:
         if inputs is None:
             return 0
@@ -849,6 +971,7 @@ class ComprehensiveSearch:
                 if row is None:
                     continue
                 pub_date = row.get("publication_date") if hasattr(row, "get") else None
+                item.publication_date = pub_date if isinstance(pub_date, date) else None
                 issuing_body = (row.get("issuing_body") if hasattr(row, "get") else None) or ""
                 doc_type = (row.get("doc_type") if hasattr(row, "get") else None) or ""
                 metadata_texts: list[str] = []
@@ -929,6 +1052,13 @@ class ComprehensiveSearch:
                     item.tier, item.match = "direct", "number"
                     if plan is None:
                         item.relevance = 1.0
+                if structural_node_ids and item.node_id in structural_node_ids and not item.listing:
+                    item.metadata_match = max(item.metadata_match, 2)
+                    if item.tier != "direct":
+                        item.tier = "direct"
+                    if item.match == "none":
+                        item.match = "terms"
+                    item.relevance = max(item.relevance, 0.9)
                 count += 1
             return count
 
@@ -1275,8 +1405,19 @@ class ComprehensiveSearch:
         finally:
             self._slots.release()
 
-    async def _scope(self, connection: Any, versions: list[UUID],
-                     request: ComprehensiveRequest) -> dict[str, Any]:
+    async def _scope(
+        self,
+        connection: Any,
+        versions: list[UUID],
+        request: ComprehensiveRequest,
+        *,
+        doc_types_override: list[str] | None = None,
+    ) -> dict[str, Any]:
+        active_doc_types = (
+            list(doc_types_override)
+            if doc_types_override is not None
+            else list(request.doc_types or [])
+        )
         row = await connection.fetchrow(
             """SELECT count(DISTINCT dv.document_id) AS documents,
                       ARRAY(SELECT DISTINCT c.name FROM document_categories dc
@@ -1293,11 +1434,11 @@ class ComprehensiveSearch:
                          AND dc.category_id = ANY($2::uuid[])))
                  AND ($3::text[] IS NULL OR d.doc_type = ANY($3::text[]))""",
             versions, list(request.category_ids or []) or None,
-            list(request.doc_types or []) or None,
+            active_doc_types or None,
         )
         return {"documents_in_scope": int(row["documents"] or 0),
                 "categories": list(row["categories"] or []),
-                "doc_types": list(request.doc_types or []),
+                "doc_types": active_doc_types,
                 "statement": "Kết quả là những gì tìm thấy trong phạm vi trên; "
                              "không khẳng định đã có mọi quy định."}
 
@@ -1383,90 +1524,313 @@ class ComprehensiveSearch:
         versions: list[UUID],
         *,
         limit: int = 200,
+        sort_latest: bool = False,
+        structural_only: bool = False,
+    ) -> tuple[list[tuple[str, str]], set[str]]:
+        """Match documents whose metadata (issuing_body/year/title) + clause cover all terms.
+
+        Uses a 2-stage Metadata-Split strategy:
+          1. Match issuing_body/title/year on the small ``documents`` + ``document_versions``
+             table using multi-syllable phrases (bigrams) and 4-digit years — never single
+             generic words like "bộ"/"cục"/"của".
+          2. Subtract tokens already covered by document metadata and query ``document_nodes``
+             strictly through the existing GIN indexes (``tsv_indexed`` / ``tsv_folded``) —
+             never computing ``to_tsvector(concat_ws(...))`` per row.
+
+        Runs inside a budgeted sub-transaction so it can never cause a 504 timeout.
+        """
+        if not versions:
+            return [], set()
+
+        raw_pairs: list[tuple[str, str]] = []
+        seen_folded: set[str] = set()
+        for raw_tok in parsed.terms:
+            clean_raw = raw_tok.strip().casefold()
+            folded_tok = " ".join(re.findall(r"[0-9a-z]+", fold_text(clean_raw)))
+            if not folded_tok or folded_tok in seen_folded:
+                continue
+            seen_folded.add(folded_tok)
+            raw_pairs.append((clean_raw, folded_tok))
+        query_folded_tokens = [f for _, f in raw_pairs]
+        if not structural_only and len(query_folded_tokens) < 2:
+            return [], set()
+
+        meta_budget_ms = min(2000, max(1000, self._timeout_ms // 4))
+        try:
+            async with connection.transaction():
+                await connection.execute(f"SET LOCAL statement_timeout = {meta_budget_ms}")
+                meta_rows = await connection.fetch(
+                    """SELECT dv.id AS version_id,
+                              dv.document_id,
+                              d.title,
+                              d.document_number,
+                              d.issuing_body,
+                              dv.publication_date,
+                              dv.original_file_sha256
+                       FROM document_versions dv
+                       JOIN documents d ON d.id = dv.document_id
+                         AND d.deleted_at IS NULL AND d.suspended_at IS NULL
+                       WHERE dv.id = ANY($1::uuid[])""",
+                    versions,
+                )
+                if not meta_rows:
+                    return [], set()
+
+                # Stage 1: pure structural lookup (e.g. "Thông tư mới nhất năm 2026")
+                if structural_only or not query_folded_tokens:
+                    ordered_rows = sorted(
+                        meta_rows,
+                        key=lambda r: (
+                            -(
+                                r["publication_date"].toordinal()
+                                if isinstance(r["publication_date"], date)
+                                else 0
+                            )
+                            if sort_latest
+                            else 0,
+                            r["document_number"] or "",
+                            r["original_file_sha256"] or "",
+                        ),
+                    )[: min(limit, 80)]
+                    lead_versions = [r["version_id"] for r in ordered_rows]
+                    lead_hits = await self._fetch_lead_nodes_for_versions(
+                        connection, lead_versions, per_version=2, limit=limit,
+                        sort_latest=sort_latest,
+                    )
+                    return lead_hits, {node_id for node_id, _ in lead_hits}
+
+                # Stage 1b: phrase-aware metadata matching in Python over the small version set.
+                query_folded_str = " ".join(query_folded_tokens)
+                query_padded = f" {query_folded_str} "
+                query_bigrams: list[tuple[str, str]] = [
+                    (query_folded_tokens[i], query_folded_tokens[i + 1])
+                    for i in range(len(query_folded_tokens) - 1)
+                ]
+                query_years = {
+                    tok for tok in query_folded_tokens if re.fullmatch(r"(?:19|20)\d{2}", tok)
+                }
+
+                # Group matched versions by remaining content tokens not yet covered by metadata.
+                matched_meta: list[tuple[int, int, str, UUID, tuple[int, ...]]] = []
+                for row in meta_rows:
+                    body_folded = " ".join(
+                        re.findall(r"[0-9a-z]+", fold_text(row["issuing_body"] or ""))
+                    )
+                    title_folded = " ".join(
+                        re.findall(r"[0-9a-z]+", fold_text(row["title"] or ""))
+                    )
+                    body_padded = f" {body_folded} " if body_folded else ""
+                    title_padded = f" {title_folded} " if title_folded else ""
+                    pub_date = row["publication_date"]
+                    pub_year = (
+                        str(pub_date.year) if isinstance(pub_date, date) else ""
+                    )
+
+                    covered_indices: set[int] = set()
+                    full_body_hit = False
+                    if body_folded and len(body_folded.split()) >= 2 and (
+                        f" {body_folded} " in query_padded
+                    ):
+                        full_body_hit = True
+                        body_words = set(body_folded.split())
+                        for idx, tok in enumerate(query_folded_tokens):
+                            if tok in body_words:
+                                covered_indices.add(idx)
+                    elif body_padded:
+                        for i, (w1, w2) in enumerate(query_bigrams):
+                            if f" {w1} {w2} " in body_padded:
+                                covered_indices.add(i)
+                                covered_indices.add(i + 1)
+
+                    if title_padded:
+                        for i, (w1, w2) in enumerate(query_bigrams):
+                            if f" {w1} {w2} " in title_padded:
+                                covered_indices.add(i)
+                                covered_indices.add(i + 1)
+
+                    year_hit = bool(pub_year and pub_year in query_years)
+                    if year_hit:
+                        for idx, tok in enumerate(query_folded_tokens):
+                            if tok == pub_year:
+                                covered_indices.add(idx)
+
+                    if not covered_indices:
+                        continue
+                    # Require at least one non-generic token or a full issuing_body/bigram hit.
+                    if not full_body_hit and not year_hit and len(covered_indices) < 2:
+                        continue
+
+                    remaining_indices = tuple(
+                        idx
+                        for idx in range(len(query_folded_tokens))
+                        if idx not in covered_indices
+                    )
+                    score = len(covered_indices)
+                    if full_body_hit:
+                        score += 4
+                    if not remaining_indices:
+                        score += 6
+                    pub_ord = pub_date.toordinal() if isinstance(pub_date, date) else 0
+                    matched_meta.append(
+                        (
+                            score,
+                            pub_ord,
+                            row["document_number"] or "",
+                            row["version_id"],
+                            remaining_indices,
+                        )
+                    )
+
+                if not matched_meta:
+                    return [], set()
+
+                matched_meta.sort(
+                    key=lambda item: (
+                        -item[0],
+                        -item[1] if sort_latest else 0,
+                        item[2],
+                    )
+                )
+                matched_meta = matched_meta[:120]
+
+                full_cover_versions: list[UUID] = []
+                by_remaining: dict[tuple[int, ...], list[UUID]] = {}
+                for _, _, _, vid, rem in matched_meta:
+                    if not rem:
+                        full_cover_versions.append(vid)
+                    else:
+                        by_remaining.setdefault(rem, []).append(vid)
+
+                hits: list[tuple[str, str]] = []
+                seen_nodes: set[str] = set()
+                structural_nodes: set[str] = set()
+
+                # Stage 2a: metadata already covers every query token -> fetch lead clauses.
+                if full_cover_versions:
+                    lead_hits = await self._fetch_lead_nodes_for_versions(
+                        connection,
+                        full_cover_versions,
+                        per_version=3,
+                        limit=limit,
+                        sort_latest=sort_latest,
+                    )
+                    for pair in lead_hits:
+                        if pair[0] not in seen_nodes:
+                            seen_nodes.add(pair[0])
+                            structural_nodes.add(pair[0])
+                            hits.append(pair)
+
+                # Stage 2b: query remaining content tokens strictly via GIN indexes.
+                ordered_groups = sorted(
+                    by_remaining.items(), key=lambda pair: -len(pair[1])
+                )[:5]
+                for rem_indices, group_versions in ordered_groups:
+                    remaining_budget = limit - len(hits)
+                    if remaining_budget <= 0:
+                        break
+                    rem_raw = " ".join(raw_pairs[i][0] for i in rem_indices)
+                    rem_folded = " ".join(raw_pairs[i][1] for i in rem_indices)
+                    order_sql = (
+                        "dv.publication_date DESC NULLS LAST, "
+                        if sort_latest
+                        else ""
+                    ) + stable_order_sql(
+                        "d.document_number",
+                        "dv.original_file_sha256",
+                        "n.path",
+                        "n.id",
+                    )
+                    rows = await self.search._fetch_rows(
+                        connection,
+                        f"""SELECT n.id AS node_id, n.document_id
+                            FROM document_nodes n
+                            JOIN document_versions dv ON dv.id = n.document_version_id
+                              AND dv.review_status = 'approved' AND dv.retired_at IS NULL
+                            JOIN documents d ON d.id = n.document_id
+                              AND d.deleted_at IS NULL AND d.suspended_at IS NULL
+                            JOIN source_spans ss ON ss.id = n.source_span_id
+                            JOIN source_pages sp ON sp.id = ss.page_id
+                              AND sp.document_version_id = dv.id AND sp.text_quality = 'usable'
+                            WHERE n.document_version_id = ANY($1::uuid[])
+                              AND n.review_status = 'approved'
+                              AND (
+                                n.tsv_indexed @@ plainto_tsquery('simple'::regconfig, $2::text)
+                                OR n.tsv_folded @@ plainto_tsquery('simple'::regconfig, $3::text)
+                              )
+                            ORDER BY {order_sql}
+                            LIMIT $4""",
+                        (group_versions, rem_raw, rem_folded, remaining_budget),
+                    )
+                    for row in rows:
+                        pair = (str(row["node_id"]), str(row["document_id"]))
+                        if pair[0] not in seen_nodes:
+                            seen_nodes.add(pair[0])
+                            hits.append(pair)
+                return hits[:limit], structural_nodes
+        except Exception as exc:
+            if (
+                isinstance(exc, TimeoutError)
+                or exc.__class__.__name__ == "QueryCanceledError"
+            ):
+                _LOG.warning("metadata exact hits timed out after %sms; skipped", meta_budget_ms)
+                return [], set()
+            raise
+        finally:
+            with suppress(Exception):
+                await connection.execute(
+                    f"SET LOCAL statement_timeout = {self._timeout_ms}"
+                )
+
+    async def _fetch_lead_nodes_for_versions(
+        self,
+        connection: Any,
+        version_ids: list[UUID],
+        *,
+        per_version: int = 2,
+        limit: int = 200,
+        sort_latest: bool = False,
     ) -> list[tuple[str, str]]:
-        """Match documents whose metadata (issuing_body/year/title) + clause cover all terms."""
-        folded_terms = fold_text(parsed.terms_text).strip()
-        if not folded_terms or not versions:
+        """Fetch representative substantive leading clauses for already-matched versions."""
+        if not version_ids:
             return []
-        tokens = [tok for tok in dict.fromkeys(folded_terms.split()) if tok]
-        if len(tokens) < 2:
-            return []
-        years = [int(tok) for tok in tokens if re.fullmatch(r"(?:19|20)\d{2}", tok)]
-        # Fast pre-filter to documents that have metadata (issuing_body/year/title)
-        # intersecting the query so we never scan the whole corpus.
-        raw_tokens = [
-            tok for tok in dict.fromkeys(parsed.terms_text.casefold().split())
-            if tok and "'" not in tok and "\\" not in tok
-        ]
-        all_prefilter_tokens = list(dict.fromkeys([*tokens, *raw_tokens]))[:24]
-        prefilter_tsq = (
-            " | ".join(
-                f"'{t}'"
-                for t in all_prefilter_tokens
-                if re.fullmatch(r"[0-9a-zà-ỹđ]+", t)
-            )
-            or "''"
+        order_sql = (
+            "dv.publication_date DESC NULLS LAST, " if sort_latest else ""
+        ) + stable_order_sql(
+            "d.document_number", "dv.original_file_sha256", "r.path", "r.node_id"
         )
-        candidate_versions = [
-            row["version_id"]
-            for row in await connection.fetch(
-                """SELECT dv.id AS version_id
-                   FROM document_versions dv
-                   JOIN documents d ON d.id = dv.document_id
-                     AND d.deleted_at IS NULL AND d.suspended_at IS NULL
-                   WHERE dv.id = ANY($1::uuid[])
-                     AND (
-                       ($2::int[] IS NOT NULL
-                        AND EXTRACT(YEAR FROM dv.publication_date)::int = ANY($2::int[]))
-                       OR (
-                         d.issuing_body IS NOT NULL
-                         AND to_tsvector('simple'::regconfig, lower(d.issuing_body))
-                             @@ to_tsquery('simple'::regconfig, $3::text)
-                       )
-                     )
-                   LIMIT 400""",
-                versions,
-                years or None,
-                prefilter_tsq,
-            )
-        ]
-        if not candidate_versions:
-            return []
         rows = await self.search._fetch_rows(
             connection,
-            f"""SELECT n.id AS node_id, n.document_id
-                FROM document_nodes n
-                JOIN document_versions dv ON dv.id = n.document_version_id
+            f"""WITH ranked AS (
+                    SELECT n.id AS node_id,
+                           n.document_id,
+                           n.document_version_id,
+                           n.path,
+                           row_number() OVER (
+                             PARTITION BY n.document_version_id
+                             ORDER BY
+                               CASE WHEN n.text_original ~* '^\\s*nơi\\s+nhận\\s*:' THEN 2
+                                    WHEN n.node_type = 'article' THEN 0
+                                    ELSE 1 END,
+                               n.path, n.id
+                           ) AS rn
+                    FROM document_nodes n
+                    JOIN source_spans ss ON ss.id = n.source_span_id
+                    JOIN source_pages sp ON sp.id = ss.page_id
+                      AND sp.document_version_id = n.document_version_id
+                      AND sp.text_quality = 'usable'
+                    WHERE n.document_version_id = ANY($1::uuid[])
+                      AND n.review_status = 'approved'
+                )
+                SELECT r.node_id, r.document_id
+                FROM ranked r
+                JOIN document_versions dv ON dv.id = r.document_version_id
                   AND dv.review_status = 'approved' AND dv.retired_at IS NULL
-                JOIN documents d ON d.id = n.document_id
+                JOIN documents d ON d.id = r.document_id
                   AND d.deleted_at IS NULL AND d.suspended_at IS NULL
-                JOIN source_spans ss ON ss.id = n.source_span_id
-                JOIN source_pages sp ON sp.id = ss.page_id
-                  AND sp.document_version_id = dv.id AND sp.text_quality = 'usable'
-                WHERE n.document_version_id = ANY($1::uuid[])
-                  AND n.review_status = 'approved'
-                  AND (
-                    to_tsvector('simple'::regconfig, concat_ws(' ',
-                        d.title, d.document_number, d.issuing_body,
-                        COALESCE(to_char(dv.publication_date, 'YYYY DD/MM/YYYY'), ''),
-                        n.text_indexed
-                    )) @@ plainto_tsquery('simple'::regconfig, $2::text)
-                    OR to_tsvector('simple'::regconfig, concat_ws(' ',
-                        lower(translate(COALESCE(d.title, ''),
-                            'àáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđÀÁẠẢÃÂẦẤẬẨẪĂẰẮẶẲẴÈÉẸẺẼÊỀẾỆỂỄÌÍỊỈĨÒÓỌỎÕÔỒỐỘỔỖƠỜỚỢỞỠÙÚỤỦŨƯỪỨỰỬỮỲÝỴỶỸĐ',
-                            'aaaaaaaaaaaaaaaaaeeeeeeeeeeeiiiiiooooooooooooooooouuuuuuuuuuuyyyyydaaaaaaaaaaaaaaaaaeeeeeeeeeeeiiiiiooooooooooooooooouuuuuuuuuuuyyyyyd')),
-                        lower(translate(COALESCE(d.issuing_body, ''),
-                            'àáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđÀÁẠẢÃÂẦẤẬẨẪĂẰẮẶẲẴÈÉẸẺẼÊỀẾỆỂỄÌÍỊỈĨÒÓỌỎÕÔỒỐỘỔỖƠỜỚỢỞỠÙÚỤỦŨƯỪỨỰỬỮỲÝỴỶỸĐ',
-                            'aaaaaaaaaaaaaaaaaeeeeeeeeeeeiiiiiooooooooooooooooouuuuuuuuuuuyyyyyd')),
-                        COALESCE(to_char(dv.publication_date, 'YYYY DD/MM/YYYY'), ''),
-                        n.text_folded
-                    )) @@ plainto_tsquery('simple'::regconfig, $3::text)
-                  )
-                ORDER BY {stable_order_sql(
-                    'd.document_number', 'dv.original_file_sha256', 'n.path', 'n.id'
-                )}
-                LIMIT $4""",
-            (candidate_versions, parsed.terms_text, folded_terms, limit),
+                WHERE r.rn <= $2
+                ORDER BY {order_sql}
+                LIMIT $3""",
+            (version_ids, per_version, limit),
         )
         return [(str(row["node_id"]), str(row["document_id"])) for row in rows]
 

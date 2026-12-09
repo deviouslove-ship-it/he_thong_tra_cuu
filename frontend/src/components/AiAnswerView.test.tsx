@@ -72,7 +72,12 @@ it("puts the answer first and links each statement to a numbered supporting clau
                status: "needs_review", notes: ["căn cứ có điều kiện áp dụng chưa được nêu"] }],
     documents: [document("9/2030/TT-BCA", "1. Thời hạn là 10 ngày làm việc kể từ ngày nhận.")],
   }, { can_continue: true })} />);
-  const lead = screen.getByText(/Thời hạn là 10 ngày làm việc\./, { selector: "p" });
+  const lead = screen.getByText(
+    (_content, element) =>
+      element?.tagName === "P" &&
+      Boolean(element.textContent?.includes("Thời hạn là 10 ngày làm việc.")),
+  );
+  expect(within(lead).getByText("10 ngày làm việc", { selector: "strong" })).toBeInTheDocument();
   expect(within(lead).getByRole("link", { name: "[1]" }))
     .toHaveAttribute("href", "#ai-rs_12345-ev_" + NODE);
   expect(screen.getByText(/Cần đối chiếu: căn cứ có điều kiện áp dụng chưa được nêu/))

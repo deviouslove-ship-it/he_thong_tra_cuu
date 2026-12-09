@@ -19,11 +19,13 @@ import {
   searchDocuments,
   setMemoryPreferences,
   type MemoryItem,
+  type SynthesisResult,
   type TurnPayload,
 } from "../api/client";
 import { AiInterpretation } from "../components/AiInterpretation";
 import { ClassificationBanner } from "../components/ClassificationBadge";
 import { DocumentCard } from "../components/DocumentCard";
+import { FormattedClaimText } from "../components/FormattedClaimText";
 import { GroupedCategoryPicker } from "../components/GroupedCategoryPicker";
 import { PageTextPanel } from "../components/PageTextPanel";
 import {
@@ -31,7 +33,13 @@ import {
   type PageTextCandidateDoc,
   type PageTextEntryState,
 } from "../components/pageTextIntent";
-import { formatVnDate, fromAnswerDocument, fromEvidence, type DocView } from "../components/documentDisplay";
+import { DOC_TYPE_GROUPS } from "../components/categoryGroups";
+import {
+  formatVnDate,
+  fromAnswerDocument,
+  fromEvidence,
+  type DocView,
+} from "../components/documentDisplay";
 import { FactChips } from "../components/FactChips";
 import { localDateISO } from "../localDate";
 import { SAMPLE_PROMPTS } from "../samplePrompts";
@@ -170,11 +178,21 @@ function sleepWithAbort(ms: number, signal: AbortSignal): Promise<void> {
 }
 
 const SPLIT_WIDTH_KEY = "evidence-rag.chat.left-width";
+const AUTO_AI_STORAGE_KEY = "evidence-rag.chat.auto-ai-overview";
 const SPLIT_DEFAULT = 42;
 const SPLIT_MIN = 28;
 const SPLIT_MAX = 72;
 const STOPPED_MESSAGE = "Đã dừng lượt tra cứu hiện tại.";
 const EXPIRED_MESSAGE = "Căn cứ đã hết hạn hoặc kho văn bản đã thay đổi. Hãy tra cứu lại.";
+
+function readStoredAutoAi(): boolean {
+  try {
+    if (window.localStorage.getItem(AUTO_AI_STORAGE_KEY) === "0") return false;
+  } catch {
+    // Ignore storage restrictions.
+  }
+  return true;
+}
 
 function clampSplit(value: number): number {
   return Math.min(SPLIT_MAX, Math.max(SPLIT_MIN, value));
@@ -284,16 +302,69 @@ function CiteLinks({ numbers, onCite }: { numbers: number[]; onCite: (n: number)
 interface ChatTurnProps {
   entry: ChatEntry;
   selected: boolean;
+  accessToken?: string;
+  autoAiOverview: boolean;
   onSelect: () => void;
   onCite: (n: number) => void;
+  onCiteEvidence: (evidenceId: string) => void;
+  onFollowUp: (question: string) => void;
+  onExpired: () => void;
+  onAiResultChange: (result: SynthesisResult | undefined) => void;
 }
 
-/** A question with its short answer; selecting it shows its evidence on the right. */
-function ChatTurn({ entry, selected, onSelect, onCite }: ChatTurnProps) {
+/** A question with its AI Overview + instant Tier 1 answer; selecting it shows sources on the right. */
+function ChatTurn({
+  entry,
+  selected,
+  accessToken,
+  autoAiOverview,
+  onSelect,
+  onCite,
+  onCiteEvidence,
+  onFollowUp,
+  onExpired,
+  onAiResultChange,
+}: ChatTurnProps) {
   const views = useMemo(() => buildViews(entry.result), [entry.result]);
   const { evidence, mainDocuments } = views;
   const result = entry.result;
   const answer = result?.answer ?? undefined;
+  const [aiResult, setAiResult] = useState<SynthesisResult>();
+  const hasAiOverview = Boolean(
+    aiResult?.answer &&
+      (aiResult.answer.status === "answered" || aiResult.answer.status === "partial"),
+  );
+  const handleAiResult = useCallback(
+    (next: SynthesisResult | undefined) => {
+      setAiResult(next);
+      onAiResultChange(next);
+    },
+    [onAiResultChange],
+  );
+  const tier1Body = (
+    <>
+      <p className="answer-summary">
+        <FormattedClaimText
+          text={
+            answer?.summary ??
+            (evidence.length > 0
+              ? `Tìm thấy ${views.documentViews.length} văn bản có nội dung liên quan; đọc trích dẫn nguyên văn ở khung kết quả.`
+              : "Chưa tìm thấy căn cứ phù hợp trong phạm vi đã chọn.")
+          }
+        />
+      </p>
+      {answer && answer.points.length > 0 && (
+        <ul className="answer-points">
+          {answer.points.map((point, idx) => (
+            <li key={point}>
+              <FormattedClaimText text={point} />{" "}
+              <CiteLinks numbers={citedNumbers(point, mainDocuments, idx)} onCite={onCite} />
+            </li>
+          ))}
+        </ul>
+      )}
+    </>
+  );
   return (
     <article className="chat-turn" data-selected={selected} data-status={entry.status}>
       <button
@@ -342,20 +413,26 @@ function ChatTurn({ entry, selected, onSelect, onCite }: ChatTurnProps) {
           className="answer-panel chat-answer"
           data-outcome={answer?.outcome}
         >
-          <p className="answer-summary">
-            {answer?.summary ?? (evidence.length > 0
-              ? `Tìm thấy ${views.documentViews.length} văn bản có nội dung liên quan; đọc trích dẫn nguyên văn ở khung kết quả.`
-              : "Chưa tìm thấy căn cứ phù hợp trong phạm vi đã chọn.")}
-          </p>
-          {answer && answer.points.length > 0 && (
-            <ul className="answer-points">
-              {answer.points.map((point, idx) => (
-                <li key={point}>
-                  {point}{" "}
-                  <CiteLinks numbers={citedNumbers(point, mainDocuments, idx)} onCite={onCite} />
-                </li>
-              ))}
-            </ul>
+          {mainDocuments.length > 0 && answer?.result_set_id && (
+            <AiInterpretation
+              accessToken={accessToken}
+              autoRun={autoAiOverview && !result.ai_disabled_by_classification}
+              compactInline
+              key={answer.result_set_id}
+              onCiteEvidence={onCiteEvidence}
+              onExpired={onExpired}
+              onFollowUp={onFollowUp}
+              onResultChange={handleAiResult}
+              resultSetId={answer.result_set_id}
+            />
+          )}
+          {hasAiOverview ? (
+            <details className="chat-tier1-details">
+              <summary>Xem tóm tắt nhanh theo điều khoản gốc</summary>
+              <div className="chat-tier1-body">{tier1Body}</div>
+            </details>
+          ) : (
+            tier1Body
           )}
           {mainDocuments.length > 0 && (
             <p className="chat-cites">
@@ -380,11 +457,18 @@ export function EvidenceChat({
   const [facts, setFacts] = useState<Fact[]>([]);
   const [categories, setCategories] = useState<AuthorizedCategory[]>([]);
   const [categoriesLoading, setCategoriesLoading] = useState(false);
+  const [categoriesLoaded, setCategoriesLoaded] = useState(false);
   const [categoriesError, setCategoriesError] = useState<string>();
   const [scopeMode, setScopeMode] = useState<"ALL_AUTHORIZED" | "SELECTED">("ALL_AUTHORIZED");
   const [selectedCategories, setSelectedCategories] = useState<string[]>([]);
+  const [categoryPickerOpen, setCategoryPickerOpen] = useState(false);
+  const [selectedDocType, setSelectedDocType] = useState("");
+  const categoryScopeRef = useRef<HTMLDivElement | null>(null);
   const [asOfDate, setAsOfDate] = useState(localDateISO);
   const [includeExpired, setIncludeExpired] = useState(false);
+  const [autoAiOverview, setAutoAiOverview] = useState(readStoredAutoAi);
+  const [aiCitedDocIdsByEntry, setAiCitedDocIdsByEntry] = useState<Record<string, string[]>>({});
+  const [sourceFilter, setSourceFilter] = useState<"all" | "ai_cited">("all");
   const [history, setHistory] = useState<ChatEntry[]>([]);
   const [selectedId, setSelectedId] = useState<string>();
   const [tab, setTab] = useState<"chat" | "results">("chat");
@@ -414,6 +498,24 @@ export function EvidenceChat({
   const [memoryBusy, setMemoryBusy] = useState(false);
 
   const effectiveToken = accessToken;
+
+  useEffect(() => {
+    if (!categoryPickerOpen) return;
+    const onPointerDown = (event: MouseEvent) => {
+      if (categoryScopeRef.current && !categoryScopeRef.current.contains(event.target as Node)) {
+        setCategoryPickerOpen(false);
+      }
+    };
+    const onKeyDown = (event: globalThis.KeyboardEvent) => {
+      if (event.key === "Escape") setCategoryPickerOpen(false);
+    };
+    document.addEventListener("mousedown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [categoryPickerOpen]);
 
   useEffect(() => {
     const refreshDefaultDate = () => {
@@ -499,6 +601,7 @@ export function EvidenceChat({
       .then((items) => {
         if (active && !controller.signal.aborted) {
           setCategories(items);
+          setCategoriesLoaded(true);
           setCategoriesLoading(false);
         }
       })
@@ -631,11 +734,28 @@ export function EvidenceChat({
     };
   }, [recalculateDocPageSize, mainDocuments.length, narrow, tab]);
 
+  const selectedAiCitedIds = useMemo(
+    () => (selectedEntry ? new Set(aiCitedDocIdsByEntry[selectedEntry.id] ?? []) : new Set<string>()),
+    [aiCitedDocIdsByEntry, selectedEntry],
+  );
+  const visibleMainDocuments = useMemo(() => {
+    if (sourceFilter !== "ai_cited" || selectedAiCitedIds.size === 0) return mainDocuments;
+    const filtered = mainDocuments.filter((doc) => selectedAiCitedIds.has(doc.key));
+    return filtered.length > 0 ? filtered : mainDocuments;
+  }, [mainDocuments, selectedAiCitedIds, sourceFilter]);
+
+  useEffect(() => {
+    setSourceFilter("all");
+  }, [selectedEntry?.id]);
+
   const safeDocPageSize = Math.max(1, docPageSize);
-  const totalDocPages = Math.max(1, Math.ceil(mainDocuments.length / safeDocPageSize));
+  const totalDocPages = Math.max(1, Math.ceil(visibleMainDocuments.length / safeDocPageSize));
   const currentDocPage = Math.min(docPage, totalDocPages);
   const pageStartIndex = (currentDocPage - 1) * safeDocPageSize;
-  const pagedMainDocuments = mainDocuments.slice(pageStartIndex, pageStartIndex + safeDocPageSize);
+  const pagedMainDocuments = visibleMainDocuments.slice(
+    pageStartIndex,
+    pageStartIndex + safeDocPageSize,
+  );
 
   useEffect(() => {
     if (docPage > totalDocPages) {
@@ -810,6 +930,25 @@ export function EvidenceChat({
     setTab("results");
     setCited({ entryId, n, tick: Date.now() });
   }, []);
+
+  const citeByEvidenceId = useCallback(
+    (entryId: string, evidenceId: string) => {
+      const targetEntry = history.find((item) => item.id === entryId);
+      if (!targetEntry?.result) return;
+      const docs = buildViews(targetEntry.result).mainDocuments;
+      const idx = docs.findIndex((doc) =>
+        doc.clauses.some((clause) => clause.key === evidenceId),
+      );
+      setSourceFilter("all");
+      if (idx >= 0) {
+        citeEntry(entryId, idx + 1);
+      } else {
+        setSelectedId(entryId);
+        setTab("results");
+      }
+    },
+    [citeEntry, history],
+  );
 
   function cancelQueuedPageRead() {
     const active = activePageTaskRef.current;
@@ -1054,6 +1193,7 @@ export function EvidenceChat({
         return;
       }
 
+      setCategoryPickerOpen(false);
       const payload = {
         question: clean,
         facts: sentFacts
@@ -1062,7 +1202,7 @@ export function EvidenceChat({
         scope: {
           scope_mode: scopeMode,
           category_ids: scopeMode === "SELECTED" ? selectedCategories : [],
-          document_types: [],
+          document_types: selectedDocType ? [selectedDocType] : [],
           as_of_date: queryDate,
           ...(includeExpired ? { include_expired: true } : {}),
         },
@@ -1335,9 +1475,27 @@ export function EvidenceChat({
             )}
             {history.map((entry) => (
               <ChatTurn
+                accessToken={effectiveToken}
+                autoAiOverview={autoAiOverview}
                 entry={entry}
                 key={entry.id}
+                onAiResultChange={(next) => {
+                  const ids = (next?.answer?.documents ?? []).map((doc) => doc.document_id);
+                  setAiCitedDocIdsByEntry((prev) => ({ ...prev, [entry.id]: ids }));
+                }}
                 onCite={(n) => citeEntry(entry.id, n)}
+                onCiteEvidence={(evId) => citeByEvidenceId(entry.id, evId)}
+                onExpired={() => {
+                  lastTurnRef.current = null;
+                  patchEntry(entry.id, {
+                    status: "error", error: EXPIRED_MESSAGE, result: undefined,
+                  });
+                  setQuestion(entry.question);
+                }}
+                onFollowUp={(nextQ) => {
+                  setQuestion(nextQ);
+                  void runQuery(nextQ);
+                }}
                 onSelect={() => {
                   setSelectedId(entry.id);
                   setCited(undefined);
@@ -1372,36 +1530,64 @@ export function EvidenceChat({
                 Đang tải phạm vi danh mục được phép…
               </p>
             )}
+            {categoriesLoaded && !categoriesLoading && !categoriesError && categories.length === 0 && (
+              <p className="evidence-meta zero-category-hint" role="status">
+                Tài khoản hiện chưa được gán danh mục văn bản nào. Nếu phạm vi trả về 0 văn bản,
+                vui lòng liên hệ Quản trị viên để cấp quyền danh mục.
+              </p>
+            )}
             <div className="composer-options">
               {categories.length > 0 && (
-                <div className="scope-selector" aria-label="Chọn phạm vi danh mục">
+                <div
+                  className="scope-selector"
+                  aria-label="Chọn phạm vi danh mục"
+                  ref={categoryScopeRef}
+                >
                   <label>
                     <input
                       checked={scopeMode === "ALL_AUTHORIZED"}
                       name="scope_mode"
-                      onChange={() => setScopeMode("ALL_AUTHORIZED")}
+                      onChange={() => {
+                        setScopeMode("ALL_AUTHORIZED");
+                        setCategoryPickerOpen(false);
+                      }}
                       type="radio"
                     />{" "}
                     {prefsEnabled && defaultCategoryIds.length > 0
                       ? `Danh mục mặc định đã lưu (${defaultCategoryIds.length})`
                       : `Tất cả danh mục (${categories.length})`}
                   </label>
-                  <label>
+                  <label
+                    onClick={() => {
+                      if (scopeMode === "SELECTED") {
+                        setCategoryPickerOpen((prev) => !prev);
+                      }
+                    }}
+                  >
                     <input
                       checked={scopeMode === "SELECTED"}
                       name="scope_mode"
-                      onChange={() => setScopeMode("SELECTED")}
+                      onChange={() => {
+                        setScopeMode("SELECTED");
+                        setCategoryPickerOpen(true);
+                      }}
                       type="radio"
                     />{" "}
                     Chọn danh mục{selectedCategories.length > 0 ? ` (${selectedCategories.length})` : ""}
                   </label>
                   {scopeMode === "SELECTED" && (
-                    <div className="chat-category-picker-wrap">
+                    <div
+                      className={`chat-category-picker-wrap${categoryPickerOpen ? " is-open" : " is-collapsed"}`}
+                    >
                       <GroupedCategoryPicker
                         categories={categories}
+                        collapseLabel="Xong"
+                        collapsed={!categoryPickerOpen}
+                        collapsible
                         compact
                         maxHeight={210}
                         onChange={setSelectedCategories}
+                        onCollapsedChange={(nextCollapsed) => setCategoryPickerOpen(!nextCollapsed)}
                         selectedIds={selectedCategories}
                         showDocCounts
                       />
@@ -1409,6 +1595,26 @@ export function EvidenceChat({
                   )}
                 </div>
               )}
+              <label className="date-inline">
+                Loại văn bản{" "}
+                <select
+                  aria-label="Lọc loại văn bản"
+                  className="chat-doctype-select"
+                  onChange={(event) => setSelectedDocType(event.target.value)}
+                  value={selectedDocType}
+                >
+                  <option value="">Tất cả loại</option>
+                  {DOC_TYPE_GROUPS.map((group) => (
+                    <optgroup key={group.key} label={group.label}>
+                      {group.options.map((opt) => (
+                        <option key={opt.value} value={opt.value}>
+                          {opt.label}
+                        </option>
+                      ))}
+                    </optgroup>
+                  ))}
+                </select>
+              </label>
               <label className="date-inline">
                 Hiệu lực tại ngày{" "}
                 <input
@@ -1428,6 +1634,25 @@ export function EvidenceChat({
                   type="checkbox"
                 />{" "}
                 Bao gồm văn bản đã hết hiệu lực
+              </label>
+              <label
+                className="date-inline"
+                title="Tự động tạo tổng quan AI và đối chiếu song song với văn bản gốc ngay sau mỗi câu hỏi"
+              >
+                <input
+                  checked={autoAiOverview}
+                  onChange={(event) => {
+                    const next = event.target.checked;
+                    setAutoAiOverview(next);
+                    try {
+                      window.localStorage.setItem(AUTO_AI_STORAGE_KEY, next ? "1" : "0");
+                    } catch {
+                      // Ignore storage restrictions.
+                    }
+                  }}
+                  type="checkbox"
+                />{" "}
+                Tự động tổng quan AI
               </label>
             </div>
             <div className="composer-actions">
@@ -1584,26 +1809,32 @@ export function EvidenceChat({
                     ...referenceDocuments.map((item) => item.classificationRank ?? 0),
                   )}
                 />
-                {mainDocuments.length > 0 && (
-                  <AiInterpretation
-                    accessToken={effectiveToken}
-                    key={answer?.result_set_id}
-                    onExpired={() => {
-                      lastTurnRef.current = null;
-                      patchEntry(selectedEntry.id, {
-                        status: "error", error: EXPIRED_MESSAGE, result: undefined,
-                      });
-                      setQuestion(selectedEntry.question);
-                    }}
-                    resultSetId={answer?.result_set_id}
-                  />
-                )}
                 {mainDocuments.length === 0 && (
                   <p className="evidence-meta">Không có văn bản liên quan để hiển thị.</p>
                 )}
                 {mainDocuments.length > 0 && (
                   <section aria-label="Văn bản liên quan" className="doc-list-section">
-                    <h2>Văn bản liên quan ({mainDocuments.length})</h2>
+                    <div className="doc-list-header-row">
+                      <h2>Văn bản liên quan ({visibleMainDocuments.length})</h2>
+                      {selectedAiCitedIds.size > 0 && (
+                        <div className="source-filter-pills" role="group" aria-label="Lọc nguồn kiểm chứng">
+                          <button
+                            className={`source-filter-pill${sourceFilter === "all" ? " is-active" : ""}`}
+                            onClick={() => { setSourceFilter("all"); setDocPage(1); }}
+                            type="button"
+                          >
+                            Tất cả ({mainDocuments.length})
+                          </button>
+                          <button
+                            className={`source-filter-pill${sourceFilter === "ai_cited" ? " is-active" : ""}`}
+                            onClick={() => { setSourceFilter("ai_cited"); setDocPage(1); }}
+                            type="button"
+                          >
+                            Nguồn AI viện dẫn ({selectedAiCitedIds.size})
+                          </button>
+                        </div>
+                      )}
+                    </div>
                     <div className="doc-list" ref={docListRef}>
                       {pagedMainDocuments.map((document, offset) => {
                         const docIndex = pageStartIndex + offset;
@@ -1801,7 +2032,7 @@ export function EvidenceChat({
                 ‹ Trang trước
               </button>
               <span className="search-page-indicator">
-                Trang {currentDocPage} / {totalDocPages} ({pageStartIndex + 1}–{Math.min(mainDocuments.length, pageStartIndex + pagedMainDocuments.length)} / {mainDocuments.length} văn bản)
+                Trang {currentDocPage} / {totalDocPages} ({pageStartIndex + 1}–{Math.min(visibleMainDocuments.length, pageStartIndex + pagedMainDocuments.length)} / {visibleMainDocuments.length} văn bản)
               </span>
               <button
                 className="secondary-button"

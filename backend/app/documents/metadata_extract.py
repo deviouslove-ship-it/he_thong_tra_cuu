@@ -1242,6 +1242,120 @@ def _issuing_body_from_suffix(doc_number: str | None) -> str | None:
     return None
 
 
+_VI_ACCENT_CHAR_RE = re.compile(
+    r"[àáảãạăằắẳẵặâầấẩẫậèéẻẽẹêềếểễệìíỉĩịòóỏõọôồốổỗộơờớởỡợùúủũụưừứửữựỳýỷỹỵđ"
+    r"ÀÁẢÃẠĂẰẮẲẴẶÂẦẤẨẪẬÈÉẺẼẸÊỀẾỂỄỆÌÍỈĨỊÒÓỎÕỌÔỒỐỔỖỘƠỜỚỞỠỢÙÚỦŨỤƯỪỨỬỮỰỲÝỶỸỴĐ]"
+)
+_ATTACH_TITLE_START_RE = re.compile(
+    r"^(?:PHẦN\s+[IVXLC0-9]+[.:]?\s+|PHỤ\s+LỤC(?:\s+[0-9A-ZIVX]+)?|DANH\s+MỤC\b|"
+    r"NỘI\s+DUNG\b|BIỂU\s+MẪU\b|MẪU\s+(?:SỐ\s+)?[0-9A-ZĐ\-]+|QUY\s+CHUẨN\b|"
+    r"NỘI\s+QUY\b|QUY\s+CHẾ\b|KẾ\s+HOẠCH\b|PHƯƠNG\s+ÁN\b|CHƯƠNG\s+TRÌNH\b|"
+    r"HỢP\s+ĐỒNG\b|BIÊN\s+BẢN\b|BÁO\s+CÁO\b|ĐƠN\s+YÊU\s+CẦU\b|"
+    r"ĐƠN\s+ĐỀ\s+NGHỊ\b|TỜ\s+KHAI\b)",
+    re.IGNORECASE,
+)
+_ATTACH_STOP_RE = re.compile(
+    r"^(?:Căn\s+cứ\b|Theo\s+|Xét\s+|Điều\s+\d|Chương\s+[IVX0-9]|"
+    r"\(Ban\s+hành\s+kèm\s+theo|Ban\s+hành\s+kèm\s+theo|\(Kèm\s+theo|Kèm\s+theo|"
+    r"National\s+Technical|HÀ\s+NỘI\s*[-–—]|I\.\s|II\.\s|A\.\s|B\.\s|1\.\s|"
+    r"PHẦN\s+I\b|BỘ\s+TRƯỞNG|CHÍNH\s+PHỦ|THỦ\s+TƯỚNG|Kính\s+gửi|Nơi\s+nhận|"
+    r"Họ\s+và\s+tên|Tên\s+cơ\s+quan|Ngày\s+\d|\(Ngày|STT\b|Số\s*:)",
+    re.IGNORECASE,
+)
+_ATTACH_NOISE_RE = re.compile(
+    r"\.{4,}|_{4,}|…{2,}|\b\d{1,4}/\d{4}/[A-ZĐ]{2,}|\b\d{1,2}/\d{1,2}/\d{4}\b|\bnK\b"
+)
+_ATTACH_TAIL_RE = re.compile(
+    r"\s*(?:\((?:Ban\s+hành\s+)?[Kk]èm\s+theo\b.*|\(Ngày\b.*|National\s+[Tt]echnical\b.*|"
+    r"HÀ\s+NỘI\s*[-–—]\s*\d{4}.*|STT\b.*)$",
+    re.IGNORECASE,
+)
+_ATTACH_KEEP_UPPER = frozenset({
+    "TTHC", "BCA", "BXD", "BTC", "BTP", "BQP", "TTg", "CP", "QH", "UBND", "HĐND",
+    "QCVN", "TCVN", "PCCC", "CNCH", "CCCD", "CMND", "CSGT", "C06", "XNC", "VBHN",
+    "QĐ", "NĐ", "TT", "NQ", "CT", "TP", "CNTT", "VN", "I", "II", "III", "IV", "V",
+    "VI", "VII", "VIII", "IX", "X",
+})
+
+
+def _humanize_caps_line(text: str) -> str:
+    letters = [ch for ch in text if ch.isalpha()]
+    if not letters or sum(1 for ch in letters if ch.isupper()) / len(letters) < 0.72:
+        return text
+    out: list[str] = []
+    for idx, tok in enumerate(text.split(" ")):
+        bare = tok.strip(".,;:()[]\"'“”-–—")
+        if bare.upper() in _ATTACH_KEEP_UPPER or (
+            re.fullmatch(r"[A-ZĐ0-9\-/]+", bare) and any(c.isdigit() for c in bare)
+        ):
+            out.append(tok)
+        elif idx == 0:
+            out.append(tok[:1].upper() + tok[1:].lower())
+        else:
+            out.append(tok.lower())
+    result = " ".join(out)
+    for proper in (
+        "Bộ Công an", "Bộ Xây dựng", "Bộ Tư pháp", "Bộ Tài chính",
+        "Chính phủ", "Thủ tướng Chính phủ", "Công an nhân dân", "Quốc gia", "Việt Nam",
+    ):
+        result = re.sub(re.escape(proper.lower()), proper, result, flags=re.IGNORECASE)
+    return result
+
+
+def extract_attachment_or_accented_title(first_page: str) -> str | None:
+    """Extract an accented Vietnamese title from page 1 of appendices, TTHC lists, or QCVN."""
+    if not first_page:
+        return None
+    lines = [
+        re.sub(r"\s+", " ", unicode_nfc(ln)).strip()
+        for ln in first_page.splitlines()
+        if ln.strip()
+    ][:45]
+    for idx, line in enumerate(lines):
+        if _BODY_ZONE_STOP_RE.match(fold_text(line)):
+            break
+        if _MOTTO_LINE_RE.match(line) or _ATTACH_NOISE_RE.search(line):
+            continue
+        if not _ATTACH_TITLE_START_RE.match(line):
+            continue
+        parts = [_humanize_caps_line(line)]
+        for follower in lines[idx + 1 : idx + 6]:
+            if (
+                _ATTACH_STOP_RE.match(follower)
+                or _BODY_ZONE_STOP_RE.match(fold_text(follower))
+                or _ATTACH_NOISE_RE.search(follower)
+                or _MOTTO_LINE_RE.match(follower)
+            ):
+                break
+            if follower.startswith(("-", "—", "_")) or len(follower) > 180:
+                break
+            f_clean = _humanize_caps_line(follower)
+            if (
+                f_clean
+                and f_clean[0].isupper()
+                and f_clean.split()[0].strip(".,;:()").upper() not in _ATTACH_KEEP_UPPER
+                and not f_clean.startswith(("Bộ ", "Chính phủ", "Thủ tướng", "Công an", "Việt Nam"))
+                and not parts[-1].endswith((".", ":", ";"))
+            ):
+                f_clean = f_clean[0].lower() + f_clean[1:]
+            parts.append(f_clean)
+            if len(" ".join(parts)) >= 180:
+                break
+        merged = _ATTACH_TAIL_RE.sub("", re.sub(r"\s+", " ", " ".join(parts))).strip(" .:-–—")
+        if _VI_ACCENT_CHAR_RE.search(merged) and 12 <= len(merged) <= 280:
+            return merged
+    return None
+
+
+def normalize_doc_number_diacritics(doc_number: str | None) -> str | None:
+    """Normalize ASCII filename codes '/QD-' / '/ND-' to standard Vietnamese '/QĐ-' / '/NĐ-'."""
+    if not doc_number:
+        return doc_number
+    cleaned = doc_number.strip()
+    updated = re.sub(r"/[Qq][Dd](?=-|$)", "/QĐ", cleaned)
+    return re.sub(r"/[Nn][Dd](?=-|$)", "/NĐ", updated)
+
+
 def extract_upload_metadata(filename: str | None, content: bytes) -> dict[str, Any]:
     """Extract editable document metadata from the first 1-2 pages or filename."""
 
@@ -1249,6 +1363,7 @@ def extract_upload_metadata(filename: str | None, content: bytes) -> dict[str, A
     if pages:
         pages = [_split_admin_header(pages[0]), *pages[1:]]
     fn_num, fn_type, fn_title, fn_date = _guess_from_filename(filename)
+    fn_num = normalize_doc_number_diacritics(fn_num)
 
     if not pages:
         return {
@@ -1264,7 +1379,9 @@ def extract_upload_metadata(filename: str | None, content: bytes) -> dict[str, A
         }
 
     first_page = pages[0]
-    doc_number = _extract_header_doc_number(first_page) or fn_num
+    doc_number = normalize_doc_number_diacritics(
+        _extract_header_doc_number(first_page) or fn_num
+    )
     number_type = _doc_type_from_number(doc_number)
 
     heading_type, content_title, _ = _extract_header_title(first_page, number_type=number_type)
@@ -1290,6 +1407,10 @@ def extract_upload_metadata(filename: str | None, content: bytes) -> dict[str, A
     publication_date = _extract_pub_date(pages, doc_type) or fn_date
     if not content_title:
         content_title = _extract_subject_title(first_page, issuer=header_body)
+    if not content_title or not _VI_ACCENT_CHAR_RE.search(content_title):
+        attach_title = extract_attachment_or_accented_title(first_page)
+        if attach_title:
+            content_title = attach_title
     title = content_title or fn_title
 
     return {

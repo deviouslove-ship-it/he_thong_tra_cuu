@@ -115,3 +115,86 @@ async def test_sample_check_joins_parent_headings_to_match_batch_embedding() -> 
     assert embedded_texts == [node_text(sample_row)]
     assert "Điều 2. Tổ chức thực hiện" in embedded_texts[0]
     assert "Chương I. Quy định chung" in embedded_texts[0]
+
+
+@pytest.mark.asyncio
+async def test_sample_check_uses_median_across_batch_and_records_detail_on_mismatch() -> None:
+    def _row(vec: str, idx: int) -> dict[str, object]:
+        return {
+            "node_id": f"node-{idx}",
+            "vector": vec,
+            "citation_label": f"Điều {idx}",
+            "label_original": f"Điều {idx}",
+            "text_original": "Nội dung quy định đủ dài để ổn định khi kiểm tra mẫu vector " * 3,
+            "title": "Thông tư kiểm thử",
+            "document_number": "80/2026/TT-BXD",
+            "parent1": None,
+            "parent2": None,
+            "parent3": None,
+        }
+
+    rows = [_row("[1,0]", i) for i in range(5)]
+
+    class _Tx:
+        async def __aenter__(self) -> None:
+            return None
+
+        async def __aexit__(self, *_args: object) -> None:
+            return None
+
+    class _Conn:
+        def transaction(self) -> _Tx:
+            return _Tx()
+
+        async def execute(self, *_args: object) -> None:
+            return None
+
+        async def fetch(self, *_args: object) -> list[dict[str, object]]:
+            return rows
+
+    class _Acquire:
+        async def __aenter__(self) -> _Conn:
+            return _Conn()
+
+        async def __aexit__(self, *_args: object) -> None:
+            return None
+
+    class _Pool:
+        def acquire(self) -> _Acquire:
+            return _Acquire()
+
+    class _RuntimeOneOutlier:
+        async def embed(
+            self, texts: list[str], *, profile_key: str, purpose: str,
+        ) -> EmbeddingOutcome:
+            assert len(texts) == 5
+            return EmbeddingOutcome(
+                vectors=[[0.0, 1.0], [1.0, 0.0], [1.0, 0.0], [1.0, 0.0], [1.0, 0.0]],
+                model_id="qwen3-embedding:0.6b",
+            )
+
+    class _RuntimeAllMismatch:
+        async def embed(
+            self, texts: list[str], *, profile_key: str, purpose: str,
+        ) -> EmbeddingOutcome:
+            return EmbeddingOutcome(
+                vectors=[[0.0, 1.0] for _ in texts],
+                model_id="qwen3-embedding:0.6b",
+            )
+
+    worker_ok = EmbeddingWorker(_Pool(), _RuntimeOneOutlier())
+    assert await worker_ok._sample_check(
+        {"profile_key": "local-embed"},
+        {"id": "idx-1", "model_id": "qwen3-embedding:0.6b"},
+        2,
+    ) is None
+
+    worker_bad = EmbeddingWorker(_Pool(), _RuntimeAllMismatch())
+    assert await worker_bad._sample_check(
+        {"profile_key": "local-embed"},
+        {"id": "idx-1", "model_id": "qwen3-embedding:0.6b"},
+        2,
+    ) == "EMBEDDING_SAMPLE_MISMATCH"
+    assert worker_bad._last_sample_detail is not None
+    assert "median_cosine=" in worker_bad._last_sample_detail
+

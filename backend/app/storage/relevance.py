@@ -149,6 +149,34 @@ def strip_document_numbers(text: str) -> str:
 
 _LISTING_TITLE_RE = re.compile(r"\bdanh muc\b.*\b(?:van ban|vbqppl)\b|\bhe thong hoa\b")
 
+# Distribution list ("Nơi nhận: ...") and trailing signature blocks at the end of a
+# Vietnamese legal/administrative clause.  Stripped ONLY for relevance scoring and excerpt
+# anchoring — never alters stored ``text_original``.
+_DISTRIBUTION_FOOTER_RE = re.compile(
+    r"(?:(?:^|\n|\./\.\s*|[.;]\s+)Nơi\s+nhận\s*:|\./\.\s*(?:KT\.\s+|TM\.\s+|TL\.\s+|Q\.\s+)?"
+    r"(?:BỘ\s+TRƯỞNG|THỦ\s+TƯỚNG|CHỦ\s+TỊCH|PHÓ\s+THỦ\s+TƯỚNG|GIÁM\s+ĐỐC|CỤC\s+TRƯỞNG|"
+    r"VỤ\s+TRƯỞNG|TỔNG\s+CỤC\s+TRƯỞNG)\b)",
+    re.IGNORECASE,
+)
+
+
+def strip_distribution_footer(text: str) -> str:
+    """Return the substantive prefix of ``text`` before any trailing 'Nơi nhận:' / signature.
+
+    Preserves exact character offsets from index 0 so slices of the returned prefix remain
+    exact verbatim slices of ``text_original``.
+    """
+    if not text:
+        return ""
+    match = _DISTRIBUTION_FOOTER_RE.search(text)
+    if match is None:
+        return text
+    cut = match.start()
+    # Keep trailing punctuation right before the footer marker if any (e.g. "./." or ".").
+    if cut > 0 and text[cut] in ".;":
+        cut += 1
+    return text[:cut]
+
 # Function words and question/conversational words: they separate phrases and never count
 # as domain evidence.
 _SPLIT_PHRASES = tuple(sorted((
@@ -174,7 +202,7 @@ _SPLIT_PHRASES = tuple(sorted((
     ("về", "việc"), ("hiện", "tại"),
     ("như", "thế", "nào"), ("thế", "nào"), ("ra", "sao"), ("là", "gì"),
     ("bao", "nhiêu", "phần", "trăm"), ("bao", "nhiêu"), ("bao", "lâu"),
-    ("đối", "với"), ("liên", "quan", "đến"), ("liên", "quan", "tới"),
+    ("đối", "với"), ("liên", "quan", "đến"), ("liên", "quan", "tới"), ("liên", "quan"),
     ("quy", "định", "về"), ("quy", "định"),
     ("văn", "bản", "nào"), ("hay", "không"), ("được", "không"), ("phải", "không"),
     ("đúng", "không"), ("những", "gì"),
@@ -657,8 +685,12 @@ def assess(
     result = Assessment()
     channel_ranks = dict(ranks or {})
     channel_set = set(channel_ranks)
-    result.listing = is_listing(text, title)
-    own = _tokens(text)
+    asks_distribution = any(
+        " ".join(unit.folded) == "noi nhan" for unit in terms.units
+    )
+    scoring_text = text if asks_distribution else strip_distribution_footer(text)
+    result.listing = is_listing(scoring_text or text, title)
+    own = _tokens(scoring_text)
     heading_tokens = [_tokens(item) for item in (*headings, *metadata_texts) if item]
     title_tokens = _tokens(title)
     occurrences: list[tuple[int, int, float, str]] = []  # start, end, weight, unit key
@@ -781,8 +813,9 @@ def assess(
     keys = ({unit.text for unit, _ in plan.owners if unit.segment in plan.core_segments}
             | {f"phrase:{segment}" for segment in plan.core_segments}) \
         if plan.core_segments else None
+    excerpt_source = scoring_text if scoring_text.strip() else text
     result.excerpt_start, result.excerpt_end, result.highlights = excerpt(
-        text, occurrences, keys)
+        excerpt_source, occurrences, keys)
     return result
 
 

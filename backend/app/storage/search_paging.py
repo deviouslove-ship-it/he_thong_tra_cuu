@@ -146,10 +146,15 @@ def document_page_sql(base_sql: str, kind: str, candidate_limit: int | None = No
     and counted (configured integer, rendered as a literal).  Callers pass
     ``cap + 1`` so a total above the cap can be detected.
     """
+    condition, node_condition, tier, score = _tier_parts(kind)
     limit_sql = ""
     if candidate_limit is not None:
-        limit_sql = f"\n    LIMIT {max(1, int(candidate_limit))}"
-    condition, node_condition, tier, score = _tier_parts(kind)
+        limit_sql = (
+            f"\n    ORDER BY {tier}, {score} DESC,"
+            f""" COALESCE(document_number, '') COLLATE "C","""
+            f""" COALESCE(source_hash, '') COLLATE "C", node_id"""
+            f"\n    LIMIT {max(1, int(candidate_limit))}"
+        )
     folded_title_sql = (
         f"regexp_replace(lower(translate(COALESCE(title, ''), '{_NUM_FOLD_FROM}', "
         f"'{_NUM_FOLD_TO}')), '[^0-9a-z]+', ' ', 'g')"
@@ -160,14 +165,21 @@ def document_page_sql(base_sql: str, kind: str, candidate_limit: int | None = No
     SELECT base.*, {tier} AS tier, {score} AS score
     FROM base WHERE ({condition}) AND ($17::text IS NULL OR TRUE){limit_sql}
 ), best_documents AS (
-    SELECT DISTINCT ON (document_id) document_id, document_number, title, tier, score, node_id
-    FROM candidates ORDER BY document_id, tier, score DESC, node_id
+    SELECT DISTINCT ON (document_id) document_id, document_number, source_hash,
+           title, tier, score, node_id
+    FROM candidates
+    ORDER BY document_id, tier, score DESC,
+             COALESCE(document_number, '') COLLATE "C",
+             COALESCE(source_hash, '') COLLATE "C", node_id
 ), document_order AS (
     SELECT document_id, row_number() OVER (
         ORDER BY COALESCE($12::text <> '' AND {_NUMBER_MATCH}, FALSE) DESC,
                  COALESCE(length({folded_query_sql}) >= 8
                           AND position({folded_query_sql} in {folded_title_sql}) > 0, FALSE) DESC,
-                 tier, score DESC, node_id
+                 tier, score DESC,
+                 COALESCE(document_number, '') COLLATE "C",
+                 COALESCE(source_hash, '') COLLATE "C",
+                 document_id, node_id
     ) AS document_position FROM best_documents
 ), page_documents AS MATERIALIZED (
     -- At most one page of documents; joined below instead of re-evaluating the
@@ -181,7 +193,8 @@ def document_page_sql(base_sql: str, kind: str, candidate_limit: int | None = No
     SELECT c.*, d.document_position,
            count(*) OVER (PARTITION BY c.document_id) AS matched_clause_count,
            row_number() OVER (
-               PARTITION BY c.document_id ORDER BY c.tier, c.score DESC, c.node_id
+               PARTITION BY c.document_id
+               ORDER BY c.tier, c.score DESC, c.page_start NULLS LAST, c.node_id
            ) AS clause_position
     FROM candidates c JOIN page_documents d USING (document_id)
 ), page_rows AS (
@@ -207,6 +220,9 @@ def candidates_sql(base_sql: str, kind: str, limit: int) -> str:
     FROM base WHERE ({condition}) AND ($17::text IS NULL OR TRUE)
       AND ($13::bigint IS NULL OR TRUE) AND ($14::bigint IS NULL OR TRUE)
       AND ($15::bigint IS NULL OR TRUE) AND ($16::bigint IS NULL OR TRUE)
+    ORDER BY {tier}, {score} DESC,
+             COALESCE(base.document_number, '') COLLATE "C",
+             COALESCE(base.source_hash, '') COLLATE "C", base.node_id
     LIMIT {max(1, int(limit))}
 )
 SELECT candidates.node_id, candidates.document_id, candidates.tier, candidates.score

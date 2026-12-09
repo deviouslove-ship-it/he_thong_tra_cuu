@@ -395,7 +395,8 @@ export function cancelAgentTurn(
 
 const TURN_ERROR_MESSAGES: Record<string, string> = {
   SESSION_EXPIRED: "Phiên bộ nhớ đã hết hạn.",
-  QUERY_TIMEOUT: "Tra cứu mất quá nhiều thời gian. Hãy thử lại.",
+  QUERY_TIMEOUT:
+    "Tra cứu mất quá nhiều thời gian. Hãy rút gọn từ khóa, chọn loại văn bản hoặc thu hẹp bộ lọc.",
   QUERY_FAILED: "Không thể hoàn tất lượt tra cứu.",
   MEMORY_CAPACITY_EXCEEDED: "Bộ nhớ phiên đã đầy. Hãy xóa dữ liệu tạm rồi thử lại.",
   TURN_CANCELLED: "Đã dừng lượt tra cứu hiện tại.",
@@ -1630,6 +1631,7 @@ export interface SynthesisPoint {
 
 /** One AI statement after every check layer (synthesis/checks.py verify_claim). */
 export interface FocusedClaim {
+  label?: string;
   text: string;
   evidence_ids: string[];
   /** "verified" = matched against the cited clauses; never "legally correct". */
@@ -1649,6 +1651,8 @@ export interface FocusedAnswer {
   points: FocusedClaim[];
   gaps: string[];
   notes: string[];
+  verification?: { verified: number; needs_review: number; total: number };
+  follow_ups?: string[];
   documents: AnswerDocument[];
   reviewed_documents: AnswerDocument[];
   evidence: { evidence_id: string; quote_exact: string; label: string;

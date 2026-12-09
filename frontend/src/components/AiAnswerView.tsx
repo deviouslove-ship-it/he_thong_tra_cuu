@@ -1,8 +1,11 @@
+import { AlertTriangle, CheckCircle2, Link2, Sparkles } from "lucide-react";
+
 import type { FocusedAnswer, FocusedClaim, SynthesisResult } from "../api/client";
 import type { AnswerClause, AnswerDocument } from "../types";
 import { ClassificationBadge, ClassificationBanner } from "./ClassificationBadge";
 import { citationNumbers, formatVnDate } from "./documentDisplay";
 import { STATUS_LABELS } from "./effectivityLabels";
+import { FormattedClaimText } from "./FormattedClaimText";
 import { OpenOriginalButton } from "./OpenOriginalButton";
 
 const SHORT_QUOTE = 320;
@@ -28,11 +31,83 @@ function effectivityText(document: AnswerDocument): string {
   return "Chưa xác minh trong kho";
 }
 
-function Cites({ ids, numbers, anchor }: {
-  ids: string[]; numbers: Map<string, number>; anchor: string;
+interface EvidencePillInfo {
+  shortLabel: string;
+  preview: string;
+}
+
+function buildEvidencePills(answer: FocusedAnswer): Map<string, EvidencePillInfo> {
+  const map = new Map<string, EvidencePillInfo>();
+  const quoteById = new Map(answer.evidence.map((ev) => [ev.evidence_id, ev.quote_exact]));
+  for (const doc of answer.documents) {
+    const num = doc.document_number || doc.doc_type_label;
+    for (const clause of doc.clauses) {
+      const clauseShort = clause.label
+        .replace(/^Khoản\s+(\d+[a-z]?)\s+Điều\s+(\d+[a-zđ]?)/i, "Đ$2.K$1")
+        .replace(/^Điều\s+(\d+[a-zđ]?)/i, "Đ$1");
+      const shortLabel =
+        clauseShort && !clauseShort.startsWith("Đoạn không") && !clauseShort.startsWith("Phần mở")
+          ? `${num} · ${clauseShort}`
+          : num;
+      const rawQuote = quoteById.get(clause.evidence_id) ?? clause.excerpt.text ?? "";
+      const preview = rawQuote.replace(/\s+/g, " ").trim().slice(0, 220);
+      map.set(clause.evidence_id, { shortLabel, preview });
+    }
+  }
+  return map;
+}
+
+function Cites({
+  ids,
+  numbers,
+  anchor,
+  pills,
+  compactInline,
+  onCiteEvidence,
+}: {
+  ids: string[];
+  numbers: Map<string, number>;
+  anchor: string;
+  pills: Map<string, EvidencePillInfo>;
+  compactInline?: boolean;
+  onCiteEvidence?: (evidenceId: string) => void;
 }) {
-  const known = ids.filter((id) => numbers.has(id));
+  const known = ids.filter((id) => numbers.has(id) || pills.has(id));
   if (!known.length) return null;
+  if (compactInline) {
+    const visible = known.slice(0, 2);
+    const overflow = known.length - visible.length;
+    return (
+      <span className="ai-cites ai-cites-pills">
+        {visible.map((id) => {
+          const info = pills.get(id);
+          const label = info?.shortLabel ?? `[${numbers.get(id) ?? "?"}]`;
+          return (
+            <button
+              className="ai-cite-pill"
+              key={id}
+              onClick={() => onCiteEvidence?.(id)}
+              title={info?.preview ? `Nguyên văn: ${info.preview}` : "Xem căn cứ gốc ở cột bên phải"}
+              type="button"
+            >
+              <span>{label}</span>
+              <Link2 aria-hidden="true" size={11} strokeWidth={2} />
+            </button>
+          );
+        })}
+        {overflow > 0 && (
+          <button
+            className="ai-cite-pill ai-cite-pill-more"
+            onClick={() => onCiteEvidence?.(known[visible.length])}
+            title="Xem thêm căn cứ ở cột bên phải"
+            type="button"
+          >
+            +{overflow}
+          </button>
+        )}
+      </span>
+    );
+  }
   return (
     <span className="ai-cites">
       {known.map((id) => (
@@ -41,6 +116,11 @@ function Cites({ ids, numbers, anchor }: {
           href={`#${anchor}${id}`}
           key={id}
           onClick={(event) => {
+            if (onCiteEvidence) {
+              event.preventDefault();
+              onCiteEvidence(id);
+              return;
+            }
             const target = document.getElementById(`${anchor}${id}`);
             if (target) {
               event.preventDefault();
@@ -56,12 +136,32 @@ function Cites({ ids, numbers, anchor }: {
   );
 }
 
-function Claim({ claim, numbers, anchor }: {
-  claim: FocusedClaim; numbers: Map<string, number>; anchor: string;
+function Claim({
+  claim,
+  numbers,
+  anchor,
+  pills,
+  compactInline,
+  onCiteEvidence,
+}: {
+  claim: FocusedClaim;
+  numbers: Map<string, number>;
+  anchor: string;
+  pills: Map<string, EvidencePillInfo>;
+  compactInline?: boolean;
+  onCiteEvidence?: (evidenceId: string) => void;
 }) {
   return (
     <>
-      {claim.text} <Cites anchor={anchor} ids={claim.evidence_ids} numbers={numbers} />
+      <FormattedClaimText label={claim.label} text={claim.text} />{" "}
+      <Cites
+        anchor={anchor}
+        compactInline={compactInline}
+        ids={claim.evidence_ids}
+        numbers={numbers}
+        onCiteEvidence={onCiteEvidence}
+        pills={pills}
+      />
       {claim.status === "needs_review" && claim.notes.length > 0 && (
         <small className="ai-check-note"> Cần đối chiếu: {claim.notes.join("; ")}.</small>
       )}
@@ -147,6 +247,12 @@ interface AiAnswerViewProps {
   onContinue?: () => void;
   /** Distinguishes anchors when two answer views are on one page. */
   anchorPrefix?: string;
+  /** Compact AI Overview mode inside the left chat pane (sources stay parallel on the right). */
+  compactInline?: boolean;
+  /** Jump/highlight the cited evidence in the parallel right pane. */
+  onCiteEvidence?: (evidenceId: string) => void;
+  /** Clicking a grounded follow-up chip submits or fills the follow-up question. */
+  onFollowUp?: (question: string) => void;
 }
 
 /**
@@ -156,35 +262,93 @@ interface AiAnswerViewProps {
  * apart and never presented as answering the question.
  */
 export function AiAnswerView({
-  result, accessToken, busy = false, onContinue, anchorPrefix = "ai-",
+  result,
+  accessToken,
+  busy = false,
+  onContinue,
+  anchorPrefix = "ai-",
+  compactInline = false,
+  onCiteEvidence,
+  onFollowUp,
 }: AiAnswerViewProps) {
   const answer: FocusedAnswer | undefined = result.answer;
   if (!answer) return null;
   const anchor = `${anchorPrefix}${result.result_set_id.slice(0, 8)}-`;
   const numbers = citationNumbers(answer.documents);
+  const pills = buildEvidencePills(answer);
   const focusText = [
     answer.focus.aspects.length ? `Vấn đề hỏi: ${answer.focus.aspects.join(", ")}` : undefined,
     answer.focus.subject.length ? `Nội dung: ${answer.focus.subject.join(", ")}` : undefined,
   ].filter(Boolean).join(" · ");
+  const verifiedCount =
+    answer.verification?.verified ??
+    [...(answer.lead.source === "ai" ? [answer.lead] : []), ...answer.points].filter(
+      (item) => item.status === "verified",
+    ).length;
+  const reviewCount =
+    answer.verification?.needs_review ??
+    [...(answer.lead.source === "ai" ? [answer.lead] : []), ...answer.points].filter(
+      (item) => item.status === "needs_review",
+    ).length;
+  const totalClaims = answer.verification?.total ?? verifiedCount + reviewCount;
+  const isAnswered = answer.status === "answered" || answer.status === "partial";
   return (
-    <section aria-label="Diễn giải bằng AI" className="ai-answer" data-status={answer.status}>
-      <ClassificationBanner
-        aiDisabledByClassification={result.ai_disabled_by_classification}
-        level={result.max_classification_level}
-        rank={result.max_classification_rank}
-      />
+    <section
+      aria-label="Diễn giải bằng AI"
+      className={`ai-answer${compactInline ? " ai-answer-overview" : ""}`}
+      data-status={answer.status}
+    >
+      {!compactInline && (
+        <ClassificationBanner
+          aiDisabledByClassification={result.ai_disabled_by_classification}
+          level={result.max_classification_level}
+          rank={result.max_classification_rank}
+        />
+      )}
       <header className="ai-answer-header">
-        <h3>Diễn giải AI</h3>
-        {focusText && <span className="ai-answer-focus">{focusText}</span>}
+        <h3 className="ai-overview-title">
+          {compactInline && <Sparkles aria-hidden="true" className="ai-overview-icon" size={15} strokeWidth={2} />}
+          {compactInline ? "Thông tin tổng quan do AI tạo" : "Diễn giải AI"}
+        </h3>
+        {isAnswered && totalClaims > 0 && (
+          <span
+            className={`ai-verify-badge${reviewCount > 0 ? " has-review" : " is-verified"}`}
+            title="Mỗi ý AI đã được kiểm tra bằng mã đối chiếu số liệu, ngày tháng, số hiệu và phủ định với căn cứ gốc"
+          >
+            {reviewCount === 0 ? (
+              <CheckCircle2 aria-hidden="true" size={13} strokeWidth={2.2} />
+            ) : (
+              <AlertTriangle aria-hidden="true" size={13} strokeWidth={2.2} />
+            )}
+            {reviewCount === 0
+              ? `Đã đối chiếu ${verifiedCount}/${totalClaims} ý`
+              : `${verifiedCount}/${totalClaims} ý khớp · ${reviewCount} cần đối chiếu`}
+          </span>
+        )}
+        {!compactInline && focusText && <span className="ai-answer-focus">{focusText}</span>}
       </header>
       <p className="ai-answer-lead" data-source={answer.lead.source}>
-        <Claim anchor={anchor} claim={answer.lead} numbers={numbers} />
+        <Claim
+          anchor={anchor}
+          claim={answer.lead}
+          compactInline={compactInline}
+          numbers={numbers}
+          onCiteEvidence={onCiteEvidence}
+          pills={pills}
+        />
       </p>
       {answer.points.length > 0 && (
         <ul className="ai-answer-points">
           {answer.points.map((point, index) => (
             <li data-status={point.status} key={`${index}-${point.text.slice(0, 24)}`}>
-              <Claim anchor={anchor} claim={point} numbers={numbers} />
+              <Claim
+                anchor={anchor}
+                claim={point}
+                compactInline={compactInline}
+                numbers={numbers}
+                onCiteEvidence={onCiteEvidence}
+                pills={pills}
+              />
             </li>
           ))}
         </ul>
@@ -194,10 +358,25 @@ export function AiAnswerView({
           {answer.gaps.map((gap) => <p key={gap}>{gap}</p>)}
         </div>
       )}
-      {answer.notes.length > 0 && (
+      {!compactInline && answer.notes.length > 0 && (
         <ul className="answer-notes" aria-label="Lưu ý">
           {answer.notes.map((note) => <li key={note}>{note}</li>)}
         </ul>
+      )}
+      {compactInline && answer.follow_ups && answer.follow_ups.length > 0 && onFollowUp && (
+        <div className="ai-followups" aria-label="Gợi ý hỏi tiếp">
+          <span className="ai-followups-label">Hỏi tiếp:</span>
+          {answer.follow_ups.map((item) => (
+            <button
+              className="ai-followup-chip"
+              key={item}
+              onClick={() => onFollowUp(item)}
+              type="button"
+            >
+              {item}
+            </button>
+          ))}
+        </div>
       )}
       <div className="ai-answer-coverage">
         <span className="evidence-meta">{result.coverage.message}</span>
@@ -207,7 +386,10 @@ export function AiAnswerView({
           </button>
         )}
       </div>
-      {answer.documents.length > 0 && (
+      {compactInline && result.disclaimer && (
+        <p className="ai-overview-disclaimer">{result.disclaimer}</p>
+      )}
+      {!compactInline && answer.documents.length > 0 && (
         <section aria-label="Căn cứ hỗ trợ" className="ai-support">
           <h4>Căn cứ hỗ trợ ({answer.documents.length} văn bản)</h4>
           {answer.documents.map((document, index) => (
@@ -222,7 +404,7 @@ export function AiAnswerView({
           ))}
         </section>
       )}
-      {answer.reviewed_documents.length > 0 && (
+      {!compactInline && answer.reviewed_documents.length > 0 && (
         <details className="ai-more" open={answer.documents.length === 0}>
           <summary>
             {answer.documents.length === 0
@@ -235,13 +417,13 @@ export function AiAnswerView({
           ))}
         </details>
       )}
-      {answer.other_documents.length > 0 && (
+      {!compactInline && answer.other_documents.length > 0 && (
         <details className="ai-more">
           <summary>
             Nêu cùng nội dung nhưng không trả lời câu hỏi ({answer.other_documents.length} văn bản)
           </summary>
           <p className="evidence-meta">
-            Các điều khoản này không được dùng để diễn giải hay suy ra câu trả lời.
+            Các điều khoản này không được dùng để diễn giải hay suy ra câu hỏi.
           </p>
           {answer.other_documents.map((document) => (
             <SupportDocument accessToken={accessToken} anchor={`${anchor}o-`} document={document}
