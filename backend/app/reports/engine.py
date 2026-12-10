@@ -30,28 +30,50 @@ PROPOSALS_REFERENCE_NOTICE = (
     "Phương án tham khảo do AI gợi ý, không thay thế chỉ đạo hoặc quy định chính thức."
 )
 
-_MAX_CHUNKS_PER_SOURCE = 8
-_MAX_CHARS_PER_SOURCE = 5_500
+_MAX_CHUNKS_PER_SOURCE = 10
+_MAX_CHARS_PER_SOURCE = 6_200
+_MAX_MAP_PROMPT_CHARS = 3_600
 _MAX_QUOTE_SNIPPET = 260
+_CONSECUTIVE_TIMEOUT_TRIP = 2
 
 _REPORT_ASPECT_KEYWORDS: dict[str, tuple[str, ...]] = {
     "difficulties": (
         "kho khan", "vuong mac", "ton tai", "han che", "bat cap", "thach thuc",
         "yeu kem", "cham", "thieu", "nguy co", "phuc tap", "gia tang", "vi pham",
+        "ap luc", "rui ro", "un tac", "su co",
     ),
     "strengths": (
         "thuan loi", "ket qua", "dat duoc", "thanh tich", "chuyen bien tich cuc",
-        "hoan thanh", "vuot chi tieu", "giam", "on dinh", "phat huy", "tot",
+        "hoan thanh", "vuot chi tieu", "on dinh", "phat huy", "but pha",
+        "khoi sac", "phuc hoi", "kiem che", "duoc bao dam", "cao nhat",
     ),
     "directions": (
         "phuong huong", "nhiem vu", "giai phap", "kien nghi", "de xuat",
-        "trong tam", "ke hoach", "thoi gian toi", "tiep tuc", "tang cuong",
+        "trong tam", "ke hoach", "thoi gian toi", "tang cuong", "day manh",
+        "phan dau", "trien khai", "chu dong", "hoan thien",
     ),
     "metrics": (
         "so lieu", "thong ke", "ty le", "phan tram", "tong so", "vu", "doi tuong",
         "bang", "chi tieu", "tang", "giam", "%",
     ),
 }
+_NEGATIVE_EVENT_KEYWORDS: tuple[str, ...] = (
+    "tu vong", "chet", "tai nan", "chay no", "vu chay", "toi pham", "ma tuy",
+    "lua dao", "buon lau", "thiet hai", "un tac", "ngap", "vi pham",
+)
+_POSITIVE_SAFETY_PHRASES: tuple[str, ...] = (
+    "giam ca ba tieu chi", "duoc kiem che", "duoc bao dam", "duoc giu vung",
+    "khong ghi nhan vu chay", "kham pha an dat", "triet pha",
+)
+_REFERENCE_HEADING_KEYWORDS: tuple[str, ...] = (
+    "nguon tham chieu", "tai lieu tham khao", "danh muc tai lieu", "phu luc nguon",
+)
+_BOILERPLATE_PREFIX_RE = re.compile(
+    r"^(?:ky bao cao|ma tai lieu|ghi chu|ngay ban hanh|so ky hieu|nguoi ky)\s*:",
+    re.IGNORECASE,
+)
+_SUB_HEADING_LINE_RE = re.compile(r"^\d{1,2}\.\d{1,2}\.?\s+\S")
+_STRIP_BULLET_CHARS = " -•*+\t\uf0b7\u2022\u25aa\u25cf\u25cb\u25a0"
 
 _NUMBER_TOKEN_RE = re.compile(r"\b\d+(?:[.,]\d+)?%?")
 _JSON_FENCE_RE = re.compile(r"```(?:json)?\s*(\{.*?\})\s*```", re.DOTALL | re.IGNORECASE)
@@ -111,16 +133,119 @@ def _query_terms(prompt: str) -> set[str]:
     }
 
 
+def _is_reference_heading(heading: str) -> bool:
+    folded = fold_text(heading or "")
+    return any(kw in folded for kw in _REFERENCE_HEADING_KEYWORDS)
+
+
+def _is_all_caps_banner(line: str) -> bool:
+    letters = [ch for ch in line if ch.isalpha()]
+    return len(letters) >= 8 and all(ch.isupper() for ch in letters)
+
+
+def _is_boilerplate_line(line: str, heading: str) -> bool:
+    if not line:
+        return True
+    if heading and line.strip().lower() == heading.strip().lower():
+        return True
+    if _is_all_caps_banner(line):
+        return True
+    folded = fold_text(line)
+    if _BOILERPLATE_PREFIX_RE.match(folded):
+        return True
+    if "test corpus" in folded or "phuc vu kiem thu" in folded:
+        return True
+    if folded.startswith(("bang duoi day tong hop", "bang sau day tong hop")):
+        return True
+    if _is_flattened_table_line(line):
+        return True
+    return False
+
+
+_GENERIC_TABLE_HEADER_TOKENS: tuple[str, ...] = (
+    "stt", "chi tieu", "hang muc", "gia tri", "ket qua", "don vi",
+    "so luong", "ty le", "ty trong", "ghi chu", "nguon", "ke hoach",
+    "thuc hien", "tien do", "quy mo", "toc do", "danh gia",
+)
+
+
+def _is_flattened_table_line(line: str) -> bool:
+    """Detect flattened PDF table rows/headers via general structural signals."""
+    if len(line) < 60:
+        return False
+    folded = fold_text(line)
+    # 1. Long line with multiple column-header terms concentrated in its opening span
+    #    and lacking prose sentence punctuation.
+    opening = folded[:90]
+    header_hits = sum(
+        1
+        for tok in _GENERIC_TABLE_HEADER_TOKENS
+        if re.search(rf"(?<![0-9a-z]){re.escape(tok)}(?![0-9a-z])", opening)
+    )
+    if header_hits >= 3 and ". " not in line[:180]:
+        return True
+    # 2. Dense flattened multi-column cells: many '/' separators or numeric cells without
+    #    prose clause structure (no sentence breaks or semicolons).
+    if len(line) >= 180 and line.count("/") >= 4 and ". " not in line and "; " not in line:
+        return True
+    nums = _NUMBER_TOKEN_RE.findall(line)
+    if (
+        len(line) >= 180
+        and len(nums) >= 6
+        and ". " not in line
+        and "; " not in line
+        and not line.endswith(".")
+    ):
+        return True
+    return False
+
+
+def _has_kw_boundary(folded: str, keywords: tuple[str, ...]) -> bool:
+    for kw in keywords:
+        if kw == "%":
+            if "%" in folded:
+                return True
+            continue
+        if re.search(rf"(?<![0-9a-z]){re.escape(kw)}(?![0-9a-z])", folded):
+            return True
+    return False
+
+
+def _truncate_words(text: str, max_len: int) -> str:
+    compact = re.sub(r"\s+", " ", text).strip()
+    if len(compact) <= max_len:
+        return compact
+    clipped = compact[: max_len - 1]
+    if " " in clipped:
+        clipped = clipped.rsplit(" ", 1)[0]
+    return clipped.rstrip(" ,;:-(") + "…"
+
+
 def _score_chunk(chunk: SourceChunk, terms: set[str]) -> float:
+    folded_head = fold_text(chunk.heading)
     folded = fold_text(f"{chunk.heading}\n{chunk.text}")
     score = 0.0
     if chunk.is_table:
-        score += 3.5
+        score += 4.0
+    if _is_reference_heading(chunk.heading):
+        score -= 4.0
+    # Deprioritize cover/metadata-only chunks relative to substantive body sections.
+    non_boiler = [
+        ln for ln in chunk.text.splitlines()
+        if len(ln.strip()) >= 20 and not _is_boilerplate_line(ln.strip(), chunk.heading)
+    ]
+    if not non_boiler and not chunk.is_table:
+        score -= 3.0
+    if any(
+        kw in folded_head
+        for kw in ("tom tat", "chi tieu", "danh gia", "nhiem vu", "giai phap", "tinh hinh")
+    ):
+        score += 2.0
     for term in terms:
         if term in folded:
             score += 2.0
     for kw_list in _REPORT_ASPECT_KEYWORDS.values():
-        if any(kw in folded for kw in kw_list):
+        if _has_kw_boundary(folded, kw_list):
             score += 1.2
     if _NUMBER_TOKEN_RE.search(chunk.text):
         score += 0.8
@@ -238,10 +363,7 @@ def _extract_markdown_table_data(markdown_text: str) -> tuple[list[str], list[li
 
 
 def _clean_snippet(text: str) -> str:
-    compact = re.sub(r"\s+", " ", text).strip()
-    if len(compact) <= _MAX_QUOTE_SNIPPET:
-        return compact
-    return compact[: _MAX_QUOTE_SNIPPET - 1].rstrip() + "…"
+    return _truncate_words(text, _MAX_QUOTE_SNIPPET)
 
 
 def _verify_numbers_against_source(text: str, source_corpus: str) -> tuple[str, str | None]:
@@ -252,7 +374,7 @@ def _verify_numbers_against_source(text: str, source_corpus: str) -> tuple[str, 
     ]
     if not nums:
         return "checked", None
-    normalized_corpus = source_corpus.replace(" ", "")
+    compact_corpus = re.sub(r"(?<=\d)\s+(?=%)", "", source_corpus)
     missing: list[str] = []
     for num in nums:
         variants = {
@@ -261,7 +383,15 @@ def _verify_numbers_against_source(text: str, source_corpus: str) -> tuple[str, 
             num.replace(".", ","),
             num.rstrip("%"),
         }
-        if not any(v and v in normalized_corpus for v in variants):
+        matched = False
+        for v in variants:
+            if not v:
+                continue
+            pattern = rf"(?<!\d){re.escape(v)}(?!\d)"
+            if re.search(pattern, compact_corpus):
+                matched = True
+                break
+        if not matched:
             missing.append(num)
     if missing:
         shown = ", ".join(missing[:3])
@@ -272,19 +402,71 @@ def _verify_numbers_against_source(text: str, source_corpus: str) -> tuple[str, 
     return "checked", None
 
 
-def _classify_line_bucket(text: str) -> str:
+def _classify_line_bucket(text: str, heading: str = "") -> str:
     folded = fold_text(text)
-    if any(kw in folded for kw in _REPORT_ASPECT_KEYWORDS["difficulties"]):
+    folded_head = fold_text(heading)
+
+    # 1. Explicit line-level labels take highest precedence.
+    if re.match(r"^(?:thuan loi|diem sang|ket qua noi bat)\s*:", folded):
+        return "strengths"
+    if re.match(r"^(?:kho khan|han che|ton tai|rui ro|thach thuc|vuong mac)\s*:", folded):
         return "difficulties"
-    if any(kw in folded for kw in _REPORT_ASPECT_KEYWORDS["directions"]):
+    if re.match(r"^(?:phuong huong|nhiem vu|giai phap|kien nghi|de xuat)\s*:", folded):
         return "source_directions"
-    if any(kw in folded for kw in _REPORT_ASPECT_KEYWORDS["strengths"]):
+
+    # 2. Section-heading context determines intent for dedicated sections.
+    if _has_kw_boundary(
+        folded_head,
+        ("nhiem vu", "giai phap", "phuong huong", "kien nghi", "de xuat", "ke hoach"),
+    ):
+        return "source_directions"
+    if _has_kw_boundary(
+        folded_head, ("kho khan", "ton tai", "han che", "vuong mac", "rui ro")
+    ):
+        return "difficulties"
+    if _has_kw_boundary(folded_head, ("thuan loi", "thanh tich", "ket qua dat duoc")):
+        return "strengths"
+
+    # 3. Line-level word-boundary heuristics with negative-event guard.
+    has_negative = _has_kw_boundary(folded, _NEGATIVE_EVENT_KEYWORDS)
+    has_positive_safety = any(p in folded for p in _POSITIVE_SAFETY_PHRASES)
+
+    if _has_kw_boundary(folded, _REPORT_ASPECT_KEYWORDS["difficulties"]):
+        if not has_positive_safety:
+            return "difficulties"
+    if _has_kw_boundary(folded, _REPORT_ASPECT_KEYWORDS["directions"]):
+        return "source_directions"
+    if has_positive_safety or (
+        _has_kw_boundary(folded, _REPORT_ASPECT_KEYWORDS["strengths"]) and not has_negative
+    ):
         return "strengths"
     return "highlights"
 
 
+def _score_deterministic_line(line: str, heading: str, prompt_terms: set[str]) -> float:
+    folded = fold_text(line)
+    folded_head = fold_text(heading)
+    score = 0.0
+    if _NUMBER_TOKEN_RE.search(line):
+        score += 2.5
+    if re.match(
+        r"^(?:thuan loi|kho khan|rui ro|diem noi bat|kien nghi|giai phap)\s*:", folded
+    ):
+        score += 2.2
+    if any(kw in folded_head for kw in ("tom tat", "danh gia", "nhiem vu", "giai phap")):
+        score += 1.5
+    for term in prompt_terms:
+        if term in folded:
+            score += 0.8
+    if 45 <= len(line) <= 240:
+        score += 0.6
+    return score
+
+
 def _deterministic_map_source(
-    source: ReportSourceBundle, selected: list[SourceChunk]
+    source: ReportSourceBundle,
+    selected: list[SourceChunk],
+    prompt: str = "",
 ) -> dict[str, Any]:
     """Fallback deterministic extractor when AI is unavailable or blocked by clearance."""
     buckets: dict[str, list[dict[str, Any]]] = {
@@ -294,6 +476,13 @@ def _deterministic_map_source(
         "source_directions": [],
     }
     first_table: dict[str, Any] | None = None
+    prompt_terms = _query_terms(prompt)
+    candidates: dict[str, list[tuple[float, int, dict[str, Any]]]] = {
+        k: [] for k in buckets
+    }
+    seen_folded: set[str] = set()
+    order = 0
+
     for chunk in selected:
         if chunk.is_table and first_table is None:
             parsed_tbl = _extract_markdown_table_data(chunk.text)
@@ -305,23 +494,48 @@ def _deterministic_map_source(
                     "rows": rows,
                     "location": chunk.location,
                 }
-        lines = [
-            ln.strip(" -•*\t")
-            for ln in chunk.text.splitlines()
-            if len(ln.strip()) >= 24 and not _TABLE_LINE_RE.match(ln)
-        ]
-        for line in lines[:4]:
-            bucket = _classify_line_bucket(line)
-            if len(buckets[bucket]) < 4:
-                buckets[bucket].append(
+        if _is_reference_heading(chunk.heading):
+            continue
+        active_label = chunk.heading[:80] if chunk.heading else source.label
+        for raw_ln in chunk.text.splitlines():
+            if _TABLE_LINE_RE.match(raw_ln):
+                continue
+            stripped = raw_ln.strip()
+            if (
+                _SUB_HEADING_LINE_RE.match(stripped)
+                and len(stripped) <= 100
+                and not stripped.endswith(".")
+            ):
+                active_label = stripped[:80]
+                continue
+            line = stripped.lstrip(_STRIP_BULLET_CHARS).strip()
+            if len(line) < 24 or line[0].islower() or _is_boilerplate_line(line, chunk.heading):
+                continue
+            folded_key = fold_text(line)[:120]
+            if folded_key in seen_folded:
+                continue
+            seen_folded.add(folded_key)
+            bucket = _classify_line_bucket(line, active_label)
+            score = _score_deterministic_line(line, active_label, prompt_terms)
+            order += 1
+            candidates[bucket].append(
+                (
+                    score,
+                    order,
                     {
-                        "label": chunk.heading[:80] if chunk.heading else source.label,
+                        "label": active_label,
                         "text": _clean_snippet(line),
                         "chunk_id": chunk.chunk_id,
-                    }
+                    },
                 )
+            )
+
+    for bucket_name, scored_items in candidates.items():
+        scored_items.sort(key=lambda pair: (-pair[0], pair[1]))
+        buckets[bucket_name] = [item for _, _, item in scored_items[:4]]
+
     if not any(buckets.values()) and selected:
-        c0 = selected[0]
+        c0 = next((c for c in selected if not _is_reference_heading(c.heading)), selected[0])
         buckets["highlights"].append(
             {
                 "label": c0.heading[:80] if c0.heading else source.label,
@@ -329,11 +543,33 @@ def _deterministic_map_source(
                 "chunk_id": c0.chunk_id,
             }
         )
-    summary = (
-        f"{source.label}: đã trích xuất {len(selected)} mục/bảng liên quan"
-        + (f" ({source.issuing_body})" if source.issuing_body else "")
-        + "."
+
+    highlight_lead: str | None = None
+    for chunk in selected:
+        for raw_ln in chunk.text.splitlines():
+            clean_ln = raw_ln.strip().lstrip(_STRIP_BULLET_CHARS).strip()
+            if fold_text(clean_ln).startswith("diem noi bat:"):
+                highlight_lead = re.sub(
+                    r"^điểm nổi bật\s*:\s*", "", clean_ln, flags=re.IGNORECASE
+                ).strip()
+                break
+        if highlight_lead:
+            break
+
+    lead_item = (
+        highlight_lead
+        or (buckets["highlights"][0]["text"] if buckets["highlights"] else None)
+        or (buckets["strengths"][0]["text"] if buckets["strengths"] else None)
+        or (buckets["difficulties"][0]["text"] if buckets["difficulties"] else None)
     )
+    if lead_item:
+        summary = _truncate_words(lead_item, 240)
+    else:
+        summary = (
+            f"Đã trích xuất {len(selected)} mục/bảng liên quan"
+            + (f" ({source.issuing_body})" if source.issuing_body else "")
+            + "."
+        )
     return {
         "source_id": source.source_id,
         "unit_label": source.issuing_body or source.label,
@@ -343,16 +579,99 @@ def _deterministic_map_source(
     }
 
 
+def _best_matching_chunk(chunks: list[SourceChunk], item_text: str) -> SourceChunk | None:
+    if not chunks:
+        return None
+    if len(chunks) == 1:
+        return chunks[0]
+    nums = set(_NUMBER_TOKEN_RE.findall(item_text))
+    terms = _query_terms(item_text)
+    best_chunk = chunks[0]
+    best_score = -1.0
+    for chk in chunks:
+        if _is_reference_heading(chk.heading):
+            continue
+        score = 0.0
+        for num in nums:
+            if num in chk.text:
+                score += 4.0
+        folded = fold_text(f"{chk.heading}\n{chk.text}")
+        for term in terms:
+            if term in folded:
+                score += 1.0
+        if score > best_score:
+            best_score = score
+            best_chunk = chk
+    return best_chunk
+
+
+def _merge_fallback_tables(mapped_list: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """Combine extracted tables across sources when Reduce did not build metrics_table."""
+    tables: list[tuple[str, dict[str, Any]]] = []
+    for mapped in mapped_list:
+        tbl = mapped.get("table")
+        if isinstance(tbl, dict) and tbl.get("columns") and tbl.get("rows"):
+            unit = str(mapped.get("unit_label") or mapped.get("source_id") or "Nguồn").strip()
+            tables.append((unit, tbl))
+    if not tables:
+        return None
+    if len(tables) == 1:
+        _, tbl0 = tables[0]
+        return {
+            "title": str(tbl0.get("title") or "Bảng số liệu trích từ nguồn"),
+            "columns": [str(c) for c in tbl0["columns"]],
+            "rows": [[str(v) for v in r] for r in tbl0["rows"][:25]],
+        }
+    base_cols = [str(c) for c in tables[0][1]["columns"]]
+    norm_base = [fold_text(c) for c in base_cols]
+    compatible = [
+        (unit, tbl)
+        for unit, tbl in tables
+        if [fold_text(str(c)) for c in tbl["columns"]] == norm_base
+    ]
+    if len(compatible) >= 2:
+        merged_rows: list[list[str]] = []
+        per_source_cap = max(3, min(8, 40 // len(compatible)))
+        for unit, tbl in compatible:
+            for row in tbl["rows"][:per_source_cap]:
+                vals = [str(v) for v in row[: len(base_cols)]]
+                while len(vals) < len(base_cols):
+                    vals.append("")
+                merged_rows.append([unit, *vals])
+                if len(merged_rows) >= 40:
+                    break
+            if len(merged_rows) >= 40:
+                break
+        return {
+            "title": f"Bảng tổng hợp số liệu từ {len(compatible)} tài liệu",
+            "columns": ["Nguồn / Kỳ", *base_cols],
+            "rows": merged_rows,
+        }
+    _, tbl0 = tables[0]
+    return {
+        "title": str(tbl0.get("title") or "Bảng số liệu trích từ nguồn"),
+        "columns": base_cols,
+        "rows": [[str(v) for v in r] for r in tbl0["rows"][:25]],
+    }
+
+
 def _map_messages(
     prompt: str, source: ReportSourceBundle, selected: list[SourceChunk]
 ) -> list[dict[str, str]]:
+    eligible = [c for c in selected if not _is_reference_heading(c.heading)] or selected[:1]
+    per_chunk_cap = max(450, min(1100, _MAX_MAP_PROMPT_CHARS // max(1, len(eligible))))
     chunk_blocks: list[str] = []
-    for chunk in selected:
+    used = 0
+    for chunk in eligible:
+        remaining = _MAX_MAP_PROMPT_CHARS - used
+        if remaining < 200 and chunk_blocks:
+            break
         kind = "BẢNG SỐ LIỆU" if chunk.is_table else "MỤC NỘI DUNG"
+        snippet = chunk.text[: min(per_chunk_cap, remaining)]
         chunk_blocks.append(
-            f"[{chunk.chunk_id}] ({kind} · {chunk.location} · {chunk.heading})\n"
-            f"{chunk.text[:1600]}"
+            f"[{chunk.chunk_id}] ({kind} · {chunk.location} · {chunk.heading})\n{snippet}"
         )
+        used += len(snippet)
     joined_chunks = "\n\n".join(chunk_blocks)
     system_prompt = (
         "Bạn là chuyên viên phân tích và tổng hợp báo cáo tiếng Việt.\n"
@@ -431,7 +750,34 @@ def _reduce_messages(
     ]
 
 
+def _clean_redundant_prefix(label: str | None, body: str) -> str:
+    """Avoid repeating the same lead-in label word at the start of the bullet body."""
+    if not label:
+        return body
+    folded_label = fold_text(label)
+    for prefix_re, key in (
+        (r"^Thuận lợi\s*:\s*", "thuan loi"),
+        (r"^Khó khăn\s*:\s*", "kho khan"),
+        (r"^Rủi ro\s*:\s*", "rui ro"),
+        (r"^Hạn chế\s*:\s*", "han che"),
+        (r"^Điểm nổi bật\s*:\s*", "diem noi bat"),
+    ):
+        if key in folded_label:
+            stripped = re.sub(prefix_re, "", body, flags=re.IGNORECASE).strip()
+            if stripped:
+                return stripped
+    return body
+
+
+def _short_location(loc: str) -> str:
+    return re.sub(r"^Trang\s+", "Tr.", loc.strip())
+
+
 def _render_markdown_report(report: dict[str, Any]) -> str:
+    sources = report.get("sources") or []
+    src_index = {str(s.get("source_id") or ""): i for i, s in enumerate(sources, start=1)}
+    src_label_by_id = {str(s.get("source_id") or ""): str(s.get("label") or "") for s in sources}
+
     lines: list[str] = [f"# {report['title']}", ""]
     lines.append(f"> {report['scope_summary']}")
     lines.append("")
@@ -451,29 +797,86 @@ def _render_markdown_report(report: dict[str, Any]) -> str:
             lines.append("| " + " | ".join(vals) + " |")
         lines.append("")
 
+    def _format_cite_refs(
+        citations: list[dict[str, Any]], *, omit_source_name: bool = False
+    ) -> str:
+        if not citations:
+            return ""
+        parts: list[str] = []
+        for c in citations:
+            sid = str(c.get("source_id") or "")
+            loc = _short_location(str(c.get("location") or ""))
+            if omit_source_name and len(citations) == 1:
+                if loc:
+                    parts.append(loc)
+            else:
+                idx = src_index.get(sid)
+                if idx is not None:
+                    parts.append(f"[{idx}] {loc}".strip())
+                else:
+                    lbl = str(c.get("source_label") or sid)
+                    parts.append(f"{lbl} ({loc})" if loc else lbl)
+        return f" *({', '.join(parts)})*" if parts else ""
+
     for sec in report.get("sections", []):
         items = sec.get("items") or []
         if not items:
             continue
         lines.append(f"## {sec['title']}")
+
+        # Group consecutive single-source items under a source sub-heading so the filename
+        # is shown once per source instead of repeated on every bullet.
+        grouped: list[tuple[str | None, list[dict[str, Any]]]] = []
         for item in items:
-            cites = ", ".join(
-                f"{c['source_label']} ({c['location']})"
-                for c in item.get("citations", [])
+            cites = item.get("citations") or []
+            single_sid = (
+                str(cites[0].get("source_id") or "")
+                if len(cites) == 1 and str(cites[0].get("source_id") or "") in src_index
+                else None
             )
-            prefix = f"**{item['label']}**" if item.get("label") else ""
-            unit = f" [{item['unit']}]" if item.get("unit") else ""
-            body = item.get("text", "")
-            cite_suffix = f" *(Nguồn: {cites})*" if cites else ""
-            warn_suffix = (
-                " — *[Cần đối chiếu số liệu]*"
-                if item.get("verification") == "needs_review"
-                else ""
-            )
-            if prefix:
-                lines.append(f"- {prefix}{unit}: {body}{cite_suffix}{warn_suffix}")
+            if grouped and grouped[-1][0] == single_sid and single_sid is not None:
+                grouped[-1][1].append(item)
             else:
-                lines.append(f"- {body}{cite_suffix}{warn_suffix}")
+                grouped.append((single_sid, [item]))
+
+        use_source_headings = len(sources) >= 2 and any(
+            sid is not None and len(grp) >= 2 for sid, grp in grouped
+        )
+
+        for sid, grp_items in grouped:
+            under_heading = False
+            if use_source_headings and sid is not None:
+                idx = src_index[sid]
+                lbl = src_label_by_id.get(sid, sid)
+                lines.append(f"### [{idx}] {lbl}")
+                under_heading = True
+
+            for item in grp_items:
+                cites = item.get("citations") or []
+                raw_label = str(item.get("label") or "").strip() or None
+                raw_unit = str(item.get("unit") or "").strip() or None
+                first_cite_label = str(cites[0].get("source_label") or "") if cites else ""
+                # Never duplicate unit when it is identical to the source filename or heading.
+                show_unit = (
+                    raw_unit
+                    if raw_unit and not under_heading and raw_unit != first_cite_label
+                    else None
+                )
+                body = _clean_redundant_prefix(raw_label, str(item.get("text") or ""))
+                cite_suffix = _format_cite_refs(cites, omit_source_name=under_heading)
+                warn_suffix = (
+                    " — *[Cần đối chiếu số liệu]*"
+                    if item.get("verification") == "needs_review"
+                    else ""
+                )
+                prefix = f"**{raw_label}**" if raw_label else ""
+                unit_tag = f" [{show_unit}]" if show_unit else ""
+                if prefix:
+                    lines.append(f"- {prefix}{unit_tag}: {body}{cite_suffix}{warn_suffix}")
+                elif show_unit:
+                    lines.append(f"- **[{show_unit}]** {body}{cite_suffix}{warn_suffix}")
+                else:
+                    lines.append(f"- {body}{cite_suffix}{warn_suffix}")
         lines.append("")
 
     proposals = report.get("proposals") or []
@@ -493,12 +896,16 @@ def _render_markdown_report(report: dict[str, Any]) -> str:
             lines.append(f"   - *Đề xuất:* {prop.get('action', '')}")
         lines.append("")
 
-    sources = report.get("sources") or []
     if sources:
         lines.append("## Danh mục tài liệu nguồn đã sử dụng")
         for idx, src in enumerate(sources, start=1):
             origin_label = "Kho hệ thống" if src["origin"] == "system" else "Tệp cá nhân tạm"
-            lines.append(f"{idx}. [{origin_label}] {src['label']} — {src['title']}")
+            lbl = str(src.get("label") or "")
+            ttl = str(src.get("title") or "")
+            if ttl and ttl != lbl:
+                lines.append(f"{idx}. [{origin_label}] {lbl} — {ttl}")
+            else:
+                lines.append(f"{idx}. [{origin_label}] {lbl}")
     return "\n".join(lines).strip()
 
 
@@ -596,6 +1003,7 @@ class ReportService:
         document_ids: list[UUID],
         *,
         as_of_date: date,
+        include_expired: bool = False,
     ) -> list[ReportSourceBundle]:
         """Load approved, verified, RLS-permitted documents and citable nodes."""
         if not document_ids:
@@ -629,7 +1037,7 @@ class ReportService:
                       AND v.review_status = 'approved'
                       AND v.retired_at IS NULL
                       AND (v.valid_from IS NULL OR v.valid_from <= $2::date)
-                      AND (v.valid_to IS NULL OR v.valid_to >= $2::date)
+                      AND ($4::boolean OR v.valid_to IS NULL OR v.valid_to >= $2::date)
                     ORDER BY v.version_number DESC
                     LIMIT 1
                 ) dv ON TRUE
@@ -641,6 +1049,7 @@ class ReportService:
                 unique_ids,
                 as_of_date,
                 int(principal.clearance_rank),
+                bool(include_expired),
             )
             by_doc_id = {row["document_id"]: row for row in doc_rows}
             if len(by_doc_id) != len(unique_ids):
@@ -842,6 +1251,10 @@ class ReportService:
         selected_by_source: dict[str, list[SourceChunk]] = {}
         chunk_lookup: dict[str, tuple[ReportSourceBundle, SourceChunk]] = {}
         corpus_by_source: dict[str, str] = {}
+        consecutive_timeouts = 0
+        ai_circuit_open = False
+        ai_map_succeeded = 0
+        ai_reduce_succeeded = False
 
         try:
             for idx, source in enumerate(sources, start=1):
@@ -857,7 +1270,7 @@ class ReportService:
                 corpus_by_source[source.source_id] = "\n".join(c.text for c in selected)
 
                 mapped: dict[str, Any] | None = None
-                if ai_available and selected:
+                if ai_available and not ai_circuit_open and selected:
                     messages = _map_messages(run.prompt, source, selected)
                     doc_ids = [source.document_id] if source.document_id else []
                     try:
@@ -873,12 +1286,40 @@ class ReportService:
                                 **outcome.content,
                                 "source_id": source.source_id,
                             }
+                            # Preserve deterministic Markdown table if source had structured tables.
+                            for chk in selected:
+                                if chk.is_table:
+                                    parsed_tbl = _extract_markdown_table_data(chk.text)
+                                    if parsed_tbl is not None:
+                                        cols, rows = parsed_tbl
+                                        mapped.setdefault(
+                                            "table",
+                                            {
+                                                "title": chk.heading or source.label,
+                                                "columns": cols,
+                                                "rows": rows,
+                                                "location": chk.location,
+                                            },
+                                        )
+                                        break
                             ai_used = True
-                        elif outcome.error_code and model_notice is None:
-                            model_notice = (
-                                "Mô hình AI phản hồi chưa đạt ở một số tài liệu; "
-                                "hệ thống đã bổ sung trích xuất trực tiếp từ nguồn."
-                            )
+                            ai_map_succeeded += 1
+                            consecutive_timeouts = 0
+                        else:
+                            if outcome.error_code == "ai_timeout":
+                                consecutive_timeouts += 1
+                                if consecutive_timeouts >= _CONSECUTIVE_TIMEOUT_TRIP:
+                                    ai_circuit_open = True
+                                    model_notice = (
+                                        "Mô hình AI cục bộ phản hồi quá chậm (timeout liên tiếp); "
+                                        "hệ thống đã tự động chuyển các phần còn lại sang trích "
+                                        "xuất xác định có cấu trúc để tránh chờ quá lâu."
+                                    )
+                            elif outcome.error_code and model_notice is None:
+                                model_notice = (
+                                    "Mô hình AI phản hồi chưa đạt ở một số tài liệu; "
+                                    "hệ thống đã bổ sung trích xuất trực tiếp từ nguồn."
+                                )
                     except Exception:
                         _LOG.warning(
                             "Report map stage fallback for source %s", source.source_id
@@ -889,7 +1330,7 @@ class ReportService:
                                 "đang hiển thị trích xuất xác định trực tiếp từ nguồn."
                             )
                 if mapped is None:
-                    mapped = _deterministic_map_source(source, selected)
+                    mapped = _deterministic_map_source(source, selected, run.prompt)
                 mapped_list.append(mapped)
                 run.progress_done = idx
 
@@ -900,7 +1341,7 @@ class ReportService:
 
             run.current_step = "Đang tổng hợp báo cáo chung và đối chiếu số liệu…"
             reduced: dict[str, Any] | None = None
-            if ai_available and mapped_list:
+            if ai_available and not ai_circuit_open and mapped_list:
                 reduce_msgs = _reduce_messages(
                     run.prompt,
                     run.include_proposals,
@@ -918,8 +1359,25 @@ class ReportService:
                     if isinstance(outcome.content, dict):
                         reduced = outcome.content
                         ai_used = True
+                        ai_reduce_succeeded = True
+                    elif model_notice is None:
+                        if outcome.error_code == "ai_timeout":
+                            model_notice = (
+                                "Bước tổng hợp chung bằng AI bị quá thời gian chờ; "
+                                "hệ thống đã ghép báo cáo trực tiếp từ dữ liệu đã trích xuất."
+                            )
+                        else:
+                            model_notice = (
+                                "Bước tổng hợp chung bằng AI chưa trả về kết quả hợp lệ; "
+                                "hệ thống đã ghép báo cáo trực tiếp từ dữ liệu đã trích xuất."
+                            )
                 except Exception:
                     _LOG.warning("Report reduce stage fell back to deterministic synthesis")
+                    if model_notice is None:
+                        model_notice = (
+                            "Bước tổng hợp chung bằng AI gặp lỗi kết nối; "
+                            "hệ thống đã ghép báo cáo trực tiếp từ dữ liệu đã trích xuất."
+                        )
 
             report = self._assemble_report(
                 run=run,
@@ -932,6 +1390,12 @@ class ReportService:
                 ai_used=ai_used,
                 ai_disabled=ai_disabled,
                 model_notice=model_notice,
+                ai_stats={
+                    "map_succeeded": ai_map_succeeded,
+                    "map_total": len(sources),
+                    "reduce_succeeded": ai_reduce_succeeded,
+                    "circuit_broken": ai_circuit_open,
+                },
             )
             run.result = report
             run.progress_done = run.progress_total
@@ -963,12 +1427,15 @@ class ReportService:
         ai_used: bool,
         ai_disabled: bool,
         model_notice: str | None,
+        ai_stats: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         source_by_id = {s.source_id: s for s in sources}
         all_corpus = "\n".join(corpus_by_source.values())
 
         def _build_citation_from_source_id(
-            sid: str, hint_chunk_id: str | None = None
+            sid: str,
+            hint_chunk_id: str | None = None,
+            match_text: str | None = None,
         ) -> dict[str, Any] | None:
             if hint_chunk_id and hint_chunk_id in chunk_lookup:
                 src, chk = chunk_lookup[hint_chunk_id]
@@ -984,7 +1451,11 @@ class ReportService:
             if src_opt is None:
                 return None
             chunks = selected_by_source.get(sid) or list(src_opt.chunks[:1])
-            chk_opt = chunks[0] if chunks else None
+            chk_opt = (
+                _best_matching_chunk(chunks, match_text)
+                if match_text and chunks
+                else (chunks[0] if chunks else None)
+            )
             return {
                 "source_id": src_opt.source_id,
                 "origin": src_opt.origin,
@@ -1029,18 +1500,34 @@ class ReportService:
                         if isinstance(raw_sids, list)
                         else []
                     )
-                    if not sids and sources:
-                        sids = [sources[0].source_id]
-                    citations = [
-                        c
-                        for sid in sids[:4]
-                        if (c := _build_citation_from_source_id(sid)) is not None
-                    ]
+                    raw_cids = raw_item.get("chunk_ids")
+                    cids = (
+                        [str(x) for x in raw_cids if str(x) in chunk_lookup]
+                        if isinstance(raw_cids, list)
+                        else []
+                    )
+                    citations: list[dict[str, Any]] = []
+                    cited_sources: set[str] = set()
+                    for cid in cids[:4]:
+                        c = _build_citation_from_source_id(chunk_lookup[cid][0].source_id, cid)
+                        if c is not None:
+                            citations.append(c)
+                            cited_sources.add(c["source_id"])
+                    for sid in sids[:4]:
+                        if sid in cited_sources:
+                            continue
+                        c = _build_citation_from_source_id(sid, match_text=text)
+                        if c is not None:
+                            citations.append(c)
+                            cited_sources.add(sid)
                     check_corpus = (
-                        "\n".join(corpus_by_source.get(sid, "") for sid in sids)
+                        "\n".join(corpus_by_source.get(sid, "") for sid in cited_sources)
                         or all_corpus
                     )
                     ver_state, note = _verify_numbers_against_source(text, check_corpus)
+                    if not citations and ver_state == "checked":
+                        ver_state = "needs_review"
+                        note = "Chưa gắn mã nguồn cụ thể; cần đối chiếu trực tiếp tài liệu gốc."
                     if ver_state == "checked":
                         checked_count += 1
                     else:
@@ -1060,10 +1547,12 @@ class ReportService:
                         {"key": sec_key, "title": sec_title, "items": built_items}
                     )
 
-        # Fallback: assemble sections deterministically from mapped sources.
+        # Fallback: assemble sections deterministically from mapped sources,
+        # deduplicating identical/near-identical statements across documents.
         if not sections_out:
             for key in ("highlights", "strengths", "difficulties", "source_directions"):
                 built_items = []
+                dedup_index: dict[str, dict[str, Any]] = {}
                 for mapped in mapped_list:
                     sid = str(mapped.get("source_id") or "")
                     unit = str(mapped.get("unit_label") or "").strip() or None
@@ -1082,6 +1571,16 @@ class ReportService:
                             else None
                         )
                         cite = _build_citation_from_source_id(sid, hint_cid)
+                        dedup_key = fold_text(text)[:110]
+                        existing = dedup_index.get(dedup_key)
+                        if existing is not None:
+                            if cite is not None and all(
+                                c.get("source_id") != cite["source_id"]
+                                for c in existing["citations"]
+                            ):
+                                if len(existing["citations"]) < 4:
+                                    existing["citations"].append(cite)
+                            continue
                         ver_state, note = _verify_numbers_against_source(
                             text, corpus_by_source.get(sid, all_corpus)
                         )
@@ -1089,16 +1588,16 @@ class ReportService:
                             checked_count += 1
                         else:
                             needs_review_count += 1
-                        built_items.append(
-                            {
-                                "label": str(item.get("label") or "").strip() or None,
-                                "unit": unit,
-                                "text": text,
-                                "citations": [cite] if cite else [],
-                                "verification": ver_state,
-                                "check_note": note,
-                            }
-                        )
+                        built_entry: dict[str, Any] = {
+                            "label": str(item.get("label") or "").strip() or None,
+                            "unit": unit,
+                            "text": text,
+                            "citations": [cite] if cite else [],
+                            "verification": ver_state,
+                            "check_note": note,
+                        }
+                        dedup_index[dedup_key] = built_entry
+                        built_items.append(built_entry)
                 if built_items:
                     sections_out.append(
                         {"key": key, "title": section_titles[key], "items": built_items}
@@ -1121,15 +1620,7 @@ class ReportService:
                     ],
                 }
         if metrics_table is None:
-            for mapped in mapped_list:
-                tbl = mapped.get("table")
-                if isinstance(tbl, dict) and tbl.get("columns") and tbl.get("rows"):
-                    metrics_table = {
-                        "title": str(tbl.get("title") or "Bảng số liệu trích từ nguồn"),
-                        "columns": [str(c) for c in tbl["columns"]],
-                        "rows": [[str(v) for v in r] for r in tbl["rows"][:25]],
-                    }
-                    break
+            metrics_table = _merge_fallback_tables(mapped_list)
 
         # AI proposals (strictly separated reference block; omitted if AI blocked by clearance).
         proposals_out: list[dict[str, Any]] = []
@@ -1169,19 +1660,35 @@ class ReportService:
             str(reduced.get("title")).strip()
             if reduced is not None and isinstance(reduced.get("title"), str)
             and reduced["title"].strip()
-            else f"Báo cáo tổng hợp: {run.prompt[:110]}"
+            else f"Báo cáo tổng hợp: {_truncate_words(run.prompt, 110)}"
         )
-        overview = (
-            str(reduced.get("overview")).strip()
-            if reduced is not None and isinstance(reduced.get("overview"), str)
+        if (
+            reduced is not None
+            and isinstance(reduced.get("overview"), str)
             and reduced["overview"].strip()
-            else " ".join(
-                str(m.get("summary") or "").strip()
-                for m in mapped_list[:4]
-                if m.get("summary")
-            )
-            or scope_summary
-        )
+        ):
+            overview = str(reduced["overview"]).strip()
+        else:
+            overview_lines: list[str] = [
+                (
+                    f"Báo cáo tổng hợp {checked_count + needs_review_count} nội dung trọng tâm "
+                    f"từ {len(sources)} tài liệu nguồn theo các nhóm: "
+                    + ", ".join(sec["title"] for sec in sections_out)
+                    + "."
+                )
+                if sections_out
+                else scope_summary
+            ]
+            for idx_m, m in enumerate(mapped_list, start=1):
+                raw_sum = str(m.get("summary") or "").strip()
+                if not raw_sum:
+                    continue
+                unit_lbl = str(m.get("unit_label") or f"Tài liệu {idx_m}").strip()
+                # Strip redundant filename prefix if already embedded in summary
+                if raw_sum.startswith(f"{unit_lbl}:"):
+                    raw_sum = raw_sum[len(unit_lbl) + 1 :].strip()
+                overview_lines.append(f"- **[{idx_m}] {unit_lbl}:** {raw_sum}")
+            overview = "\n".join(overview_lines)
 
         sources_view = [
             {
@@ -1225,6 +1732,13 @@ class ReportService:
             },
             "ai_used": ai_used,
             "ai_disabled_by_classification": ai_disabled,
+            "ai_stats": ai_stats
+            or {
+                "map_succeeded": 0,
+                "map_total": len(sources),
+                "reduce_succeeded": reduced is not None,
+                "circuit_broken": False,
+            },
             "model_notice": model_notice,
         }
         report["markdown_export"] = _render_markdown_report(report)

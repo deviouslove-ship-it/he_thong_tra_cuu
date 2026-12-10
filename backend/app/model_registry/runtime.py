@@ -40,6 +40,7 @@ from .stages import (
     OCR_DEFAULT_TIMEOUT_SECONDS,
     OCR_MAX_OUTPUT_TOKENS,
     OCR_MAX_TIMEOUT_SECONDS,
+    REPORT_MAX_OUTPUT_TOKENS,
     STAGES,
     StagePolicy,
 )
@@ -742,9 +743,15 @@ class RegistryRuntime:
             stage_policy.timeout_seconds or self.policy.timeout_seconds,
             self.policy.timeout_seconds,
         )
-        max_tokens = min(
-            stage_policy.max_output_tokens or self.policy.max_tokens, self.policy.max_tokens
+        token_cap = (
+            max(self.policy.max_tokens, REPORT_MAX_OUTPUT_TOKENS)
+            if stage == "report"
+            else self.policy.max_tokens
         )
+        max_tokens = min(
+            stage_policy.max_output_tokens or self.policy.max_tokens, token_cap
+        )
+        force_max_tokens = stage == "report" and stage_policy.max_output_tokens is not None
         adapter: OpenAICompatibleAdapter
         if _uses_ollama_native(profile, stage):
             adapter = OllamaLocalAdapter(
@@ -754,6 +761,7 @@ class RegistryRuntime:
                 api_key=self.policy.local_ai_token,
                 transport=self.transport,
                 http_client=self._get_http_client(),
+                force_max_tokens=force_max_tokens,
             )
         else:
             adapter = OpenAICompatibleAdapter(
@@ -763,6 +771,7 @@ class RegistryRuntime:
                 api_key=self.policy.local_ai_token,
                 transport=self.transport,
                 http_client=self._get_http_client(),
+                force_max_tokens=force_max_tokens,
             )
         started = time.monotonic()
 
@@ -1146,6 +1155,8 @@ class RegistryRuntime:
             return None
         async with self.pool.acquire() as connection:
             candidates = await self._load_route(connection, stage)
+            if not candidates and stage == "report":
+                candidates = await self._load_route(connection, "summarize")
             if not candidates:
                 return None
             policy_row = await connection.fetchrow(

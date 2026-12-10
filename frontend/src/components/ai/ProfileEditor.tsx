@@ -239,7 +239,7 @@ export function ProfileEditor({
                     value={adv.temperature} />
                 </label>
                 <label className="field-label">
-                  Token trả về tối đa (≤ 2048)
+                  Token trả về tối đa (≤ 2048; riêng Tổng hợp &amp; Báo cáo chỉnh tới 8192 ở Phân công AI)
                   <input max={2048} min={1} onChange={(e) => editAdvanced({
                     maxTokens: e.target.value })} type="number" value={adv.maxTokens} />
                 </label>

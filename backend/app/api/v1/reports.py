@@ -54,6 +54,7 @@ class CreateReportRunRequest(BaseModel):
     temp_file_ids: list[str] = Field(default_factory=list, max_length=MAX_REPORT_SOURCES)
     include_proposals: bool = True
     as_of_date: date | None = None
+    include_expired: bool = False
 
 
 def _raise_extract_error(exc: ValueError) -> Any:
@@ -186,9 +187,14 @@ async def create_report_run(
 
     effective_date = body.as_of_date or date.today()
     try:
-        system_sources = await service.load_system_sources(
-            principal, unique_docs, as_of_date=effective_date
-        )
+        if body.include_expired:
+            system_sources = await service.load_system_sources(
+                principal, unique_docs, as_of_date=effective_date, include_expired=True
+            )
+        else:
+            system_sources = await service.load_system_sources(
+                principal, unique_docs, as_of_date=effective_date
+            )
         temp_sources = service.build_temp_sources(principal.id, unique_temps)
     except ReportServiceError as exc:
         raise api_error(exc.status_code, exc.code) from exc

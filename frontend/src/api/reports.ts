@@ -122,6 +122,12 @@ export interface ReportResult {
   };
   ai_used: boolean;
   ai_disabled_by_classification: boolean;
+  ai_stats?: {
+    map_succeeded: number;
+    map_total: number;
+    reduce_succeeded: boolean;
+    circuit_broken: boolean;
+  };
   model_notice: string | null;
   markdown_export: string;
 }
@@ -245,6 +251,7 @@ export async function createReportRun(
     temp_file_ids: string[];
     include_proposals: boolean;
     as_of_date?: string;
+    include_expired?: boolean;
   },
 ): Promise<ReportRunView> {
   return reportFetch("/api/v1/reports/runs", token, {

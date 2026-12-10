@@ -226,3 +226,67 @@ it("supports personal-only temp upload, system discovery, report rendering, cita
   fireEvent.click(screen.getByRole("button", { name: /Sao chép báo cáo/ }));
   await waitFor(() => expect(writeText).toHaveBeenCalledWith(completedRun.result.markdown_export));
 });
+
+it("displays partial AI status badge when ai_stats shows mixed AI and fallback", async () => {
+  const partialRun = {
+    run_id: "rep_partial",
+    prompt: "Tổng hợp 4 báo cáo quý",
+    include_proposals: false,
+    source_count: 4,
+    system_source_count: 0,
+    temp_source_count: 4,
+    status: "completed",
+    progress_done: 5,
+    progress_total: 5,
+    current_step: "Đã hoàn tất báo cáo tổng hợp.",
+    error_code: null,
+    error_message: null,
+    created_at: "2026-12-10T01:00:00Z",
+    completed_at: "2026-12-10T01:02:00Z",
+    expires_at: "2026-12-10T02:00:00Z",
+    result: {
+      title: "Báo cáo tổng hợp: Tổng hợp 4 báo cáo quý",
+      scope_summary: "Tổng hợp từ 4 tài liệu (4 tệp cá nhân tạm).",
+      overview: "Tổng hợp tình hình kinh tế và an ninh trật tự.",
+      metrics_table: null,
+      sections: [],
+      proposals: [],
+      proposals_notice: "",
+      sources: [],
+      verification_summary: { checked: 4, needs_review: 0, total: 4 },
+      ai_used: true,
+      ai_disabled_by_classification: false,
+      ai_stats: {
+        map_succeeded: 1,
+        map_total: 4,
+        reduce_succeeded: false,
+        circuit_broken: true,
+      },
+      model_notice: "Mô hình AI cục bộ phản hồi quá chậm (timeout liên tiếp).",
+      markdown_export: "# Báo cáo",
+    },
+  };
+
+  vi.stubGlobal(
+    "fetch",
+    vi.fn().mockImplementation((url: string, init?: RequestInit) => {
+      if (url.endsWith("/api/v1/categories")) {
+        return Promise.resolve(new Response("[]", { status: 200 }));
+      }
+      if (url.endsWith("/api/v1/reports/temp-files")) {
+        return Promise.resolve(new Response(JSON.stringify({ items: [], max_files: 20 }), { status: 200 }));
+      }
+      if (url.endsWith("/api/v1/reports/runs") && init?.method === "GET") {
+        return Promise.resolve(new Response(JSON.stringify({ items: [partialRun] }), { status: 200 }));
+      }
+      if (url.endsWith("/api/v1/reports/runs/rep_partial")) {
+        return Promise.resolve(new Response(JSON.stringify(partialRun), { status: 200 }));
+      }
+      return Promise.resolve(new Response("{}", { status: 200 }));
+    }),
+  );
+
+  render(<ReportSynthesisPage accessToken="tok" />);
+  expect(await screen.findByText(/AI một phần \(1\/4\) \+ trích xuất xác định/)).toBeInTheDocument();
+  expect(screen.getByText(/timeout liên tiếp/)).toBeInTheDocument();
+});

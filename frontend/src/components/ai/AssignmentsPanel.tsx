@@ -37,7 +37,7 @@ function Limits({ accessToken, registry, stage, onChanged }: {
   onChanged: () => Promise<void>;
 }) {
   const isOcr = stage === "ocr";
-  const maxTimeout = isOcr ? 300 : 30;
+  const maxTimeout = isOcr ? 300 : stage === "report" ? 120 : 30;
   const maxTokens = isOcr || stage === "report" ? 8192 : 2048;
   const maxAttemptsLimit = isOcr ? 1 : 10;
   const current = registry.stage_policies?.find((item) => item.mode === LOCAL_MODE && item.stage === stage);
@@ -110,6 +110,13 @@ function Row({ accessToken, registry, fn, onChanged }: {
   const [message, setMessage] = useState<string>();
   const [error, setError] = useState<string>();
   const assigned = registry.profiles.find((item) => item.profile_id === route?.profile_id);
+  const sharedSummarizeRoute = fn.stage === "report" && !assigned ? routeOf(registry, "summarize") : undefined;
+  const sharedSummarizeProfile = sharedSummarizeRoute
+    ? registry.profiles.find((item) => item.profile_id === sharedSummarizeRoute.profile_id)
+    : undefined;
+  const sharedSummarizeReady = Boolean(
+    sharedSummarizeProfile && profileStatus(sharedSummarizeProfile) === "ready",
+  );
   const dirty = Boolean(choice)
     && (choice !== (route?.profile_id ?? "") || fallback !== (route?.fallback[0] ?? ""));
 
@@ -166,6 +173,8 @@ function Row({ accessToken, registry, fn, onChanged }: {
           <span className={`status-pill ${STATUS_CLASS[profileStatus(assigned)]}`}>
             {STATUS_TEXT[profileStatus(assigned)]}
           </span>
+        ) : sharedSummarizeReady ? (
+          <span className="status-pill status-success">Dùng chung Diễn giải AI</span>
         ) : (
           <span className="status-pill status-warning">Chưa phân công</span>
         )}
@@ -184,7 +193,20 @@ function Row({ accessToken, registry, fn, onChanged }: {
           </button>
         )}
       </div>
-      {!assigned && (
+      {!assigned && sharedSummarizeReady && sharedSummarizeProfile && (
+        <p className="evidence-meta">
+          Đang dùng chung model {sharedSummarizeProfile.profile_id} ({sharedSummarizeProfile.model_id})
+          {" "}từ “Diễn giải AI” và vẫn áp dụng giới hạn ở mục Nâng cao bên dưới. Chọn model khác
+          ở trên nếu muốn tách riêng.
+        </p>
+      )}
+      {!assigned && !sharedSummarizeReady && sharedSummarizeProfile && (
+        <p className="evidence-meta">
+          Chưa phân công riêng; model của “Diễn giải AI” ({sharedSummarizeProfile.profile_id}) chưa
+          sẵn sàng nên chức năng đang chạy trích xuất xác định.
+        </p>
+      )}
+      {!assigned && !sharedSummarizeProfile && (
         <p className="evidence-meta">
           Chưa phân công: chức năng này chạy không dùng AI (kết quả vẫn có, ít được hỗ trợ hơn).
         </p>

@@ -41,12 +41,128 @@ _SS_NS: Final = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
 _REL_NS: Final = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}"
 _PKG_REL_NS: Final = "{http://schemas.openxmlformats.org/package/2006/relationships}"
 
+_TOP_HEADING_RE = re.compile(
+    r"^(?:PHẦN\s+[IVXLC0-9]+|CHƯƠNG\s+[IVXLC0-9]+|MỤC\s+[IVXLC0-9]+|"
+    r"[IVXLC]{1,5}\.\s+\S|\d{1,2}\.\s+[A-ZÀ-ỸĐ])",
+)
+_SUB_HEADING_RE = re.compile(r"^\d{1,2}\.\d{1,2}\.?\s+\S")
 _HEADING_RE = re.compile(
     r"^(?:PHẦN\s+[IVXLC0-9]+|CHƯƠNG\s+[IVXLC0-9]+|MỤC\s+[IVXLC0-9]+|"
     r"[IVXLC]{1,5}\.\s+\S|\d{1,2}\.\s+[A-ZÀ-ỸĐ]|\d{1,2}\.\d{1,2}\.?\s+\S)",
     re.IGNORECASE,
 )
+_PUA_BULLET_LINE_RE = re.compile(
+    r"^[ \t]*[\uf0b7\uf0a7\uf0d8\uf0fc\uf076\uf02d\uf0a0"
+    r"\u2022\u25aa\u25cf\u25cb\u25a0\u2023\u2043]+[ \t]*"
+)
+_PUA_INLINE_RE = re.compile(r"[\ue000-\uf8ff]")
+_NONCHAR_HYPHEN_RE = re.compile(r"(?<=[0-9A-Za-zÀ-ỹĐđ])\ufffe(?=[0-9A-Za-zÀ-ỹĐđ])")
+_INVISIBLE_CHARS_RE = re.compile(r"[\ufffe\uffff\ufeff\u00ad\u200b-\u200d\u2060]")
+_LIST_ITEM_RE = re.compile(r"^(?:[-*+]\s+|\d{1,2}[.)]\s+|[a-zđ]\)\s+)", re.IGNORECASE)
+_META_PREFIX_RE = re.compile(
+    r"^(?:Kỳ báo cáo|Mã tài liệu|Ghi chú|Điểm nổi bật|Thuận lợi|Khó khăn|Rủi ro|"
+    r"Hạn chế|Tồn tại|Đơn vị|Cơ quan|Nguồn|Kiến nghị|Đề xuất)\s*:",
+    re.IGNORECASE,
+)
 _COL_REF_RE = re.compile(r"^([A-Z]+)")
+
+
+def _sanitize_extracted_text(raw: str) -> str:
+    """Normalize Unicode and strip PDF/Word PUA bullets and non-characters."""
+    text = unicode_nfc(raw or "").replace("\r\n", "\n").replace("\r", "\n")
+    text = _NONCHAR_HYPHEN_RE.sub("-", text)
+    text = _INVISIBLE_CHARS_RE.sub("", text)
+    cleaned_lines: list[str] = []
+    for ln in text.splitlines():
+        ln = _PUA_BULLET_LINE_RE.sub("- ", ln)
+        ln = _PUA_INLINE_RE.sub(" ", ln)
+        ln = re.sub(r"[ \t]+", " ", ln).strip()
+        cleaned_lines.append(ln)
+    return "\n".join(cleaned_lines)
+
+
+def _is_top_heading(line: str, *, style_name: str = "") -> bool:
+    if not line or len(line) > 120:
+        return False
+    if _SUB_HEADING_RE.match(line):
+        return False
+    low_style = style_name.lower()
+    if low_style in {"heading1", "heading 1"}:
+        return True
+    if line.endswith((".", ";", "!", "?")):
+        return False
+    if re.match(r"^\d{1,2}\.\s+", line) and len(line) > 70:
+        return False
+    if low_style in {"heading2", "heading 2"}:
+        return True
+    return bool(_TOP_HEADING_RE.match(line))
+
+
+def _is_sub_heading(line: str, *, style_name: str = "") -> bool:
+    if not line or len(line) > 130:
+        return False
+    if line.endswith((".", ";", "!", "?")):
+        return False
+    if _SUB_HEADING_RE.match(line):
+        return True
+    low_style = style_name.lower()
+    return low_style.startswith(("heading3", "heading 3", "heading4", "heading 4"))
+
+
+def _is_all_caps_title(line: str) -> bool:
+    letters = [ch for ch in line if ch.isalpha()]
+    return len(letters) >= 6 and all(ch.isupper() for ch in letters)
+
+
+def _reflow_pdf_lines(cleaned_page_text: str) -> list[str]:
+    """Rejoin hard line-wraps inside PDF bullets and paragraphs using structural cues."""
+    raw_lines = [ln.strip() for ln in cleaned_page_text.splitlines()]
+    merged: list[str] = []
+    for ln in raw_lines:
+        if not ln:
+            if merged and merged[-1] != "":
+                merged.append("")
+            continue
+        if not merged or merged[-1] == "":
+            merged.append(ln)
+            continue
+        prev = merged[-1]
+        parens_balanced = prev.count("(") <= prev.count(")")
+        prev_is_complete_sentence = (
+            prev.endswith((".", "!", "?"))
+            and not prev.endswith("..")
+            and parens_balanced
+            and len(prev) >= 55
+        )
+        starts_new = (
+            _LIST_ITEM_RE.match(ln) is not None
+            or _is_top_heading(ln)
+            or _is_sub_heading(ln)
+            or _META_PREFIX_RE.match(ln) is not None
+            or _is_all_caps_title(ln)
+            or _is_all_caps_title(prev)
+            or _is_top_heading(prev)
+            or _is_sub_heading(prev)
+            or (
+                prev_is_complete_sentence
+                and (ln[0].isupper() or ln[0].isdigit())
+            )
+            or (
+                prev.endswith(";")
+                and parens_balanced
+                and len(prev) >= 35
+                and (ln[0].isupper() or ln[0].isdigit())
+                and not _LIST_ITEM_RE.match(prev)
+            )
+        )
+        if starts_new:
+            merged.append(ln)
+        else:
+            if prev.endswith("-") and len(prev) >= 2 and prev[-2].isalpha():
+                merged[-1] = prev[:-1] + ln
+            else:
+                merged[-1] = f"{prev} {ln}"
+    return [ln for ln in merged if ln]
 
 
 @dataclass(frozen=True)
@@ -133,6 +249,16 @@ def _detect_temp_format(content: bytes, filename: str) -> TempFileFormat:
     raise ValueError("REPORT_UNSUPPORTED_FILE")
 
 
+def _docx_paragraph_style(element: object) -> str:
+    ppr = element.find(f"{_W_NS}pPr")  # type: ignore[attr-defined]
+    if ppr is None:
+        return ""
+    pstyle = ppr.find(f"{_W_NS}pStyle")
+    if pstyle is None:
+        return ""
+    return str(pstyle.attrib.get(f"{_W_NS}val") or "")
+
+
 def _docx_paragraph_text(element: object) -> str:
     pieces: list[str] = []
 
@@ -158,7 +284,7 @@ def _docx_paragraph_text(element: object) -> str:
                 _walk(child)
 
     _walk(element)
-    return re.sub(r"[ \t]+", " ", unicode_nfc("".join(pieces))).strip()
+    return _sanitize_extracted_text("".join(pieces)).strip()
 
 
 def _extract_docx(content: bytes, filename: str) -> tuple[list[TempSection], list[str]]:
@@ -182,13 +308,15 @@ def _extract_docx(content: bytes, filename: str) -> tuple[list[TempSection], lis
     sections: list[TempSection] = []
     current_heading = Path(filename).stem
     buf: list[str] = []
+    has_body = False
     section_idx = 0
     table_idx = 0
 
     def _flush_text() -> None:
-        nonlocal section_idx, buf
+        nonlocal section_idx, buf, has_body
         joined = "\n".join(buf).strip()
         buf = []
+        has_body = False
         if not joined:
             return
         section_idx += 1
@@ -207,16 +335,33 @@ def _extract_docx(content: bytes, filename: str) -> tuple[list[TempSection], lis
             para = _docx_paragraph_text(child)
             if not para:
                 continue
-            if _HEADING_RE.match(para) and len(para) <= 200:
-                _flush_text()
+            style_name = _docx_paragraph_style(child)
+            if _is_top_heading(para, style_name=style_name):
+                if has_body:
+                    _flush_text()
+                else:
+                    buf = []
                 current_heading = para
+                buf.append(para)
+            elif _is_sub_heading(para, style_name=style_name):
+                if has_body and sum(len(x) for x in buf) >= 1400:
+                    _flush_text()
+                    current_heading = para
+                elif not buf:
+                    current_heading = para
                 buf.append(para)
             else:
                 buf.append(para)
-                if sum(len(x) for x in buf) >= 1800:
+                has_body = True
+                if sum(len(x) for x in buf) >= 2200:
                     _flush_text()
         elif tag == f"{_W_NS}tbl":
-            _flush_text()
+            if has_body:
+                _flush_text()
+            else:
+                # Pending heading immediately precedes this table; attach it to the table instead
+                # of emitting a tiny heading-only text chunk.
+                buf = []
             rows: list[list[str]] = []
             for tr in child.findall(f"{_W_NS}tr"):
                 row_cells: list[str] = []
@@ -240,7 +385,8 @@ def _extract_docx(content: bytes, filename: str) -> tuple[list[TempSection], lis
                         is_table=True,
                     )
                 )
-    _flush_text()
+    if has_body or buf:
+        _flush_text()
     return sections, warnings
 
 
@@ -403,12 +549,14 @@ def _chunk_plain_paragraphs(lines: list[str], filename: str) -> list[TempSection
     sections: list[TempSection] = []
     current_heading = Path(filename).stem
     buf: list[str] = []
+    has_body = False
     section_idx = 0
 
     def _flush() -> None:
-        nonlocal section_idx, buf
+        nonlocal section_idx, buf, has_body
         joined = "\n".join(buf).strip()
         buf = []
+        has_body = False
         if not joined:
             return
         section_idx += 1
@@ -422,19 +570,55 @@ def _chunk_plain_paragraphs(lines: list[str], filename: str) -> list[TempSection
         )
 
     for raw in lines:
-        line = re.sub(r"[ \t]+", " ", unicode_nfc(raw)).strip()
+        line = _sanitize_extracted_text(raw).strip()
         if not line:
             continue
-        if _HEADING_RE.match(line) and len(line) <= 200:
-            _flush()
+        if _is_top_heading(line):
+            if has_body:
+                _flush()
+            else:
+                buf = []
             current_heading = line
+            buf.append(line)
+        elif _is_sub_heading(line):
+            if has_body and sum(len(x) for x in buf) >= 1400:
+                _flush()
+                current_heading = line
+            elif not buf:
+                current_heading = line
             buf.append(line)
         else:
             buf.append(line)
-            if sum(len(x) for x in buf) >= 1800:
+            has_body = True
+            if sum(len(x) for x in buf) >= 2200:
                 _flush()
     _flush()
     return sections
+
+
+_PAGE_NUMBER_LINE_RE = re.compile(
+    r"^(?:(?:Trang|Page)\s+\d+(?:\s*(?:/|of)\s*\d+)?|\d+\s*/\s*\d+|-\s*\d+\s*-)$",
+    re.IGNORECASE,
+)
+
+
+def _detect_running_headers_footers(page_lines: list[list[str]]) -> set[str]:
+    """Identify repeated running header/footer lines appearing on >=3 pages of a PDF."""
+    if len(page_lines) < 4:
+        return set()
+    edge_counts: dict[str, int] = {}
+    for lines in page_lines:
+        if not lines:
+            continue
+        edges = {lines[0], lines[-1]}
+        if len(lines) >= 2:
+            edges.add(lines[1])
+            edges.add(lines[-2])
+        for edge in edges:
+            if 5 <= len(edge) <= 180:
+                edge_counts[edge] = edge_counts.get(edge, 0) + 1
+    threshold = max(3, len(page_lines) // 2)
+    return {line for line, cnt in edge_counts.items() if cnt >= threshold}
 
 
 def _extract_pdf(content: bytes, filename: str) -> tuple[list[TempSection], list[str]]:
@@ -448,22 +632,75 @@ def _extract_pdf(content: bytes, filename: str) -> tuple[list[TempSection], list
     sections: list[TempSection] = []
     warnings: list[str] = []
     empty_pages = 0
-    for page in pages:
-        cleaned = unicode_nfc(page.text or "").strip()
-        if not cleaned or len(cleaned) < 15:
-            empty_pages += 1
-            continue
-        first_line = next((ln.strip() for ln in cleaned.splitlines() if ln.strip()), "")
-        fallback_heading = f"{Path(filename).stem} — Trang {page.page_number}"
-        heading = first_line[:120] if first_line else fallback_heading
+    stem = Path(filename).stem
+    current_heading = stem
+    buf: list[str] = []
+    buf_pages: list[int] = []
+    has_body = False
+
+    def _flush_pdf() -> None:
+        nonlocal buf, buf_pages, has_body
+        joined = "\n".join(buf).strip()
+        pages_used = list(buf_pages)
+        buf = []
+        buf_pages = []
+        has_body = False
+        if not joined or not pages_used:
+            return
+        p_start, p_end = min(pages_used), max(pages_used)
+        location = f"Trang {p_start}" if p_start == p_end else f"Trang {p_start}–{p_end}"
         sections.append(
             TempSection(
-                location=f"Trang {page.page_number}",
-                heading=heading,
-                text=cleaned,
+                location=location,
+                heading=current_heading[:120],
+                text=joined,
                 is_table=False,
             )
         )
+
+    cleaned_pages: list[tuple[int, list[str]]] = []
+    for page in pages:
+        cleaned = _sanitize_extracted_text(page.text or "").strip()
+        if not cleaned or len(cleaned) < 15:
+            empty_pages += 1
+            continue
+        raw_lines = [
+            ln for ln in cleaned.splitlines()
+            if ln and not _PAGE_NUMBER_LINE_RE.match(ln)
+        ]
+        cleaned_pages.append((page.page_number, raw_lines))
+
+    running_noise = _detect_running_headers_footers([lines for _, lines in cleaned_pages])
+
+    for page_num, raw_lines in cleaned_pages:
+        filtered = [ln for ln in raw_lines if ln not in running_noise]
+        logical_lines = _reflow_pdf_lines("\n".join(filtered))
+        for line in logical_lines:
+            if _is_top_heading(line):
+                if has_body:
+                    _flush_pdf()
+                else:
+                    buf = []
+                    buf_pages = []
+                current_heading = line
+                buf.append(line)
+                buf_pages.append(page_num)
+            elif _is_sub_heading(line):
+                if has_body and sum(len(x) for x in buf) >= 1400:
+                    _flush_pdf()
+                    current_heading = line
+                elif not buf:
+                    current_heading = line
+                buf.append(line)
+                buf_pages.append(page_num)
+            else:
+                buf.append(line)
+                buf_pages.append(page_num)
+                has_body = True
+                if sum(len(x) for x in buf) >= 2200:
+                    _flush_pdf()
+    _flush_pdf()
+
     if empty_pages and not sections:
         warnings.append(
             "Tệp PDF là bản ảnh scan chưa có lớp chữ; hãy dùng PDF có lớp chữ hoặc Word/Excel."

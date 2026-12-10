@@ -53,6 +53,7 @@ class OpenAICompatibleAdapter:
         api_key: str | None = None,
         transport: httpx.AsyncBaseTransport | None = None,
         http_client: httpx.AsyncClient | None = None,
+        force_max_tokens: bool = False,
     ) -> None:
         self.timeout_seconds = timeout_seconds
         self.max_response_bytes = max_response_bytes
@@ -60,6 +61,7 @@ class OpenAICompatibleAdapter:
         self.api_key = api_key
         self.transport = transport
         self.http_client = http_client
+        self.force_max_tokens = force_max_tokens
         # (prompt_tokens, completion_tokens) of the last generate() call, when reported.
         self.last_usage: tuple[int | None, int | None] = (None, None)
 
@@ -206,6 +208,8 @@ class OpenAICompatibleAdapter:
         return headers
 
     def _bounded_tokens(self, value: Any) -> int:
+        if self.force_max_tokens:
+            return max(1, self.max_tokens)
         if isinstance(value, bool):
             return self.max_tokens
         try:

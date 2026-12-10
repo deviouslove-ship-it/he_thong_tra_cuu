@@ -159,10 +159,25 @@ it("saves call limits of one function", async () => {
   const attempts = within(answer).getByLabelText("Số lần gửi tối đa (1–10)");
   expect(attempts).toHaveValue(3);
   expect(within(answer).getByLabelText("Thời gian chờ (giây, ≤ 30)")).toHaveValue(12);
+  expect(within(row("report")).getByLabelText("Thời gian chờ (giây, ≤ 120)")).toBeInTheDocument();
   fireEvent.change(attempts, { target: { value: "4" } });
   fireEvent.click(within(answer).getByRole("button", { name: "Lưu giới hạn" }));
   await waitFor(() => expect(calls).toHaveLength(1));
   expect(calls[0]).toEqual({ method: "POST", url: "/policies", body: {
     mode: "LOCAL", stage: "answer", max_attempts: 4, max_output_tokens: null,
     timeout_seconds: 12, max_concurrency: null } });
+});
+
+it("shows shared summarize status on report stage when report has no dedicated route", () => {
+  server(PASS);
+  mount({
+    ...REGISTRY,
+    routes: [
+      ...REGISTRY.routes,
+      { mode: "LOCAL", stage: "summarize", profile_id: "local-a", fallback: [] },
+    ],
+  });
+  const report = row("report");
+  expect(within(report).getByText("Dùng chung Diễn giải AI")).toBeInTheDocument();
+  expect(report).toHaveTextContent("Đang dùng chung model local-a");
 });

@@ -281,6 +281,7 @@ export function ReportSynthesisPage({ accessToken }: ReportSynthesisPageProps) {
         temp_file_ids: effectiveTempIds,
         include_proposals: includeProposals,
         as_of_date: asOfDate || undefined,
+        include_expired: includeExpired || undefined,
       });
       setActiveRun(created);
       setRuns((prev) => [created, ...prev.filter((r) => r.run_id !== created.run_id)]);
@@ -765,7 +766,17 @@ export function ReportSynthesisPage({ accessToken }: ReportSynthesisPageProps) {
                       </span>
                     )}
                     <span className="report-origin-badge">
-                      {report.ai_used ? "Tổng hợp bằng AI cục bộ" : "Trích xuất xác định"}
+                      {report.ai_stats
+                        ? report.ai_stats.map_total > 0 &&
+                          report.ai_stats.map_succeeded === report.ai_stats.map_total &&
+                          report.ai_stats.reduce_succeeded
+                          ? "Tổng hợp bằng AI cục bộ"
+                          : report.ai_stats.map_succeeded > 0 || report.ai_stats.reduce_succeeded
+                            ? `AI một phần (${report.ai_stats.map_succeeded}/${report.ai_stats.map_total}) + trích xuất xác định`
+                            : "Trích xuất xác định"
+                        : report.ai_used
+                          ? "Tổng hợp bằng AI cục bộ"
+                          : "Trích xuất xác định"}
                     </span>
                   </div>
                 </div>
@@ -796,9 +807,13 @@ export function ReportSynthesisPage({ accessToken }: ReportSynthesisPageProps) {
 
               <section className="report-section">
                 <h3>I. Khái quát chung</h3>
-                <p className="report-overview-text">
-                  <FormattedClaimText text={report.overview} />
-                </p>
+                <div className="report-overview-text">
+                  {report.overview.split("\n").filter(Boolean).map((para, pIdx) => (
+                    <p key={pIdx}>
+                      <FormattedClaimText text={para.replace(/^-\s+/, "")} />
+                    </p>
+                  ))}
+                </div>
               </section>
 
               {report.metrics_table &&
@@ -836,7 +851,9 @@ export function ReportSynthesisPage({ accessToken }: ReportSynthesisPageProps) {
                     {sec.items.map((item, idx) => (
                       <li className="report-point-item" key={`${sec.key}-${idx}`}>
                         <div className="report-point-body">
-                          {item.unit && <span className="report-unit-tag">{item.unit}</span>}
+                          {item.unit && item.unit !== item.citations[0]?.source_label && (
+                            <span className="report-unit-tag">{item.unit}</span>
+                          )}
                           <FormattedClaimText label={item.label ?? undefined} text={item.text} />
                         </div>
                         <div className="report-point-footer">
