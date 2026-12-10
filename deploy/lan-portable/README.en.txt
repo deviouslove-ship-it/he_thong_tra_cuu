@@ -4,7 +4,7 @@ EVIDENCE RAG - PORTABLE LAN PACKAGE (WINDOWS, OFFLINE)
 Language / Ngon ngu: this is the English counterpart of README.txt (the Vietnamese original).
 Complete user guides: USER_GUIDE.en.md (English) and HUONG_DAN_SU_DUNG.vi.md (Vietnamese), same folder.
 
-This is a template for packaging the upgraded source v1.6.0 (synced against source 2026-12-02).
+This is a template for packaging the upgraded source v1.8.3 (synced against source 2026-12-10).
 A new Portable package has not been verified. Check the delivered MANIFEST.json.
 
 Everything is in this folder: the web interface, the FastAPI server, PostgreSQL + pgvector (database,

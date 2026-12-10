@@ -2,7 +2,7 @@
 
 **Ngôn ngữ / Language:** Tiếng Việt · [English](en/USER_ADMIN_AND_AI_GUIDE.md)
 
-Đối chiếu giao diện và source ngày 09/12/2026 (phiên bản `1.8.3` — chỉ dùng AI cục bộ/LAN). Tên nút dưới đây thuộc source hiện tại; gói đang chạy có thể là bản khác. Xem [mô tả hệ thống](TAI_LIEU_MO_TA_HE_THONG.md) để hiểu kiến trúc và giới hạn. Chỉ thực hiện các thao tác quản trị, thay model, phục hồi hoặc thay cấu hình khi có quyền và sau khi hiểu ảnh hưởng tới hệ thống.
+Đối chiếu giao diện và source ngày 10/12/2026 (phiên bản `1.8.3` — chỉ dùng AI cục bộ/LAN). Tên nút dưới đây thuộc source hiện tại; gói đang chạy có thể là bản khác. Xem [mô tả hệ thống](TAI_LIEU_MO_TA_HE_THONG.md) để hiểu kiến trúc và giới hạn. Chỉ thực hiện các thao tác quản trị, thay model, phục hồi hoặc thay cấu hình khi có quyền và sau khi hiểu ảnh hưởng tới hệ thống.
 
 ## Mục lục
 
@@ -47,8 +47,8 @@
 1. Mở tab **Tổng hợp & Báo cáo** trên thanh điều hướng.
 2. Chọn 1 trong 3 chế độ nguồn: **Kết hợp (Kho + Tệp riêng)**, **Chỉ Kho hệ thống**, hoặc **Chỉ tệp máy tính** (tối đa **20 tài liệu/lượt**).
 3. Nhập yêu cầu tổng hợp và bật/tắt tùy chọn **Đề xuất phương án (AI tham khảo)**.
-4. Nếu dùng Kho hệ thống, chọn Danh mục / Loại văn bản / Ngày hiệu lực rồi bấm **Tìm nguồn phù hợp** để rà và tích chọn đúng tài liệu. Nếu cần bổ sung hoặc chỉ dùng tệp cá nhân, tải trực tiếp các tệp **PDF, Word (`.docx`, `.doc`), Excel (`.xlsx`), CSV, TXT** — tệp chỉ lưu tạm trong RAM phiên làm việc (tối đa 60 phút, tự xóa khi đăng xuất), tuyệt đối không đưa vào kho chung.
-5. Bấm **Bắt đầu tổng hợp** và theo dõi tiến độ trực tiếp (có nút **Dừng**). Khi hoàn tất, đối chiếu bảng số liệu, các ý có căn cứ (bấm vào thẻ nguồn để xem đoạn trích gốc) và khối riêng **Đề xuất phương án giải quyết (AI tham khảo)**; dùng **Sao chép báo cáo** để đưa vào tài liệu biên tập.
+4. Nếu dùng Kho hệ thống, chọn Danh mục / Loại văn bản / Ngày hiệu lực (và bật **Bao gồm văn bản đã hết hiệu lực** khi cần — tùy chọn này áp dụng đồng bộ cho cả bước tìm nguồn và bước tổng hợp) rồi bấm **Tìm nguồn phù hợp** để rà và tích chọn đúng tài liệu. Nếu cần bổ sung hoặc chỉ dùng tệp cá nhân, tải trực tiếp các tệp **PDF, Word (`.docx`, `.doc`), Excel (`.xlsx`), CSV, TXT** — tệp chỉ lưu tạm trong RAM phiên làm việc (tối đa 60 phút, tự xóa khi đăng xuất), tuyệt đối không đưa vào kho chung.
+5. Bấm **Bắt đầu tổng hợp** và theo dõi tiến độ trực tiếp (có nút **Dừng**). Nếu AI cục bộ quá thời gian 2 lượt liên tiếp, hệ thống tự kích hoạt cầu chì ngắt mạch và hoàn tất mượt bằng tổng hợp xác định đa nguồn (kèm huy hiệu trạng thái AI: *Toàn phần AI* / *Một phần AI* / *Tổng hợp xác định* và ghi chú rõ ràng). Khi hoàn tất, đối chiếu bảng số liệu, các ý có căn cứ (bấm vào thẻ nguồn để xem đoạn trích gốc) và khối riêng **Đề xuất phương án giải quyết (AI tham khảo)**; dùng **Sao chép báo cáo** để chép bản Markdown đã gom nguồn gọn không lặp.
 
 ### Đọc riêng một trang PDF trong Hỏi đáp
 
@@ -126,7 +126,7 @@ LAN Portable đi kèm Ollama sử dụng cổng riêng và launcher có thể đ
 
 | Việc cần đổi | Thao tác | Ảnh hưởng vector |
 |---|---|---|
-| Model cho **Diễn giải AI** / **Tổng hợp & Báo cáo** / **OCR AI** | Trong **2. Phân công AI**, chọn dòng Diễn giải AI (`summarize`), Tổng hợp & Báo cáo (`report` — tự dùng chung model Diễn giải AI nếu chưa gán riêng, hỗ trợ giới hạn tới 8.192 token) hoặc `ocr` (chỉ nhận hồ sơ `ollama_local` hỗ trợ vision trên loopback, tối đa 300 giây), kiểm tra và áp dụng | Không tự tạo lại vector/index. |
+| Model cho **Diễn giải AI** / **Tổng hợp & Báo cáo** / **OCR AI** | Trong **2. Phân công AI**, chọn dòng Diễn giải AI (`summarize`), Tổng hợp & Báo cáo (`report` — hỗ trợ timeout tới **120 giây** theo `0031` và giới hạn đầu ra tới **8.192 token** trong mục **Nâng cao**, vượt trần 2.048 của hồ sơ; nếu chưa gán model riêng mà `summarize` đã sẵn sàng, giao diện hiện huy hiệu **Dùng chung Diễn giải AI** và vẫn áp dụng giới hạn riêng của `report`) hoặc `ocr` (chỉ nhận hồ sơ `ollama_local` hỗ trợ vision trên loopback, tối đa 300 giây), kiểm tra và áp dụng | Không tự tạo lại vector/index. |
 | Model tìm theo nghĩa | Tạo hồ sơ vai trò embedding; mở **Embedding (tìm theo nghĩa)** | Preflight và xác nhận tác vụ tạo/bổ sung vector, kiểm chỉ mục mới rồi chuyển; giữ chỉ mục cũ trong thời gian xây dựng và sau khi chuyển. |
 
 Để đổi embedding: tại **Chọn / đổi model embedding**, chọn hồ sơ, quy mô lô và chỉ chọn **Tạo chỉ mục mới từ đầu** khi thực sự cần; bấm **Kiểm tra kết nối**. Xem số chiều, số nút cần tạo, ước tính và các kiểm tra. Nếu đạt, xác nhận tạo tác vụ. Theo dõi tiến độ, lỗi và dùng tạm dừng/tiếp tục/thử lại/hủy theo trạng thái. Worker phải bật; nếu thất bại, chỉ mục đang phục vụ được giữ. Các nút duyệt mới có thể cần **Kiểm tra và bổ sung vector còn thiếu**. Không xóa thủ công chỉ mục cũ để “sửa” lỗi.
@@ -168,5 +168,6 @@ Trước khi chuyển, kiểm `MANIFEST.json` của **gói thực tế**: gói L
 | Không tìm theo nghĩa | Xem tab **Embedding**: model, chỉ mục đang hoạt động, worker, vector thiếu và lỗi preflight. Tìm từ khóa có thể vẫn hoạt động. |
 | Lỗi `AUDIT_UNAVAILABLE` (HTTP 503) | Hệ thống từ chối trả dữ liệu `>= Mật` (fail-closed) khi không thể ghi bền nhật ký kiểm toán xuống DB; kiểm tra kết nối PostgreSQL và log `AuditBatchWriter`. |
 | Kết quả chậm / timeout / quá tải | Thu hẹp truy vấn và bộ lọc, thử lại (frontend tự thử lại có giới hạn theo `Retry-After`); kiểm tài nguyên máy chủ, DB và model. Lần đầu model local có thể phải nạp vào RAM. |
+| Tổng hợp & Báo cáo rơi về tổng hợp xác định / AI quá thời gian | Khi AI quá thời gian 2 lượt liên tiếp, cầu chì tự ngắt để vẫn trả báo cáo đầy đủ căn cứ thay vì treo. Kiểm tra mục **2. Phân công AI → Tổng hợp & Báo cáo → Nâng cao** (cho phép nâng timeout tới `120 s` và `max_output_tokens` tới `8.192`); trên máy chỉ dùng CPU với model nhỏ, cân nhắc tắt tùy chọn ép `json_mode` trên hồ sơ model nếu chế độ sinh JSON bị chậm. |
 | Không vào được LAN | Kiểm `tools/Status.bat`, IP/cổng in lúc chạy, mạng Private/Domain và firewall. Không mở cổng PostgreSQL/Ollama ra LAN. |
 | Gói báo thiếu tệp hoặc cổng bận | Xem `logs/launcher.log`, chạy Verify-Package; kiểm cấu hình cổng trong `config/evidence.env` và tài liệu gói. Chỉ thay cấu hình khi được phép, sau đó dừng/khởi động lại. |

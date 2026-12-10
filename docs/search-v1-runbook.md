@@ -1,13 +1,13 @@
 # Runbook — Tìm kiếm văn bản và truy xuất căn cứ cho chat
 
-Cập nhật 09/12/2026 (baseline Search v1 ngày 05/11/2026, đồng bộ cấu hình & schema `0001`–`0030`). Áp dụng cho `GET /api/v1/search`, `GET /api/v1/search/approximate`, `POST /api/v1/search/comprehensive`, trang “Tìm kiếm văn bản” và bước truy xuất căn cứ của chat. Các bất biến kiến trúc được kiểm tra tự động qua `scripts/validate_architecture_invariants.py`.
+Cập nhật 10/12/2026 (baseline Search v1 ngày 05/11/2026, đồng bộ cấu hình & schema `0001`–`0031`). Áp dụng cho `GET /api/v1/search`, `GET /api/v1/search/approximate`, `POST /api/v1/search/comprehensive`, trang “Tìm kiếm văn bản” và bước truy xuất căn cứ của chat. Các bất biến kiến trúc được kiểm tra tự động qua `scripts/validate_architecture_invariants.py`.
 
 ## 1. Điều kiện tiên quyết
 
 - PostgreSQL chạy, migration tự áp dụng khi backend khởi động (`apply_migrations`). Kiểm:
 
 ```sql
-SELECT name FROM schema_migrations ORDER BY name;      -- 0001 … 0030 (Search v1: 0006, 0007; RLS & perf: 0024–0027; hết hiệu lực: 0028; thứ bậc VN: 0029; dọn chỉ mục & tối ưu tra cứu: 0030)
+SELECT name FROM schema_migrations ORDER BY name;      -- 0001 … 0031 (Search v1: 0006, 0007; RLS & perf: 0024–0027; hết hiệu lực: 0028; thứ bậc VN: 0029; dọn chỉ mục & tối ưu tra cứu: 0030; timeout stage report: 0031)
 SELECT indexname FROM pg_indexes WHERE tablename = 'document_nodes';
 -- phải có các chỉ mục stored tsvector của 0026: document_nodes_tsv_indexed_gin, document_nodes_tsv_folded_gin
 -- và chỉ mục 0030: document_nodes_parent_id_idx (0030 đã gỡ cặp expression GIN dư thừa của 0006)

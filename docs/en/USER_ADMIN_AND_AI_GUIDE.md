@@ -2,7 +2,7 @@
 
 **Language / Ngôn ngữ:** [Tiếng Việt](../HUONG_DAN_SU_DUNG_VA_CAU_HINH_AI.md) · English
 
-English counterpart of `docs/HUONG_DAN_SU_DUNG_VA_CAU_HINH_AI.md` (the Vietnamese original). Checked against the interface and source on 2026-12-09 (version `1.8.3` — local/LAN-only AI). Button names below follow the Vietnamese interface in the current source, given in English with the Vietnamese label in quotes where it helps; a running package may be a different build. See the [system description](SYSTEM_DESCRIPTION.md) for architecture and limits. Perform administration, model changes, restore or configuration changes only with the right permission and after understanding their effect on the system.
+English counterpart of `docs/HUONG_DAN_SU_DUNG_VA_CAU_HINH_AI.md` (the Vietnamese original). Checked against the interface and source on 2026-12-10 (version `1.8.3` — local/LAN-only AI). Button names below follow the Vietnamese interface in the current source, given in English with the Vietnamese label in quotes where it helps; a running package may be a different build. See the [system description](SYSTEM_DESCRIPTION.md) for architecture and limits. Perform administration, model changes, restore or configuration changes only with the right permission and after understanding their effect on the system.
 
 ## Contents
 
@@ -47,8 +47,8 @@ English counterpart of `docs/HUONG_DAN_SU_DUNG_VA_CAU_HINH_AI.md` (the Vietnames
 1. Open the **Tổng hợp & Báo cáo** (Report Synthesis) tab in the navigation bar.
 2. Choose one of 3 source modes: **Kết hợp (Kho + Tệp riêng)** (Combined), **Chỉ Kho hệ thống** (System corpus only), or **Chỉ tệp máy tính** (Personal files only), up to **20 documents per run**.
 3. Enter the synthesis request and toggle **Đề xuất phương án (AI tham khảo)** as needed.
-4. For system sources, filter by category/document type/date and click **Tìm nguồn phù hợp** to inspect and select exact documents before running. For personal files, upload **PDF, Word (`.docx`, `.doc`), Excel (`.xlsx`), CSV, or TXT** — files live strictly in per-user RAM (60-minute TTL, erased on logout) and are never added to the shared corpus.
-5. Click **Bắt đầu tổng hợp** and monitor live progress (with a **Dừng** cancel button). Review the metrics table, grounded points with clickable source citations, and the separate **AI reference proposals** block, then click **Sao chép báo cáo** to copy the full Markdown report.
+4. For system sources, filter by category/document type/date (and toggle **Bao gồm văn bản đã hết hiệu lực** when needed — synced consistently across both source discovery and synthesis) and click **Tìm nguồn phù hợp** to inspect and select exact documents before running. For personal files, upload **PDF, Word (`.docx`, `.doc`), Excel (`.xlsx`), CSV, or TXT** — files live strictly in per-user RAM (60-minute TTL, erased on logout) and are never added to the shared corpus.
+5. Click **Bắt đầu tổng hợp** and monitor live progress (with a **Dừng** cancel button). If local AI times out twice in a row, the circuit-breaker switches cleanly to structured multi-source deterministic fallback without hanging (displaying an explicit Full AI / Partial AI / Deterministic status badge and notice). Review the metrics table, grounded points with clickable source citations, and the separate **AI reference proposals** block, then click **Sao chép báo cáo** to copy the grouped, non-repetitive Markdown report.
 
 ### Read one PDF page from Q&A
 
@@ -111,7 +111,7 @@ The LAN Portable that ships with Ollama uses its own port, and the launcher may 
 
 | What to change | Action | Effect on vectors |
 |---|---|---|
-| Model for **Diễn giải AI** / **Tổng hợp & Báo cáo** / **OCR AI** | In **2. Phân công AI**, choose `summarize` (AI interpretation), `report` (Report Synthesis — falls back to `summarize` if unassigned, supports up to 8,192 output tokens), or `ocr` (`ollama_local` vision profile on loopback only, up to 300s timeout), test and apply | Does not recreate vectors/index. |
+| Model for **Diễn giải AI** / **Tổng hợp & Báo cáo** / **OCR AI** | In **2. Phân công AI**, choose `summarize` (AI interpretation), `report` (Report Synthesis — supports up to **120 s timeout** per `0031` and up to **8,192 output tokens** under **Nâng cao**, overriding the 2,048 profile ceiling; when unassigned while `summarize` is ready, the UI displays **Dùng chung Diễn giải AI** and still applies `report`'s own Advanced limits), or `ocr` (`ollama_local` vision profile on loopback only, up to 300s timeout), test and apply | Does not recreate vectors/index. |
 | Model for semantic search | Create a profile with the embedding role; open **Embedding (tìm theo nghĩa)** | Preflight and confirm a job that creates/fills vectors, verify the new index, then switch; the old index is kept during the build and after the switch. |
 
 To change embedding: under **Chọn / đổi model embedding** (Choose / change embedding model), choose a profile, batch size, and choose **Tạo chỉ mục mới từ đầu** (Create new index from scratch) only if really needed; press **Kiểm tra kết nối** (Test connection). Review the dimension, the number of nodes to create, the estimate and the checks. If they pass, confirm creating the job. Follow progress and errors and use pause/resume/retry/cancel according to the state. The worker must be on; if it fails, the serving index is kept. Newly approved nodes may need **Kiểm tra và bổ sung vector còn thiếu** (Check and fill missing vectors). Do not delete the old index by hand to "fix" an error.
@@ -153,5 +153,6 @@ This applies to packages with the BAT files in `deploy/lan-portable/`; the `depl
 | Semantic search not working | See the **Embedding** tab: model, active index, worker, missing vectors and preflight errors. Keyword search may still work. |
 | `AUDIT_UNAVAILABLE` (HTTP 503) | Fail-closed protection blocked returning `>= MAT` data because durable audit commit failed; check PostgreSQL connectivity and `AuditBatchWriter` logs. |
 | Slow / timeout / overload | Narrow the query and filters, retry (the frontend applies bounded `Retry-After` retries); check server, database and model resources. The first local model call may have to load the model into RAM. |
+| Report Synthesis falls back to deterministic mode / AI timeout | Two consecutive AI timeouts trip the circuit-breaker so the run completes with grounded synthesis instead of hanging. Under **2. Phân công AI → Tổng hợp & Báo cáo → Nâng cao**, raise timeout up to `120 s` and `max_output_tokens` up to `8,192`; on CPU-only small models, consider turning off strict `json_mode` if grammar-constrained decoding is slow. |
 | Cannot reach the LAN | Check `tools/Status.bat`, the IP/port printed at start, Private/Domain network and firewall. Never open the PostgreSQL/Ollama ports to the LAN. |
 | Package reports missing files or busy port | See `logs/launcher.log`, run Verify-Package; check the port settings in `config/evidence.env` and the package documents. Change configuration only when permitted, then stop/start. |

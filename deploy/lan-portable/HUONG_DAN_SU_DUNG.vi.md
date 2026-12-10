@@ -2,9 +2,9 @@
 
 **Ngôn ngữ / Language:** Tiếng Việt · English: `USER_GUIDE.en.md` (cùng thư mục)
 
-Tài liệu này đi kèm bản **Windows Web LAN Portable** (phiên bản nguồn `1.6.0`, đối chiếu nguồn ngày 08/12/2026) và mô tả đúng hệ thống: khởi động, đăng nhập, sử dụng USER và ADMIN, quản lý tài liệu, OCR, cấu hình mô hình AI nội bộ / LAN, sao lưu/phục hồi và xử lý lỗi. Tên nút theo giao diện tiếng Việt hiện tại. Chỉ thực hiện thao tác quản trị, thay model, phục hồi hoặc đổi cấu hình khi có quyền và sau khi hiểu ảnh hưởng tới hệ thống. Hệ thống chỉ hỗ trợ tra cứu: kết quả AI luôn cần chuyên viên kiểm tra, không thay thế văn bản gốc đã duyệt.
+Tài liệu này đi kèm bản **Windows Web LAN Portable** (phiên bản nguồn `1.8.3`, đối chiếu nguồn ngày 10/12/2026) và mô tả đúng hệ thống: khởi động, đăng nhập, sử dụng USER và ADMIN, quản lý tài liệu, OCR, cấu hình mô hình AI nội bộ / LAN, sao lưu/phục hồi và xử lý lỗi. Tên nút theo giao diện tiếng Việt hiện tại. Chỉ thực hiện thao tác quản trị, thay model, phục hồi hoặc đổi cấu hình khi có quyền và sau khi hiểu ảnh hưởng tới hệ thống. Hệ thống chỉ hỗ trợ tra cứu: kết quả AI luôn cần chuyên viên kiểm tra, không thay thế văn bản gốc đã duyệt.
 
-> Đây là mẫu hướng dẫn đối chiếu với source `1.6.0` (chỉ dùng AI cục bộ/LAN, bỏ hoàn toàn AI API ngoài). Đợt này chưa build/kiểm thử ZIP Portable mới. Thành phần và số liệu gói thực nhận phải đối chiếu `MANIFEST.json`.
+> Đây là mẫu hướng dẫn đối chiếu với source `1.8.3` (chỉ dùng AI cục bộ/LAN, bỏ hoàn toàn AI API ngoài). Đợt này chưa build/kiểm thử ZIP Portable mới. Thành phần và số liệu gói thực nhận phải đối chiếu `MANIFEST.json`.
 
 ## Mục lục
 
@@ -55,6 +55,7 @@ Chín danh mục: Luật, Nghị định, Thông tư, Thông tư liên tịch, Q
 3. Chọn **Xem tất cả kết quả tìm kiếm** khi muốn chuyển câu hỏi sang trang tìm kiếm. Ở **Tìm kiếm văn bản**, nhập nội dung (hỗ trợ câu hội thoại mở đầu bằng *"Cho tôi biết…"*, số hiệu ngắn như *"Luật 59/2014"*, ngày dạng `25-10-2009` và câu dài >20 từ), chọn **Tìm theo nghĩa (toàn diện)**, **Tìm đủ các từ** hoặc **Tìm chính xác cụm từ**, rồi bấm **Tìm kiếm**. Mở **Bộ lọc** để chọn danh mục (phân 5 nhóm màu + icon có tìm nhanh không dấu), loại văn bản (31 loại chuẩn Việt Nam chia 5 nhóm), ngày hiệu lực, phạm vi thời gian và ô **Bao gồm văn bản đã hết hiệu lực**; có thể lọc thêm trạng thái sau khi có kết quả. Xem từng nhóm và trang kết quả.
 4. Tại **Hỏi đáp có căn cứ**, **Tổng quan AI** tự động chạy song song mặc định ở khung trái (tắt/bật bằng công tắc **Tự động tổng quan AI**, tự động tắt khi vượt ngưỡng độ mật AI); ở kết quả tìm kiếm hoặc khi tắt chế độ tự động, chọn **Diễn giải AI** để tổng hợp từ những căn cứ phù hợp. Đọc phần thiếu căn cứ, cảnh báo và các nguồn đối chiếu; dùng **Diễn giải tiếp** nếu có. Các ý được kiểm tự động vẫn cần đối chiếu lại với văn bản gốc trước khi sử dụng.
 5. Chọn **Mở văn bản gốc** trên thẻ căn cứ. PDF mở riêng tại trang nguồn; Word/TXT tải đúng tệp gốc. Nếu bị từ chối, không có nghĩa tệp bị xóa: phiên, quyền, trạng thái nguồn hoặc kiểm tra toàn vẹn có thể không đạt.
+6. Ở tab **Tổng hợp & Báo cáo**, người dùng có thể tổng hợp tối đa **20 tài liệu/lượt** từ Kho hệ thống, tệp máy tính tạm (**PDF, DOCX, DOC, TXT, XLSX, CSV** lưu hoàn toàn trong RAM phiên làm việc, TTL 60 phút, tự xóa khi đăng xuất) hoặc kết hợp cả hai; tiến độ chạy nền hỗ trợ nút **Dừng**, tự chuyển tổng hợp xác định an toàn nếu AI cục bộ quá thời gian 2 lượt liên tiếp và tách biệt rõ phần có căn cứ với khối **Đề xuất phương án (AI tham khảo)**.
 
 ### Đọc riêng một trang PDF trong Hỏi đáp
 
@@ -142,7 +143,7 @@ LAN Portable đi kèm Ollama sử dụng cổng riêng và launcher có thể đ
 
 | Việc cần đổi | Thao tác | Ảnh hưởng vector |
 |---|---|---|
-| Model cho **Diễn giải AI** / **OCR AI** | Trong **2. Phân công AI**, chọn dòng Diễn giải AI hoặc chức năng `ocr` (chỉ dùng hồ sơ Ollama cục bộ có projector vision), kiểm tra và áp dụng | Không tự tạo lại vector/index. |
+| Model cho **Diễn giải AI** / **Tổng hợp & Báo cáo** / **OCR AI** | Trong **2. Phân công AI**, chọn dòng Diễn giải AI (`summarize`), Tổng hợp & Báo cáo (`report` — hỗ trợ timeout tới 120 giây và 8.192 token trong **Nâng cao**; nếu chưa gán riêng sẽ hiển thị **Dùng chung Diễn giải AI** và vẫn áp dụng giới hạn riêng của `report`) hoặc chức năng `ocr` (chỉ dùng hồ sơ Ollama cục bộ có projector vision), kiểm tra và áp dụng | Không tự tạo lại vector/index. |
 | Model tìm theo nghĩa | Tạo hồ sơ vai trò embedding; mở **Embedding (tìm theo nghĩa)** | Preflight và xác nhận tác vụ tạo/bổ sung vector, kiểm chỉ mục mới rồi chuyển; giữ chỉ mục cũ trong thời gian xây dựng và sau khi chuyển. |
 
 Để đổi embedding: tại **Chọn / đổi model embedding**, chọn hồ sơ, quy mô lô và chỉ chọn **Tạo chỉ mục mới từ đầu** khi thực sự cần; bấm **Kiểm tra kết nối**. Xem số chiều, số nút cần tạo, ước tính và các kiểm tra. Nếu đạt, xác nhận tạo tác vụ. Theo dõi tiến độ, lỗi và dùng tạm dừng/tiếp tục/thử lại/hủy theo trạng thái. Worker phải bật; nếu thất bại, chỉ mục đang phục vụ được giữ. Các nút duyệt mới có thể cần **Kiểm tra và bổ sung vector còn thiếu**. Không xóa thủ công chỉ mục cũ để “sửa” lỗi.

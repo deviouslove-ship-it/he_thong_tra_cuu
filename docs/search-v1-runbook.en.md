@@ -4,14 +4,14 @@ English counterpart of `docs/search-v1-runbook.md`. The Vietnamese file is the o
 
 # Runbook — Search for administrative documents (văn bản) and evidence (căn cứ) retrieval for chat
 
-Updated 2026-12-09 (Search v1 baseline 2026-11-05, synced to current configuration & migrations `0001`–`0030`). Applies to `GET /api/v1/search`, `GET /api/v1/search/approximate`, `POST /api/v1/search/comprehensive`, the “Tìm kiếm văn bản” (“Search administrative documents”) page, and the evidence-retrieval step of chat. Architecture invariants are enforced via `scripts/validate_architecture_invariants.py`.
+Updated 2026-12-10 (Search v1 baseline 2026-11-05, synced to current configuration & migrations `0001`–`0031`). Applies to `GET /api/v1/search`, `GET /api/v1/search/approximate`, `POST /api/v1/search/comprehensive`, the “Tìm kiếm văn bản” (“Search administrative documents”) page, and the evidence-retrieval step of chat. Architecture invariants are enforced via `scripts/validate_architecture_invariants.py`.
 
 ## 1. Prerequisites
 
 - PostgreSQL is running, and migrations apply themselves when the backend starts (`apply_migrations`). Check:
 
 ```sql
-SELECT name FROM schema_migrations ORDER BY name;      -- 0001 … 0030 (Search v1: 0006, 0007; RLS & perf: 0024–0027; expired: 0028; VN hierarchy: 0029; index cleanup & perf: 0030)
+SELECT name FROM schema_migrations ORDER BY name;      -- 0001 … 0031 (Search v1: 0006, 0007; RLS & perf: 0024–0027; expired: 0028; VN hierarchy: 0029; index cleanup & perf: 0030; report stage timeout: 0031)
 SELECT indexname FROM pg_indexes WHERE tablename = 'document_nodes';
 -- must include 0026 stored tsvector GIN indexes: document_nodes_tsv_indexed_gin, document_nodes_tsv_folded_gin
 -- plus 0030 document_nodes_parent_id_idx (0030 drops redundant 0006 expression GIN indexes)
