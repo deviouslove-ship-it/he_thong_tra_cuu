@@ -54,10 +54,21 @@ class ReportRunRecord:
     source_count: int
     system_source_count: int
     temp_source_count: int
+    use_ai: bool = True
     status: ReportRunStatus = "queued"
     progress_done: int = 0
     progress_total: int = 0
     current_step: str = "Đang chuẩn bị nguồn tài liệu…"
+    phase: str = "preparing"
+    phase_label: str = "Đang chuẩn bị nguồn tài liệu…"
+    started_at: datetime | None = None
+    step_started_at: datetime | None = None
+    elapsed_seconds: float = 0.0
+    eta_min_seconds: int | None = None
+    eta_max_seconds: int | None = None
+    eta_basis: str = "default"
+    overrun: bool = False
+    estimated_step_seconds: float | None = None
     result: dict[str, Any] | None = None
     error_code: str | None = None
     error_message: str | None = None
@@ -70,10 +81,41 @@ class ReportRunRecord:
     task: asyncio.Task[None] | None = None
 
     def to_view(self, *, include_result: bool = True) -> dict[str, Any]:
+        now = datetime.now(UTC)
+        elapsed = self.elapsed_seconds
+        eta_min = self.eta_min_seconds
+        eta_max = self.eta_max_seconds
+        overrun = self.overrun
+        if self.status in {"queued", "running"} and self.started_at is not None:
+            elapsed = max(0.0, (now - self.started_at).total_seconds())
+            if self.step_started_at is not None:
+                step_elapsed = max(0.0, (now - self.step_started_at).total_seconds())
+                if (
+                    self.estimated_step_seconds is not None
+                    and self.estimated_step_seconds > 0
+                    and step_elapsed > self.estimated_step_seconds * 1.15
+                ):
+                    overrun = True
+                if eta_min is not None and eta_max is not None:
+                    credit = (
+                        min(step_elapsed, self.estimated_step_seconds * 0.85)
+                        if self.estimated_step_seconds
+                        else min(step_elapsed, max(0.0, float(eta_min) - 1.0))
+                    )
+                    eta_min = max(1, int(round(eta_min - credit)))
+                    eta_max = max(eta_min, int(round(eta_max - credit)))
+        elif self.status in {"completed", "failed", "cancelled"}:
+            eta_min = None
+            eta_max = None
+            overrun = False
+            if self.started_at is not None and self.completed_at is not None:
+                elapsed = max(0.0, (self.completed_at - self.started_at).total_seconds())
+
         payload: dict[str, Any] = {
             "run_id": self.run_id,
             "prompt": self.prompt,
             "include_proposals": self.include_proposals,
+            "use_ai": self.use_ai,
             "source_count": self.source_count,
             "system_source_count": self.system_source_count,
             "temp_source_count": self.temp_source_count,
@@ -81,6 +123,16 @@ class ReportRunRecord:
             "progress_done": self.progress_done,
             "progress_total": self.progress_total,
             "current_step": self.current_step,
+            "phase": self.phase,
+            "phase_label": self.phase_label,
+            "started_at": self.started_at.isoformat() if self.started_at else None,
+            "step_started_at": self.step_started_at.isoformat() if self.step_started_at else None,
+            "elapsed_seconds": round(elapsed, 1),
+            "eta_min_seconds": eta_min,
+            "eta_max_seconds": eta_max,
+            "eta_basis": self.eta_basis,
+            "overrun": overrun,
+            "estimated_step_seconds": self.estimated_step_seconds,
             "error_code": self.error_code,
             "error_message": self.error_message,
             "created_at": self.created_at.isoformat(),
@@ -209,6 +261,7 @@ class ReportStore:
         include_proposals: bool,
         system_source_count: int,
         temp_source_count: int,
+        use_ai: bool = True,
     ) -> ReportRunRecord:
         self.purge_expired()
         owned = [r for r in self._runs.values() if r.principal_id == principal_id]
@@ -227,10 +280,13 @@ class ReportStore:
             principal_id=principal_id,
             prompt=prompt,
             include_proposals=include_proposals,
+            use_ai=use_ai,
             source_count=total_sources,
             system_source_count=system_source_count,
             temp_source_count=temp_source_count,
             progress_total=total_sources + 1,
+            started_at=now,
+            step_started_at=now,
             created_at=now,
             expires_at=now + timedelta(seconds=self._ttl_seconds),
         )

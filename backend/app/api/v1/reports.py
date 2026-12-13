@@ -6,7 +6,7 @@ from datetime import date
 from typing import Annotated, Any, cast
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, File, Request, UploadFile, status
+from fastapi import APIRouter, Depends, File, Query, Request, UploadFile, status
 from pydantic import BaseModel, ConfigDict, Field
 
 from ...auth_acl.policy import Principal
@@ -53,6 +53,7 @@ class CreateReportRunRequest(BaseModel):
     document_ids: list[UUID] = Field(default_factory=list, max_length=MAX_REPORT_SOURCES)
     temp_file_ids: list[str] = Field(default_factory=list, max_length=MAX_REPORT_SOURCES)
     include_proposals: bool = True
+    use_ai: bool = True
     as_of_date: date | None = None
     include_expired: bool = False
 
@@ -169,6 +170,19 @@ async def discover_report_sources(
         raise api_error(exc.status_code, exc.code) from exc
 
 
+@router.get("/estimate")
+async def estimate_report_run(
+    request: Request,
+    principal: Annotated[Principal, Depends(require_user)],
+    sources: int = Query(default=1, ge=1, le=MAX_REPORT_SOURCES),
+    use_ai: bool = Query(default=True),
+) -> dict[str, Any]:
+    """Return an aggregate runtime ETA estimate for synthesizing ``sources`` documents."""
+    del principal  # Auth gate enforced by require_user; estimate uses aggregate latency only.
+    service = _service(request)
+    return await service.estimate_run(source_count=sources, use_ai=use_ai)
+
+
 @router.post("/runs", status_code=status.HTTP_202_ACCEPTED)
 async def create_report_run(
     request: Request,
@@ -220,6 +234,7 @@ async def create_report_run(
             principal=principal,
             prompt=body.prompt.strip(),
             include_proposals=body.include_proposals,
+            use_ai=body.use_ai,
             system_sources=system_sources,
             temp_sources=temp_sources,
         )

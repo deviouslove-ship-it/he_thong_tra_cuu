@@ -21,7 +21,7 @@ from defusedxml import ElementTree as SafeElementTree
 from ..documents.convert import PDF_MAGIC, decode_text, doc_paragraphs
 from ..documents.isolated import extract_isolated
 from ..documents.provenance import validate_pdf_bytes
-from ..vietnamese_nlp.unicode_norm import unicode_nfc
+from ..vietnamese_nlp.unicode_norm import fold_text, unicode_nfc
 
 TempFileFormat = Literal["pdf", "docx", "doc", "txt", "xlsx", "csv"]
 
@@ -600,6 +600,247 @@ _PAGE_NUMBER_LINE_RE = re.compile(
     r"^(?:(?:Trang|Page)\s+\d+(?:\s*(?:/|of)\s*\d+)?|\d+\s*/\s*\d+|-\s*\d+\s*-)$",
     re.IGNORECASE,
 )
+_TABLE_COL_KEYWORDS: frozenset[str] = frozenset(
+    {
+        "stt", "tt", "chi tieu", "hang muc", "noi dung", "don vi", "dia phuong",
+        "tinh", "thanh pho", "gia tri", "ket qua", "so luong", "so lieu", "ty le",
+        "ty trong", "ghi chu", "nguon", "ke hoach", "thuc hien", "tien do",
+        "quy mo", "nam", "ky", "thang", "quy", "muc", "diem", "danh gia",
+    }
+)
+_INLINE_VALUE_RE = re.compile(
+    r"(?:(?:hon|tren|duoi|gan|khoang|dat|tu|>|<|~|≈)\s+)?"
+    r"\d+(?:[.,]\d+)?(?:\s*(?:/\s*\d+)?)\s*"
+    r"(?:%|diem\s*10|diem\s*thi|diem\s*phan\s*tram|diem|truong|thi\s*sinh|bai\s*thi|"
+    r"bai|vu|nguoi|ty\s*dong|trieu\s*dong|nghin\s*dong|dong|ha|km|don\s*vi|ho|ca|mon)?",
+    re.IGNORECASE,
+)
+
+
+def _preserve_col_sanitize_line(raw: str) -> str:
+    """Clean invisible/PUA characters while preserving multi-space column separators."""
+    text = unicode_nfc(raw or "")
+    text = _NONCHAR_HYPHEN_RE.sub("-", text)
+    text = _INVISIBLE_CHARS_RE.sub("", text)
+    text = _PUA_BULLET_LINE_RE.sub("- ", text)
+    text = _PUA_INLINE_RE.sub(" ", text)
+    return text.strip()
+
+
+def _is_generic_col_header(cell: str) -> bool:
+    folded = fold_text(cell).strip(" :.-")
+    if not folded or len(folded) > 36:
+        return False
+    return folded in _TABLE_COL_KEYWORDS
+
+
+def _split_aligned_columns(raw_line: str) -> list[str] | None:
+    """Split a line into table cells using pipe or >=2 whitespace / tab runs."""
+    if "|" in raw_line and raw_line.count("|") >= 2:
+        cells = [c.strip() for c in raw_line.strip("| ").split("|")]
+        if 2 <= len(cells) <= MAX_TABLE_COLS and sum(1 for c in cells if c) >= 2:
+            return cells
+    parts = [p.strip() for p in re.split(r"\t+|\s{2,}", raw_line) if p.strip()]
+    if 2 <= len(parts) <= 10:
+        return parts
+    return None
+
+
+def _parse_header_tokens_from_single_line(line: str) -> list[str] | None:
+    """Detect a compact single-line PDF table header like 'Chỉ tiêu Giá trị Nguồn'."""
+    if len(line) > 95 or line.endswith((".", ";", "!", "?")):
+        return None
+    # Match known multi-word or single-word column headers greedily left-to-right.
+    folded = fold_text(line)
+    # Sort longest keywords first so "chi tieu" wins over "chi".
+    ordered_kws = sorted(_TABLE_COL_KEYWORDS, key=len, reverse=True)
+    matches: list[tuple[int, int, str]] = []
+    occupied: list[tuple[int, int]] = []
+    for kw in ordered_kws:
+        for m in re.finditer(rf"(?<![0-9a-z]){re.escape(kw)}(?![0-9a-z])", folded):
+            s, e = m.start(), m.end()
+            if any(not (e <= os_ or s >= oe) for os_, oe in occupied):
+                continue
+            occupied.append((s, e))
+            matches.append((s, e, kw))
+    if len(matches) < 2 or len(matches) > 6:
+        return None
+    matches.sort(key=lambda item: item[0])
+    covered_chars = sum(e - s for s, e, _ in matches)
+    non_space = len(re.sub(r"\s+", "", folded))
+    if non_space == 0 or (covered_chars / max(1, len(folded))) < 0.62:
+        return None
+    # Slice the original Unicode line using approximate token positions.
+    orig_words = line.split()
+    cols: list[str] = []
+    w_idx = 0
+    for _, _, kw in matches:
+        kw_len = len(kw.split())
+        if w_idx + kw_len <= len(orig_words):
+            cols.append(" ".join(orig_words[w_idx : w_idx + kw_len]))
+            w_idx += kw_len
+        else:
+            cols.append(kw.title())
+    return cols if len(cols) >= 2 else None
+
+
+def _split_row_against_3col_header(line: str, col_count: int) -> list[str] | None:
+    """Split a flattened PDF table row into [label, value, remainder] using numeric anchor."""
+    if len(line) < 6 or len(line) > 220 or _is_top_heading(line) or _is_sub_heading(line):
+        return None
+    if _LIST_ITEM_RE.match(line):
+        return None
+    folded = fold_text(line)
+    # Find the first numeric value span after a non-empty label prefix.
+    for m in re.finditer(
+        r"(?<![0-9a-z])"
+        r"(?:(?:hon|tren|duoi|gan|khoang|tu|>|<|~)\s+)?"
+        r"\d+(?:[.,]\d+)?(?:/\d+)?\s*"
+        r"(?:%|diem\s*10|diem\s*thi|diem\s*phan\s*tram|diem|truong|thi\s*sinh|bai\s*thi|"
+        r"bai|vu|nguoi|ty\s*dong|trieu\s*dong|dong|ha|km|mon)?",
+        folded,
+    ):
+        if m.start() < 3:
+            continue
+        # Map character offset on folded text to token offset on original line.
+        prefix_words = folded[: m.start()].split()
+        val_words = folded[m.start() : m.end()].split()
+        orig_words = line.split()
+        if not prefix_words or len(prefix_words) >= len(orig_words):
+            continue
+        label = " ".join(orig_words[: len(prefix_words)]).strip(" :-")
+        val_end = min(len(orig_words), len(prefix_words) + len(val_words))
+        val = " ".join(orig_words[len(prefix_words) : val_end]).strip()
+        rest = " ".join(orig_words[val_end:]).strip()
+        if not label or not val:
+            continue
+        if col_count == 2:
+            return [label, f"{val} {rest}".strip() if rest else val]
+        if col_count == 3:
+            return [label, val, rest]
+        cells = [label, val]
+        if rest:
+            cells.append(rest)
+        while len(cells) < col_count:
+            cells.append("")
+        return cells[:col_count]
+    return None
+
+
+def _extract_pdf_page_segments(
+    raw_lines: list[str],
+) -> list[tuple[bool, list[str] | list[list[str]]]]:
+    """Split a PDF page's raw lines into prose segments and recovered tabular blocks.
+
+    Returns a list of ``(is_table, payload)`` where prose payload is ``list[str]``
+    and table payload is ``list[list[str]]`` (header row + data rows).
+    """
+    segments: list[tuple[bool, list[str] | list[list[str]]]] = []
+    prose_buf: list[str] = []
+
+    def _flush_prose() -> None:
+        if prose_buf:
+            segments.append((False, list(prose_buf)))
+            prose_buf.clear()
+
+    idx = 0
+    total = len(raw_lines)
+    while idx < total:
+        raw = raw_lines[idx]
+        compact = re.sub(r"[ \t]+", " ", raw).strip()
+        if not compact:
+            prose_buf.append("")
+            idx += 1
+            continue
+
+        # Pattern 1: Multi-space or pipe-delimited aligned columns (>=2 consecutive rows).
+        cols0 = _split_aligned_columns(raw)
+        if cols0 is not None and not compact.endswith("."):
+            tbl_rows: list[list[str]] = [cols0]
+            j = idx + 1
+            while j < total:
+                nxt = raw_lines[j]
+                if not nxt.strip():
+                    break
+                nxt_cols = _split_aligned_columns(nxt)
+                if nxt_cols is None or abs(len(nxt_cols) - len(cols0)) > 1:
+                    break
+                tbl_rows.append(nxt_cols)
+                j += 1
+            has_num_row = any(
+                any(re.search(r"\d", cell) for cell in r) for r in tbl_rows[1:]
+            )
+            if len(tbl_rows) >= 2 and has_num_row:
+                _flush_prose()
+                segments.append((True, tbl_rows))
+                idx = j
+                continue
+
+        # Pattern 2: Stacked-cell table (2..5 consecutive short column-header lines).
+        if _is_generic_col_header(compact) and not _is_top_heading(compact):
+            hdr_cells: list[str] = [compact]
+            j = idx + 1
+            while j < total and len(hdr_cells) < 5:
+                cand = re.sub(r"[ \t]+", " ", raw_lines[j]).strip()
+                if not cand or not _is_generic_col_header(cand) or _is_top_heading(cand):
+                    break
+                hdr_cells.append(cand)
+                j += 1
+            k = len(hdr_cells)
+            if k >= 2:
+                # Collect k-tuples of cell lines until a heading/bullet/long prose sentence.
+                data_cells: list[str] = []
+                m_idx = j
+                while m_idx < total:
+                    cell_txt = re.sub(r"[ \t]+", " ", raw_lines[m_idx]).strip()
+                    if (
+                        not cell_txt
+                        or _is_top_heading(cell_txt)
+                        or _is_sub_heading(cell_txt)
+                        or _LIST_ITEM_RE.match(cell_txt)
+                        or len(cell_txt) > 140
+                        or (cell_txt.endswith(".") and len(cell_txt) > 70)
+                    ):
+                        break
+                    data_cells.append(cell_txt)
+                    m_idx += 1
+                row_count = len(data_cells) // k
+                if row_count >= 1:
+                    rows_out: list[list[str]] = [hdr_cells]
+                    for r_i in range(row_count):
+                        rows_out.append(data_cells[r_i * k : (r_i + 1) * k])
+                    if any(any(re.search(r"\d", c) for c in r) for r in rows_out[1:]):
+                        _flush_prose()
+                        segments.append((True, rows_out))
+                        idx = j + row_count * k
+                        continue
+
+        # Pattern 3: Compact single-line table header (e.g. "Chỉ tiêu Giá trị Nguồn")
+        # followed by line-per-row entries.
+        hdr_cols = _parse_header_tokens_from_single_line(compact)
+        if hdr_cols is not None and not _is_top_heading(compact):
+            parsed_rows: list[list[str]] = [hdr_cols]
+            j = idx + 1
+            while j < total:
+                row_line = re.sub(r"[ \t]+", " ", raw_lines[j]).strip()
+                if not row_line:
+                    break
+                split_row = _split_row_against_3col_header(row_line, len(hdr_cols))
+                if split_row is None:
+                    break
+                parsed_rows.append(split_row)
+                j += 1
+            if len(parsed_rows) >= 2:
+                _flush_prose()
+                segments.append((True, parsed_rows))
+                idx = j
+                continue
+
+        prose_buf.append(compact)
+        idx += 1
+
+    _flush_prose()
+    return segments
 
 
 def _detect_running_headers_footers(page_lines: list[list[str]]) -> set[str]:
@@ -660,45 +901,79 @@ def _extract_pdf(content: bytes, filename: str) -> tuple[list[TempSection], list
 
     cleaned_pages: list[tuple[int, list[str]]] = []
     for page in pages:
-        cleaned = _sanitize_extracted_text(page.text or "").strip()
-        if not cleaned or len(cleaned) < 15:
+        raw_text = (page.text or "").replace("\r\n", "\n").replace("\r", "\n")
+        cleaned_lines = [
+            _preserve_col_sanitize_line(ln) for ln in raw_text.splitlines()
+        ]
+        non_empty_len = sum(len(ln) for ln in cleaned_lines)
+        if non_empty_len < 15:
             empty_pages += 1
             continue
         raw_lines = [
-            ln for ln in cleaned.splitlines()
-            if ln and not _PAGE_NUMBER_LINE_RE.match(ln)
+            ln
+            for ln in cleaned_lines
+            if ln and not _PAGE_NUMBER_LINE_RE.match(re.sub(r"[ \t]+", " ", ln))
         ]
         cleaned_pages.append((page.page_number, raw_lines))
 
-    running_noise = _detect_running_headers_footers([lines for _, lines in cleaned_pages])
+    running_noise = _detect_running_headers_footers(
+        [[re.sub(r"[ \t]+", " ", ln) for ln in lines] for _, lines in cleaned_pages]
+    )
+    pdf_table_idx = 0
 
     for page_num, raw_lines in cleaned_pages:
-        filtered = [ln for ln in raw_lines if ln not in running_noise]
-        logical_lines = _reflow_pdf_lines("\n".join(filtered))
-        for line in logical_lines:
-            if _is_top_heading(line):
+        filtered = [
+            ln for ln in raw_lines if re.sub(r"[ \t]+", " ", ln) not in running_noise
+        ]
+        for is_tbl, payload in _extract_pdf_page_segments(filtered):
+            if is_tbl:
                 if has_body:
                     _flush_pdf()
                 else:
                     buf = []
                     buf_pages = []
-                current_heading = line
-                buf.append(line)
-                buf_pages.append(page_num)
-            elif _is_sub_heading(line):
-                if has_body and sum(len(x) for x in buf) >= 1400:
-                    _flush_pdf()
+                md_table, truncated = _rows_to_markdown_table(payload)  # type: ignore[arg-type]
+                if md_table:
+                    pdf_table_idx += 1
+                    if truncated:
+                        warnings.append(
+                            f"Bảng {pdf_table_idx} đã cắt ở {MAX_TABLE_ROWS} dòng đầu."
+                        )
+                    sections.append(
+                        TempSection(
+                            location=f"Trang {page_num} · Bảng {pdf_table_idx}",
+                            heading=f"{current_heading[:90]} — Bảng {pdf_table_idx}",
+                            text=md_table,
+                            is_table=True,
+                        )
+                    )
+                continue
+
+            logical_lines = _reflow_pdf_lines("\n".join(payload))  # type: ignore[arg-type]
+            for line in logical_lines:
+                if _is_top_heading(line):
+                    if has_body:
+                        _flush_pdf()
+                    else:
+                        buf = []
+                        buf_pages = []
                     current_heading = line
-                elif not buf:
-                    current_heading = line
-                buf.append(line)
-                buf_pages.append(page_num)
-            else:
-                buf.append(line)
-                buf_pages.append(page_num)
-                has_body = True
-                if sum(len(x) for x in buf) >= 2200:
-                    _flush_pdf()
+                    buf.append(line)
+                    buf_pages.append(page_num)
+                elif _is_sub_heading(line):
+                    if has_body and sum(len(x) for x in buf) >= 1400:
+                        _flush_pdf()
+                        current_heading = line
+                    elif not buf:
+                        current_heading = line
+                    buf.append(line)
+                    buf_pages.append(page_num)
+                else:
+                    buf.append(line)
+                    buf_pages.append(page_num)
+                    has_body = True
+                    if sum(len(x) for x in buf) >= 2200:
+                        _flush_pdf()
     _flush_pdf()
 
     if empty_pages and not sections:

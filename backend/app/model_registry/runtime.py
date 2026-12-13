@@ -20,6 +20,7 @@ from collections import deque
 from collections.abc import Callable, Coroutine, Mapping, Sequence
 from dataclasses import dataclass, field
 from ipaddress import IPv4Address, IPv6Address
+from statistics import median
 from typing import Any, cast
 from urllib.parse import SplitResult, urlsplit
 from uuid import UUID
@@ -562,6 +563,7 @@ class RegistryRuntime:
         document_ids: Sequence[UUID | str],
         parse: Callable[[str], str | None],
         accept: Callable[[str], bool] | None = None,
+        max_tokens_override: int | None = None,
     ) -> GenerationOutcome:
         """Run one stage through its local route and local fallbacks."""
 
@@ -589,6 +591,7 @@ class RegistryRuntime:
                     parse=parse,
                     accept=accept,
                     budget=budget,
+                    max_tokens_override=max_tokens_override,
                 )
                 if content is not None:
                     state.error_code = None
@@ -600,6 +603,96 @@ class RegistryRuntime:
             _LOG.warning("AI %s unavailable: %s", stage, _reason(exc))
             state.error_code = "ai_unavailable"
         return state.outcome(None)
+
+    async def estimate_stage_seconds(
+        self,
+        stage: str = "report",
+    ) -> dict[str, Any]:
+        """Estimate typical single-call latency (seconds) for ``stage`` from usage history."""
+        default_timeout = float(self.policy.timeout_seconds)
+        fallback_sec = min(max(5.0, default_timeout * 0.45), 45.0)
+        if self.pool is None:
+            return {
+                "ai_available": False,
+                "per_call_seconds": fallback_sec,
+                "basis": "default",
+                "timeout_seconds": default_timeout,
+            }
+        try:
+            effective_stage = stage
+            plan = await self._load_plan(stage)
+            if plan is None and stage == "report":
+                effective_stage = "summarize"
+                plan = await self._load_plan("summarize")
+            if plan is None:
+                return {
+                    "ai_available": False,
+                    "per_call_seconds": fallback_sec,
+                    "basis": "default",
+                    "timeout_seconds": default_timeout,
+                }
+            ready_candidates = [
+                p
+                for p in plan.candidates
+                if p.provider_approved and p.health == "ready" and not self._cooling_down(p)
+            ]
+            timeout = float(
+                min(
+                    plan.policy.timeout_seconds or self.policy.timeout_seconds,
+                    self.policy.timeout_seconds,
+                )
+            )
+            if not ready_candidates:
+                return {
+                    "ai_available": False,
+                    "per_call_seconds": min(max(5.0, timeout * 0.45), 45.0),
+                    "basis": "default",
+                    "timeout_seconds": timeout,
+                }
+            profile_id = ready_candidates[0].profile_id
+            async with self.pool.acquire() as connection:
+                rows = await connection.fetch(
+                    """SELECT duration_ms
+                       FROM ai_usage_events
+                       WHERE mode = $1
+                         AND stage = $2
+                         AND profile_key = $3
+                         AND outcome = 'ok'
+                         AND duration_ms IS NOT NULL
+                         AND duration_ms > 0
+                       ORDER BY occurred_at DESC
+                       LIMIT 20""",
+                    self.mode.value,
+                    effective_stage,
+                    profile_id,
+                )
+            samples = [
+                float(r["duration_ms"]) / 1000.0
+                for r in rows
+                if r["duration_ms"] is not None and float(r["duration_ms"]) > 0
+            ]
+            if len(samples) >= 2:
+                med = min(timeout, max(1.0, float(median(samples))))
+                return {
+                    "ai_available": True,
+                    "per_call_seconds": round(med, 2),
+                    "basis": "history",
+                    "timeout_seconds": timeout,
+                }
+            return {
+                "ai_available": True,
+                "per_call_seconds": round(min(max(5.0, timeout * 0.45), 45.0), 2),
+                "basis": "default",
+                "timeout_seconds": timeout,
+            }
+        except Exception as exc:
+            _LOG.warning("AI stage latency estimate unavailable: %s", _reason(exc))
+            return {
+                "ai_available": False,
+                "per_call_seconds": fallback_sec,
+                "basis": "default",
+                "timeout_seconds": default_timeout,
+            }
 
     async def embed(
         self,
@@ -723,6 +816,7 @@ class RegistryRuntime:
         parse: Callable[[str], str | None],
         accept: Callable[[str], bool] | None,
         budget: AdapterBudget | None = None,
+        max_tokens_override: int | None = None,
     ) -> str | None:
         """Send once to ``profile`` if every local gate allows it; return the accepted text."""
 
@@ -751,7 +845,11 @@ class RegistryRuntime:
         max_tokens = min(
             stage_policy.max_output_tokens or self.policy.max_tokens, token_cap
         )
-        force_max_tokens = stage == "report" and stage_policy.max_output_tokens is not None
+        if max_tokens_override is not None and max_tokens_override > 0:
+            max_tokens = min(max_tokens, max_tokens_override)
+        force_max_tokens = stage == "report" and (
+            stage_policy.max_output_tokens is not None or max_tokens_override is not None
+        )
         adapter: OpenAICompatibleAdapter
         if _uses_ollama_native(profile, stage):
             adapter = OllamaLocalAdapter(

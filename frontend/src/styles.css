@@ -6666,6 +6666,32 @@ select option {
   color: var(--color-text-primary);
 }
 
+.report-progress-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.85rem;
+  color: var(--color-text-secondary);
+}
+
+.report-progress-pct {
+  margin-left: auto;
+  font-weight: 600;
+  color: var(--color-text-primary);
+  font-variant-numeric: tabular-nums;
+}
+
+.report-estimate-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.82rem;
+  color: var(--color-text-secondary);
+  margin-bottom: 6px;
+}
+
 .report-progress-track {
   height: 8px;
   border-radius: 999px;
@@ -6688,6 +6714,77 @@ select option {
   display: flex;
   flex-direction: column;
   gap: 18px;
+}
+
+.report-direct-answer {
+  padding: 14px 16px;
+  border: 1px solid var(--color-evidence-border);
+  border-left: 3px solid var(--color-action);
+  border-radius: var(--radius-md);
+  background: var(--color-surface-muted);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.report-direct-answer-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.report-direct-answer-head h3 {
+  margin: 0;
+}
+
+.report-direct-headline {
+  margin: 0;
+  font-size: 0.98rem;
+  font-weight: 600;
+  color: var(--color-text-primary);
+  line-height: 1.5;
+}
+
+.report-calc-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.report-calc-row code {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: var(--radius-sm);
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  font-size: 0.84rem;
+}
+
+.report-direct-bullets {
+  margin: 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 0.9rem;
+}
+
+.report-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.report-section-head h3 {
+  margin: 0;
+}
+
+.report-section-count {
+  font-weight: 400;
+  color: var(--color-text-secondary);
+  font-size: 0.88em;
 }
 
 .report-doc-header {

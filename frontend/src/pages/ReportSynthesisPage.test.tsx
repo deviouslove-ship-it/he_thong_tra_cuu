@@ -290,3 +290,133 @@ it("displays partial AI status badge when ai_stats shows mixed AI and fallback",
   expect(await screen.findByText(/AI một phần \(1\/4\) \+ trích xuất xác định/)).toBeInTheDocument();
   expect(screen.getByText(/timeout liên tiếp/)).toBeInTheDocument();
 });
+
+it("renders live ETA progress, direct answer block, fast-mode toggle, and collapses long sections", async () => {
+  const manyItems = Array.from({ length: 10 }, (_, idx) => ({
+    label: `Hạng mục ${idx + 1}`,
+    unit: `Đơn vị ${idx + 1}`,
+    text: `Nội dung chi tiết thứ ${idx + 1} với số liệu ${100 + idx} vụ.`,
+    citations: [],
+    verification: "checked" as const,
+    check_note: null,
+  }));
+
+  const runningView = {
+    run_id: "rep_eta",
+    prompt: "So sánh thu ngân sách Huyện A và Huyện B",
+    include_proposals: false,
+    use_ai: true,
+    source_count: 5,
+    system_source_count: 0,
+    temp_source_count: 5,
+    status: "running",
+    progress_done: 2,
+    progress_total: 6,
+    current_step: "Đang phân tích (3/5): BC_HuyenC.pdf",
+    phase: "ai_map",
+    phase_label: "Đang phân tích (3/5): BC_HuyenC.pdf",
+    elapsed_seconds: 95,
+    eta_min_seconds: 180,
+    eta_max_seconds: 240,
+    eta_basis: "live",
+    overrun: false,
+    estimated_step_seconds: 45,
+    error_code: null,
+    error_message: null,
+    created_at: "2026-12-13T01:00:00Z",
+    completed_at: null,
+    expires_at: "2026-12-13T02:00:00Z",
+  };
+
+  const doneView = {
+    ...runningView,
+    status: "completed",
+    progress_done: 6,
+    eta_min_seconds: null,
+    eta_max_seconds: null,
+    current_step: "Đã hoàn tất báo cáo tổng hợp.",
+    result: {
+      title: "Báo cáo so sánh ngân sách",
+      scope_summary: "Tổng hợp từ 5 tài liệu.",
+      direct_answer: {
+        headline: "Huyện A (540 tỷ đồng) cao hơn Huyện B (410 tỷ đồng) chênh lệch 130 tỷ đồng (tính tự động).",
+        bullets: ["Huyện A: 540 tỷ đồng", "Huyện B: 410 tỷ đồng"],
+        calculations: [
+          {
+            operation: "compare",
+            summary_text: "Chênh lệch 130 tỷ đồng",
+            formula: "540 tỷ đồng − 410 tỷ đồng = 130 tỷ đồng",
+            result_value: 130,
+            result_display: "130 tỷ đồng",
+            unit: "tỷ đồng",
+            derived_from: ["f1", "f2"],
+            citations: [],
+            is_auto_calculated: true,
+          },
+        ],
+        citations: [],
+        mode: "computed",
+      },
+      overview: "Tóm tắt trọng tâm.",
+      metrics_table: null,
+      sections: [
+        {
+          key: "highlights",
+          title: "Hiện trạng & Nội dung trọng tâm",
+          items: manyItems,
+        },
+      ],
+      proposals: [],
+      proposals_notice: "",
+      sources: [],
+      verification_summary: { checked: 10, needs_review: 0, total: 10 },
+      ai_used: false,
+      ai_disabled_by_classification: false,
+      model_notice: null,
+      markdown_export: "# Báo cáo so sánh ngân sách",
+    },
+  };
+
+  let polls = 0;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn().mockImplementation((url: string, init?: RequestInit) => {
+      if (url.endsWith("/api/v1/categories")) {
+        return Promise.resolve(new Response("[]", { status: 200 }));
+      }
+      if (url.endsWith("/api/v1/reports/temp-files")) {
+        return Promise.resolve(new Response(JSON.stringify({ items: [], max_files: 20 }), { status: 200 }));
+      }
+      if (url.endsWith("/api/v1/reports/runs") && init?.method === "GET") {
+        return Promise.resolve(new Response(JSON.stringify({ items: [runningView] }), { status: 200 }));
+      }
+      if (url.endsWith("/api/v1/reports/runs/rep_eta")) {
+        polls += 1;
+        return Promise.resolve(
+          new Response(JSON.stringify(polls === 1 ? runningView : doneView), { status: 200 }),
+        );
+      }
+      return Promise.resolve(new Response("{}", { status: 200 }));
+    }),
+  );
+
+  render(<ReportSynthesisPage accessToken="tok" />);
+
+  // While running, progress card shows elapsed clock and ETA range.
+  expect(await screen.findByText(/Còn khoảng 3–4 phút/)).toBeInTheDocument();
+  expect(screen.getByText("01:35")).toBeInTheDocument();
+
+  // After completion, direct answer block & formula render and long section collapses to 8 items.
+  expect(
+    await screen.findByText(/Tính tự động từ nguồn/, undefined, { timeout: 4000 }),
+  ).toBeInTheDocument();
+  expect(screen.getByText(/540 tỷ đồng − 410 tỷ đồng = 130 tỷ đồng/)).toBeInTheDocument();
+  expect(screen.getByText(/Khớp nguồn 10\/10 ý/)).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Xem thêm 2 mục" })).toBeInTheDocument();
+  expect(screen.queryByText(/Nội dung chi tiết thứ 10/)).not.toBeInTheDocument();
+
+  // Expanding reveals remaining items.
+  fireEvent.click(screen.getByRole("button", { name: "Xem thêm 2 mục" }));
+  expect(screen.getByText(/Nội dung chi tiết thứ 10/)).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Thu gọn" })).toBeInTheDocument();
+});

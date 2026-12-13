@@ -4,6 +4,7 @@ import {
   Check,
   CheckCircle2,
   ClipboardCopy,
+  Clock,
   FileSpreadsheet,
   FileText,
   FolderSearch,
@@ -14,6 +15,7 @@ import {
   Trash2,
   Upload,
   X,
+  Zap,
 } from "lucide-react";
 
 import { listAuthorizedCategories } from "../api/client";
@@ -24,12 +26,14 @@ import {
   deleteReportRun,
   deleteReportTempFile,
   discoverReportSources,
+  estimateReportRun,
   getReportRun,
   listReportRuns,
   listReportTempFiles,
   uploadReportTempFiles,
   type DiscoveredReportDoc,
   type ReportCitation,
+  type ReportEstimate,
   type ReportRunView,
   type TempReportFile,
 } from "../api/reports";
@@ -40,6 +44,7 @@ import type { AuthorizedCategory } from "../types";
 
 const MAX_SOURCES = 20;
 const ACCEPTED_TEMP_FILES = ".pdf,.docx,.doc,.txt,.xlsx,.csv";
+const DEFAULT_VISIBLE_ITEMS = 8;
 
 type SourceMode = "system" | "combined" | "personal";
 
@@ -53,6 +58,27 @@ function formatFileSize(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
+function formatClock(totalSeconds: number): string {
+  const safe = Math.max(0, Math.floor(totalSeconds));
+  const mins = Math.floor(safe / 60);
+  const secs = safe % 60;
+  return `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
+}
+
+function formatEtaRange(minSec: number | null | undefined, maxSec: number | null | undefined): string | null {
+  if (minSec == null || maxSec == null || minSec <= 0 || maxSec <= 0) {
+    return null;
+  }
+  const lo = Math.max(1, Math.round(minSec));
+  const hi = Math.max(lo, Math.round(maxSec));
+  if (hi < 60) {
+    return lo === hi ? `${lo} giây` : `${lo}–${hi} giây`;
+  }
+  const loMin = Math.max(1, Math.floor(lo / 60));
+  const hiMin = Math.max(loMin, Math.ceil(hi / 60));
+  return loMin === hiMin ? `${loMin} phút` : `${loMin}–${hiMin} phút`;
+}
+
 export function ReportSynthesisPage({ accessToken }: ReportSynthesisPageProps) {
   const [sourceMode, setSourceMode] = useState<SourceMode>("combined");
   const [categories, setCategories] = useState<AuthorizedCategory[]>([]);
@@ -63,7 +89,11 @@ export function ReportSynthesisPage({ accessToken }: ReportSynthesisPageProps) {
   const [includeExpired, setIncludeExpired] = useState(false);
 
   const [prompt, setPrompt] = useState("");
+  const [useAi, setUseAi] = useState(true);
   const [includeProposals, setIncludeProposals] = useState(true);
+  const [runEstimate, setRunEstimate] = useState<ReportEstimate | null>(null);
+  const [tickNow, setTickNow] = useState<number>(() => Date.now());
+  const lastPollAtRef = useRef<number>(Date.now());
 
   const [discoveredDocs, setDiscoveredDocs] = useState<DiscoveredReportDoc[]>([]);
   const [selectedDocIds, setSelectedDocIds] = useState<string[]>([]);
@@ -80,6 +110,7 @@ export function ReportSynthesisPage({ accessToken }: ReportSynthesisPageProps) {
   const [error, setError] = useState<string>();
   const [copied, setCopied] = useState(false);
   const [activeCitation, setActiveCitation] = useState<ReportCitation | null>(null);
+  const [expandedSections, setExpandedSections] = useState<Record<string, boolean>>({});
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const pollTimerRef = useRef<number | null>(null);
@@ -144,6 +175,7 @@ export function ReportSynthesisPage({ accessToken }: ReportSynthesisPageProps) {
       try {
         const updated = await getReportRun(accessToken, activeRun.run_id);
         if (cancelled) return;
+        lastPollAtRef.current = Date.now();
         setActiveRun(updated);
         setRuns((prev) =>
           prev.map((item) => (item.run_id === updated.run_id ? { ...item, ...updated } : item)),
@@ -173,6 +205,42 @@ export function ReportSynthesisPage({ accessToken }: ReportSynthesisPageProps) {
   const totalSelectedSources = effectiveDocIds.length + effectiveTempIds.length;
   const isOverLimit = totalSelectedSources > MAX_SOURCES;
   const isRunning = activeRun?.status === "queued" || activeRun?.status === "running";
+
+  // Live 1-second timer while a synthesis run is active so elapsed time & ETA tick smoothly.
+  useEffect(() => {
+    if (!isRunning) return undefined;
+    setTickNow(Date.now());
+    const id = window.setInterval(() => setTickNow(Date.now()), 1000);
+    return () => window.clearInterval(id);
+  }, [isRunning]);
+
+  // Fetch pre-run ETA estimate whenever source count or AI mode changes.
+  useEffect(() => {
+    if (!accessToken || totalSelectedSources <= 0 || isOverLimit) {
+      setRunEstimate(null);
+      return undefined;
+    }
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => {
+      void estimateReportRun(
+        accessToken,
+        { sources: totalSelectedSources, use_ai: useAi },
+        { signal: controller.signal },
+      )
+        .then((est) => {
+          if (!controller.signal.aborted && typeof est?.eta_basis === "string") {
+            setRunEstimate(est);
+          }
+        })
+        .catch(() => {
+          if (!controller.signal.aborted) setRunEstimate(null);
+        });
+    }, 150);
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [accessToken, totalSelectedSources, isOverLimit, useAi]);
 
   const handleDiscover = async () => {
     if (!accessToken) return;
@@ -273,16 +341,19 @@ export function ReportSynthesisPage({ accessToken }: ReportSynthesisPageProps) {
     }
     setError(undefined);
     setActiveCitation(null);
+    setExpandedSections({});
     setStartingRun(true);
     try {
       const created = await createReportRun(accessToken, {
         prompt: q,
         document_ids: effectiveDocIds,
         temp_file_ids: effectiveTempIds,
-        include_proposals: includeProposals,
+        include_proposals: useAi ? includeProposals : false,
+        use_ai: useAi,
         as_of_date: asOfDate || undefined,
         include_expired: includeExpired || undefined,
       });
+      lastPollAtRef.current = Date.now();
       setActiveRun(created);
       setRuns((prev) => [created, ...prev.filter((r) => r.run_id !== created.run_id)]);
     } catch (caught) {
@@ -308,6 +379,7 @@ export function ReportSynthesisPage({ accessToken }: ReportSynthesisPageProps) {
   const handleSelectRun = async (runId: string) => {
     if (!accessToken) return;
     setActiveCitation(null);
+    setExpandedSections({});
     try {
       const detail = await getReportRun(accessToken, runId);
       setActiveRun(detail);
@@ -353,11 +425,69 @@ export function ReportSynthesisPage({ accessToken }: ReportSynthesisPageProps) {
     );
   };
 
+  const visibleHistoryRuns = useMemo(() => {
+    const deduped: ReportRunView[] = [];
+    const seen = new Set<string>();
+    for (const item of runs) {
+      const key = `${item.prompt.trim().toLowerCase()}|${item.source_count}`;
+      if (item.run_id === activeRun?.run_id || !seen.has(key)) {
+        seen.add(key);
+        deduped.push(item);
+      }
+      if (deduped.length >= 6) break;
+    }
+    return deduped;
+  }, [runs, activeRun?.run_id]);
+
   const report = activeRun?.result ?? null;
+  const liveDeltaSeconds = isRunning
+    ? Math.max(0, (tickNow - lastPollAtRef.current) / 1000)
+    : 0;
+  const liveElapsedSeconds =
+    activeRun != null
+      ? activeRun.elapsed_seconds != null
+        ? activeRun.elapsed_seconds + liveDeltaSeconds
+        : activeRun.started_at
+          ? Math.max(0, (tickNow - Date.parse(activeRun.started_at)) / 1000)
+          : liveDeltaSeconds
+      : 0;
+  const liveStepElapsedSeconds =
+    isRunning && activeRun?.step_started_at
+      ? Math.max(0, (tickNow - Date.parse(activeRun.step_started_at)) / 1000)
+      : liveDeltaSeconds;
+  const liveStepFraction =
+    isRunning && activeRun?.estimated_step_seconds && activeRun.estimated_step_seconds > 0
+      ? Math.min(0.95, liveStepElapsedSeconds / activeRun.estimated_step_seconds)
+      : 0;
   const progressPct =
     activeRun && activeRun.progress_total > 0
-      ? Math.min(100, Math.round((activeRun.progress_done / activeRun.progress_total) * 100))
+      ? Math.min(
+          activeRun.status === "completed" ? 100 : 99,
+          Math.round(
+            ((activeRun.progress_done + (isRunning ? liveStepFraction : 0)) /
+              activeRun.progress_total) *
+              100,
+          ),
+        )
       : 0;
+  const liveEtaMin =
+    activeRun?.eta_min_seconds != null
+      ? Math.max(1, Math.round(activeRun.eta_min_seconds - liveDeltaSeconds))
+      : null;
+  const liveEtaMax =
+    activeRun?.eta_max_seconds != null
+      ? Math.max(liveEtaMin ?? 1, Math.round(activeRun.eta_max_seconds - liveDeltaSeconds))
+      : null;
+  const liveOverrun = Boolean(
+    activeRun?.overrun ||
+      (activeRun?.estimated_step_seconds &&
+        activeRun.estimated_step_seconds > 0 &&
+        liveStepElapsedSeconds > activeRun.estimated_step_seconds * 1.15),
+  );
+  const liveEtaText = formatEtaRange(liveEtaMin, liveEtaMax);
+  const preRunEtaText = runEstimate
+    ? formatEtaRange(runEstimate.eta_min_seconds, runEstimate.eta_max_seconds)
+    : null;
 
   return (
     <div className="report-page">
@@ -410,14 +540,45 @@ export function ReportSynthesisPage({ accessToken }: ReportSynthesisPageProps) {
                   value={prompt}
                 />
               </label>
-              <label className="checkbox-inline">
-                <input
-                  checked={includeProposals}
-                  onChange={(event) => setIncludeProposals(event.target.checked)}
-                  type="checkbox"
-                />
-                <span>Đề xuất phương án (AI tham khảo)</span>
-              </label>
+              <div className="report-field-block">
+                <span className="report-sub-label">Chế độ xử lý</span>
+                <div
+                  className="search-segmented report-mode-switch"
+                  role="radiogroup"
+                  aria-label="Chế độ xử lý báo cáo"
+                >
+                  <label className={`search-kind-option${useAi ? " active" : ""}`}>
+                    <input
+                      checked={useAi}
+                      name="report-ai-mode"
+                      onChange={() => setUseAi(true)}
+                      type="radio"
+                    />
+                    <Sparkles aria-hidden="true" className="ui-icon" size={13} strokeWidth={1.8} />
+                    <span>AI cục bộ</span>
+                  </label>
+                  <label className={`search-kind-option${!useAi ? " active" : ""}`}>
+                    <input
+                      checked={!useAi}
+                      name="report-ai-mode"
+                      onChange={() => setUseAi(false)}
+                      type="radio"
+                    />
+                    <Zap aria-hidden="true" className="ui-icon" size={13} strokeWidth={1.8} />
+                    <span>Trích xuất nhanh</span>
+                  </label>
+                </div>
+              </div>
+              {useAi && (
+                <label className="checkbox-inline">
+                  <input
+                    checked={includeProposals}
+                    onChange={(event) => setIncludeProposals(event.target.checked)}
+                    type="checkbox"
+                  />
+                  <span>Đề xuất phương án (AI tham khảo)</span>
+                </label>
+              )}
             </div>
 
             {sourceMode !== "personal" && (
@@ -649,6 +810,26 @@ export function ReportSynthesisPage({ accessToken }: ReportSynthesisPageProps) {
             )}
 
             <div className="report-submit-bar">
+              {preRunEtaText && totalSelectedSources > 0 && !isOverLimit && (
+                <div className="report-estimate-line" role="status">
+                  <Clock aria-hidden="true" className="ui-icon" size={13} strokeWidth={1.8} />
+                  <span>
+                    Dự kiến khoảng <strong>{preRunEtaText}</strong>
+                    {runEstimate?.use_ai && runEstimate.ai_available
+                      ? " (AI)"
+                      : " (trích xuất nhanh)"}
+                  </span>
+                  {runEstimate?.suggest_fast_mode && useAi && (
+                    <button
+                      className="link-button"
+                      onClick={() => setUseAi(false)}
+                      type="button"
+                    >
+                      Chuyển trích xuất nhanh
+                    </button>
+                  )}
+                </div>
+              )}
               <button
                 className="primary-button report-submit-btn"
                 disabled={
@@ -671,10 +852,10 @@ export function ReportSynthesisPage({ accessToken }: ReportSynthesisPageProps) {
         </aside>
 
         <section aria-label="Kết quả báo cáo tổng hợp" className="report-right-pane">
-          {runs.length > 0 && (
+          {visibleHistoryRuns.length > 0 && (
             <div className="report-history-bar" aria-label="Các lượt tổng hợp trong phiên">
               <div className="report-history-chips">
-                {runs.slice(0, 6).map((item) => {
+                {visibleHistoryRuns.map((item) => {
                   const isCurrent = activeRun?.run_id === item.run_id;
                   return (
                     <div
@@ -729,6 +910,20 @@ export function ReportSynthesisPage({ accessToken }: ReportSynthesisPageProps) {
                   Dừng
                 </button>
               </div>
+              <div className="report-progress-meta">
+                <span>
+                  Đã chạy <strong>{formatClock(liveElapsedSeconds)}</strong>
+                </span>
+                <span>·</span>
+                <span>
+                  {liveOverrun
+                    ? "Đang xử lý lâu hơn dự kiến…"
+                    : liveEtaText
+                      ? `Còn khoảng ${liveEtaText}`
+                      : "Đang ước lượng thời gian…"}
+                </span>
+                <span className="report-progress-pct">{progressPct}%</span>
+              </div>
               <div className="report-progress-track">
                 <div className="report-progress-fill" style={{ width: `${progressPct}%` }} />
               </div>
@@ -754,15 +949,22 @@ export function ReportSynthesisPage({ accessToken }: ReportSynthesisPageProps) {
                   <h1>{report.title}</h1>
                   <p className="evidence-meta">{report.scope_summary}</p>
                   <div className="report-doc-badges">
-                    <span className="status-pill status-success">
+                    <span
+                      className={`status-pill ${
+                        report.verification_summary.needs_review === 0 && report.ai_used
+                          ? "status-success"
+                          : "status-info"
+                      }`}
+                      title="Kiểm tra tự động xem số liệu/ý trích dẫn có xuất hiện trong ngữ cảnh tài liệu nguồn hay không"
+                    >
                       <CheckCircle2 aria-hidden="true" className="ui-icon" size={13} strokeWidth={1.85} />
-                      Đã đối chiếu {report.verification_summary.checked}/
+                      Khớp nguồn {report.verification_summary.checked}/
                       {report.verification_summary.total} ý
                     </span>
                     {report.verification_summary.needs_review > 0 && (
                       <span className="status-pill status-warning">
                         <AlertTriangle aria-hidden="true" className="ui-icon" size={13} strokeWidth={1.85} />
-                        {report.verification_summary.needs_review} ý cần đối chiếu số liệu
+                        {report.verification_summary.needs_review} ý cần kiểm tra lại
                       </span>
                     )}
                     <span className="report-origin-badge">
@@ -805,6 +1007,53 @@ export function ReportSynthesisPage({ accessToken }: ReportSynthesisPageProps) {
                 </p>
               )}
 
+              {report.direct_answer && report.direct_answer.headline && (
+                <section className="report-section report-direct-answer" aria-label="Trả lời nhanh">
+                  <div className="report-direct-answer-head">
+                    <h3>Trả lời nhanh</h3>
+                    {report.direct_answer.mode === "computed" && (
+                      <span className="status-pill status-info">Tính tự động từ nguồn</span>
+                    )}
+                  </div>
+                  <p className="report-direct-headline">
+                    <FormattedClaimText text={report.direct_answer.headline} />
+                  </p>
+                  {report.direct_answer.calculations.length > 0 && (
+                    <div className="report-calc-list">
+                      {report.direct_answer.calculations.map((calc, cIdx) => (
+                        <div className="report-calc-row" key={`${calc.operation}-${cIdx}`}>
+                          <code>{calc.formula}</code>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                  {report.direct_answer.bullets.length > 0 && (
+                    <ul className="report-direct-bullets">
+                      {report.direct_answer.bullets.map((line, bIdx) => (
+                        <li key={bIdx}>
+                          <FormattedClaimText text={line} />
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                  {report.direct_answer.citations.length > 0 && (
+                    <div className="report-item-cites">
+                      {report.direct_answer.citations.map((cite, cIdx) => (
+                        <button
+                          className="report-cite-chip"
+                          key={`${cite.source_id}-${cIdx}`}
+                          onClick={() => setActiveCitation(cite)}
+                          type="button"
+                        >
+                          {cite.source_label}
+                          {cite.location ? ` · ${cite.location}` : ""}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </section>
+              )}
+
               <section className="report-section">
                 <h3>I. Khái quát chung</h3>
                 <div className="report-overview-text">
@@ -844,39 +1093,68 @@ export function ReportSynthesisPage({ accessToken }: ReportSynthesisPageProps) {
                   </section>
                 )}
 
-              {report.sections.map((sec) => (
-                <section className="report-section" key={sec.key}>
-                  <h3>{sec.title}</h3>
-                  <ul className="report-items-list">
-                    {sec.items.map((item, idx) => (
-                      <li className="report-point-item" key={`${sec.key}-${idx}`}>
-                        <div className="report-point-body">
-                          {item.unit && item.unit !== item.citations[0]?.source_label && (
-                            <span className="report-unit-tag">{item.unit}</span>
-                          )}
-                          <FormattedClaimText label={item.label ?? undefined} text={item.text} />
-                        </div>
-                        <div className="report-point-footer">
-                          {item.citations.map((cite, cIdx) => (
-                            <button
-                              className="report-cite-pill"
-                              key={`${cite.source_id}-${cIdx}`}
-                              onClick={() => setActiveCitation(cite)}
-                              type="button"
-                            >
-                              <FileText aria-hidden="true" size={12} strokeWidth={1.75} />
-                              {cite.source_label} · {cite.location}
-                            </button>
-                          ))}
-                          {item.verification === "needs_review" && item.check_note && (
-                            <span className="report-check-warn">{item.check_note}</span>
-                          )}
-                        </div>
-                      </li>
-                    ))}
-                  </ul>
-                </section>
-              ))}
+              {report.sections.map((sec) => {
+                const isExpanded = Boolean(expandedSections[sec.key]);
+                const hasMore = sec.items.length > DEFAULT_VISIBLE_ITEMS;
+                const shownItems =
+                  hasMore && !isExpanded ? sec.items.slice(0, DEFAULT_VISIBLE_ITEMS) : sec.items;
+                return (
+                  <section className="report-section" key={sec.key}>
+                    <div className="report-section-head">
+                      <h3>
+                        {sec.title}
+                        {sec.items.length > 0 && (
+                          <span className="report-section-count"> ({sec.items.length})</span>
+                        )}
+                      </h3>
+                      {hasMore && (
+                        <button
+                          className="cat-picker-link-btn"
+                          onClick={() =>
+                            setExpandedSections((prev) => ({
+                              ...prev,
+                              [sec.key]: !prev[sec.key],
+                            }))
+                          }
+                          type="button"
+                        >
+                          {isExpanded
+                            ? "Thu gọn"
+                            : `Xem thêm ${sec.items.length - DEFAULT_VISIBLE_ITEMS} mục`}
+                        </button>
+                      )}
+                    </div>
+                    <ul className="report-items-list">
+                      {shownItems.map((item, idx) => (
+                        <li className="report-point-item" key={`${sec.key}-${idx}`}>
+                          <div className="report-point-body">
+                            {item.unit && item.unit !== item.citations[0]?.source_label && (
+                              <span className="report-unit-tag">{item.unit}</span>
+                            )}
+                            <FormattedClaimText label={item.label ?? undefined} text={item.text} />
+                          </div>
+                          <div className="report-point-footer">
+                            {item.citations.map((cite, cIdx) => (
+                              <button
+                                className="report-cite-pill"
+                                key={`${cite.source_id}-${cIdx}`}
+                                onClick={() => setActiveCitation(cite)}
+                                type="button"
+                              >
+                                <FileText aria-hidden="true" size={12} strokeWidth={1.75} />
+                                {cite.source_label} · {cite.location}
+                              </button>
+                            ))}
+                            {item.verification === "needs_review" && item.check_note && (
+                              <span className="report-check-warn">{item.check_note}</span>
+                            )}
+                          </div>
+                        </li>
+                      ))}
+                    </ul>
+                  </section>
+                );
+              })}
 
               {activeCitation && (
                 <aside className="report-citation-drawer" aria-label="Đối chiếu đoạn trích nguồn">
@@ -941,7 +1219,10 @@ export function ReportSynthesisPage({ accessToken }: ReportSynthesisPageProps) {
                         >
                           {src.origin === "personal_temp" ? "Tệp cá nhân tạm" : "Kho hệ thống"}
                         </span>
-                        <small>{src.chunks_used} mục/bảng đã đọc</small>
+                        <small>
+                          {src.chunks_used} mục/bảng đã đọc
+                          {src.relevance === "background" ? " · Tham khảo thêm" : ""}
+                        </small>
                       </div>
                       <strong>{src.label}</strong>
                       {src.title !== src.label && <p className="evidence-meta">{src.title}</p>}

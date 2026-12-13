@@ -101,14 +101,36 @@ export interface ReportSourceView {
   issuing_body: string | null;
   publication_date: string | null;
   document_id: string | null;
+  relevance?: "primary" | "background";
   chunks_used: number;
   warnings: string[];
   preview_chunks: ReportSourcePreviewChunk[];
 }
 
+export interface ReportDerivedCalculation {
+  operation: string;
+  summary_text: string;
+  formula: string;
+  result_value: number | null;
+  result_display: string;
+  unit: string;
+  derived_from: string[];
+  citations: ReportCitation[];
+  is_auto_calculated: boolean;
+}
+
+export interface ReportDirectAnswer {
+  headline: string;
+  bullets: string[];
+  calculations: ReportDerivedCalculation[];
+  citations: ReportCitation[];
+  mode: "computed" | "extracted" | "qualitative";
+}
+
 export interface ReportResult {
   title: string;
   scope_summary: string;
+  direct_answer?: ReportDirectAnswer | null;
   overview: string;
   metrics_table: ReportMetricsTable | null;
   sections: ReportSection[];
@@ -136,6 +158,7 @@ export interface ReportRunView {
   run_id: string;
   prompt: string;
   include_proposals: boolean;
+  use_ai?: boolean;
   source_count: number;
   system_source_count: number;
   temp_source_count: number;
@@ -143,12 +166,34 @@ export interface ReportRunView {
   progress_done: number;
   progress_total: number;
   current_step: string;
+  phase?: string;
+  phase_label?: string;
+  started_at?: string | null;
+  step_started_at?: string | null;
+  elapsed_seconds?: number;
+  eta_min_seconds?: number | null;
+  eta_max_seconds?: number | null;
+  eta_basis?: "history" | "live" | "deterministic" | "default";
+  overrun?: boolean;
+  estimated_step_seconds?: number | null;
   error_code: string | null;
   error_message: string | null;
   created_at: string;
   completed_at: string | null;
   expires_at: string;
   result?: ReportResult | null;
+}
+
+export interface ReportEstimate {
+  source_count: number;
+  use_ai: boolean;
+  ai_available: boolean;
+  eta_min_seconds: number | null;
+  eta_max_seconds: number | null;
+  eta_basis: "history" | "live" | "deterministic" | "default";
+  per_call_seconds: number | null;
+  planned_ai_calls: number;
+  suggest_fast_mode: boolean;
 }
 
 async function reportFetch<T>(
@@ -243,6 +288,21 @@ export async function discoverReportSources(
   });
 }
 
+export async function estimateReportRun(
+  token: string,
+  params: { sources: number; use_ai: boolean },
+  options?: { signal?: AbortSignal },
+): Promise<ReportEstimate> {
+  const qs = new URLSearchParams({
+    sources: String(Math.max(1, params.sources)),
+    use_ai: params.use_ai ? "true" : "false",
+  });
+  return reportFetch(`/api/v1/reports/estimate?${qs.toString()}`, token, {
+    method: "GET",
+    signal: options?.signal,
+  });
+}
+
 export async function createReportRun(
   token: string,
   payload: {
@@ -250,6 +310,7 @@ export async function createReportRun(
     document_ids: string[];
     temp_file_ids: string[];
     include_proposals: boolean;
+    use_ai?: boolean;
     as_of_date?: string;
     include_expired?: boolean;
   },

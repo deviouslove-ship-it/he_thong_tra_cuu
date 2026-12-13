@@ -46,9 +46,9 @@
 
 1. Mở tab **Tổng hợp & Báo cáo** trên thanh điều hướng.
 2. Chọn 1 trong 3 chế độ nguồn: **Kết hợp (Kho + Tệp riêng)**, **Chỉ Kho hệ thống**, hoặc **Chỉ tệp máy tính** (tối đa **20 tài liệu/lượt**).
-3. Nhập yêu cầu tổng hợp và bật/tắt tùy chọn **Đề xuất phương án (AI tham khảo)**.
+3. Nhập yêu cầu tổng hợp, chọn chế độ xử lý (**AI cục bộ** hoặc **Trích xuất nhanh** — ra kết quả trong vài giây kèm khối **Trả lời nhanh** và phép tính tự động khi có số liệu đồng nhất), và bật/tắt tùy chọn **Đề xuất phương án (AI tham khảo)** khi dùng AI.
 4. Nếu dùng Kho hệ thống, chọn Danh mục / Loại văn bản / Ngày hiệu lực (và bật **Bao gồm văn bản đã hết hiệu lực** khi cần — tùy chọn này áp dụng đồng bộ cho cả bước tìm nguồn và bước tổng hợp) rồi bấm **Tìm nguồn phù hợp** để rà và tích chọn đúng tài liệu. Nếu cần bổ sung hoặc chỉ dùng tệp cá nhân, tải trực tiếp các tệp **PDF, Word (`.docx`, `.doc`), Excel (`.xlsx`), CSV, TXT** — tệp chỉ lưu tạm trong RAM phiên làm việc (tối đa 60 phút, tự xóa khi đăng xuất), tuyệt đối không đưa vào kho chung.
-5. Bấm **Bắt đầu tổng hợp** và theo dõi tiến độ trực tiếp (có nút **Dừng**). Nếu AI cục bộ quá thời gian 2 lượt liên tiếp, hệ thống tự kích hoạt cầu chì ngắt mạch và hoàn tất mượt bằng tổng hợp xác định đa nguồn (kèm huy hiệu trạng thái AI: *Toàn phần AI* / *Một phần AI* / *Tổng hợp xác định* và ghi chú rõ ràng). Khi hoàn tất, đối chiếu bảng số liệu, các ý có căn cứ (bấm vào thẻ nguồn để xem đoạn trích gốc) và khối riêng **Đề xuất phương án giải quyết (AI tham khảo)**; dùng **Sao chép báo cáo** để chép bản Markdown đã gom nguồn gọn không lặp.
+5. Kiểm tra dòng **Dự kiến thời gian** ngay trên nút chạy (có gợi ý chuyển nhanh sang *Trích xuất nhanh* nếu lượt AI dự kiến kéo dài), bấm **Bắt đầu tổng hợp** và theo dõi trực tiếp trạng thái từng bước, thời gian đã chạy cùng khoảng thời gian ước lượng còn lại (có nút **Dừng**). Khi hoàn tất, xem khối **Trả lời nhanh** ở đầu báo cáo (kèm công thức đối chiếu nếu có), bảng số liệu, các mục chi tiết có thể gập/mở, huy hiệu **Khớp nguồn**, bấm vào thẻ nguồn để xem đoạn trích gốc, xem khối riêng **Đề xuất phương án giải quyết (AI tham khảo)** (nếu bật) và dùng **Sao chép báo cáo** để chép bản Markdown.
 
 ### Đọc riêng một trang PDF trong Hỏi đáp
 
