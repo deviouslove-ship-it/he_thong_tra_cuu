@@ -860,6 +860,39 @@ def _extract_pdf_page_segments(
     return segments
 
 
+def recover_node_table_segments(text: str) -> list[tuple[bool, str]]:
+    """Read-only recovery of structured tables embedded in a system node's raw text.
+
+    Never mutates stored ``document_nodes.text_original``; returns ``[(False, text)]``
+    verbatim when no structured table is detected so ordinary legal clauses are untouched.
+    """
+    raw_text = (text or "").replace("\r\n", "\n").replace("\r", "\n")
+    raw_lines = [_preserve_col_sanitize_line(ln) for ln in raw_text.splitlines()]
+    raw_lines = [
+        ln
+        for ln in raw_lines
+        if ln and not _PAGE_NUMBER_LINE_RE.match(re.sub(r"[ \t]+", " ", ln))
+    ]
+    if not raw_lines:
+        return [(False, text)]
+    segments = _extract_pdf_page_segments(raw_lines)
+    if not any(is_tbl for is_tbl, _ in segments):
+        return [(False, text)]
+    out: list[tuple[bool, str]] = []
+    for is_tbl, payload in segments:
+        if is_tbl:
+            md_table, _ = _rows_to_markdown_table(payload)  # type: ignore[arg-type]
+            if md_table:
+                out.append((True, md_table))
+        else:
+            prose = "\n".join(
+                _reflow_pdf_lines("\n".join(payload))  # type: ignore[arg-type]
+            ).strip()
+            if prose:
+                out.append((False, prose))
+    return out or [(False, text)]
+
+
 def _detect_running_headers_footers(page_lines: list[list[str]]) -> set[str]:
     """Identify repeated running header/footer lines appearing on >=3 pages of a PDF."""
     if len(page_lines) < 4:

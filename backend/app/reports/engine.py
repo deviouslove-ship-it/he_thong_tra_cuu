@@ -19,6 +19,7 @@ from ..storage.comprehensive import ComprehensiveRequest, ComprehensiveSearch
 from ..storage.security_context import set_user_security_context
 from ..synthesis.checks import has_valid_vietnamese_diacritics
 from ..vietnamese_nlp.unicode_norm import fold_text
+from .extractors import recover_node_table_segments
 from .facts import NumericFact, extract_facts_from_sources
 from .intent import (
     QuerySignals,
@@ -1512,7 +1513,7 @@ class ReportService:
                        n.document_id,
                        n.document_version_id,
                        COALESCE(n.citation_label, n.label_original, 'Đoạn nội dung') AS label,
-                       n.heading,
+                       n.label_original,
                        n.text_original,
                        n.page_start,
                        n.path
@@ -1551,16 +1552,33 @@ class ReportService:
                 loc = str(nrow["label"] or f"Mục {n_idx}")
                 if page_no is not None and f"trang {page_no}" not in loc.lower():
                     loc = f"{loc} · Tr.{page_no}"
-                chunks.append(
-                    SourceChunk(
-                        chunk_id=f"sys_{idx}_{n_idx}",
-                        location=loc,
-                        heading=str(nrow["heading"] or nrow["label"] or label),
-                        text=text_orig,
-                        is_table=False,
-                        viewer_url=f"/api/v1/citations/ev_{node_id}/pdf",
+                heading_val = str(
+                    nrow["label_original"] or nrow["label"] or label
+                ).strip()
+                if not heading_val or heading_val.lower() in {"đoạn nội dung", "trang"}:
+                    first_line = next(
+                        (ln.strip() for ln in text_orig.splitlines() if ln.strip()),
+                        "",
                     )
-                )
+                    heading_val = first_line[:120] if first_line else label
+                segments = recover_node_table_segments(text_orig)
+                for seg_idx, (is_tbl, seg_text) in enumerate(segments, start=1):
+                    seg_id = (
+                        f"sys_{idx}_{n_idx}"
+                        if len(segments) == 1
+                        else f"sys_{idx}_{n_idx}_{seg_idx}"
+                    )
+                    seg_loc = f"{loc} · Bảng" if is_tbl else loc
+                    chunks.append(
+                        SourceChunk(
+                            chunk_id=seg_id,
+                            location=seg_loc,
+                            heading=heading_val,
+                            text=seg_text,
+                            is_table=is_tbl,
+                            viewer_url=f"/api/v1/citations/ev_{node_id}/pdf",
+                        )
+                    )
             bundles.append(
                 ReportSourceBundle(
                     source_id=f"sys_{doc_id}",

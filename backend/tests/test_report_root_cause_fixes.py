@@ -1341,3 +1341,27 @@ async def test_report_stage_defaults_to_4096_tokens_overriding_small_profile_cap
     assert out == '{"ok": true}'
     assert seen_payloads
     assert seen_payloads[0]["options"]["num_predict"] == REPORT_DEFAULT_OUTPUT_TOKENS
+
+
+def test_recover_node_table_segments_preserves_prose_and_recovers_tables() -> None:
+    from app.reports.extractors import recover_node_table_segments
+
+    legal_clause = (
+        "Điều 5. Nguyên tắc hoạt động\n"
+        "1. Bảo đảm công khai, minh bạch theo quy định pháp luật.\n"
+        "2. Không được lợi dụng chức vụ, quyền hạn."
+    )
+    segs_legal = recover_node_table_segments(legal_clause)
+    assert segs_legal == [(False, legal_clause)]
+
+    node_with_table = (
+        "3. Bảng số liệu tổng hợp\n"
+        "Chỉ tiêu Giá trị Nguồn\n"
+        "Số điểm 10 272 điểm 10 Báo A 18/7/2025\n"
+        "Tỷ lệ tốt nghiệp 99,35% Sở GD-ĐT 18/7/2025"
+    )
+    segs_tbl = recover_node_table_segments(node_with_table)
+    tables = [txt for is_tbl, txt in segs_tbl if is_tbl]
+    assert len(tables) == 1
+    assert "| Số điểm 10 | 272 điểm 10 | Báo A 18/7/2025 |" in tables[0]
+    assert "| Tỷ lệ tốt nghiệp | 99,35% | Sở GD-ĐT 18/7/2025 |" in tables[0]
