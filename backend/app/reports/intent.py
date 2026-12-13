@@ -22,8 +22,8 @@ QueryOperation = Literal[
 SourceRelevance = Literal["primary", "background"]
 
 _TOKEN_RE = re.compile(r"[0-9a-z]+")
-_YEAR_RE = re.compile(r"\b(?:19|20)\d{2}\b")
-_YEAR_RANGE_RE = re.compile(r"\b((?:19|20)\d{2})\s*[-–—]\s*((?:19|20)\d{2})\b")
+_YEAR_RE = re.compile(r"(?<!\d)((?:19|20)\d{2})(?!\d)")
+_YEAR_RANGE_RE = re.compile(r"(?<!\d)((?:19|20)\d{2})\s*[-–—]\s*((?:19|20)\d{2})(?!\d)")
 
 # General Vietnamese function words / generic report verbs (strictly domain-agnostic).
 _STOP_WORDS: frozenset[str] = frozenset(
@@ -335,14 +335,77 @@ def _source_header_text(source: Any) -> str:
     return fold_text(" ".join(parts))
 
 
+def _source_identity_bundle(source: Any) -> tuple[str, set[str]]:
+    """Build normalized identity text + automatic acronym tokens for a source (no hardcoding).
+
+    Reads label, title, issuing_body, publication_date, and explicit opening metadata lines
+    (e.g. ``Địa phương: ...``, ``Đơn vị: ...``) then generates contiguous multi-word initialisms
+    (e.g. ``TP Hồ Chí Minh`` -> ``tphcm``, ``hcm``) so abbreviated prompts match automatically.
+    """
+    parts: list[str] = [
+        str(getattr(source, "label", "") or ""),
+        str(getattr(source, "title", "") or ""),
+        str(getattr(source, "issuing_body", "") or ""),
+        str(getattr(source, "publication_date", "") or ""),
+    ]
+    chunks = getattr(source, "chunks", ()) or ()
+    for chk in chunks[:2]:
+        for ln in str(getattr(chk, "text", "") or "").splitlines()[:8]:
+            m = re.match(
+                r"^(?:Địa\s*phương|Đơn\s*vị|Cơ\s*quan|Tỉnh|Thành\s*phố)\s*:\s*(.{2,80})$",
+                ln.strip(),
+                flags=re.IGNORECASE,
+            )
+            if m:
+                parts.append(m.group(1).split("|")[0].strip())
+
+    folded_raw = fold_text(" ".join(parts))
+    tokens = _TOKEN_RE.findall(folded_raw)
+    spaced = " ".join(tokens)
+    compact_forms: set[str] = set(tokens)
+    # Add space-collapsed adjacent bigrams/trigrams (e.g. "tp hcm" -> "tphcm")
+    # and initialisms of 2..5 consecutive alpha tokens (e.g. "tp ho chi minh" -> "tphcm", "hcm").
+    for i in range(len(tokens)):
+        if i + 1 < len(tokens):
+            compact_forms.add(tokens[i] + tokens[i + 1])
+        # Prefix-kept acronym for administrative prefix + initials (e.g. "tp" + "hcm" -> "tphcm").
+        if tokens[i] in {"tp", "tt", "tx", "ubnd", "hdnd", "so", "bo"}:
+            initials = ""
+            for j in range(i + 1, min(len(tokens), i + 5)):
+                if not tokens[j].isalpha():
+                    break
+                initials += tokens[j][0]
+                if len(initials) >= 2:
+                    compact_forms.add(initials)
+                    compact_forms.add(tokens[i] + initials)
+        # Pure initialism of 2..5 consecutive alpha tokens.
+        init_seq = ""
+        for j in range(i, min(len(tokens), i + 5)):
+            if not tokens[j].isalpha():
+                break
+            init_seq += tokens[j][0]
+            if len(init_seq) >= 2:
+                compact_forms.add(init_seq)
+    return spaced, compact_forms
+
+
+def _cue_matches_identity(cue: str, spaced_text: str, compact_forms: set[str]) -> bool:
+    if _has_phrase(spaced_text, cue):
+        return True
+    collapsed = cue.replace(" ", "")
+    if len(collapsed) >= 3 and collapsed in compact_forms:
+        return True
+    return False
+
+
 def classify_source_relevance(
     sources: list[Any],
     signals: QuerySignals,
 ) -> dict[str, SourceRelevance]:
     """Classify each source as ``primary`` or ``background`` relative to the prompt.
 
-    Fail-open by design: whenever scope is global or the prompt does not clearly narrow
-    to a subset of sources by year/identity, every source stays ``primary``.
+    Fail-open by design: whenever scope is global, or a multi-entity comparison matches
+    fewer than 2 sources, or cues do not clearly narrow to a subset, keep broader scope.
     """
     all_primary: dict[str, SourceRelevance] = {
         str(getattr(s, "source_id", "")): "primary" for s in sources
@@ -350,33 +413,23 @@ def classify_source_relevance(
     if len(sources) <= 2 or signals.is_global_scope:
         return all_primary
 
-    # Collect per-source metadata years and header/identity tokens.
     header_by_sid: dict[str, str] = {}
     years_by_sid: dict[str, set[str]] = {}
-    title_only_by_sid: dict[str, str] = {}
+    id_spaced_by_sid: dict[str, str] = {}
+    id_compact_by_sid: dict[str, set[str]] = {}
     for src in sources:
         sid = str(getattr(src, "source_id", ""))
         hdr = _source_header_text(src)
         header_by_sid[sid] = hdr
-        title_only = fold_text(
-            " ".join(
-                [
-                    str(getattr(src, "label", "") or ""),
-                    str(getattr(src, "title", "") or ""),
-                    str(getattr(src, "issuing_body", "") or ""),
-                    str(getattr(src, "publication_date", "") or ""),
-                ]
-            )
-        )
-        title_only_by_sid[sid] = title_only
-        # Detect year attached to the source identity (filename/title/pub date).
-        id_years = set(_YEAR_RE.findall(title_only))
+        spaced, compact_forms = _source_identity_bundle(src)
+        id_spaced_by_sid[sid] = spaced
+        id_compact_by_sid[sid] = compact_forms
+        id_years = set(_YEAR_RE.findall(spaced))
         if not id_years:
             id_years = set(_YEAR_RE.findall(hdr[:320]))
         years_by_sid[sid] = id_years
 
-    # 1. Year-based narrowing: if prompt specifies year(s) AND sources carry distinct years,
-    #    exclude sources whose identity year clearly conflicts with the asked years.
+    # 1. Year-based narrowing: exclude sources whose identity year clearly conflicts with prompt.
     year_candidates = set(all_primary.keys())
     if signals.years:
         matched_year = {
@@ -390,29 +443,24 @@ def classify_source_relevance(
         if matched_year and has_conflicting_year and len(matched_year) < len(sources):
             year_candidates = matched_year
 
-    # 2. Identity-token narrowing: check whether prompt bigrams/tokens appear directly in the
-    #    title/label/issuer of ONLY a strict subset of the remaining sources (e.g. two named
-    #    entities out of five).  Ignore tokens that appear in >= 70% of sources (corpus-wide
-    #    common terms like "thpt" or "bao cao").
+    # 2. Identity-token narrowing using both exact phrases and automatic acronyms/collapsed tokens.
     pool_sids = list(year_candidates)
     if len(pool_sids) >= 3:
-        # Build normalized title tokens per source (split underscores too).
-        title_text: dict[str, str] = {
-            sid: " ".join(_TOKEN_RE.findall(title_only_by_sid[sid])) for sid in pool_sids
-        }
-        # Evaluate candidate distinguishing phrases from prompt (bigrams first, then unigrams).
         discriminating_hits: dict[str, int] = {sid: 0 for sid in pool_sids}
         any_discriminating_cue = False
         prompt_cues: list[str] = list(signals.bigrams) + [
             u for u in signals.unigrams if u not in signals.years and not u.isdigit()
         ]
-        # Deduplicate while preserving order; skip cues already covered by a matched bigram.
         used_tokens: set[str] = set()
         for cue in prompt_cues:
             cue_toks = set(cue.split())
             if cue_toks.issubset(used_tokens):
                 continue
-            hits = [sid for sid in pool_sids if _has_phrase(title_text[sid], cue)]
+            hits = [
+                sid
+                for sid in pool_sids
+                if _cue_matches_identity(cue, id_spaced_by_sid[sid], id_compact_by_sid[sid])
+            ]
             if 0 < len(hits) < max(len(pool_sids), 2) and (len(hits) / len(pool_sids)) <= 0.65:
                 any_discriminating_cue = True
                 weight = 3 if " " in cue else 2
@@ -422,7 +470,10 @@ def classify_source_relevance(
 
         if any_discriminating_cue:
             matched_entity = {sid for sid, sc in discriminating_hits.items() if sc > 0}
-            if matched_entity:
+            # Fail-open safety: a comparison query needs at least 2 primary sources unless
+            # it explicitly asks across multiple years of the same entity.
+            needs_multi_source = signals.operation == "compare" and len(signals.years) <= 1
+            if matched_entity and (not needs_multi_source or len(matched_entity) >= 2):
                 return {
                     sid: ("primary" if sid in matched_entity else "background")
                     for sid in all_primary

@@ -41,6 +41,7 @@ from .stages import (
     OCR_DEFAULT_TIMEOUT_SECONDS,
     OCR_MAX_OUTPUT_TOKENS,
     OCR_MAX_TIMEOUT_SECONDS,
+    REPORT_DEFAULT_OUTPUT_TOKENS,
     REPORT_MAX_OUTPUT_TOKENS,
     STAGES,
     StagePolicy,
@@ -842,14 +843,19 @@ class RegistryRuntime:
             if stage == "report"
             else self.policy.max_tokens
         )
+        default_stage_tokens = (
+            max(self.policy.max_tokens, REPORT_DEFAULT_OUTPUT_TOKENS)
+            if stage == "report"
+            else self.policy.max_tokens
+        )
         max_tokens = min(
-            stage_policy.max_output_tokens or self.policy.max_tokens, token_cap
+            stage_policy.max_output_tokens or default_stage_tokens, token_cap
         )
         if max_tokens_override is not None and max_tokens_override > 0:
             max_tokens = min(max_tokens, max_tokens_override)
-        force_max_tokens = stage == "report" and (
-            stage_policy.max_output_tokens is not None or max_tokens_override is not None
-        )
+        # Report synthesis produces multi-section JSON; never let a short Q&A profile's
+        # params.max_tokens (e.g. 1024) silently truncate the report stage.
+        force_max_tokens = stage == "report"
         adapter: OpenAICompatibleAdapter
         if _uses_ollama_native(profile, stage):
             adapter = OllamaLocalAdapter(
@@ -899,6 +905,7 @@ class RegistryRuntime:
             timed_out = isinstance(exc, httpx.TimeoutException | TimeoutError) or (
                 isinstance(exc, AdapterError) and str(exc) == "MODEL_REQUEST_TIMEOUT"
             )
+            truncated = isinstance(exc, AdapterError) and str(exc) == "MODEL_OUTPUT_TRUNCATED"
             if unreachable:
                 self._start_cooldown(profile)
                 outcome_label = "unreachable"
@@ -906,6 +913,9 @@ class RegistryRuntime:
             elif timed_out:
                 outcome_label = "timeout"
                 state.error_code = "ai_timeout"
+            elif truncated:
+                outcome_label = "truncated"
+                state.error_code = "ai_output_truncated"
             else:
                 outcome_label = "error"
                 state.error_code = "ai_unavailable"

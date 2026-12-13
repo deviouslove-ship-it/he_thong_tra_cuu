@@ -10,10 +10,27 @@ from typing import Any, Literal
 from ..vietnamese_nlp.unicode_norm import fold_text
 
 ApproxKind = Literal["exact", "gt", "lt", "approx"]
+FactScope = Literal["entity", "sub_unit", "national"]
 
-_YEAR_RE = re.compile(r"\b((?:19|20)\d{2})\b")
+# Use digit boundaries rather than \b so underscore-delimited filenames like *_2024.pdf match.
+_YEAR_RE = re.compile(r"(?<!\d)((?:19|20)\d{2})(?!\d)")
 _DATE_RE = re.compile(r"\b\d{1,2}\s*[-–/]\s*\d{1,2}(?:\s*/\s*(?:19|20)?\d{2})?\b")
 _RATIO_RE = re.compile(r"\b\d+\s*/\s*\d+\b")
+_NATIONAL_CUE_RE = re.compile(
+    r"(?<![0-9a-z])(?:ca nuoc|toan quoc|binh quan ca nuoc|"
+    r"trung binh ca nuoc|chung ca nuoc)(?![0-9a-z])"
+)
+# Exclude compound words whose folded form ends with "truong" (tăng trưởng, thị trường,
+# môi trường, hiệu trưởng, thủ trưởng) so they are never misclassified as "trường" (school).
+_SUB_UNIT_NOUN_PAT = (
+    r"(?:(?<!tang\s)(?<!thi\s)(?<!moi\s)(?<!hieu\s)(?<!thu\s)truong"
+    r"|don\s+vi|co\s+so|xa|phuong|huyen|doanh\s+nghiep|lop|nhom)"
+)
+_SUB_UNIT_THRESHOLD_RE = re.compile(
+    rf"(?:(?:\d+\s*/\s*\d+|\d+)\s+{_SUB_UNIT_NOUN_PAT}\b"
+    rf"|\b{_SUB_UNIT_NOUN_PAT}\s+(?:dat|co\s+ty\s+le|tot\s+nghiep)\b)",
+    re.IGNORECASE,
+)
 _TABLE_SEP_RE = re.compile(r"^[\s|:-]+$")
 _SOURCE_TAIL_RE = re.compile(r"(?:\.\s*|\s+)Nguồn\s*:\s*.*$", re.IGNORECASE)
 _DOC_CODE_RE = re.compile(r"\b\d+/[A-Za-zÀ-ỹĐđ0-9_-]+")
@@ -87,6 +104,7 @@ class NumericFact:
     location: str
     quote: str
     viewer_url: str | None = None
+    scope: FactScope = "entity"
 
 
 def parse_vietnamese_number(raw: str) -> float | None:
@@ -183,10 +201,10 @@ def _default_entity_for_source(source: Any) -> str:
     issuing = str(getattr(source, "issuing_body", "") or "").strip()
     if issuing:
         return issuing
-    # Check early lines for explicit "Địa phương:" / "Đơn vị:" metadata if present.
     chunks = getattr(source, "chunks", ()) or ()
-    for chk in chunks[:2]:
-        for ln in str(getattr(chk, "text", "") or "").splitlines()[:8]:
+    # 1. Explicit metadata lines like "Địa phương: ...", "Đơn vị: ..."
+    for chk in chunks[:3]:
+        for ln in str(getattr(chk, "text", "") or "").splitlines()[:10]:
             m = re.match(
                 r"^(?:Địa\s*phương|Đơn\s*vị|Cơ\s*quan|Tỉnh|Thành\s*phố)\s*:\s*(.{2,60})$",
                 ln.strip(),
@@ -196,6 +214,17 @@ def _default_entity_for_source(source: Any) -> str:
                 val = m.group(1).split("|")[0].strip(" .;,")
                 if val:
                     return val
+    # 2. Structural heading/title cue like "Thông tin ghi nhận tại <X>" or "... của <X> năm 2025".
+    for chk in chunks[:4]:
+        head = str(getattr(chk, "heading", "") or "").strip()
+        m_h = re.search(
+            r"(?:tại|của)\s+([A-ZÀ-ỸĐ][^\n.,;:|()]{1,45}?)(?:\s+năm\s+(?:19|20)\d{2}|\s*$)",
+            head,
+        )
+        if m_h:
+            cand = m_h.group(1).strip(" .;,:-")
+            if len(cand) >= 2 and not _NATIONAL_CUE_RE.search(fold_text(cand)):
+                return cand
     label = str(getattr(source, "label", "") or getattr(source, "title", "") or "").strip()
     stem = Path(label).stem if "." in label else label
     cleaned = re.sub(r"[_-]+", " ", stem).strip()
@@ -203,18 +232,16 @@ def _default_entity_for_source(source: Any) -> str:
 
 
 def _default_period_for_source(source: Any) -> str | None:
-    pub = str(getattr(source, "publication_date", "") or "")
-    m = _YEAR_RE.search(pub)
-    if m:
-        return m.group(1)
-    label = str(getattr(source, "label", "") or "")
-    m2 = _YEAR_RE.search(label)
-    if m2:
-        return m2.group(1)
-    title = str(getattr(source, "title", "") or "")
-    m3 = _YEAR_RE.search(title)
-    if m3:
-        return m3.group(1)
+    for field_name in ("publication_date", "label", "title"):
+        raw = str(getattr(source, field_name, "") or "")
+        m = _YEAR_RE.search(raw)
+        if m:
+            return m.group(1)
+    chunks = getattr(source, "chunks", ()) or ()
+    for chk in chunks[:2]:
+        m_c = _YEAR_RE.search(str(getattr(chk, "heading", "") or ""))
+        if m_c:
+            return m_c.group(1)
     return None
 
 
@@ -310,11 +337,17 @@ def _extract_table_facts(
                 unit = "điểm 10"
             row_yr = _YEAR_RE.search(" ".join(row))
             period = row_yr.group(1) if row_yr else chunk_period
+            folded_col0 = fold_text(col0)
+            fact_scope: FactScope = "entity"
+            if _NATIONAL_CUE_RE.search(folded_col0):
+                fact_scope = "national"
+            elif unit == "%" and _SUB_UNIT_THRESHOLD_RE.search(folded_col0):
+                fact_scope = "sub_unit"
             seq += 1
             facts.append(
                 NumericFact(
                     fact_id=f"{source.source_id}_f{seq}",
-                    entity=default_entity,
+                    entity="Cả nước" if fact_scope == "national" else default_entity,
                     metric=col0,
                     metric_norm=_normalize_metric(col0, default_entity),
                     period=period,
@@ -322,13 +355,14 @@ def _extract_table_facts(
                     display_value=display,
                     unit=unit,
                     approx=approx,
-                    confidence=0.95,
+                    confidence=0.95 if fact_scope == "entity" else 0.65,
                     source_id=source.source_id,
                     source_label=source.label,
                     chunk_id=chunk.chunk_id,
                     location=chunk.location,
                     quote=f"{col0}: {' | '.join(c for c in row[1:] if c)}",
                     viewer_url=chunk.viewer_url,
+                    scope=fact_scope,
                 )
             )
         else:
@@ -390,18 +424,26 @@ def _extract_prose_facts(
     default_entity: str,
     default_period: str | None,
     seq_start: int,
+    repeated_lines: set[str] | None = None,
 ) -> list[NumericFact]:
     facts: list[NumericFact] = []
     seq = seq_start
     heading_folded = fold_text(chunk.heading or "")
     # Skip reference/bibliography headings or national background boilerplate when labeled.
-    if any(kw in heading_folded for kw in ("nguon tham chieu", "tai lieu tham khao")):
+    if any(
+        kw in heading_folded
+        for kw in ("nguon tham chieu", "nguon tham khao", "tai lieu tham khao")
+    ):
         return []
-    is_national_bg = "toan quoc" in heading_folded or "boi canh" in heading_folded
+    heading_is_national = "toan quoc" in heading_folded or "boi canh" in heading_folded
 
     for raw_ln in chunk.text.splitlines():
         line = raw_ln.strip().lstrip(" -•*+\t").strip()
         if len(line) < 12 or line.startswith("|"):
+            continue
+        # Skip boilerplate sentences repeated verbatim across >=3 sources so they never
+        # masquerade as a specific entity's figure.
+        if repeated_lines and fold_text(line)[:120] in repeated_lines:
             continue
         # Strip trailing "Nguồn: Báo ..., ngày dd/mm/yyyy" so publication dates don't pollute facts.
         body = _SOURCE_TAIL_RE.sub("", line).strip()
@@ -410,6 +452,7 @@ def _extract_prose_facts(
         # Split into clauses on "; " or ". " to keep metric labels local to each number.
         clauses = [c.strip() for c in re.split(r"(?:;\s+|\.\s+)", body) if len(c.strip()) >= 10]
         for clause in clauses:
+            folded_clause = fold_text(clause)
             # Remove document codes and dates before scanning numeric expressions.
             sanitized = _DOC_CODE_RE.sub(" ", clause)
             sanitized = _DATE_RE.sub(" ", sanitized)
@@ -440,21 +483,33 @@ def _extract_prose_facts(
                 continue
             clause_yr = _YEAR_RE.search(clause)
             period = clause_yr.group(1) if clause_yr else default_period
-            # Lower confidence when multiple distinct units appear in a single prose clause
-            # or when the passage is national background rather than the source's own entity.
             distinct_units = {u for _, _, u in valid_matches if u}
             base_conf = 0.85 if len(distinct_units) <= 1 and len(valid_matches) <= 2 else 0.70
-            if is_national_bg:
-                base_conf -= 0.25
 
-            entity = "Cả nước" if is_national_bg else default_entity
             prev_end = 0
             for m, val, unit in valid_matches:
                 approx = _classify_approx(m.group("approx"))
-                # Local context: text from previous match end to current match end + 35 chars.
                 local_left = sanitized[prev_end : m.start()].strip(" ,:-")
                 local_right = sanitized[m.end() : min(len(sanitized), m.end() + 45)].strip(" ,:-")
                 prev_end = m.end()
+
+                # Classify fact scope locally around the number so mixed sentences like
+                # "GRDP tỉnh đạt 9,2%, cao hơn bình quân cả nước (7,5%)" keep 9,2% as entity
+                # and tag 7,5% as national.
+                folded_local = fold_text(f"{local_left} {local_right[:20]}")
+                fact_scope: FactScope = "entity"
+                if heading_is_national or _NATIONAL_CUE_RE.search(folded_local):
+                    fact_scope = "national"
+                elif unit == "%" and _SUB_UNIT_THRESHOLD_RE.search(folded_clause):
+                    fact_scope = "sub_unit"
+
+                entity = "Cả nước" if fact_scope == "national" else default_entity
+                conf = base_conf
+                if fact_scope == "national":
+                    conf -= 0.25
+                elif fact_scope == "sub_unit":
+                    conf -= 0.20
+
                 metric_raw = (
                     local_left
                     if len(local_left) >= 4
@@ -484,13 +539,14 @@ def _extract_prose_facts(
                         display_value=display,
                         unit=unit,
                         approx=approx,
-                        confidence=round(max(0.35, base_conf), 2),
+                        confidence=round(max(0.35, conf), 2),
                         source_id=source.source_id,
                         source_label=source.label,
                         chunk_id=chunk.chunk_id,
                         location=chunk.location,
                         quote=line[:260],
                         viewer_url=chunk.viewer_url,
+                        scope=fact_scope,
                     )
                 )
     return facts
@@ -499,6 +555,8 @@ def _extract_prose_facts(
 def extract_facts_from_sources(
     sources: list[Any],
     selected_by_source: dict[str, list[Any]],
+    *,
+    repeated_lines: set[str] | None = None,
 ) -> list[NumericFact]:
     """Extract deduplicated structured quantitative facts across all selected source chunks."""
     all_facts: list[NumericFact] = []
@@ -521,18 +579,26 @@ def extract_facts_from_sources(
         for chunk in chunks:
             if not chunk.is_table:
                 extracted = _extract_prose_facts(
-                    source, chunk, default_entity, default_period, seq
+                    source,
+                    chunk,
+                    default_entity,
+                    default_period,
+                    seq,
+                    repeated_lines=repeated_lines,
                 )
                 src_facts.extend(extracted)
                 seq += len(extracted)
 
-        # Deduplicate within the same source by (entity, period, unit, rounded value),
-        # keeping the highest-confidence observation (table wins over prose).
-        best_by_key: dict[tuple[str, str | None, str, float], NumericFact] = {}
+        # Deduplicate within the same source by (entity, scope, unit, rounded value),
+        # preferring facts that carry an explicit period and higher confidence (table > prose).
+        best_by_key: dict[tuple[str, str, str, float], NumericFact] = {}
         for f in src_facts:
-            key = (fold_text(f.entity), f.period, f.unit, round(f.value, 4))
+            key = (fold_text(f.entity), f.scope, f.unit, round(f.value, 4))
             existing = best_by_key.get(key)
-            if existing is None or f.confidence > existing.confidence:
+            if existing is None or (
+                (f.period is not None, f.confidence)
+                > (existing.period is not None, existing.confidence)
+            ):
                 best_by_key[key] = f
         all_facts.extend(best_by_key.values())
     return all_facts

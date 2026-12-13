@@ -686,9 +686,9 @@ async def test_hierarchical_reduce_preserves_partial_results_and_retries_compact
     assert run.result is not None
     assert run.result["ai_stats"]["reduce_succeeded"] is True
     assert run.result["title"] == "Tổng hợp sau thử lại"
-    # Verify max_tokens_override was passed for Map and compact Reduce retry.
-    assert rt.calls[0]["max_tokens"] == 600
-    assert rt.calls[3]["max_tokens"] == 850
+    # Respect stage_policies max_output_tokens (no artificial low cap that breaks thinking models).
+    assert rt.calls[0]["max_tokens"] is None
+    assert rt.calls[3]["max_tokens"] is None
 
     # Case B: 8 short quantitative sources with "cao nhất" -> skips redundant AI Map,
     # runs 2 grouped partial reduces, and preserves partial results if final merge times out.
@@ -806,3 +806,538 @@ def test_verification_flags_context_mismatch_and_contradictory_negation() -> Non
         "Khó khăn lớn nhất là thiếu biên chế công an xã và phương tiện tuần tra.",
     )
     assert st_qual == "checked"
+
+    # Extended negation phrasing ("không cung cấp bất kỳ số liệu nào", "không tìm thấy số liệu...").
+    st_neg2, note_neg2 = _verify_numbers_against_source(
+        "Các nguồn tài liệu đã trích xuất không cung cấp bất kỳ số liệu nào về đơn vị B.",
+        source_text,
+        has_grounded_facts=True,
+    )
+    assert st_neg2 == "needs_review"
+    assert note_neg2 is not None and "mâu thuẫn" in note_neg2
+
+
+# ---- Regression for 2026-12-13 retest findings (8 software bugs) ----------
+
+
+def test_pdf_table_3col_preserves_numbers_embedded_in_metric_labels() -> None:
+    segs = _extract_pdf_page_segments(
+        [
+            "Chỉ tiêu Giá trị Nguồn",
+            "Số điểm 10 272 điểm 10 Báo A 18/7/2025",
+            "Trường đạt tỷ lệ 100% 24/37 trường Báo B 18/7/2024",
+            "Quý 1 540 tỷ đồng Bộ Tài chính",
+        ]
+    )
+    tbl = next(payload for is_tbl, payload in segs if is_tbl)
+    assert tbl[1] == ["Số điểm 10", "272 điểm 10", "Báo A 18/7/2025"]
+    assert tbl[2] == ["Trường đạt tỷ lệ 100%", "24/37 trường", "Báo B 18/7/2024"]
+    assert tbl[3] == ["Quý 1", "540 tỷ đồng", "Bộ Tài chính"]
+
+
+def test_acronym_matching_underscore_year_and_no_self_compare() -> None:
+    bundles = [
+        ReportSourceBundle(
+            source_id="s_alpha",
+            origin="personal_temp",
+            label="BC_BAC_NINH_2024.pdf",
+            title="BC_BAC_NINH_2024.pdf",
+            doc_type_label="PDF",
+            issuing_body=None,
+            publication_date=None,
+            classification_rank=0,
+            document_id=None,
+            chunks=(
+                SourceChunk(
+                    "c_a1",
+                    "Trang 1",
+                    "Thông tin",
+                    "Địa phương: Bắc Ninh\nTỷ lệ hoàn thành năm 2024 đạt 99,8%.",
+                ),
+                SourceChunk(
+                    "c_a2",
+                    "Trang 1",
+                    "Nhận định",
+                    "Tỷ lệ hoàn thành được ghi nhận: 99,8%.",
+                ),
+            ),
+        ),
+        ReportSourceBundle(
+            source_id="s_tphcm",
+            origin="personal_temp",
+            label="BC_TPHCM_2024.pdf",
+            title="BC_TPHCM_2024.pdf",
+            doc_type_label="PDF",
+            issuing_body=None,
+            publication_date=None,
+            classification_rank=0,
+            document_id=None,
+            chunks=(
+                SourceChunk(
+                    "c_b1",
+                    "Trang 1",
+                    "Thông tin",
+                    "Địa phương: TP Hồ Chí Minh\nTỷ lệ hoàn thành năm 2024 đạt 99,68%.",
+                ),
+            ),
+        ),
+        ReportSourceBundle(
+            source_id="s_other",
+            origin="personal_temp",
+            label="BC_QUANG_NAM_2024.pdf",
+            title="BC_QUANG_NAM_2024.pdf",
+            doc_type_label="PDF",
+            issuing_body=None,
+            publication_date=None,
+            classification_rank=0,
+            document_id=None,
+            chunks=(
+                SourceChunk(
+                    "c_c1",
+                    "Trang 1",
+                    "Thông tin",
+                    "Địa phương: Quảng Nam\nTỷ lệ hoàn thành năm 2024 đạt 98,5%.",
+                ),
+            ),
+        ),
+    ]
+    sig = extract_query_signals(
+        "So sánh tỷ lệ hoàn thành năm 2024 của Bắc Ninh và TP.HCM; chênh lệch bao nhiêu?"
+    )
+    rel = classify_source_relevance(bundles, sig)
+    assert rel["s_alpha"] == "primary"
+    assert rel["s_tphcm"] == "primary"
+    assert rel["s_other"] == "background"
+
+    facts = extract_facts_from_sources(
+        bundles, {b.source_id: list(b.chunks) for b in bundles}
+    )
+    # Underscore filename *_2024.pdf must populate period="2024" and dedupe duplicate 99,8%.
+    alpha_facts = [f for f in facts if f.source_id == "s_alpha"]
+    assert len(alpha_facts) == 1
+    assert alpha_facts[0].period == "2024"
+
+    da = build_direct_answer(
+        signals=sig,
+        facts=facts,
+        qualitative_items=[],
+        source_relevance=rel,
+    )
+    assert da is not None
+    assert "0,12" in da.headline
+    assert "bằng nhau" not in da.headline
+
+
+def test_sub_unit_threshold_and_national_clause_excluded_from_entity_max() -> None:
+    s1 = ReportSourceBundle(
+        source_id="s1",
+        origin="personal_temp",
+        label="BC_Tinh1_2024.pdf",
+        title="BC_Tinh1_2024.pdf",
+        doc_type_label="PDF",
+        issuing_body="Tỉnh Một",
+        publication_date="2024-07-01",
+        classification_rank=0,
+        document_id=None,
+        chunks=(
+            SourceChunk(
+                "c1",
+                "Trang 1",
+                "Kết quả",
+                (
+                    "Tỷ lệ hoàn thành năm 2024 của Tỉnh Một đạt 99,8%, "
+                    "cao hơn bình quân cả nước (7,5%).\n"
+                    "Cả nước có hơn 10.000 điểm 10, Tỉnh Một dẫn đầu."
+                ),
+            ),
+        ),
+    )
+    s2 = ReportSourceBundle(
+        source_id="s2",
+        origin="personal_temp",
+        label="BC_Tinh2_2024.pdf",
+        title="BC_Tinh2_2024.pdf",
+        doc_type_label="PDF",
+        issuing_body="Tỉnh Hai",
+        publication_date="2024-07-01",
+        classification_rank=0,
+        document_id=None,
+        chunks=(
+            SourceChunk(
+                "c2",
+                "Trang 1",
+                "Kết quả",
+                (
+                    "Có 24/37 trường có kết quả đạt 100%.\n"
+                    "Tỉnh Hai ghi nhận 770 điểm 10."
+                ),
+            ),
+        ),
+    )
+    s3 = ReportSourceBundle(
+        source_id="s3",
+        origin="personal_temp",
+        label="BC_Tinh1_2025.pdf",
+        title="BC_Tinh1_2025.pdf",
+        doc_type_label="PDF",
+        issuing_body="Tỉnh Một",
+        publication_date="2025-07-01",
+        classification_rank=0,
+        document_id=None,
+        chunks=(
+            SourceChunk(
+                "c3",
+                "Trang 1",
+                "Kết quả",
+                "Tỉnh Một có 200 trường đạt tỷ lệ hoàn thành 100%.",
+            ),
+        ),
+    )
+    all_src = [s1, s2, s3]
+    facts = extract_facts_from_sources(
+        all_src, {s.source_id: list(s.chunks) for s in all_src}
+    )
+
+    # Max rate in 2024 must pick Tỉnh Một 99,8%, NOT 100% of 24/37 schools or 2025!
+    sig_rate = extract_query_signals(
+        "Địa phương nào có tỷ lệ hoàn thành cao nhất năm 2024?"
+    )
+    da_rate = build_direct_answer(
+        signals=sig_rate,
+        facts=facts,
+        qualitative_items=[],
+        source_relevance={s.source_id: "primary" for s in all_src},
+    )
+    assert da_rate is not None
+    assert "99,8%" in da_rate.headline
+    assert "100%" not in da_rate.headline
+
+    # Max điểm 10 at provincial level must pick 770, NOT 10.000 national figure!
+    sig_d10 = extract_query_signals(
+        "Địa phương nào có số điểm 10 cao nhất (không tính số liệu toàn quốc)?"
+    )
+    da_d10 = build_direct_answer(
+        signals=sig_d10,
+        facts=facts,
+        qualitative_items=[],
+        source_relevance={s.source_id: "primary" for s in all_src},
+    )
+    assert da_d10 is not None
+    assert "770" in da_d10.headline
+    assert "10.000" not in da_d10.headline
+
+
+@pytest.mark.asyncio
+async def test_hierarchical_reduce_final_merge_preserves_real_citations() -> None:
+    user = _user()
+
+    class _GroupIdMergeRuntime:
+        def __init__(self) -> None:
+            self.calls = 0
+
+        async def generate(
+            self,
+            stage: str,
+            messages: list[dict[str, str]],
+            *,
+            principal_id: str,
+            document_ids: list[str],
+            parse: Any,
+            accept: Any,
+            max_tokens_override: int | None = None,
+        ) -> _Outcome:
+            self.calls += 1
+            if self.calls <= 2:
+                raw = json.dumps(
+                    {
+                        "title": f"Nhóm {self.calls}",
+                        "overview": f"Tóm tắt nhóm {self.calls}.",
+                        "sections": [
+                            {
+                                "key": f"sec_{self.calls}",
+                                "title": "Tăng trưởng GRDP",
+                                "items": [
+                                    {
+                                        "label": f"Tỉnh {self.calls}",
+                                        "text": f"Tỉnh {self.calls} tăng trưởng 9,{self.calls}%.",
+                                        "source_ids": [f"src_{self.calls}"],
+                                    }
+                                ],
+                            }
+                        ],
+                        "proposals": [],
+                    },
+                    ensure_ascii=False,
+                )
+                return _Outcome(content=parse(raw))
+            # Final merge returns group placeholder and empty source_ids -> engine must restore.
+            raw_final = json.dumps(
+                {
+                    "title": "Tổng hợp tăng trưởng GRDP 2025",
+                    "overview": "Tỉnh 8 đạt tăng trưởng cao nhất 9,8%.",
+                    "sections": [
+                        {
+                            "key": "sec_top",
+                            "title": "Địa phương dẫn đầu",
+                            "items": [
+                                {
+                                    "label": "Tỉnh 8",
+                                    "text": "Tỉnh 8 đạt tăng trưởng GRDP 9,8% năm 2025.",
+                                    "source_ids": ["group_2"],
+                                },
+                                {
+                                    "label": "Tỉnh 1",
+                                    "text": "Tỉnh 1 đạt tăng trưởng GRDP 9,1% năm 2025.",
+                                    "source_ids": [],
+                                },
+                            ],
+                        }
+                    ],
+                    "proposals": [],
+                },
+                ensure_ascii=False,
+            )
+            return _Outcome(content=parse(raw_final))
+
+    sources = [
+        ReportSourceBundle(
+            source_id=f"src_{i}",
+            origin="personal_temp",
+            label=f"KT_Tinh{i}_2025.pdf",
+            title=f"Kinh tế Tỉnh {i} năm 2025",
+            doc_type_label="PDF",
+            issuing_body=f"Tỉnh {i}",
+            publication_date="2025-12-01",
+            classification_rank=0,
+            document_id=None,
+            chunks=(
+                SourceChunk(
+                    f"c_{i}",
+                    "Trang 1",
+                    "Tổng quan",
+                    f"Tỉnh {i} đạt tăng trưởng GRDP 9,{i}% năm 2025.",
+                ),
+            ),
+        )
+        for i in range(1, 9)
+    ]
+    svc = ReportService(None, _GroupIdMergeRuntime())
+    run = svc.start_run(
+        principal=user,
+        prompt="Trong 8 tài liệu, tỉnh nào có tốc độ tăng trưởng GRDP cao nhất năm 2025?",
+        include_proposals=False,
+        system_sources=[],
+        temp_sources=sources,
+    )
+    assert run.task is not None
+    await run.task
+    assert run.result is not None
+    items = run.result["sections"][0]["items"]
+    assert all(len(it["citations"]) >= 1 for it in items)
+    assert items[0]["citations"][0]["source_id"] == "src_8"
+    assert items[1]["citations"][0]["source_id"] == "src_1"
+    assert run.result["verification_summary"]["needs_review"] == 0
+
+
+@pytest.mark.asyncio
+async def test_truncated_output_does_not_repeat_summarize_and_best_table_selected() -> None:
+    user = _user()
+
+    class _TruncatingRuntime:
+        def __init__(self) -> None:
+            self.stages: list[str] = []
+
+        async def generate(self, stage: str, *args: Any, **kwargs: Any) -> _Outcome:
+            self.stages.append(stage)
+            return _Outcome(content=None, error_code="ai_output_truncated")
+
+    src = ReportSourceBundle(
+        source_id="s_multi_tbl",
+        origin="personal_temp",
+        label="KT_TinhX_2025.pdf",
+        title="Kinh tế Tỉnh X năm 2025",
+        doc_type_label="PDF",
+        issuing_body="Tỉnh X",
+        publication_date="2025-12-01",
+        classification_rank=0,
+        document_id=None,
+        chunks=(
+            SourceChunk(
+                "t1",
+                "Trang 6 · Bảng 1",
+                "3. Nông nghiệp — Bảng 1",
+                "| Chỉ tiêu | Giá trị |\n| --- | --- |\n| Sản lượng lúa | 400 nghìn tấn |",
+                is_table=True,
+            ),
+            SourceChunk(
+                "t2",
+                "Trang 16 · Bảng 2",
+                "9. Chỉ tiêu GRDP chủ yếu — Bảng 2",
+                "| Chỉ tiêu | Giá trị |\n| --- | --- |\n| Tăng trưởng GRDP | 8,4% |",
+                is_table=True,
+            ),
+        ),
+    )
+    rt = _TruncatingRuntime()
+    svc = ReportService(None, rt)
+    run = svc.start_run(
+        principal=user,
+        prompt="Tốc độ tăng trưởng GRDP năm 2025 của Tỉnh X là bao nhiêu?",
+        include_proposals=False,
+        use_ai=True,
+        system_sources=[],
+        temp_sources=[src],
+    )
+    assert run.task is not None
+    await run.task
+    # Must NOT fall back to "summarize" on ai_output_truncated (only stage="report" attempted).
+    assert "summarize" not in rt.stages
+    assert run.result is not None
+    # Best table selected for GRDP prompt must be Bảng 2 (GRDP), not Bảng 1 (lúa).
+    mt = run.result["metrics_table"]
+    assert mt is not None
+    assert any("GRDP" in row[0] for row in mt["rows"])
+
+
+def test_tang_truong_not_misclassified_as_sub_unit_and_compares_cleanly() -> None:
+    src_a = ReportSourceBundle(
+        source_id="s_bn",
+        origin="personal_temp",
+        label="KINH_TE_BAC_NINH_2025.pdf",
+        title="KINH_TE_BAC_NINH_2025.pdf",
+        doc_type_label="PDF",
+        issuing_body=None,
+        publication_date=None,
+        classification_rank=0,
+        document_id=None,
+        chunks=(
+            SourceChunk(
+                "bn_1",
+                "Trang 4",
+                "2. Tổng quan kinh tế Bắc Ninh năm 2025",
+                "Địa phương: Bắc Ninh\nTăng trưởng GRDP năm 2025 của Bắc Ninh đạt 8,9%.",
+            ),
+            SourceChunk(
+                "bn_t",
+                "Trang 16",
+                "Bảng chỉ tiêu",
+                "| Chỉ tiêu | Giá trị |\n| --- | --- |\n| Tăng trưởng GRDP | 8,9% |",
+                is_table=True,
+            ),
+        ),
+    )
+    src_b = ReportSourceBundle(
+        source_id="s_hcm",
+        origin="personal_temp",
+        label="KINH_TE_TPHCM_2025.pdf",
+        title="KINH_TE_TPHCM_2025.pdf",
+        doc_type_label="PDF",
+        issuing_body=None,
+        publication_date=None,
+        classification_rank=0,
+        document_id=None,
+        chunks=(
+            SourceChunk(
+                "hcm_1",
+                "Trang 4",
+                "2. Tổng quan kinh tế Thành phố Hồ Chí Minh năm 2025",
+                "Địa phương: Thành phố Hồ Chí Minh\nTăng trưởng GRDP năm 2025 đạt 7,8%.",
+            ),
+            SourceChunk(
+                "hcm_t",
+                "Trang 16",
+                "Bảng chỉ tiêu",
+                "| Chỉ tiêu | Giá trị |\n| --- | --- |\n| Tăng trưởng GRDP | 7,8% |",
+                is_table=True,
+            ),
+        ),
+    )
+    prompt = (
+        "So sánh tốc độ tăng trưởng GRDP năm 2025 của Bắc Ninh và TP.HCM; "
+        "địa phương nào cao hơn, chênh lệch bao nhiêu điểm phần trăm?"
+    )
+    signals = extract_query_signals(prompt)
+    sources = [src_a, src_b]
+    rel = classify_source_relevance(sources, signals)
+    facts = extract_facts_from_sources(sources, {s.source_id: list(s.chunks) for s in sources})
+    # None of the "tăng trưởng GRDP" facts may be tagged sub_unit.
+    grdp_facts = [f for f in facts if "grdp" in f.metric.lower()]
+    assert grdp_facts and all(f.scope == "entity" for f in grdp_facts)
+
+    ans = build_direct_answer(
+        signals=signals,
+        facts=facts,
+        qualitative_items=[],
+        source_relevance=rel,
+    )
+    assert ans is not None
+    assert ans.calculations
+    assert ans.calculations[0].operation == "compare"
+    assert abs((ans.calculations[0].result_value or 0.0) - 1.1) < 1e-4
+    assert "1,1 điểm phần trăm" in ans.headline
+
+
+@pytest.mark.asyncio
+async def test_report_stage_defaults_to_4096_tokens_overriding_small_profile_cap() -> None:
+    import json
+
+    import httpx
+
+    from app.model_registry.profiles import ModelProfile, OperatingMode, PrivacyZone
+    from app.model_registry.runtime import EndpointPolicy, RegistryRuntime, _CallState
+    from app.model_registry.stages import REPORT_DEFAULT_OUTPUT_TOKENS, StagePolicy
+
+    seen_payloads: list[dict[str, Any]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen_payloads.append(json.loads(request.content.decode("utf-8")))
+        return httpx.Response(
+            200,
+            json={
+                "message": {"content": '{"ok": true}'},
+                "done": True,
+                "done_reason": "stop",
+                "prompt_eval_count": 20,
+                "eval_count": 10,
+            },
+        )
+
+    transport = httpx.MockTransport(handler)
+    policy = EndpointPolicy(
+        timeout_seconds=30.0,
+        max_tokens=2048,
+        max_response_bytes=1_000_000,
+    )
+    rt = RegistryRuntime(
+        pool=None,
+        mode=OperatingMode.LOCAL,
+        attempt_limit=1,
+        policy=policy,
+        transport=transport,
+    )
+    profile = ModelProfile(
+        profile_id="local-qwen35-text",
+        adapter="ollama_local",
+        endpoint="http://127.0.0.1:11434/v1",
+        model_id="qwen3.5:4b",
+        capabilities=frozenset({"report", "answer"}),
+        privacy_zone=PrivacyZone.INTERNAL,
+        revision="rev1",
+        provider_approved=True,
+        health="ready",
+        params={"max_tokens": 1024, "ollama_native": True, "think": False},
+    )
+    out = await rt._send(
+        profile,
+        "report",
+        [{"role": "user", "content": "hi"}],
+        StagePolicy(max_attempts=1, max_output_tokens=None, stage="report"),
+        _CallState(),
+        principal_id="00000000-0000-0000-0000-000000000001",
+        document_ids=[],
+        parse=lambda s: s,
+        accept=None,
+    )
+    assert out == '{"ok": true}'
+    assert seen_payloads
+    assert seen_payloads[0]["options"]["num_predict"] == REPORT_DEFAULT_OUTPUT_TOKENS

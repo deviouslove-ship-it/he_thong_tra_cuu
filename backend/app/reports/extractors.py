@@ -691,40 +691,57 @@ def _split_row_against_3col_header(line: str, col_count: int) -> list[str] | Non
     if _LIST_ITEM_RE.match(line):
         return None
     folded = fold_text(line)
-    # Find the first numeric value span after a non-empty label prefix.
-    for m in re.finditer(
-        r"(?<![0-9a-z])"
-        r"(?:(?:hon|tren|duoi|gan|khoang|tu|>|<|~)\s+)?"
-        r"\d+(?:[.,]\d+)?(?:/\d+)?\s*"
-        r"(?:%|diem\s*10|diem\s*thi|diem\s*phan\s*tram|diem|truong|thi\s*sinh|bai\s*thi|"
-        r"bai|vu|nguoi|ty\s*dong|trieu\s*dong|dong|ha|km|mon)?",
-        folded,
-    ):
-        if m.start() < 3:
-            continue
-        # Map character offset on folded text to token offset on original line.
-        prefix_words = folded[: m.start()].split()
-        val_words = folded[m.start() : m.end()].split()
-        orig_words = line.split()
-        if not prefix_words or len(prefix_words) >= len(orig_words):
-            continue
-        label = " ".join(orig_words[: len(prefix_words)]).strip(" :-")
-        val_end = min(len(orig_words), len(prefix_words) + len(val_words))
-        val = " ".join(orig_words[len(prefix_words) : val_end]).strip()
-        rest = " ".join(orig_words[val_end:]).strip()
-        if not label or not val:
-            continue
-        if col_count == 2:
-            return [label, f"{val} {rest}".strip() if rest else val]
-        if col_count == 3:
-            return [label, val, rest]
-        cells = [label, val]
-        if rest:
-            cells.append(rest)
-        while len(cells) < col_count:
-            cells.append("")
-        return cells[:col_count]
-    return None
+    date_re = r"(?<!\d)\d{1,2}\s*[-–/]\s*\d{1,2}(?:\s*/\s*(?:19|20)?\d{2})?(?!\d)"
+    date_spans = [(dm.start(), dm.end()) for dm in re.finditer(date_re, folded)]
+
+    def _inside_date(start: int, end: int) -> bool:
+        return any(ds <= start and end <= de for ds, de in date_spans)
+
+    candidates = [
+        m
+        for m in re.finditer(
+            r"(?<![0-9a-z])"
+            r"(?:(?:hon|tren|duoi|gan|khoang|tu|>|<|~)\s+)?"
+            r"\d+(?:[.,]\d+)?(?:/\d+)?\s*"
+            r"(?:%|diem\s*10|diem\s*thi|diem\s*phan\s*tram|diem|truong|thi\s*sinh|bai\s*thi|"
+            r"bai|vu|nguoi|ty\s*dong|trieu\s*dong|nghin\s*ty\s*dong|dong|ha|km|mon)?",
+            folded,
+        )
+        if m.start() >= 3 and not _inside_date(m.start(), m.end())
+    ]
+    if not candidates:
+        return None
+
+    # If two numeric tokens sit immediately adjacent (gap <= 2 chars), the first number
+    # is part of the metric label (e.g. "Số điểm 10 | 272 điểm 10", "Quý 1 | 540 tỷ"),
+    # so anchor the Value column on the second match.
+    chosen = candidates[0]
+    if len(candidates) >= 2:
+        gap = folded[candidates[0].end() : candidates[1].start()]
+        if len(gap.strip()) == 0 and len(gap) <= 2:
+            chosen = candidates[1]
+
+    prefix_words = folded[: chosen.start()].split()
+    val_words = folded[chosen.start() : chosen.end()].split()
+    orig_words = line.split()
+    if not prefix_words or len(prefix_words) >= len(orig_words):
+        return None
+    label = " ".join(orig_words[: len(prefix_words)]).strip(" :-")
+    val_end = min(len(orig_words), len(prefix_words) + len(val_words))
+    val = " ".join(orig_words[len(prefix_words) : val_end]).strip()
+    rest = " ".join(orig_words[val_end:]).strip()
+    if not label or not val:
+        return None
+    if col_count == 2:
+        return [label, f"{val} {rest}".strip() if rest else val]
+    if col_count == 3:
+        return [label, val, rest]
+    cells = [label, val]
+    if rest:
+        cells.append(rest)
+    while len(cells) < col_count:
+        cells.append("")
+    return cells[:col_count]
 
 
 def _extract_pdf_page_segments(

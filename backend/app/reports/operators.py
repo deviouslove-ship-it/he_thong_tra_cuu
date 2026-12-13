@@ -82,9 +82,30 @@ def _metric_tokens(text: str) -> set[str]:
     return {t for t in re.findall(r"[0-9a-z]+", fold_text(text)) if len(t) >= 2}
 
 
+_SUB_UNIT_PROMPT_RE = re.compile(
+    r"(?<!tang\s)(?<!thi\s)(?<!moi\s)(?<!hieu\s)(?<!thu\s)\b"
+    r"(?:so\s+truong|truong\s+(?:hoc|thpt|thcs|tieu\s+hoc|dat)|"
+    r"don\s+vi\s+dat|co\s+so\s+dat|xa\s+dat|phuong\s+dat)\b"
+)
+
+
+def _prompt_excludes_national(signals: QuerySignals) -> bool:
+    if re.search(r"khong\s+tinh.{0,20}(?:toan\s+quoc|ca\s+nuoc)", signals.folded):
+        return True
+    if any(k in signals.folded for k in ("dia phuong", "tinh", "thanh pho", "huyen", "don vi")):
+        return True
+    return "ca nuoc" not in signals.folded and "toan quoc" not in signals.folded
+
+
+def _prompt_asks_sub_unit(signals: QuerySignals) -> bool:
+    return _SUB_UNIT_PROMPT_RE.search(signals.folded) is not None
+
+
 def _metrics_compatible(a: NumericFact, b: NumericFact, signals: QuerySignals) -> bool:
-    """Ensure two facts measure the same indicator and unit before applying arithmetic."""
+    """Ensure two facts measure the same indicator, scope, and unit before applying arithmetic."""
     if a.unit != b.unit:
+        return False
+    if a.scope != b.scope:
         return False
     # If both facts match the same numeric phrase from the query (e.g. "diem 10"), compatible.
     if signals.numeric_phrases:
@@ -115,6 +136,10 @@ def _score_fact_for_query(
     rel = source_relevance.get(fact.source_id, "primary")
     if rel != "primary" and not signals.is_global_scope:
         return -5.0
+    if fact.scope == "national" and _prompt_excludes_national(signals):
+        return -15.0
+    if fact.scope == "sub_unit" and not _prompt_asks_sub_unit(signals):
+        return -12.0
     # Combine metric + entity + period + quote for relevance scoring.
     composite = f"{fact.entity} {fact.period or ''} {fact.metric} {fact.unit} {fact.quote}"
     score = score_text_relevance(composite, fact.metric, signals)
@@ -135,21 +160,21 @@ def _score_fact_for_query(
         if fact.period and fact.period in signals.years:
             score += 3.5
         elif fact.period and fact.period not in signals.years:
-            score -= 6.0
+            score -= 8.0
     # Prefer high-confidence (table/clear prose) facts over national background.
     score += fact.confidence * 2.5
-    if fold_text(fact.entity) == "ca nuoc" and "ca nuoc" not in signals.folded:
-        score -= 5.0
+    if fold_text(fact.entity) == "ca nuoc" and _prompt_excludes_national(signals):
+        score -= 12.0
     return score
 
 
 def _dedupe_best_per_entity_period(
     scored_facts: list[tuple[float, NumericFact]],
 ) -> list[NumericFact]:
-    """Keep only the top-scoring fact per (entity, period, unit)."""
-    best: dict[tuple[str, str | None, str], tuple[float, NumericFact]] = {}
+    """Keep only the top-scoring fact per (entity, period, scope, unit)."""
+    best: dict[tuple[str, str | None, str, str], tuple[float, NumericFact]] = {}
     for sc, fact in scored_facts:
-        key = (fold_text(fact.entity), fact.period, fact.unit)
+        key = (fold_text(fact.entity), fact.period, fact.scope, fact.unit)
         cur = best.get(key)
         if cur is None or sc > cur[0]:
             best[key] = (sc, fact)
@@ -163,23 +188,43 @@ def _diff_unit_label(unit: str) -> str:
     return unit
 
 
+def _filter_by_prompt_years(
+    candidates: list[NumericFact],
+    signals: QuerySignals,
+) -> list[NumericFact]:
+    """Hard-filter candidates to requested years when prompt specifies years and matches exist."""
+    if not signals.years:
+        return candidates
+    matching = [c for c in candidates if c.period in signals.years]
+    return matching if matching else candidates
+
+
 def _compute_compare(
     candidates: list[NumericFact],
     signals: QuerySignals,
 ) -> DerivedCalculation | None:
-    if len(candidates) < 2:
+    pool = _filter_by_prompt_years(candidates, signals)
+    if len(pool) < 2:
         return None
-    # Pick the top anchor fact and find the best compatible peer with distinct entity/period.
-    anchor = candidates[0]
-    peer = next(
-        (
-            c
-            for c in candidates[1:]
-            if (fold_text(c.entity) != fold_text(anchor.entity) or c.period != anchor.period)
-            and _metrics_compatible(anchor, c, signals)
-        ),
-        None,
-    )
+    anchor = pool[0]
+
+    def _valid_peer(c: NumericFact) -> bool:
+        if not _metrics_compatible(anchor, c, signals):
+            return False
+        same_entity = fold_text(c.entity) == fold_text(anchor.entity)
+        if same_entity:
+            # Comparing the same entity is ONLY valid across two distinct, explicit periods.
+            return (
+                c.period is not None
+                and anchor.period is not None
+                and c.period != anchor.period
+            )
+        # Distinct entities: require distinct source unless both come from a multi-entity table.
+        if c.source_id == anchor.source_id and c.chunk_id != anchor.chunk_id:
+            return False
+        return True
+
+    peer = next((c for c in pool[1:] if _valid_peer(c)), None)
     if peer is None:
         return None
 
@@ -315,14 +360,31 @@ def _compute_extremum(
     *,
     kind: Literal["max", "min", "rank"],
 ) -> DerivedCalculation | None:
-    if not candidates:
+    pool = _filter_by_prompt_years(candidates, signals)
+    if _prompt_excludes_national(signals):
+        non_nat = [c for c in pool if c.scope != "national" and fold_text(c.entity) != "ca nuoc"]
+        if non_nat:
+            pool = non_nat
+    if not _prompt_asks_sub_unit(signals):
+        entity_only = [c for c in pool if c.scope == "entity"]
+        if entity_only:
+            pool = entity_only
+    if not pool:
         return None
-    anchor = candidates[0]
-    compat = [c for c in candidates if _metrics_compatible(anchor, c, signals)]
+    anchor = pool[0]
+    compat = [c for c in pool if _metrics_compatible(anchor, c, signals)]
     if not compat:
         return None
+    # Keep only the highest-scoring fact per (entity, period) so duplicates never clutter rankings.
+    seen_ep: set[tuple[str, str | None]] = set()
+    unique_compat: list[NumericFact] = []
+    for c in compat:
+        ep = (fold_text(c.entity), c.period)
+        if ep not in seen_ep:
+            seen_ep.add(ep)
+            unique_compat.append(c)
     reverse = kind in {"max", "rank"}
-    ordered = sorted(compat, key=lambda f: f.value, reverse=reverse)
+    ordered = sorted(unique_compat, key=lambda f: f.value, reverse=reverse)
     top = ordered[0]
     top_lbl = _fact_label_with_period(top)
     cites = tuple(_fact_citation(f) for f in ordered[:3])

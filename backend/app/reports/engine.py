@@ -47,18 +47,11 @@ _MAX_CHARS_PER_SOURCE = 6_200
 _MAX_MAP_PROMPT_CHARS = 3_600
 _MAX_QUOTE_SNIPPET = 260
 _CONSECUTIVE_TIMEOUT_TRIP = 2
-_MAP_MAX_OUTPUT_TOKENS = 600
-_REDUCE_MAX_OUTPUT_TOKENS = 1_200
-_REDUCE_RETRY_MAX_OUTPUT_TOKENS = 850
 _REDUCE_BUDGET_CHARS = 7_500
 _REDUCE_GROUP_SIZE = 4
-_NEGATION_CLAIM_PHRASES: tuple[str, ...] = (
-    "khong co du lieu",
-    "khong co thong tin",
-    "khong de cap",
-    "khong ghi nhan du lieu",
-    "khong cung cap du lieu",
-    "khong tim thay du lieu",
+_NEGATION_CLAIM_RE = re.compile(
+    r"(?<![0-9a-z])khong\s+(?:co|cung\s+cap|tim\s+thay|ghi\s+nhan|de\s+cap|the\s+hien|neu)"
+    r"(?:[^.,;]{0,38})(?:du\s+lieu|so\s+lieu|thong\s+tin)(?![0-9a-z])"
 )
 
 _REPORT_ASPECT_KEYWORDS: dict[str, tuple[str, ...]] = {
@@ -91,7 +84,11 @@ _POSITIVE_SAFETY_PHRASES: tuple[str, ...] = (
     "khong ghi nhan vu chay", "kham pha an dat", "triet pha",
 )
 _REFERENCE_HEADING_KEYWORDS: tuple[str, ...] = (
-    "nguon tham chieu", "tai lieu tham khao", "danh muc tai lieu", "phu luc nguon",
+    "nguon tham chieu",
+    "nguon tham khao",
+    "tai lieu tham khao",
+    "danh muc tai lieu",
+    "phu luc nguon",
 )
 _BOILERPLATE_PREFIX_RE = re.compile(
     r"^(?:ky bao cao|ma tai lieu|ghi chu|ngay ban hanh|so ky hieu|nguoi ky)\s*:",
@@ -602,6 +599,7 @@ def _deterministic_map_source(
         "source_directions": [],
     }
     first_table: dict[str, Any] | None = None
+    best_table_score = -1.0
     prompt_terms = _query_terms(prompt)
     eff_signals = signals or (extract_query_signals(prompt) if prompt else None)
     candidates: dict[str, list[tuple[float, int, dict[str, Any]]]] = {
@@ -611,16 +609,23 @@ def _deterministic_map_source(
     order = 0
 
     for chunk in selected:
-        if chunk.is_table and first_table is None:
+        if chunk.is_table:
             parsed_tbl = _extract_markdown_table_data(chunk.text)
             if parsed_tbl is not None:
                 cols, rows = parsed_tbl
-                first_table = {
-                    "title": chunk.heading or source.label,
-                    "columns": cols,
-                    "rows": rows,
-                    "location": chunk.location,
-                }
+                tbl_score = (
+                    score_text_relevance(chunk.text, chunk.heading, eff_signals)
+                    if eff_signals is not None
+                    else 0.0
+                )
+                if first_table is None or tbl_score > best_table_score:
+                    best_table_score = tbl_score
+                    first_table = {
+                        "title": chunk.heading or source.label,
+                        "columns": cols,
+                        "rows": rows,
+                        "location": chunk.location,
+                    }
         if _is_reference_heading(chunk.heading):
             continue
         active_label = chunk.heading[:80] if chunk.heading else source.label
@@ -837,7 +842,10 @@ def _map_messages(
         '  "source_directions": [{"label": "...", "text": "...", "chunk_id": "id"}]\n'
         '}\n'
         "Mỗi mảng tối đa 4 ý ngắn gọn, giữ nguyên số liệu/tỷ lệ/ngày tháng từ nguồn, "
-        "bắt buộc điền đúng chunk_id từ danh sách nguồn."
+        "bắt buộc điền đúng chunk_id từ danh sách nguồn.\n"
+        "Lưu ý: bạn đang phân tích MỘT tài liệu độc lập; việc so sánh/tổng hợp giữa nhiều "
+        "tài liệu sẽ thực hiện ở bước sau, nên KHÔNG ghi nhận việc thiếu số liệu của đơn vị/"
+        "tài liệu khác vào mục difficulties hay source_directions."
     )
     user_prompt = (
         f"Yêu cầu tổng hợp: {prompt}\n"
@@ -854,7 +862,7 @@ def _map_messages(
 
 def _is_negation_claim(text: str) -> bool:
     folded = fold_text(text or "")
-    return any(phrase in folded for phrase in _NEGATION_CLAIM_PHRASES)
+    return _NEGATION_CLAIM_RE.search(folded) is not None
 
 
 def _compact_mapped_source(
@@ -949,11 +957,19 @@ def _serialize_mapped_budget(
 def _merge_partial_reduces(
     partials: list[dict[str, Any]],
     prompt: str,
+    *,
+    direct_answer_hint: DirectAnswer | None = None,
 ) -> dict[str, Any]:
     """Deterministically merge successful partial AI reduce payloads when final merge fails."""
     titles = [str(p.get("title") or "").strip() for p in partials if p.get("title")]
-    overviews = [str(p.get("overview") or "").strip() for p in partials if p.get("overview")]
+    overviews = [
+        str(p.get("overview") or "").strip()
+        for p in partials
+        if str(p.get("overview") or "").strip()
+        and not (direct_answer_hint is not None and _is_negation_claim(str(p.get("overview"))))
+    ]
     sections_by_title: dict[str, dict[str, Any]] = {}
+    seen_item_keys: dict[str, set[tuple[str, tuple[str, ...]]]] = {}
     proposals: list[dict[str, Any]] = []
     metrics_table: dict[str, Any] | None = None
 
@@ -975,20 +991,133 @@ def _merge_partial_reduces(
                     "items": [],
                 }
                 sections_by_title[sec_key] = target
+                seen_item_keys[sec_key] = set()
             for item in sec.get("items") or []:
-                if isinstance(item, dict) and str(item.get("text") or "").strip():
-                    target["items"].append(item)
+                if not isinstance(item, dict):
+                    continue
+                txt = str(item.get("text") or "").strip()
+                if not txt:
+                    continue
+                dedup_k = (fold_text(txt)[:110], tuple(_NUMBER_TOKEN_RE.findall(txt)[:4]))
+                if dedup_k in seen_item_keys[sec_key]:
+                    continue
+                seen_item_keys[sec_key].add(dedup_k)
+                target["items"].append(item)
         for prop in part.get("proposals") or []:
             if isinstance(prop, dict) and len(proposals) < 6:
                 proposals.append(prop)
 
+    # Avoid concatenating 4 contradictory partial overviews; anchor on direct_answer when present.
+    if direct_answer_hint is not None and direct_answer_hint.headline:
+        merged_overview = direct_answer_hint.headline
+    elif overviews:
+        merged_overview = overviews[0]
+    else:
+        merged_overview = ""
+
     return {
         "title": titles[0] if titles else f"Báo cáo tổng hợp: {_truncate_words(prompt, 110)}",
-        "overview": "\n".join(overviews[:4]).strip(),
+        "overview": merged_overview,
         "metrics_table": metrics_table,
         "sections": list(sections_by_title.values()),
         "proposals": proposals,
     }
+
+
+def _restore_hierarchical_citations(
+    reduced_payload: dict[str, Any],
+    *,
+    group_source_map: dict[str, list[str]],
+    valid_source_ids: set[str],
+    source_text_index: dict[str, str],
+    source_identity_index: dict[str, tuple[str, set[str]]] | None = None,
+) -> None:
+    """Resolve group_i placeholders and recover real source_ids in hierarchical Reduce output."""
+    for sec in reduced_payload.get("sections") or []:
+        if not isinstance(sec, dict):
+            continue
+        for item in sec.get("items") or []:
+            if not isinstance(item, dict):
+                continue
+            raw_sids = item.get("source_ids")
+            explicit_real: list[str] = []
+            group_hints: set[str] = set()
+            if isinstance(raw_sids, list):
+                for raw_sid in raw_sids:
+                    sid_str = str(raw_sid or "").strip()
+                    if sid_str in valid_source_ids and sid_str not in explicit_real:
+                        explicit_real.append(sid_str)
+                    elif sid_str in group_source_map:
+                        group_hints.update(group_source_map[sid_str])
+
+            if explicit_real:
+                item["source_ids"] = explicit_real[:4]
+                continue
+
+            # Model returned group_i placeholders or omitted source_ids during final merge:
+            # recover exact real source_ids across batch sources via entity identity + numbers.
+            text = str(item.get("text") or "").strip()
+            label_txt = str(item.get("label") or "").strip()
+            unit_txt = str(item.get("unit") or "").strip()
+            combined_claim = f"{label_txt} {unit_txt} {text}".strip()
+            if not combined_claim:
+                item["source_ids"] = []
+                continue
+
+            folded_claim = fold_text(combined_claim)
+            nums = [
+                n
+                for n in _NUMBER_TOKEN_RE.findall(text)
+                if (len(n.replace(".", "").replace(",", "").replace("%", "")) >= 2 or "%" in n)
+                and not re.fullmatch(r"(?:19|20)\d{2}", n)
+            ]
+            terms = {t for t in _query_terms(text) if not t.isdigit() and len(t) >= 3}
+            scored: list[tuple[float, str]] = []
+            for sid in valid_source_ids:
+                corpus = source_text_index.get(sid, "")
+                if not corpus:
+                    continue
+                sc = 1.0 if sid in group_hints else 0.0
+                entity_matched = False
+                if source_identity_index and sid in source_identity_index:
+                    ent_phrase, ent_aliases = source_identity_index[sid]
+                    if ent_phrase and len(ent_phrase) >= 3 and ent_phrase in folded_claim:
+                        sc += 12.0
+                        entity_matched = True
+                    elif any(
+                        len(al) >= 3
+                        and re.search(rf"(?<![0-9a-z]){re.escape(al)}(?![0-9a-z])", folded_claim)
+                        for al in ent_aliases
+                    ):
+                        sc += 10.0
+                        entity_matched = True
+
+                num_hits = 0
+                for num in nums:
+                    for v in (num, num.replace(",", "."), num.replace(".", ",")):
+                        if re.search(rf"(?<!\d){re.escape(v)}(?!\d)", corpus):
+                            num_hits += 1
+                            sc += 5.0
+                            break
+                folded_c = fold_text(corpus)
+                term_hits = sum(1 for t in terms if t in folded_c)
+                sc += min(5.0, term_hits * 1.0)
+
+                if entity_matched and (not nums or num_hits > 0):
+                    scored.append((sc, sid))
+                elif (nums and num_hits > 0 and term_hits >= 2) or (
+                    not nums and term_hits >= 3
+                ):
+                    scored.append((sc, sid))
+
+            if scored:
+                scored.sort(key=lambda pair: -pair[0])
+                top_sc = scored[0][0]
+                item["source_ids"] = [
+                    sid for sc, sid in scored[:4] if sc >= max(4.0, top_sc * 0.78)
+                ]
+            else:
+                item["source_ids"] = []
 
 
 def _reduce_messages(
@@ -1627,14 +1756,15 @@ class ReportService:
             )
             tracker.apply_to_run(run)
             attempts = (
-                (_REDUCE_BUDGET_CHARS, 4, 220, _REDUCE_MAX_OUTPUT_TOKENS),
-                (_REDUCE_BUDGET_CHARS // 2, 2, 140, _REDUCE_RETRY_MAX_OUTPUT_TOKENS),
+                (_REDUCE_BUDGET_CHARS, 4, 220),
+                (_REDUCE_BUDGET_CHARS // 2, 2, 140),
             )
             last_error: str | None = None
-            for idx_try, (b_chars, max_it, max_txt, max_tok) in enumerate(attempts):
+            for idx_try, (b_chars, max_it, max_txt) in enumerate(attempts):
                 if run.cancel_requested:
                     return None, None, False
                 if idx_try == 1:
+                    tracker.set_reduce_plan(tracker.completed_ai_reduces + 1)
                     tracker.enter_phase(
                         "ai_reduce",
                         "Đang thử lại tổng hợp chung với dữ liệu nén gọn…",
@@ -1658,16 +1788,23 @@ class ReportService:
                         document_ids=sys_doc_ids,
                         parse=_extract_json_object,
                         accept=_accept_reduce_payload,
-                        max_tokens_override=max_tok,
                     )
                     tracker.record_ai_call(time.monotonic() - t0, kind="reduce")
                     if isinstance(outcome.content, dict):
                         return outcome.content, None, True
                     last_error = outcome.error_code
-                    # Only retry on timeout or oversized/invalid output when >1 source exists.
-                    if last_error not in {"ai_timeout", "ai_output_invalid", "ai_output_rejected"}:
+                    # Only retry on timeout/truncation or oversized output when >1 source exists.
+                    if last_error not in {
+                        "ai_timeout",
+                        "ai_output_truncated",
+                        "ai_output_invalid",
+                        "ai_output_rejected",
+                    }:
                         break
-                    if len(mapped_sources) <= 1 and last_error != "ai_timeout":
+                    if len(mapped_sources) <= 1 and last_error not in {
+                        "ai_timeout",
+                        "ai_output_truncated",
+                    }:
                         break
                 except Exception:
                     tracker.record_ai_call(time.monotonic() - t0, kind="reduce")
@@ -1711,7 +1848,6 @@ class ReportService:
                     document_ids=sys_doc_ids,
                     parse=_extract_json_object,
                     accept=_accept_reduce_payload,
-                    max_tokens_override=_REDUCE_RETRY_MAX_OUTPUT_TOKENS,
                 )
                 tracker.record_ai_call(time.monotonic() - t0, kind="reduce")
                 if isinstance(outcome.content, dict):
@@ -1728,7 +1864,7 @@ class ReportService:
         if len(partials) == 1 and not run.include_proposals:
             return partials[0], None, True
 
-        # Final merge pass over compact partial results.
+        # Final merge pass over compact partial results while preserving real source_ids.
         ai_est, _ = tracker.avg_ai_seconds()
         tracker.enter_phase(
             "ai_reduce",
@@ -1736,25 +1872,92 @@ class ReportService:
             expected_step_seconds=ai_est,
         )
         tracker.apply_to_run(run)
-        partial_as_maps = [
-            {
-                "source_id": f"group_{i}",
-                "unit_label": f"Nhóm {i}",
-                "summary": str(p.get("overview") or ""),
-                "highlights": [
-                    {
-                        "label": str(it.get("label") or sec.get("title") or ""),
-                        "text": str(it.get("text") or ""),
-                    }
-                    for sec in (p.get("sections") or [])
-                    if isinstance(sec, dict)
-                    for it in (sec.get("items") or [])[:4]
-                    if isinstance(it, dict) and it.get("text")
-                ],
-                "table": p.get("metrics_table"),
-            }
-            for i, p in enumerate(partials, start=1)
-        ]
+        valid_source_ids = {
+            str(m.get("source_id") or "") for m in mapped_sources if m.get("source_id")
+        }
+        source_text_index: dict[str, str] = {}
+        source_identity_index: dict[str, tuple[str, set[str]]] = {}
+        for m in mapped_sources:
+            sid_m = str(m.get("source_id") or "")
+            if not sid_m:
+                continue
+            unit_lbl = str(m.get("unit_label") or "")
+            # Extract clean entity name from unit_label / filename stem for citation disambiguation.
+            clean_ent = fold_text(
+                re.sub(r"\.[a-z0-9]{2,5}$", "", unit_lbl, flags=re.IGNORECASE)
+            )
+            clean_ent = re.sub(r"[_\-\s]+", " ", clean_ent).strip()
+            clean_ent = re.sub(r"\b(?:19|20)\d{2}\b", "", clean_ent).strip()
+            ent_tokens = [
+                t for t in re.findall(r"[a-z]+", clean_ent) if len(t) >= 2
+            ]
+            # Drop leading generic document-type words from filename stems (e.g. "kinh te", "bc").
+            aliases: set[str] = set()
+            if len(ent_tokens) >= 2:
+                aliases.add(" ".join(ent_tokens[-2:]))
+            if len(ent_tokens) >= 3:
+                aliases.add(" ".join(ent_tokens[-3:]))
+            if ent_tokens:
+                aliases.add("".join(t[0] for t in ent_tokens))
+            # Also capture explicit "Địa phương:" / "Đơn vị:" line if embedded in summary/text.
+            parts_m = [unit_lbl, str(m.get("summary") or "")]
+            for bkey in ("highlights", "strengths", "difficulties", "source_directions"):
+                for it in m.get(bkey) or []:
+                    if isinstance(it, dict) and it.get("text"):
+                        parts_m.append(str(it["text"]))
+            tbl_m = m.get("table")
+            if isinstance(tbl_m, dict):
+                for row_m in tbl_m.get("rows") or []:
+                    if isinstance(row_m, list):
+                        parts_m.append(" ".join(str(c) for c in row_m))
+            joined_m = "\n".join(parts_m)
+            source_text_index[sid_m] = joined_m
+            source_identity_index[sid_m] = (clean_ent, aliases)
+
+        group_source_map: dict[str, list[str]] = {}
+        partial_as_maps: list[dict[str, Any]] = []
+        for i, p in enumerate(partials, start=1):
+            batch_sids = (
+                [
+                    str(m.get("source_id") or "")
+                    for m in batches[i - 1]
+                    if m.get("source_id")
+                ]
+                if i - 1 < len(batches)
+                else list(valid_source_ids)
+            )
+            group_key = f"group_{i}"
+            group_source_map[group_key] = batch_sids
+            hl_entries: list[dict[str, Any]] = []
+            for sec in p.get("sections") or []:
+                if not isinstance(sec, dict):
+                    continue
+                for it in (sec.get("items") or [])[:4]:
+                    if not isinstance(it, dict) or not it.get("text"):
+                        continue
+                    it_sids = [
+                        str(x)
+                        for x in (it.get("source_ids") or [])
+                        if str(x) in valid_source_ids
+                    ] or batch_sids[:2]
+                    sid_tag = f" [source_ids: {', '.join(it_sids)}]" if it_sids else ""
+                    hl_entries.append(
+                        {
+                            "label": str(it.get("label") or sec.get("title") or ""),
+                            "text": f"{str(it.get('text') or '')}{sid_tag}",
+                            "source_ids": it_sids,
+                        }
+                    )
+            partial_as_maps.append(
+                {
+                    "source_id": batch_sids[0] if len(batch_sids) == 1 else group_key,
+                    "source_ids": batch_sids,
+                    "unit_label": f"Nhóm {i} ({', '.join(batch_sids[:4])})",
+                    "summary": str(p.get("overview") or ""),
+                    "highlights": hl_entries,
+                    "table": p.get("metrics_table"),
+                }
+            )
         final_msgs = _reduce_messages(
             run.prompt,
             run.include_proposals,
@@ -1762,7 +1965,7 @@ class ReportService:
             direct_answer_hint=direct_answer_hint,
             budget_chars=_REDUCE_BUDGET_CHARS,
             max_items_per_bucket=4,
-            max_text_chars=200,
+            max_text_chars=220,
         )
         t0 = time.monotonic()
         try:
@@ -1772,17 +1975,32 @@ class ReportService:
                 document_ids=sys_doc_ids,
                 parse=_extract_json_object,
                 accept=_accept_reduce_payload,
-                max_tokens_override=_REDUCE_MAX_OUTPUT_TOKENS,
             )
             tracker.record_ai_call(time.monotonic() - t0, kind="reduce")
             if isinstance(outcome.content, dict):
+                _restore_hierarchical_citations(
+                    outcome.content,
+                    group_source_map=group_source_map,
+                    valid_source_ids=valid_source_ids,
+                    source_text_index=source_text_index,
+                    source_identity_index=source_identity_index,
+                )
                 return outcome.content, None, True
         except Exception:
             tracker.record_ai_call(time.monotonic() - t0, kind="reduce")
             _LOG.warning("Final hierarchical reduce merge failed; preserving partial results")
 
-        # Keep partial AI results instead of discarding all AI work.
-        merged_partial = _merge_partial_reduces(partials, run.prompt)
+        # Keep partial AI results instead of discarding all AI work, preserving citations.
+        merged_partial = _merge_partial_reduces(
+            partials, run.prompt, direct_answer_hint=direct_answer_hint
+        )
+        _restore_hierarchical_citations(
+            merged_partial,
+            group_source_map=group_source_map,
+            valid_source_ids=valid_source_ids,
+            source_text_index=source_text_index,
+            source_identity_index=source_identity_index,
+        )
         return merged_partial, "ai_partial_reduce", True
 
     async def _execute_run(
@@ -1900,7 +2118,6 @@ class ReportService:
                             document_ids=doc_ids,
                             parse=_extract_json_object,
                             accept=_accept_map_payload,
-                            max_tokens_override=_MAP_MAX_OUTPUT_TOKENS,
                         )
                         tracker.record_ai_call(time.monotonic() - ai_t0, kind="map")
                         if isinstance(outcome.content, dict):
@@ -1977,7 +2194,9 @@ class ReportService:
                 run.completed_at = datetime.now(UTC)
                 return
 
-            extracted_facts = extract_facts_from_sources(sources, selected_by_source)
+            extracted_facts = extract_facts_from_sources(
+                sources, selected_by_source, repeated_lines=repeated_lines
+            )
             direct_preview = build_direct_answer(
                 signals=query_signals,
                 facts=extracted_facts,
@@ -2047,7 +2266,7 @@ class ReportService:
                 extracted_facts=extracted_facts,
                 ai_stats={
                     "map_succeeded": ai_map_succeeded,
-                    "map_total": 0 if skip_ai_map else primary_sources_count,
+                    "map_total": 0 if (not ai_available or skip_ai_map) else primary_sources_count,
                     "reduce_succeeded": ai_reduce_succeeded,
                     "circuit_broken": ai_circuit_open,
                 },
@@ -2242,7 +2461,9 @@ class ReportService:
                     )
 
         # Fallback: assemble sections deterministically from primary mapped sources,
-        # deduplicating identical/near-identical statements across documents.
+        # deduplicating identical/near-identical statements across documents and capping
+        # total items when many sources are combined so reports remain scannable.
+        max_fallback_per_section = 24 if len(primary_mapped) > 6 else 40
         if not sections_out:
             for key in ("highlights", "strengths", "difficulties", "source_directions"):
                 built_items = []
@@ -2284,10 +2505,6 @@ class ReportService:
                             derived_values=derived_value_tokens,
                             has_grounded_facts=has_grounded_facts,
                         )
-                        if ver_state == "checked":
-                            checked_count += 1
-                        else:
-                            needs_review_count += 1
                         built_entry: dict[str, Any] = {
                             "label": str(item.get("label") or "").strip() or None,
                             "unit": unit,
@@ -2298,6 +2515,20 @@ class ReportService:
                         }
                         dedup_index[dedup_key] = built_entry
                         built_items.append(built_entry)
+                if len(built_items) > max_fallback_per_section:
+                    built_items.sort(
+                        key=lambda it: -score_text_relevance(
+                            str(it.get("text") or ""),
+                            str(it.get("label") or ""),
+                            eff_signals,
+                        )
+                    )
+                    built_items = built_items[:max_fallback_per_section]
+                for entry in built_items:
+                    if entry["verification"] == "checked":
+                        checked_count += 1
+                    else:
+                        needs_review_count += 1
                 if built_items:
                     sections_out.append(
                         {"key": key, "title": section_titles[key], "items": built_items}
@@ -2381,7 +2612,20 @@ class ReportService:
             and isinstance(reduced.get("overview"), str)
             and reduced["overview"].strip()
         ):
-            overview = str(reduced["overview"]).strip()
+            raw_overview = str(reduced["overview"]).strip()
+            if (
+                direct_answer is not None
+                and has_grounded_facts
+                and _is_negation_claim(raw_overview)
+            ):
+                overview = direct_answer.headline
+                if model_notice is None:
+                    model_notice = (
+                        "Phần khái quát AI có khẳng định thiếu dữ liệu trái với bằng chứng nguồn; "
+                        "đã thay bằng kết luận đối chiếu trực tiếp từ nguồn."
+                    )
+            else:
+                overview = raw_overview
         else:
             overview_lines: list[str] = []
             if direct_answer is not None:
