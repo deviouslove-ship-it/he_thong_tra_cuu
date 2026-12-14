@@ -36,7 +36,7 @@ def _service(request: Request) -> ReportService:
 class DiscoverSourcesRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    q: str = Field(min_length=2, max_length=500)
+    q: str = Field(default="", max_length=1500)
     category_ids: list[UUID] = Field(default_factory=list, max_length=50)
     doc_types: list[str] = Field(default_factory=list, max_length=40)
     as_of_date: date | None = None
@@ -152,10 +152,19 @@ async def discover_report_sources(
 ) -> dict[str, Any]:
     """Find up to 20 matching authorized system documents so the user can review & tick them."""
     service = _service(request)
+    cleaned_q = body.q.strip()
+    has_filter = bool(
+        body.category_ids
+        or body.doc_types
+        or body.publication_date_from
+        or body.publication_date_to
+    )
+    if len(cleaned_q) < 2 and not has_filter:
+        raise api_error(status.HTTP_422_UNPROCESSABLE_ENTITY, "REPORT_DISCOVER_EMPTY")
     try:
         return await service.discover_sources(
             principal,
-            query=body.q.strip(),
+            query=cleaned_q,
             category_ids=body.category_ids or None,
             doc_types=body.doc_types or None,
             as_of_date=body.as_of_date,

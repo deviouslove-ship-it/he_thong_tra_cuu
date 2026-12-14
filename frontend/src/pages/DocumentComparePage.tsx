@@ -5,6 +5,7 @@ import {
   ApiRequestError,
   compareDocuments,
   getDocumentVersions,
+  listAuthorizedCategories,
   summarizeComparison,
 } from "../api/client";
 import { CompareDiffView } from "../components/CompareDiffView";
@@ -12,6 +13,7 @@ import { DocumentBrowser } from "../components/DocumentBrowser";
 import { formatStructuralKeyVi, formatVnDate } from "../components/documentDisplay";
 import { EffectivityBadges } from "../components/EffectivityBadges";
 import type {
+  AuthorizedCategory,
   ChangeSignalsView,
   CompareMode,
   ComparePreset,
@@ -94,6 +96,7 @@ function errorMessage(caught: unknown): string {
 function DocumentPicker({
   accessToken,
   label,
+  categories,
   docType,
   onDocTypeChange,
   onPick,
@@ -104,6 +107,7 @@ function DocumentPicker({
 }: {
   accessToken?: string;
   label: string;
+  categories?: AuthorizedCategory[];
   docType: string;
   onDocTypeChange: (value: string) => void;
   onPick: (document: PickedDocument) => void;
@@ -116,6 +120,7 @@ function DocumentPicker({
     <div className="compare-picker">
       <DocumentBrowser
         accessToken={accessToken}
+        categories={categories}
         docType={docType}
         docTypeLabel="Loại văn bản"
         excludedIds={excludedIds}
@@ -259,6 +264,7 @@ function buildMarkdownReport(
 
 export function DocumentComparePage({ accessToken, preset }: DocumentComparePageProps) {
   const [mode, setMode] = useState<CompareMode>(preset?.mode ?? "versions");
+  const [categories, setCategories] = useState<AuthorizedCategory[]>([]);
   const [leftPick, setLeftPick] = useState<PickedDocument>();
   const [rightPick, setRightPick] = useState<PickedDocument>();
   const [leftDocType, setLeftDocType] = useState("");
@@ -318,6 +324,24 @@ export function DocumentComparePage({ accessToken, preset }: DocumentComparePage
     compareController.current?.abort();
     aiController.current?.abort();
   }, []);
+
+  useEffect(() => {
+    if (!accessToken) {
+      setCategories([]);
+      return undefined;
+    }
+    const controller = new AbortController();
+    listAuthorizedCategories(accessToken, { signal: controller.signal })
+      .then((items) => {
+        if (!controller.signal.aborted && Array.isArray(items)) {
+          setCategories(items);
+        }
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setCategories([]);
+      });
+    return () => controller.abort();
+  }, [accessToken]);
 
   // Quick-access preset: resolve the preselected document id(s) to metadata.
   useEffect(() => {
@@ -612,6 +636,7 @@ export function DocumentComparePage({ accessToken, preset }: DocumentComparePage
           <>
             <DocumentPicker
               accessToken={accessToken}
+              categories={categories}
               docType={leftDocType}
               label="Văn bản cần so sánh phiên bản"
               onDocTypeChange={setLeftDocType}
@@ -682,6 +707,7 @@ export function DocumentComparePage({ accessToken, preset }: DocumentComparePage
           <>
             <DocumentPicker
               accessToken={accessToken}
+              categories={categories}
               docType={leftDocType}
               label="Văn bản gốc (vế A)"
               onDocTypeChange={setLeftDocType}
@@ -721,6 +747,7 @@ export function DocumentComparePage({ accessToken, preset }: DocumentComparePage
             )}
             <DocumentPicker
               accessToken={accessToken}
+              categories={categories}
               docType={rightDocType}
               label="Văn bản sửa đổi/bổ sung (vế B) — chọn thủ công"
               onDocTypeChange={setRightDocType}
@@ -735,6 +762,7 @@ export function DocumentComparePage({ accessToken, preset }: DocumentComparePage
           <div className="compare-cross-pickers">
             <DocumentPicker
               accessToken={accessToken}
+              categories={categories}
               docType={leftDocType}
               label="Văn bản vế A"
               onDocTypeChange={setLeftDocType}
@@ -743,6 +771,7 @@ export function DocumentComparePage({ accessToken, preset }: DocumentComparePage
             />
             <DocumentPicker
               accessToken={accessToken}
+              categories={categories}
               docType={rightDocType}
               label="Văn bản vế B"
               onDocTypeChange={setRightDocType}

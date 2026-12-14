@@ -219,6 +219,7 @@ export function DocumentBrowser({
     if (!accessToken || !trimmed) return;
     // L16: ignore stale responses so the same query always yields the same result
     // even when a browse-page request or an older search resolves later.
+    browseControllerRef.current?.abort();
     const seq = ++searchSeqRef.current;
     setSearching(true);
     setSearchError(undefined);

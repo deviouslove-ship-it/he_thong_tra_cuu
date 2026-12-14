@@ -3034,15 +3034,12 @@
             "title": "Publication Date To"
           },
           "q": {
-            "maxLength": 500,
-            "minLength": 2,
+            "default": "",
+            "maxLength": 1500,
             "title": "Q",
             "type": "string"
           }
         },
-        "required": [
-          "q"
-        ],
         "title": "DiscoverSourcesRequest",
         "type": "object"
       },

@@ -86,6 +86,8 @@ export function ReportSynthesisPage({ accessToken }: ReportSynthesisPageProps) {
   const [selectedCategoryIds, setSelectedCategoryIds] = useState<string[]>([]);
   const [docType, setDocType] = useState("");
   const [asOfDate, setAsOfDate] = useState("");
+  const [publicationFrom, setPublicationFrom] = useState("");
+  const [publicationTo, setPublicationTo] = useState("");
   const [includeExpired, setIncludeExpired] = useState(false);
 
   const [prompt, setPrompt] = useState("");
@@ -242,11 +244,17 @@ export function ReportSynthesisPage({ accessToken }: ReportSynthesisPageProps) {
     };
   }, [accessToken, totalSelectedSources, isOverLimit, useAi]);
 
+  const hasDiscoverFilter =
+    selectedCategoryIds.length > 0 ||
+    Boolean(docType) ||
+    Boolean(publicationFrom) ||
+    Boolean(publicationTo);
+
   const handleDiscover = async () => {
     if (!accessToken) return;
     const q = prompt.trim();
-    if (q.length < 2) {
-      setError("Hãy nhập nội dung yêu cầu tổng hợp trước khi tìm nguồn từ Kho hệ thống.");
+    if (q.length < 2 && !hasDiscoverFilter) {
+      setError("Hãy nhập yêu cầu tổng hợp hoặc chọn Danh mục / Loại văn bản / Ngày ban hành để tìm nguồn.");
       return;
     }
     setError(undefined);
@@ -257,6 +265,8 @@ export function ReportSynthesisPage({ accessToken }: ReportSynthesisPageProps) {
         category_ids: selectedCategoryIds.length ? selectedCategoryIds : undefined,
         doc_types: docType ? [docType] : undefined,
         as_of_date: asOfDate || undefined,
+        publication_date_from: publicationFrom || undefined,
+        publication_date_to: publicationTo || undefined,
         include_expired: includeExpired,
         limit: MAX_SOURCES,
       });
@@ -587,7 +597,7 @@ export function ReportSynthesisPage({ accessToken }: ReportSynthesisPageProps) {
                   <h2>Kho hệ thống</h2>
                   <button
                     className="secondary-button"
-                    disabled={discoverBusy || !accessToken || prompt.trim().length < 2}
+                    disabled={discoverBusy || !accessToken || (prompt.trim().length < 2 && !hasDiscoverFilter)}
                     onClick={() => void handleDiscover()}
                     type="button"
                   >
@@ -643,6 +653,22 @@ export function ReportSynthesisPage({ accessToken }: ReportSynthesisPageProps) {
                       onChange={(event) => setAsOfDate(event.target.value)}
                       type="date"
                       value={asOfDate}
+                    />
+                  </label>
+                  <label className="field-label">
+                    Ban hành từ ngày
+                    <input
+                      onChange={(event) => setPublicationFrom(event.target.value)}
+                      type="date"
+                      value={publicationFrom}
+                    />
+                  </label>
+                  <label className="field-label">
+                    Ban hành đến ngày
+                    <input
+                      onChange={(event) => setPublicationTo(event.target.value)}
+                      type="date"
+                      value={publicationTo}
                     />
                   </label>
                 </div>
@@ -701,7 +727,11 @@ export function ReportSynthesisPage({ accessToken }: ReportSynthesisPageProps) {
                             </strong>
                             <span>{doc.title}</span>
                             <small>
-                              {[doc.issuing_body, doc.publication_date, `${doc.matched_clauses} mục khớp`]
+                              {[
+                                doc.issuing_body,
+                                doc.publication_date,
+                                doc.matched_clauses > 0 ? `${doc.matched_clauses} mục khớp` : null,
+                              ]
                                 .filter(Boolean)
                                 .join(" · ")}
                             </small>

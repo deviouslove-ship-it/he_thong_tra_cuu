@@ -88,6 +88,8 @@ async def browse_authorized_documents(
     offset: int = 0,
     include_expired: bool = False,
     as_of_date: date | None = None,
+    publication_date_from: date | None = None,
+    publication_date_to: date | None = None,
 ) -> dict[str, Any]:
     """List authorized approved documents with instant metadata/content search and paging."""
 
@@ -138,16 +140,21 @@ async def browse_authorized_documents(
                 OR ($5::text IS NOT NULL AND {num_key} LIKE $5 ESCAPE '\\')
               )
           AND ($6::date IS NOT NULL)
+          AND ($7::date IS NULL OR dv.publication_date >= $7::date)
+          AND ($8::date IS NULL OR dv.publication_date <= $8::date)
           {expired_filter_meta}
     """
 
     async with pool.acquire() as conn, conn.transaction():
-        await set_user_security_context(conn, principal.id)
+        await set_user_security_context(
+            conn, principal.id, clearance_rank=principal.clearance_rank
+        )
         total = int(
             await conn.fetchval(
                 f"""SELECT count(*)
                     FROM documents d
                     JOIN ({ALLOWED_DOCUMENTS_SQL}) allowed ON allowed.document_id = d.id
+                    {_LATEST_APPROVED_VERSION}
                     {where_sql}""",
                 cat_param,
                 type_param,
@@ -155,6 +162,8 @@ async def browse_authorized_documents(
                 like_folded,
                 canon_like,
                 as_of,
+                publication_date_from,
+                publication_date_to,
             )
             or 0
         )
@@ -168,14 +177,16 @@ async def browse_authorized_documents(
                       ))
                   AND ($2::text[] IS NULL OR d.doc_type = ANY($2::text[]))
                   AND ($4::date IS NOT NULL)
+                  AND ($5::date IS NULL OR dv.publication_date >= $5::date)
+                  AND ($6::date IS NULL OR dv.publication_date <= $6::date)
                   {expired_filter_fts}
                   AND EXISTS (
                         SELECT 1
                         FROM document_nodes n
-                        JOIN document_versions dv ON dv.id = n.document_version_id
+                        JOIN document_versions dv_n ON dv_n.id = n.document_version_id
                         WHERE n.document_id = d.id
-                          AND dv.review_status = 'approved'
-                          AND dv.retired_at IS NULL
+                          AND dv_n.review_status = 'approved'
+                          AND dv_n.retired_at IS NULL
                           AND n.review_status = 'approved'
                           AND to_tsvector('simple'::regconfig, n.text_folded)
                               @@ plainto_tsquery('simple'::regconfig, $3::text)
@@ -186,11 +197,14 @@ async def browse_authorized_documents(
                     f"""SELECT count(*)
                         FROM documents d
                         JOIN ({ALLOWED_DOCUMENTS_SQL}) allowed ON allowed.document_id = d.id
+                        {_LATEST_APPROVED_VERSION}
                         {fts_where}""",
                     cat_param,
                     type_param,
                     folded_q,
                     as_of,
+                    publication_date_from,
+                    publication_date_to,
                 )
                 or 0
             )
@@ -212,11 +226,13 @@ async def browse_authorized_documents(
                     {fts_where}
                     ORDER BY dv.publication_date DESC NULLS LAST,
                              d.created_at DESC, d.id ASC
-                    LIMIT $5 OFFSET $6""",
+                    LIMIT $7 OFFSET $8""",
                 cat_param,
                 type_param,
                 folded_q,
                 as_of,
+                publication_date_from,
+                publication_date_to,
                 safe_limit,
                 safe_offset,
             )
@@ -244,13 +260,15 @@ async def browse_authorized_documents(
                     dv.publication_date DESC NULLS LAST,
                     d.created_at DESC,
                     d.id ASC
-                LIMIT $7 OFFSET $8""",
+                LIMIT $9 OFFSET $10""",
             cat_param,
             type_param,
             like_raw,
             like_folded,
             canon_like,
             as_of,
+            publication_date_from,
+            publication_date_to,
             safe_limit,
             safe_offset,
         )

@@ -14,7 +14,9 @@ from typing import Any, Literal
 from uuid import UUID
 
 from ..auth_acl.policy import Principal
+from ..documents.browse import browse_authorized_documents
 from ..documents.doc_types import DOC_TYPE_LABELS
+from ..effectivity.store import DOC_NOT_EXPIRED_SQL
 from ..storage.comprehensive import ComprehensiveRequest, ComprehensiveSearch
 from ..storage.security_context import set_user_security_context
 from ..synthesis.checks import has_valid_vietnamese_diacritics
@@ -1390,13 +1392,56 @@ class ReportService:
         include_expired: bool = False,
         limit: int = MAX_REPORT_SOURCES,
     ) -> dict[str, Any]:
-        if self.comprehensive_search is None:
+        if self.comprehensive_search is None and self.pool is None:
             raise ReportServiceError("DATABASE_NOT_CONFIGURED", 503)
         effective_limit = max(1, min(limit, MAX_REPORT_SOURCES))
+        q_clean = (query or "").strip()
+
+        def _browse_to_item(doc: dict[str, Any]) -> dict[str, Any]:
+            dt = str(doc.get("doc_type") or "")
+            return {
+                "document_id": doc["id"],
+                "document_number": doc.get("document_number"),
+                "title": doc.get("title") or "",
+                "doc_type": dt or None,
+                "doc_type_label": DOC_TYPE_LABELS.get(dt, "Văn bản"),
+                "issuing_body": doc.get("issuing_body"),
+                "publication_date": doc.get("publication_date"),
+                "classification_level": doc.get("classification_level", "THUONG"),
+                "classification_rank": int(doc.get("classification_rank") or 0),
+                "matched_clauses": 0,
+                "snippet": "",
+            }
+
+        # Filter-only browse (when user picked category/doc_type/date without typing a prompt).
+        if len(q_clean) < 2:
+            if self.pool is None:
+                raise ReportServiceError("DATABASE_NOT_CONFIGURED", 503)
+            browsed = await browse_authorized_documents(
+                self.pool,
+                principal,
+                category_ids=category_ids or (),
+                doc_types=doc_types or (),
+                limit=effective_limit,
+                include_expired=include_expired,
+                as_of_date=as_of_date,
+                publication_date_from=publication_date_from,
+                publication_date_to=publication_date_to,
+            )
+            items = [_browse_to_item(d) for d in browsed.get("items", [])]
+            return {
+                "query": q_clean,
+                "understood": None,
+                "total_found": int(browsed.get("total") or len(items)),
+                "items": items,
+            }
+
+        if self.comprehensive_search is None:
+            raise ReportServiceError("DATABASE_NOT_CONFIGURED", 503)
         result_set = await self.comprehensive_search.run(
             UUID(principal.id),
             ComprehensiveRequest(
-                query=query,
+                query=q_clean[:500],
                 category_ids=category_ids or None,
                 doc_types=doc_types or None,
                 as_of_date=as_of_date,
@@ -1417,8 +1462,11 @@ class ReportService:
             clauses_per_document=2,
             tiers=("direct", "related", "weak"),
         )
-        items: list[dict[str, Any]] = []
+        items = []
+        seen_ids: set[str] = set()
         for doc in paged.get("documents", []):
+            doc_id_str = str(doc["document_id"])
+            seen_ids.add(doc_id_str)
             clauses = doc.get("clauses") or []
             snippet = ""
             if clauses:
@@ -1426,7 +1474,7 @@ class ReportService:
                 snippet = str(excerpt.get("text") or "")[:200]
             items.append(
                 {
-                    "document_id": doc["document_id"],
+                    "document_id": doc_id_str,
                     "document_number": doc.get("document_number"),
                     "title": doc.get("title") or "",
                     "doc_type": doc.get("doc_type"),
@@ -1440,10 +1488,75 @@ class ReportService:
                     "snippet": snippet,
                 }
             )
+        total_found = int((paged.get("totals") or {}).get("documents") or len(items))
+
+        # Multi-entity synthesis prompts (e.g. "So sánh Bắc Ninh và TP.HCM năm 2025...")
+        # often return only 0-1 docs under strict AND-clause search because no single
+        # document mentions every entity simultaneously. Augment strictly within the
+        # SAME authorized filter scope using acronym-aware signal relevance.
+        if (
+            self.pool is not None
+            and len(items) < effective_limit
+            and (len(items) < 2 or len(q_clean) >= 45)
+        ):
+            browsed = await browse_authorized_documents(
+                self.pool,
+                principal,
+                category_ids=category_ids or (),
+                doc_types=doc_types or (),
+                limit=100,
+                include_expired=include_expired,
+                as_of_date=as_of_date,
+                publication_date_from=publication_date_from,
+                publication_date_to=publication_date_to,
+            )
+            signals = extract_query_signals(q_clean)
+            folded_prompt = signals.folded
+            prompt_compact = re.sub(r"[^0-9a-z]+", "", folded_prompt)
+            scored_extras: list[tuple[float, dict[str, Any]]] = []
+            for raw_doc in browsed.get("items", []):
+                did = str(raw_doc["id"])
+                if did in seen_ids:
+                    continue
+                title_s = str(raw_doc.get("title") or "")
+                body_s = str(raw_doc.get("issuing_body") or "")
+                num_s = str(raw_doc.get("document_number") or "")
+                pub_s = str(raw_doc.get("publication_date") or "")
+                meta_text = f"{title_s} {body_s} {num_s} {pub_s}"
+                sc = score_text_relevance(meta_text, title_s, signals)
+                # Acronym & entity match (e.g. "Thành phố Hồ Chí Minh" <-> "TP.HCM").
+                if body_s:
+                    f_body = fold_text(body_s)
+                    words = [w for w in re.findall(r"[0-9a-z]+", f_body) if w]
+                    if len(words) >= 2:
+                        abbr = "".join(w[0] for w in words)
+                        collapsed = "".join(words)
+                        if (
+                            (len(abbr) >= 3 and abbr in prompt_compact)
+                            or (len(collapsed) >= 4 and collapsed in prompt_compact)
+                        ):
+                            sc += 12.0
+                        # Also match "TP <initials>" like "tphcm" from "thanh pho ho chi minh"
+                        if words[:2] == ["thanh", "pho"] and len(words) >= 3:
+                            tp_abbr = "tp" + "".join(w[0] for w in words[2:])
+                            if tp_abbr in prompt_compact:
+                                sc += 14.0
+                if sc >= 4.0:
+                    scored_extras.append((sc, raw_doc))
+            scored_extras.sort(key=lambda pair: -pair[0])
+            for _, raw_doc in scored_extras:
+                if len(items) >= effective_limit:
+                    break
+                did = str(raw_doc["id"])
+                if did not in seen_ids:
+                    seen_ids.add(did)
+                    items.append(_browse_to_item(raw_doc))
+            total_found = max(total_found, len(items))
+
         return {
-            "query": query,
+            "query": q_clean,
             "understood": (paged.get("summary") or {}).get("understood"),
-            "total_found": int((paged.get("totals") or {}).get("documents") or len(items)),
+            "total_found": total_found,
             "items": items,
         }
 
@@ -1467,7 +1580,7 @@ class ReportService:
                 conn, principal.id, clearance_rank=principal.clearance_rank
             )
             doc_rows = await conn.fetch(
-                """
+                f"""
                 SELECT d.id AS document_id,
                        d.document_number,
                        d.title,
@@ -1495,6 +1608,7 @@ class ReportService:
                   AND d.deleted_at IS NULL
                   AND d.suspended_at IS NULL
                   AND d.classification_rank <= $3::int
+                  AND ($4::boolean OR {DOC_NOT_EXPIRED_SQL.format(doc_id="d.id", as_of="$2")})
                 """,
                 unique_ids,
                 as_of_date,

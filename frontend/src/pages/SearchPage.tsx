@@ -545,7 +545,19 @@ export function SearchPage({
               <label className="checkbox-inline">
                 <input
                   checked={form.includeExpired}
-                  onChange={(event) => update({ includeExpired: event.target.checked })}
+                  onChange={(event) => {
+                    const checked = event.target.checked;
+                    update({
+                      includeExpired: checked,
+                      display: checked
+                        ? form.display === "default"
+                          ? "all"
+                          : form.display
+                        : form.display === "all"
+                          ? "default"
+                          : form.display,
+                    });
+                  }}
                   type="checkbox"
                 />
                 <span>Bao gồm văn bản đã hết hiệu lực</span>
