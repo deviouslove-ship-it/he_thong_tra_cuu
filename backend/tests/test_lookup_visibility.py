@@ -103,6 +103,20 @@ async def test_suspended_document_cannot_replay_cached_search_or_synthesis(
         assert initial.json()["totals"]["documents"] == 1
         assert initial.headers["cache-control"] == "no-store"
         result = initial.json()["result_set_id"]
+        listing = f"{base}/search/comprehensive/{result}"
+        initial_page = (await client.get(listing)).json()
+        effect = initial_page["items"][0]["effectivity"]
+        filters = {"status": effect["status"], "verification": effect["verification"]}
+        page = await client.get(listing, params={**filters, "view": "documents"})
+        assert page.status_code == 200 and page.json()["total_documents"] == 1
+        assert page.json()["documents"][0]["document_id"] == str(document)
+        for mismatch in (
+            {"status": "replaced" if effect["status"] != "replaced" else "active"},
+            {"verification": "verified" if effect["verification"] != "verified" else "unverified"},
+        ):
+            filtered = await client.get(listing, params={**filters, **mismatch})
+            assert filtered.status_code == 200 and filtered.json()["total_items"] == 0
+            assert sum(filtered.json()["tiers"].values()) == 0
         assert (await client.get(f"{base}/citations/ev_{node}")).status_code == 200
         assert (await client.get(f"{base}/effectivity/documents/{document}")).status_code == 200
         for only_relevant in (False, True):

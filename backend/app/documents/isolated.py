@@ -12,7 +12,7 @@ from typing import Any
 
 from .native_pdf import CharacterBox, ExtractedPage, sha256_file
 from .ocr_ai import DEFAULT_RENDER_DPI, DEFAULT_RENDER_MAX_BYTES, DEFAULT_RENDER_MAX_EDGE
-from .provenance import save_immutable_pdf
+from .provenance import save_immutable_pdf, sha256_bytes
 
 _MAX_RESULT_BYTES = 64 * 1024 * 1024
 
@@ -55,6 +55,32 @@ def extract_isolated(
             )}) for page in result["pages"]
         ]
         return pages, source.sha256
+
+
+def extract_report_pdf(
+    content: bytes, *, max_pages: int, timeout_seconds: float = 45,
+) -> list[ExtractedPage]:
+    """Use only pipes for personal uploads, keeping native parsing out of the API."""
+    try:
+        completed = subprocess.run(
+            [sys.executable, "-m", "app.documents.pdf_worker", "report", "-",
+             str(max_pages), "native"],
+            input=content, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+            cwd=Path(__file__).resolve().parents[2], timeout=timeout_seconds, check=False,
+            creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise ValueError("PDF_PARSE_TIMEOUT") from exc
+    except OSError as exc:
+        raise ValueError("PDF_PARSE_FAILED") from exc
+    if completed.returncode != 0 or not completed.stdout:
+        raise ValueError("PDF_PARSE_FAILED")
+    result = json.loads(completed.stdout)
+    if "error" in result:
+        raise ValueError(result["error"])
+    if result["sha256"] != sha256_bytes(content):
+        raise ValueError("PDF_HASH_CHANGED")
+    return [ExtractedPage(**{**page, "character_boxes": ()}) for page in result["pages"]]
 
 
 def render_page_isolated(

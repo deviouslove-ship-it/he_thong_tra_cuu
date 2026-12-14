@@ -28,13 +28,12 @@ from ..auth_acl.classification import level_of
 from ..effectivity.store import clause_view
 from ..storage.comprehensive import _HYDRATE_SQL, ResultSet
 from ..storage.lookup_visibility import lookup_revision
-from ..storage.query_intent import extract_query_intent
 from ..storage.relevance import analyze_terms, word_plan
 from ..storage.search import SearchQueryError
 from ..storage.security_context import set_user_security_context
 from . import focused
 from .checks import _quote_ok, check_point, strip_ocr_noise
-from .focus import analyze_question
+from .evidence_check import EvidenceCheck
 from .labels import ensure_labels_pooled, labels_for
 
 DEFAULT_SETTINGS = {"max_evidence_per_batch": 12, "token_budget": 12000,
@@ -338,13 +337,15 @@ class SynthesisService:
         self, principal_id: UUID, result_set: ResultSet, max_per_batch: int,
     ) -> focused.FocusPlan:
         search = self.retrieval.comprehensive
-        focus = analyze_question(result_set.query)
-        intent = extract_query_intent(result_set.query)
+        check = EvidenceCheck.for_question(result_set.query)
+        focus = check.focus
+        intent = check.plan.intent
         window = [item for item in result_set.candidates
                   if item.tier in ("direct", "related")][:FOCUS_WINDOW]
         rows = await search.hydrate(principal_id, result_set, window)
         items = [(search.item_view(result_set, item, rows[item.node_id], position), item.ranks)
                  for position, item in enumerate(window, start=1) if item.node_id in rows]
+        items = [(view, ranks) for view, ranks in items if check.supports(view)]
         subject_source = (
             intent.cleaned_query
             if intent.has_structural_filter

@@ -81,10 +81,11 @@ def main() -> None:
         Path(output_meta).write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
         return
 
+    in_memory = sys.argv[1] == "report"
     source, output, max_pages, mode = sys.argv[1:]
     try:
         pages, digest = extract_native_pdf(
-            Path(source), max_pages=int(max_pages),
+            sys.stdin.buffer.read() if in_memory else Path(source), max_pages=int(max_pages),
             ocr_engine=configured_ocr_engine() if mode == "ocr" else None,
         )
         # Character boxes are only needed for the quality check done above; they are
@@ -97,7 +98,13 @@ def main() -> None:
         result = {"error": code if code in {
             "PDF_PAGE_LIMIT_EXCEEDED", "PDF_RESOURCE_LIMIT_EXCEEDED"
         } else "PDF_PARSE_FAILED"}
-    Path(output).write_text(json.dumps(result, ensure_ascii=False), encoding="utf-8")
+    if in_memory:
+        payload = json.dumps(result, ensure_ascii=False).encode("utf-8")
+        if len(payload) > 64 * 1024 * 1024:
+            payload = b'{"error":"PDF_RESOURCE_LIMIT_EXCEEDED"}'
+        sys.stdout.buffer.write(payload)
+    else:
+        Path(output).write_text(json.dumps(result, ensure_ascii=False), encoding="utf-8")
 
 
 if __name__ == "__main__":

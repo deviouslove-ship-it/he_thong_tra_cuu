@@ -1,6 +1,6 @@
 # Runbook — Tìm kiếm văn bản và truy xuất căn cứ cho chat
 
-Cập nhật 10/12/2026 (baseline Search v1 ngày 05/11/2026, đồng bộ cấu hình & schema `0001`–`0031`). Áp dụng cho `GET /api/v1/search`, `GET /api/v1/search/approximate`, `POST /api/v1/search/comprehensive`, trang “Tìm kiếm văn bản” và bước truy xuất căn cứ của chat. Các bất biến kiến trúc được kiểm tra tự động qua `scripts/validate_architecture_invariants.py`.
+Cập nhật 14/12/2026 (baseline Search v1 ngày 05/11/2026, đồng bộ cấu hình & schema `0001`–`0031`). Áp dụng cho `GET /api/v1/search`, `GET /api/v1/search/approximate`, `POST /api/v1/search/comprehensive`, trang “Tìm kiếm văn bản” truy xuất căn cứ của chat và tìm nguồn báo cáo. Các bất biến kiến trúc được kiểm tra tự động qua `scripts/validate_architecture_invariants.py`.
 
 ## 1. Điều kiện tiên quyết
 
@@ -33,7 +33,7 @@ SELECT indexname FROM pg_indexes WHERE tablename = 'document_nodes';
 | `EVIDENCE_SEARCH_QUEUE_WAIT_SECONDS` | `3.0` | ≥ 0 | Thời gian chờ hàng đợi tối đa trước khi trả `SEARCH_BUSY` (`429`) |
 | `EVIDENCE_SEARCH_RATE_PER_MINUTE` | `30` | 1–600 | Lượt tìm kiếm/phút/người dùng (dùng chung toàn cụm khi cấu hình `EVIDENCE_STATE_STORE_URL`) |
 | `EVIDENCE_SEARCH_MAX_PAGE_DEPTH` | `1000` | 50–10000 | `page × page_size` tối đa |
-| `EVIDENCE_AI_EXPAND_ON_SEARCH` | `false` | `true`/`false` | Mặc định tắt tự gọi LLM mở rộng truy vấn (chỉ dùng từ điển `concept_terms` đã duyệt); người dùng có thể bật theo từng lượt tìm |
+| `EVIDENCE_AI_EXPAND_ON_SEARCH` | `false` | `true`/`false` | Mặc định tắt mở rộng truy vấn bằng mô hình. Các khái niệm đã duyệt vẫn dùng được. Có thể bật AI cho từng lượt tìm theo nghĩa. |
 | `EVIDENCE_CHAT_RERANK_ENABLED` | `false` | `true`/`false` | Bật/tắt rerank cross-encoder cho truy xuất chat (khuyến nghị bật trên GPU sản xuất) |
 | `EVIDENCE_EMBED_TEXT_CHARS` | `2000` | ≥ 200 | Số ký tự tối đa đưa vào embedding mỗi khoản (kèm đường dẫn Chương/Mục/Điều) |
 | `EVIDENCE_STATE_STORE_URL` | rỗng (RAM) | `redis://...` | Tùy chọn Valkey/Redis **RAM-only** (`save ""`, `appendonly no`) chia sẻ rate limit toàn cụm giữa nhiều worker (`ResultSetStore`, phiên chat và tổng hợp giữ trong RAM từng worker kết hợp sticky cookie ở reverse proxy) |
@@ -74,6 +74,14 @@ Giới hạn và cơ chế trong mã:
   không dấu), tiêu đề văn bản; kênh “một trong các từ” và nhãn bản ghi cũ chỉ chạy khi thiếu.
 - Cụm nghi vấn phổ quát (“là gì”, “như thế nào”, “bao nhiêu phần trăm”, “bao lâu”…) được loại khi tách cụm trong `relevance.py`, đồng thời giữ nguyên từ ghép tiếng Việt (không cắt cứng trên `"không"`, `"bị"`, `"cho"`); phần Điều/khoản/điểm và số hiệu được tách khỏi từ khóa khi đã có kênh riêng.
 - Trích đoạn tóm tắt (`chat_answer.py`) nhận diện cả tỷ lệ `%` nguyên và thập phân, ưu tiên số liệu gắn với chủ thể câu hỏi, chỉ trượt cửa sổ số liệu khi câu hỏi hỏi số liệu, ưu tiên điều hiệu lực/thay thế khi hỏi về hiệu lực, lọc dòng chấm biểu mẫu và chỉ bật cảnh báo *"chưa xác minh hiệu lực"* với 11 loại văn bản quy phạm. Mặc định (`include_expired=false`) loại văn bản `repealed`/`replaced` và ẩn điều khoản `repealed` trong văn bản hết hiệu lực một phần, đồng thời giữ văn bản `suspended` có nhãn cảnh báo rõ và xếp sau văn bản còn hiệu lực; khi người dùng bật `include_expired=true`, văn bản hết hiệu lực được đưa vào truy xuất và gắn nhãn rõ.
+
+### 3.3. Kiểm tra câu trả lời và nguồn báo cáo
+
+- Khi người dùng nêu số hiệu, kiểm tra đúng văn bản đích. Khi hỏi theo kỳ, đối chiếu kỳ dữ liệu trong tiêu đề hoặc nội dung riêng với ngày ban hành. Khi hỏi “mới nhất”, ghi lại phạm vi lọc và đối chiếu thứ tự ngày ban hành trước khi kết luận.
+- Đối chiếu nội dung được dùng trong câu trả lời với đoạn trực tiếp. Từ khóa hoặc tỷ lệ xuất hiện trong hai câu khác nghĩa có thể chỉ là thông tin liên quan. Xem `backend/app/synthesis/evidence_check.py` và `backend/app/workflow/chat_answer.py`.
+- `POST /api/v1/reports/discover` nhận `q` từ 2 ký tự hoặc một trong các trường `category_ids`, `doc_types`, `publication_date_from`, `publication_date_to`. Chỉ gửi `as_of_date` hoặc `include_expired` khi thiếu cả câu hỏi và bộ lọc trên sẽ gặp `422 REPORT_DISCOVER_EMPTY`.
+- So sánh `total_found`, số phần tử `items`, thông báo `notice` và số ô được chọn. `limit` mặc định 20, tối đa 100. Giao diện yêu cầu 100 nhưng chỉ cho chạy với 1–20 nguồn kể cả tệp tạm. Chưa tự tích nguồn có thể do thiếu chỉ tiêu, thiếu đơn vị, kết quả bị giới hạn hoặc vượt số chỗ còn lại.
+- Thử câu có tên đầy đủ, tên viết tắt, nhiều địa phương và kỳ không có dữ liệu. Với `POST /api/v1/reports/runs`, kiểm tra riêng phạm vi, đơn vị và dữ liệu xấp xỉ. Xem [bộ 15 ca và bằng chứng](KET_QUA_TRUY_VAN_VA_CAN_CU_20261214.md).
 
 ## 4. Vận hành
 
@@ -160,14 +168,12 @@ $env:PYTHONPATH = "$repo\backend"
 $env:EVIDENCE_TEST_DATABASE_URL = "postgresql://evidence_dev_admin:<password>@127.0.0.1:55432/postgres"
 backend\.venv\Scripts\python.exe -m pytest backend/tests -q
 
-npm.cmd --prefix frontend test
-npm.cmd --prefix frontend run build
-& $node $pnpm --dir frontend lint
+pnpm --dir frontend lint
+pnpm --dir frontend test
+pnpm --dir frontend build
 ```
 
-Test PostgreSQL tạo schema tạm rồi xóa; không ghi vào dữ liệu nghiệp vụ. CI phải đặt
-`EVIDENCE_TEST_DATABASE_URL`; thiếu DSN thì `verify.ps1`/conftest dừng. Browser E2E (fixture
-API): `$env:CHROME_PATH="<chrome.exe>"` rồi `pnpm --dir frontend run e2e:search`.
+Kiểm thử PostgreSQL tạo rồi xóa lược đồ tạm. CI yêu cầu `EVIDENCE_TEST_DATABASE_URL`. Khi chạy cục bộ thiếu biến này, hãy đọc số bài bỏ qua. Dùng `Kiem-tra-hoi-dap.bat` để kiểm tra cục bộ hoặc `scripts/verify.ps1` khi có cơ sở dữ liệu kiểm thử. Để kiểm tra giao diện với API mô phỏng, đặt `$env:CHROME_PATH="<chrome.exe>"` rồi chạy `pnpm --dir frontend run e2e:search`.
 
 ## 7. Đánh giá chất lượng
 

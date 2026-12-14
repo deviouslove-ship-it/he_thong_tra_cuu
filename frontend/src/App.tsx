@@ -237,6 +237,7 @@ export default function App() {
   }, []);
 
   const loggingOutRef = useRef(false);
+  const isLoggingOut = useCallback(() => loggingOutRef.current, []);
 
   const handleUnauthorized = useCallback((code?: string) => {
     if (loggingOutRef.current) return;
@@ -1001,6 +1002,7 @@ export default function App() {
               <div className="user-view" hidden={userView !== "chat"}>
                 <EvidenceChat
                   accessToken={session?.accessToken}
+                  isLoggingOut={isLoggingOut}
                   onViewAllResults={openSearch}
                 />
               </div>
@@ -1051,7 +1053,7 @@ export default function App() {
 
         <footer className="app-footer">
           <div>© 2026 Tuấn Anh. Phát hành theo giấy phép Apache-2.0.</div>
-          <div className="app-footer-version">Phiên bản 1.8.3 (09/12/2026)</div>
+          <div className="app-footer-version">Phiên bản 1.8.5 (14/12/2026)</div>
         </footer>
       </div>
     </div>

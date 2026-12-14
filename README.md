@@ -1,11 +1,15 @@
 # Hệ thống tra cứu, tổng hợp và phân tích
 
 **Ngôn ngữ / Language:** Tiếng Việt · [English](README.en.md)  
-**Phiên bản:** `1.8.3 (10/12/2026)` · `© 2026 Tuấn Anh. Phát hành theo giấy phép Apache-2.0.`
+**Phiên bản hiển thị** `1.8.5 (14/12/2026)` · `© 2026 Tuấn Anh. Phát hành theo giấy phép Apache-2.0.`
 
 Nền tảng tổng hợp dữ liệu, đối chiếu quy định, rà soát mâu thuẫn và kiểm chứng tính thống nhất của văn bản bằng tiếng Việt, có căn cứ nguồn. Một backend FastAPI, một PostgreSQL và một kho tài liệu bất biến theo SHA-256 phục vụ hoàn toàn qua trình duyệt web gồm **User Portal** (hỏi đáp, tìm kiếm văn bản, so sánh văn bản, rà soát mâu thuẫn, tổng hợp & báo cáo) và **Admin Portal** (đã gỡ bỏ hoàn toàn bản desktop Windows Tauri). Mọi xử lý AI đều chạy **cục bộ / mạng nội bộ LAN (`LOCAL`)**; triển khai mạng LAN **bắt buộc HTTPS (TLS 1.2+)**.
 
 ## Chạy cục bộ
+
+Để dùng bản web đã dựng trong `frontend/dist`, mở PowerShell tại thư mục dự án, chạy `.\ung-dung-test.ps1 -Action start`, rồi mở [ứng dụng thử nghiệm](http://127.0.0.1:8000/). Dùng `-Action status` để kiểm tra, `-Action stop` để dừng hoặc `-Action restart` để nạp lại backend sau khi sửa Python. Nếu chỉ đổi gói web, tải lại trang.
+
+### Môi trường phát triển với máy chủ web riêng
 
 Công cụ, runtime và dữ liệu dev nằm dưới `E:\Programs\EvidenceRAG` (truyền qua
 `-ProgramsRoot` hoặc `EVIDENCE_PROGRAMS_ROOT`).
@@ -117,13 +121,8 @@ quyền hay trạng thái duyệt.
   cung cấp diff xác định và tín hiệu quy phạm (số liệu, thời hạn, mức phạt, nghĩa vụ/cấm đoán),
   xem song song hoặc gộp dòng, mở tệp gốc theo trang (`GET /api/v1/compare/nodes/{node_id}/original`),
   xuất báo cáo Markdown và tóm tắt AI tùy chọn có kiểm tra căn cứ (`POST /api/v1/compare/summarize`).
-- **Rà soát mâu thuẫn, chồng chéo & thứ bậc hiệu lực**: quét trực tiếp 2–20 văn bản hoặc 1 danh mục
-  được cấp quyền; phát hiện trái ngược tiềm ẩn, chồng chéo, ngoại lệ/chi tiết hóa và quan hệ sửa
-  đổi đã ghi nhận; đánh giá thứ bậc hiệu lực tham khảo từ bảng quy tắc `legal_authority_rules`
-  (36 quy tắc VBQPPL & hành chính mặc định từ `0018` + `0029`, và quy tắc cơ quan nội bộ) kèm giải thích *lex superior / posterior /
-  specialis*; tùy chọn phân tích AI chạy nền theo hàng đợi (`ConflictScanWorker`) qua mô hình AI cục bộ / LAN đã phân công. Mọi phát hiện đều mang tính gợi ý tham khảo và
-  cần chuyên viên thẩm định.
-- **Tổng hợp & Báo cáo**: lập báo cáo tổng hợp chi tiết từ tối đa **20 tài liệu/lượt** theo 3 chế độ nguồn (*Chỉ Kho hệ thống*, *Kết hợp Kho + Tệp cá nhân*, hoặc *Chỉ tệp máy tính*; đồng bộ tùy chọn `include_expired` giữa bước tìm nguồn và chạy tổng hợp). Hỗ trợ tải tệp cá nhân tạm (**PDF, DOCX, DOC, TXT, XLSX, CSV**, làm sạch ký tự đặc biệt PUA/đầu-chân trang lặp đa trang/đánh số trang, nối dòng theo cấu trúc PDF và gom đề mục DOCX, giữ nguyên cấu trúc bảng số liệu sang Markdown, quét chặn nội dung chủ động PDF) lưu hoàn toàn trong RAM theo phiên/tài khoản (TTL 60 phút, tự xóa khi đăng xuất, tuyệt đối không ghi vào kho chung). Chạy nền Map–Reduce 2 tầng có thanh tiến độ, nút Dừng và cầu chì ngắt mạch sau 2 lượt AI quá thời gian liên tiếp (tự chuyển hoàn tất bằng tổng hợp xác định đa nguồn không treo, hiển thị rõ huy hiệu trạng thái AI `ai_stats`); khử trùng lặp ý giữa nhiều văn bản, gom nguồn theo tiêu đề `[n]` kèm trích trang gọn không lặp nguồn, hậu kiểm số liệu chính xác theo ranh giới chữ số (không gán nguồn giả cho ý chưa đối chiếu), tách biệt rõ phần **Tổng hợp có căn cứ** (kèm bảng số liệu & trích dẫn nguồn) với khối **Đề xuất phương án giải quyết (AI tham khảo)**, hỗ trợ xem trên web và sao chép 1 chạm.
+- **Rà soát mâu thuẫn và thứ bậc hiệu lực** cho phép chọn trực tiếp 2–20 văn bản, tìm nhanh theo chủ đề hoặc quét một danh mục được phép. Nếu danh mục vượt 20 văn bản, thu hẹp danh sách trước khi quét. Kết quả gồm các điểm có thể trái ngược, chồng chéo, ngoại lệ và quan hệ sửa đổi đã ghi nhận. Chuyên viên thẩm định đánh giá thứ bậc và đề xuất trước khi thay đổi hiệu lực.
+- **Tổng hợp & Báo cáo** có ba chế độ nguồn **Kết hợp**, **Kho hệ thống** và **Tệp máy tính**. Có thể lọc thuần theo danh mục, loại văn bản hoặc ngày ban hành. Giao diện yêu cầu tối đa 100 kết quả tìm nguồn. Mỗi lượt tổng hợp dùng 1–20 nguồn. Chọn **Trích xuất nhanh** hoặc **AI cục bộ**, kiểm tra phạm vi số liệu, đơn vị và trích dẫn trước khi dùng. Xem [hướng dẫn thao tác](docs/HUONG_DAN_SU_DUNG_VA_CAU_HINH_AI.md#tổng-hợp--báo-cáo).
 - **Admin Portal**: [Quản lý văn bản](docs/HUONG_DAN_SU_DUNG_VA_CAU_HINH_AI.md#quản-lý-văn-bản)
   hỗ trợ tìm/lọc, chi tiết, lịch sử phiên bản, sửa OCR, tạm ngừng và xóa mềm theo quyền.
   Cổng quản trị còn có tài liệu & duyệt nguồn (31 loại văn bản chuẩn Việt Nam gồm đủ nhóm quy phạm và hành chính/Đảng như Hiến pháp, Lệnh, Nghị quyết liên tịch, Công điện, Kết luận, Quy định, Quy chế, Chương trình, Đề án, Kế hoạch, Báo cáo, Tờ trình, Thông báo, Hướng dẫn, Biên bản; hỗ trợ đồng bộ danh mục qua `scripts/sync_vietnam_categories.py`, phân trang **Tải thêm bản nháp** với tổng đếm `X-Total-Count` và **Xác nhận tất cả tác vụ mở** 2 bước có cảnh báo trang OCR rỗng), **Danh mục** (tinh gọn theo 5 nhóm màu & bộ 38 icon Lucide đồng bộ toàn app, có công tắc *Ẩn danh mục trống* / *Ưu tiên danh mục có văn bản* mặc định tắt, nút icon-only hover/focus và menu cảm ứng `⋯`),
@@ -155,24 +154,25 @@ quyền hay trạng thái duyệt.
 
 ## Kiểm thử
 
+- `Kiem-tra-hoi-dap.bat` chạy kiểm thử cục bộ và kiểm tra tĩnh backend, không cần khởi động lại ứng dụng. Đọc số bài bỏ qua trước khi đánh giá kết quả PostgreSQL.
+- `Kiem-tra-va-dong-goi-web.bat` kiểm tra TypeScript, ESLint và Vitest, dựng web ở thư mục riêng, chép tài nguyên trước rồi thay `index.html` cuối cùng. Giữ `previous-index.html` và các tài nguyên mà nó tham chiếu để có thể khôi phục. Nhật ký và bản dựng tạm trong `qa-local/` chỉ dùng trên máy thử.
+- Dùng quy trình dưới đây khi có cơ sở dữ liệu kiểm thử riêng.
+
 ```powershell
 $pw = (Get-Content 'E:\Programs\EvidenceRAG\secrets\postgres-dev.password' -Raw).Trim()
 $env:EVIDENCE_TEST_DATABASE_URL = "postgresql://evidence_dev_admin:$pw@127.0.0.1:55432/postgres"
 .\scripts\verify.ps1 -ProgramsRoot E:\Programs
 ```
 
-`verify.ps1` chạy 12 bước: kiểm phụ thuộc, lint/typing/test backend, chính sách mã nguồn
-(không đường dẫn cứng), cặp migration, OpenAPI, fixture phân cực và thời điểm, lint/test/
-build frontend. Test PostgreSQL dùng schema tạm và xóa sau khi chạy; CI không được
-skip chúng. Đo hiệu năng & tải đồng thời: `scripts/benchmark_search.py` và `scripts/load_test_baseline.py`; smoke HTTP:
-`scripts/smoke_app_runtime.py`; smoke luồng so sánh và rà soát mâu thuẫn trên live server:
-`scripts/smoke_compare_and_conflicts.py`.
+`verify.ps1` chạy 13 bước gồm kiểm tra phụ thuộc, Ruff, mypy, pytest, chính sách đường dẫn, bất biến kiến trúc, cặp migration, OpenAPI, hai bộ dữ liệu thử và ba bước frontend. Các bài PostgreSQL dùng lược đồ tạm và phải chạy trên CI. Kiểm tra tải bằng `scripts/benchmark_search.py` và `scripts/load_test_baseline.py`. Hai kịch bản kiểm tra qua HTTP là `scripts/smoke_app_runtime.py` và `scripts/smoke_compare_and_conflicts.py`.
 
 ## Tài liệu
 
 | Tài liệu | Nội dung |
 |---|---|
 | `AGENTS.md` | Nguyên tắc vận hành và bất biến hệ thống ngắn gọn cho công cụ/lập trình viên |
+| [Phương án truy vấn và căn cứ](docs/PHUONG_AN_NANG_CAP_TRUY_VAN_VA_CAN_CU.md) | Thiết kế, thứ tự triển khai và tiêu chí nghiệm thu |
+| [Kết quả QA ngày 14/12/2026](docs/KET_QUA_TRUY_VAN_VA_CAN_CU_20261214.md) | Bộ 15 câu, đối chứng PDF, bản web đã kiểm tra và giới hạn còn lại |
 | `docs/TAI_LIEU_MO_TA_HE_THONG.md` | Mô tả hệ thống và vòng đời văn bản (bản tiếng Anh: [`docs/en/SYSTEM_DESCRIPTION.md`](docs/en/SYSTEM_DESCRIPTION.md)) |
 | `docs/HUONG_DAN_SU_DUNG_VA_CAU_HINH_AI.md` | Hướng dẫn sử dụng và quản trị, gồm Quản lý văn bản (bản tiếng Anh: [`docs/en/USER_ADMIN_AND_AI_GUIDE.md`](docs/en/USER_ADMIN_AND_AI_GUIDE.md)) |
 | `docs/search-v1-runbook.md` | Vận hành tìm kiếm và truy xuất chat (bản tiếng Anh: [`search-v1-runbook.en.md`](docs/search-v1-runbook.en.md)) |

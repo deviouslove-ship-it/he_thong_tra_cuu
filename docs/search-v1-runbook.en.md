@@ -4,7 +4,7 @@ English counterpart of `docs/search-v1-runbook.md`. The Vietnamese file is the o
 
 # Runbook — Search for administrative documents (văn bản) and evidence (căn cứ) retrieval for chat
 
-Updated 2026-12-10 (Search v1 baseline 2026-11-05, synced to current configuration & migrations `0001`–`0031`). Applies to `GET /api/v1/search`, `GET /api/v1/search/approximate`, `POST /api/v1/search/comprehensive`, the “Tìm kiếm văn bản” (“Search administrative documents”) page, and the evidence-retrieval step of chat. Architecture invariants are enforced via `scripts/validate_architecture_invariants.py`.
+Updated 2026-12-14 (Search v1 baseline 2026-11-05, synced to current configuration & migrations `0001`–`0031`). Applies to `GET /api/v1/search`, `GET /api/v1/search/approximate`, `POST /api/v1/search/comprehensive`, the “Tìm kiếm văn bản” (“Search administrative documents”) page, chat evidence retrieval and report source discovery. Architecture invariants are enforced via `scripts/validate_architecture_invariants.py`.
 
 ## 1. Prerequisites
 
@@ -32,7 +32,7 @@ SELECT indexname FROM pg_indexes WHERE tablename = 'document_nodes';
 | `EVIDENCE_SEARCH_QUEUE_WAIT_SECONDS` | `3.0` | ≥ 0 | Maximum queue wait before returning `SEARCH_BUSY` (`429`) |
 | `EVIDENCE_SEARCH_RATE_PER_MINUTE` | `30` | 1–600 | Searches per minute per user (shared cluster-wide when `EVIDENCE_STATE_STORE_URL` is configured) |
 | `EVIDENCE_SEARCH_MAX_PAGE_DEPTH` | `1000` | 50–10000 | The maximum of `page × page_size` |
-| `EVIDENCE_AI_EXPAND_ON_SEARCH` | `false` | `true`/`false` | Disables automatic LLM query expansion by default (uses approved `concept_terms` dictionary); users may opt in per search |
+| `EVIDENCE_AI_EXPAND_ON_SEARCH` | `false` | `true`/`false` | Model-based expansion defaults to off. Approved concepts remain available. Users may request AI expansion for a single meaning-based search. |
 | `EVIDENCE_CHAT_RERANK_ENABLED` | `false` | `true`/`false` | Enables optional cross-encoder reranking for chat retrieval (recommended on production GPUs) |
 | `EVIDENCE_EMBED_TEXT_CHARS` | `2000` | ≥ 200 | Maximum characters embedded per clause (including hierarchical Chapter/Section/Article headings) |
 | `EVIDENCE_STATE_STORE_URL` | empty (in-RAM) | `redis://...` | Optional RAM-only Valkey/Redis (`save ""`, `appendonly no`) sharing cluster-wide rate limits across workers (`ResultSetStore`, chat sessions, and synthesis states stay in per-worker RAM paired with sticky cookie routing at the reverse proxy) |
@@ -66,6 +66,14 @@ Code-level limits and runtime behavior:
 - A query in quotation marks uses the phrase search of the search page. A query without quotation marks uses these channels: the document number (together with the Article (Điều) when one is present), “Điều N” (“Article N”) (when no document number matches), all keywords (with diacritics and without), and the title of the administrative document (văn bản). The “one of the words” channel and the label of a legacy record run only when results are short.
 - Universal interrogative phrases (“là gì”, “như thế nào”, “bao nhiêu phần trăm”, “bao lâu”…) are stripped during segmentation in `relevance.py` while keeping Vietnamese compound words intact (avoiding hard splits on `"không"`, `"bị"`, `"cho"`); Article/clause/point citations and document numbers are separated into dedicated channels.
 - Summary excerpt selection (`chat_answer.py`) recognizes both integer and decimal `%` figures, prioritizes subject-aligned figures, slides to figure windows only on figure questions, prioritizes effectivity/replacement clauses on effectivity questions, filters dotted form templates, and restricts unverified-effectivity warnings to the 11 statutory document types. By default (`include_expired=false`), wholly `repealed`/`replaced` documents and `repealed` clauses are excluded while `suspended` documents stay visible with a clear badge ranked after active documents; enabling `include_expired=true` includes expired documents with clear status labels.
+
+### 3.3. Checking answers and report sources
+
+- For a numbered request, verify the target document. Distinguish a reporting period in the title or content from the publication date. For “latest”, record the filters and verify the publication order before accepting the result.
+- Match each conclusion to direct evidence. Keywords and a percentage in unrelated sentences may provide only context. See `backend/app/synthesis/evidence_check.py` and `backend/app/workflow/chat_answer.py`.
+- `POST /api/v1/reports/discover` needs a trimmed `q` of at least two characters or one of `category_ids`, `doc_types`, `publication_date_from` and `publication_date_to`. With neither, sending only `as_of_date` or `include_expired` returns `422 REPORT_DISCOVER_EMPTY`.
+- Compare `total_found`, the length of `items`, any `notice` and the checked items. The default `limit` is 20 and the maximum is 100. The UI requests 100 candidates. A run uses 1–20 sources including temporary files. Missing indicators, missing entities, truncated results and insufficient slots can prevent automatic selection.
+- Test full names, abbreviations, multiple entities and absent reporting periods. For `POST /api/v1/reports/runs`, verify scope, units and approximations separately. See [the 15 cases and evidence in Vietnamese](KET_QUA_TRUY_VAN_VA_CAN_CU_20261214.md).
 
 ## 4. Operations
 
@@ -147,12 +155,12 @@ $env:PYTHONPATH = "$repo\backend"
 $env:EVIDENCE_TEST_DATABASE_URL = "postgresql://evidence_dev_admin:<password>@127.0.0.1:55432/postgres"
 backend\.venv\Scripts\python.exe -m pytest backend/tests -q
 
-npm.cmd --prefix frontend test
-npm.cmd --prefix frontend run build
-& $node $pnpm --dir frontend lint
+pnpm --dir frontend lint
+pnpm --dir frontend test
+pnpm --dir frontend build
 ```
 
-The PostgreSQL tests create a temporary schema and then drop it; they do not write business data. CI has to set `EVIDENCE_TEST_DATABASE_URL`; if the DSN is missing, `verify.ps1` and conftest stop. Browser end-to-end tests (the API fixture): set `$env:CHROME_PATH="<chrome.exe>"` and then run `pnpm --dir frontend run e2e:search`.
+PostgreSQL tests create and drop temporary schemas. CI requires `EVIDENCE_TEST_DATABASE_URL`. Check for skipped tests when the variable is absent locally. Use `Kiem-tra-hoi-dap.bat` for local checks or `scripts/verify.ps1` with a test database. For the browser test with an API fixture, set `$env:CHROME_PATH="<chrome.exe>"` and run `pnpm --dir frontend run e2e:search`.
 
 ## 7. Quality evaluation
 

@@ -95,6 +95,14 @@ export function AiInterpretation({
     if (autoTriggeredForRef.current === resultSetId) return;
     autoTriggeredForRef.current = resultSetId;
     void run(false);
+    const automatic = abortRef.current;
+    return () => {
+      // A newer question supersedes only this automatic request, never a manual one.
+      if (automatic && abortRef.current === automatic) {
+        automatic.abort();
+        autoTriggeredForRef.current = null;
+      }
+    };
   }, [accessToken, autoRun, resultSetId, run]);
 
   if (!resultSetId || !accessToken) return null;

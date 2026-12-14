@@ -2,12 +2,16 @@
 
 from __future__ import annotations
 
+import asyncio
+from collections.abc import AsyncGenerator
 from datetime import date
 from typing import Annotated, Any, cast
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, File, Query, Request, UploadFile, status
+from fastapi import APIRouter, Depends, Query, Request, status
 from pydantic import BaseModel, ConfigDict, Field
+from starlette.datastructures import UploadFile
+from starlette.formparsers import MultiPartException, MultiPartParser
 
 from ...auth_acl.policy import Principal
 from ...reports.engine import ReportService, ReportServiceError
@@ -43,7 +47,7 @@ class DiscoverSourcesRequest(BaseModel):
     publication_date_from: date | None = None
     publication_date_to: date | None = None
     include_expired: bool = False
-    limit: int = Field(default=MAX_REPORT_SOURCES, ge=1, le=MAX_REPORT_SOURCES)
+    limit: int = Field(default=MAX_REPORT_SOURCES, ge=1, le=100)
 
 
 class CreateReportRunRequest(BaseModel):
@@ -64,6 +68,7 @@ def _raise_extract_error(exc: ValueError) -> Any:
         "PDF_ACTIVE_CONTENT_FORBIDDEN",
         "INVALID_PDF_MAGIC",
         "INVALID_PDF_STRUCTURE",
+        "PDF_PAGE_LIMIT_EXCEEDED",
         "PDF_PARSE_FAILED",
         "PDF_PARSE_TIMEOUT",
         "PDF_RESOURCE_LIMIT_EXCEEDED",
@@ -78,30 +83,78 @@ def _raise_extract_error(exc: ValueError) -> Any:
     raise api_error(status.HTTP_422_UNPROCESSABLE_ENTITY, "REPORT_FILE_CORRUPTED") from exc
 
 
-@router.post("/temp-files", status_code=status.HTTP_201_CREATED)
+# Bound the entire multipart envelope before allowing any part to spill to disk.
+_MAX_BATCH_BYTES = 64 * 1024 * 1024
+
+
+async def _limited_body(request: Request) -> AsyncGenerator[bytes, None]:
+    size = 0
+    async for chunk in request.stream():
+        size += len(chunk)
+        if size > _MAX_BATCH_BYTES:
+            raise MultiPartException("REPORT_FILE_TOO_LARGE")
+        yield chunk
+
+
+@router.post(
+    "/temp-files", status_code=status.HTTP_201_CREATED,
+    openapi_extra={"requestBody": {"required": True, "content": {"multipart/form-data": {
+        "schema": {"type": "object", "required": ["files"], "properties": {
+            "files": {"type": "array", "items": {"type": "string", "format": "binary"}}
+        }}
+    }}}},
+)
 async def upload_temp_files(
     request: Request,
     principal: Annotated[Principal, Depends(require_user)],
-    files: Annotated[list[UploadFile], File(...)],
 ) -> dict[str, Any]:
-    """Upload one or more personal files to the user's isolated RAM-only report workspace."""
+    """Upload personal files in RAM (25 MiB each, 64 MiB including multipart framing)."""
     service = _service(request)
-    if not files:
-        raise api_error(status.HTTP_422_UNPROCESSABLE_ENTITY, "REPORT_NO_SOURCES")
-    if len(files) > MAX_REPORT_SOURCES:
-        raise api_error(status.HTTP_422_UNPROCESSABLE_ENTITY, "REPORT_TOO_MANY_TEMP_FILES")
-
-    uploaded: list[dict[str, Any]] = []
-    for item in files:
-        content = await item.read(MAX_TEMP_FILE_BYTES + 1)
-        if len(content) > MAX_TEMP_FILE_BYTES:
-            raise api_error(status.HTTP_422_UNPROCESSABLE_ENTITY, "REPORT_FILE_TOO_LARGE")
-        try:
-            extracted = extract_temp_upload(item.filename or "tep-tam", content)
-            record = service.store.add_temp_file(principal.id, extracted)
-        except ValueError as exc:
-            _raise_extract_error(exc)
-        uploaded.append(record.to_summary())
+    store = service.store
+    owner = principal.id
+    if owner in store.pending_uploads or store.upload_slots.locked():
+        raise api_error(429, "REPORT_UPLOAD_BUSY")
+    ticket = object()
+    store.pending_uploads[owner] = ticket
+    try:
+        async with store.upload_slots:
+            parser = MultiPartParser(
+                request.headers, _limited_body(request), max_files=MAX_REPORT_SOURCES, max_fields=0
+            )
+            parser.spool_max_size = _MAX_BATCH_BYTES
+            form = await parser.parse()
+            try:
+                files = form.getlist("files")
+                if not files:
+                    raise api_error(422, "REPORT_NO_SOURCES")
+                batch = []
+                for item in files:
+                    if not isinstance(item, UploadFile):
+                        raise api_error(422, "REPORT_FILE_CORRUPTED")
+                    if store.pending_uploads.get(owner) is not ticket:
+                        raise api_error(409, "REPORT_UPLOAD_CANCELLED")
+                    content = await item.read(MAX_TEMP_FILE_BYTES + 1)
+                    await item.close()
+                    batch.append(await asyncio.to_thread(
+                        extract_temp_upload, item.filename or "tep-tam", content
+                    ))
+                if store.pending_uploads.get(owner) is not ticket:
+                    raise api_error(409, "REPORT_UPLOAD_CANCELLED")
+                uploaded = [record.to_summary() for record in store.add_batch(owner, batch)]
+            finally:
+                await form.close()
+    except MultiPartException as exc:
+        code = "REPORT_FILE_CORRUPTED"
+        if exc.message == "REPORT_FILE_TOO_LARGE":
+            code = exc.message
+        elif exc.message.startswith("Too many files"):
+            code = "REPORT_TOO_MANY_TEMP_FILES"
+        raise api_error(422, code) from exc
+    except ValueError as exc:
+        _raise_extract_error(exc)
+    finally:
+        if store.pending_uploads.get(owner) is ticket:
+            store.pending_uploads.pop(owner)
 
     return {
         "uploaded": uploaded,
@@ -150,7 +203,7 @@ async def discover_report_sources(
     body: DiscoverSourcesRequest,
     principal: Annotated[Principal, Depends(require_user)],
 ) -> dict[str, Any]:
-    """Find up to 20 matching authorized system documents so the user can review & tick them."""
+    """Find authorized documents (default 20, maximum 100). Select at most 20 sources per report."""
     service = _service(request)
     cleaned_q = body.q.strip()
     has_filter = bool(
@@ -162,7 +215,7 @@ async def discover_report_sources(
     if len(cleaned_q) < 2 and not has_filter:
         raise api_error(status.HTTP_422_UNPROCESSABLE_ENTITY, "REPORT_DISCOVER_EMPTY")
     try:
-        return await service.discover_sources(
+        result = await service.discover_sources(
             principal,
             query=cleaned_q,
             category_ids=body.category_ids or None,
@@ -173,6 +226,13 @@ async def discover_report_sources(
             include_expired=body.include_expired,
             limit=body.limit,
         )
+        if any(int(item.get("classification_rank") or 0) >= 1 for item in result["items"]):
+            await record_security_audit(
+                request.app.state, principal, action="report.discovery.classified",
+                target_type="report_discovery", target_id=None,
+                metadata={"document_count": len(result["items"])}, durable=True,
+            )
+        return result
     except ReportServiceError as exc:
         raise api_error(exc.status_code, exc.code) from exc
     except SearchQueryError as exc:

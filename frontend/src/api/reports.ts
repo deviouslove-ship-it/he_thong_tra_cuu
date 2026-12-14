@@ -36,12 +36,14 @@ export interface DiscoveredReportDoc {
   classification_level: string;
   classification_rank: number;
   matched_clauses: number;
+  indicator_matched?: boolean;
   snippet: string;
 }
 
 export interface DiscoverSourcesResponse {
+  notice?: string;
   query: string;
-  understood?: string | null;
+  understood?: Record<string, unknown> | null;
   total_found: number;
   items: DiscoveredReportDoc[];
 }
@@ -53,6 +55,8 @@ export interface ReportCitation {
   location: string;
   quote_snippet: string;
   viewer_url: string | null;
+  page?: number | null;
+  source_format?: string | null;
 }
 
 export interface ReportSectionItem {
@@ -203,18 +207,39 @@ async function reportFetch<T>(
 ): Promise<T> {
   const headers = new Headers(init.headers);
   headers.set("Authorization", `Bearer ${token}`);
-  const response = await fetch(`${API_BASE}${path}`, {
-    ...init,
-    headers,
-  });
-  const text = await response.text();
+  const controller = new AbortController();
+  const abort = () => controller.abort();
+  if (init.signal?.aborted) abort();
+  init.signal?.addEventListener("abort", abort, { once: true });
+  const timeout = window.setTimeout(abort, init.body instanceof FormData ? 180_000 : 45_000);
+  let response: Response;
+  let text: string;
+  try {
+    response = await fetch(API_BASE + path, {
+      ...init, headers, signal: controller.signal,
+    });
+    text = await response.text();
+  } catch (caught) {
+    if (controller.signal.aborted && !init.signal?.aborted) {
+      throw new ApiRequestError("Quá thời gian chờ phản hồi. Hãy kiểm tra lại trạng thái.", 408, "TIMEOUT");
+    }
+    throw caught;
+  } finally {
+    window.clearTimeout(timeout);
+    init.signal?.removeEventListener("abort", abort);
+  }
   let parsed: Record<string, unknown> = {};
   if (text) {
     try {
       parsed = JSON.parse(text) as Record<string, unknown>;
     } catch {
-      parsed = {};
+      if (response.ok) {
+        throw new ApiRequestError("Phản hồi báo cáo không hợp lệ.", 502, "INVALID_RESPONSE");
+      }
     }
+  }
+  if (response.ok && (!text || !parsed || typeof parsed !== "object" || Array.isArray(parsed))) {
+    throw new ApiRequestError("Thiếu dữ liệu báo cáo.", 502, "INVALID_RESPONSE");
   }
   if (!response.ok) {
     const message =

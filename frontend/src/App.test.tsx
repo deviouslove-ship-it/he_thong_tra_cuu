@@ -25,6 +25,25 @@ function jsonResponse(value: unknown, status = 200): Response {
   return new Response(JSON.stringify(value), { status });
 }
 
+it("keeps keyboard focus inside login and restores the opener on Escape", async () => {
+  vi.stubGlobal("fetch", vi.fn().mockImplementation(() => Promise.resolve(jsonResponse({}))));
+  render(<App />);
+  const opener = screen.getByRole("button", { name: "Đăng nhập" });
+  opener.focus();
+  fireEvent.click(opener);
+  const dialog = await screen.findByRole("dialog", { name: "Đăng nhập hệ thống" });
+  const first = within(dialog).getByLabelText("Tên đăng nhập");
+  const last = within(dialog).getByRole("button", { name: "Đóng" });
+  expect(first).toHaveFocus();
+  fireEvent.keyDown(first, { key: "Tab", shiftKey: true });
+  expect(last).toHaveFocus();
+  fireEvent.keyDown(last, { key: "Tab" });
+  expect(first).toHaveFocus();
+  fireEvent.keyDown(first, { key: "Escape" });
+  expect(dialog).not.toBeInTheDocument();
+  expect(opener).toHaveFocus();
+});
+
 it("hides the operating mode badge even when the backend responds", async () => {
   vi.stubGlobal(
     "fetch",
@@ -66,7 +85,7 @@ it("renders the updated system branding, login subtitle, and 2-line versioned fo
 
   const footer = screen.getByRole("contentinfo");
   expect(footer).toHaveTextContent("© 2026 Tuấn Anh. Phát hành theo giấy phép Apache-2.0.");
-  expect(footer).toHaveTextContent("Phiên bản 1.8.3 (09/12/2026)");
+  expect(footer).toHaveTextContent("Phiên bản 1.8.5 (14/12/2026)");
 
   fireEvent.click(screen.getByRole("button", { name: "Đăng nhập" }));
   const loginDialog = await screen.findByRole("dialog", { name: "Đăng nhập hệ thống" });

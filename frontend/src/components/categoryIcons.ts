@@ -45,62 +45,6 @@ import {
   categoryGroupForDocType,
 } from "./categoryGroups";
 
-export interface CategoryGroupTone {
-  accent: string;
-  iconBg: string;
-  iconColor: string;
-  badgeBg: string;
-  badgeText: string;
-  badgeBorder: string;
-}
-
-/**
- * Per-group color tokens (WCAG AA contrast for icon & badge text on light backgrounds).
- * Mapped via data-group attribute in CSS as well for theme/dark-mode overrides.
- */
-export const CATEGORY_GROUP_TONES: Record<CategoryGroupKey, CategoryGroupTone> = {
-  statutory: {
-    accent: "#2563eb",
-    iconBg: "#eff6ff",
-    iconColor: "#1d4ed8",
-    badgeBg: "#eff6ff",
-    badgeText: "#1d4ed8",
-    badgeBorder: "#bfdbfe",
-  },
-  executive_consolidated: {
-    accent: "#0d9488",
-    iconBg: "#f0fdfa",
-    iconColor: "#0f766e",
-    badgeBg: "#f0fdfa",
-    badgeText: "#0f766e",
-    badgeBorder: "#99f6e4",
-  },
-  administrative: {
-    accent: "#d97706",
-    iconBg: "#fffbeb",
-    iconColor: "#b45309",
-    badgeBg: "#fffbeb",
-    badgeText: "#92400e",
-    badgeBorder: "#fde68a",
-  },
-  internal_party: {
-    accent: "#7c3aed",
-    iconBg: "#f5f3ff",
-    iconColor: "#6d28d9",
-    badgeBg: "#f5f3ff",
-    badgeText: "#6d28d9",
-    badgeBorder: "#ddd6fe",
-  },
-  other_custom: {
-    accent: "#64748b",
-    iconBg: "#f1f5f9",
-    iconColor: "#475569",
-    badgeBg: "#f1f5f9",
-    badgeText: "#334155",
-    badgeBorder: "#cbd5e1",
-  },
-};
-
 /**
  * Group header icons keyed by CategoryGroupKey.
  */

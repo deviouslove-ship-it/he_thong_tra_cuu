@@ -868,23 +868,6 @@ export function resolveAllAdminReviewTasks(
   });
 }
 
-export function listAdminDrafts(
-  accessToken: string,
-  options: { limit?: number; offset?: number } = {},
-): Promise<PdfDraftListItem[]> {
-  const params = new URLSearchParams();
-  if (options.limit !== undefined) params.set("limit", String(options.limit));
-  if (options.offset !== undefined && options.offset > 0) params.set("offset", String(options.offset));
-  const query = params.toString();
-  return request<PdfDraftListItem[]>(
-    `/api/v1/admin/documents/drafts${query ? `?${query}` : ""}`,
-    {
-      method: "GET",
-      headers: bearerHeader(accessToken),
-    },
-  );
-}
-
 export async function listAdminDraftsPage(
   accessToken: string,
   options: { limit?: number; offset?: number } = {},

@@ -167,13 +167,13 @@ def extract_query_intent(
     intro_match = _LEAD_INTRO_RE.match(folded)
     prefix = intro_match.group(0) if intro_match else ""
     remainder = folded[len(prefix) :].strip() if intro_match else folded
+    has_explicit_list_verb = bool(_EXPLICIT_LIST_VERB_RE.match(prefix))
     if remainder and not _REFERENCE_PRECEDING_RE.search(prefix):
-        has_explicit_list_verb = bool(_EXPLICIT_LIST_VERB_RE.match(prefix))
         for label_folded, code, is_generic in _DOC_TYPE_ENTRIES:
             if not (remainder == label_folded or remainder.startswith(label_folded + " ")):
                 continue
             after = remainder[len(label_folded) :].strip()
-            if is_generic and not has_explicit_list_verb:
+            if is_generic and not has_explicit_list_verb and not after.startswith("nao "):
                 break
             if label_folded in _AMBIGUOUS_SINGLE_WORD_TYPES and after and not (
                 _LOOKUP_AFTER_TYPE_RE.match(after) or has_explicit_list_verb
@@ -192,13 +192,26 @@ def extract_query_intent(
             matched_type_phrase = label_folded
             break
 
+    # A question may target an instrument without being a list query.
+    if not inferred_types:
+        for label, code, generic in _DOC_TYPE_ENTRIES:
+            if generic or label in _AMBIGUOUS_SINGLE_WORD_TYPES:
+                continue
+            if re.search(rf"(?:^theo |^can cu |dieu nao cua |dieu nao trong ){label}\b",
+                         folded):
+                inferred_types = (code,)
+                break
+
     # 2. Publication year detection:
     #    - Explicit "năm 2026" / "ban hành năm 2026" / "ban hành 2026" when combined with a
     #      target doc_type, recency cue, or explicit "ban hành năm YYYY".
     #    - Bare 4-digit year only when target doc_type or recency cue is also present.
     inferred_year: int | None = None
     year_match = _YEAR_CUE_RE.search(folded)
-    if year_match and (
+    content_period = inferred_types == ("report",) and not has_explicit_list_verb and not re.search(
+        r"\bban hanh (?:trong )?(?:nam )?\d{4}\b", folded
+    )
+    if year_match and not content_period and (
         inferred_types
         or sort_latest
         or "ban hanh" in year_match.group(0)
@@ -206,7 +219,7 @@ def extract_query_intent(
         year_val = int(year_match.group(1))
         if 1945 <= year_val <= 2100:
             inferred_year = year_val
-    elif inferred_types and sort_latest:
+    elif inferred_types and sort_latest and not content_period:
         bare = _BARE_YEAR_RE.search(folded)
         if bare:
             year_val = int(bare.group(1))
@@ -217,6 +230,13 @@ def extract_query_intent(
     cleaned = original
     if matched_type_phrase is not None:
         cleaned = _remove_folded_phrase(cleaned, matched_type_phrase)
+        # The question scaffold is not part of the title or the subject.
+        scaffold = re.match(
+            r"^nao (?:co )?(?:de cap den|noi ve|neu ro|lien quan den|quy dinh ve)\b",
+            _folded_space(cleaned),
+        )
+        if scaffold:
+            cleaned = _remove_folded_phrase(cleaned, scaffold.group(0))
     if sort_latest:
         for cue_match in _LATEST_CUE_RE.finditer(folded):
             cleaned = _remove_folded_phrase(cleaned, cue_match.group(0))
@@ -233,3 +253,38 @@ def extract_query_intent(
         sort_latest=sort_latest,
         cleaned_query=cleaned,
     )
+
+
+@dataclass(frozen=True)
+class QueryPlan:
+    """Structural constraints of the original question, before keyword reduction."""
+
+    question: str
+    intent: QueryIntent
+    number: str | None
+    periods: frozenset[str]
+
+
+def plan_query(question: str, *, date_hint: bool = False,
+               number_hint: bool = False) -> QueryPlan:
+    from .authorized_search import query_document_number_key
+
+    number = query_document_number_key(question)
+    intent = extract_query_intent(
+        question, has_document_number=bool(number or number_hint), has_date_hint=date_hint
+    )
+    # A year embedded in an identifier or an explicit publication constraint
+    # is not an observation period. Keep the punctuation for interval recognition.
+    text = re.sub(r"\b\d+/\d{4}/\S+", " ", fold_text(question))
+    text = re.sub(r"\b(?:ban hanh|hieu luc)(?: trong)?(?: nam)? \d{4}\b", " ", text)
+    years = set(re.findall(r"(?<!\d)(?:19|20)\d{2}(?!\d)", text))
+    for match in re.finditer(
+        r"(?<!\d)((?:19|20)\d{2})\s*(?:[-–—]|den(?:\s+het)?|toi)\s*"
+        r"(?:nam\s+)?((?:19|20)\d{2})(?!\d)", text
+    ):
+        start, end = int(match[1]), int(match[2])
+        if start < end:
+            years.update(str(year) for year in range(start, end + 1))
+    if intent.year is not None:
+        years.discard(str(intent.year))
+    return QueryPlan(question, intent, number, frozenset(years))

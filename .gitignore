@@ -68,3 +68,6 @@ docs/evidence/
 
 # SDD scratch workspaces (ledgers, briefs, review packages)
 .superpowers/
+
+# Local QA logs, staging builds and the previous web entry point
+/qa-local/

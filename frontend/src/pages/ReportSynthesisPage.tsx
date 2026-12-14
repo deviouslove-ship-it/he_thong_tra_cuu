@@ -18,7 +18,8 @@ import {
   Zap,
 } from "lucide-react";
 
-import { listAuthorizedCategories } from "../api/client";
+import { OpenOriginalButton } from "../components/OpenOriginalButton";
+import { ApiRequestError, listAuthorizedCategories } from "../api/client";
 import {
   cancelReportRun,
   clearReportTempFiles,
@@ -159,6 +160,11 @@ export function ReportSynthesisPage({ accessToken }: ReportSynthesisPageProps) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [accessToken]);
 
+  const citationPanel = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (activeCitation) citationPanel.current?.focus();
+  }, [activeCitation]);
+
   // Poll active run while queued or running.
   useEffect(() => {
     if (pollTimerRef.current !== null) {
@@ -173,17 +179,27 @@ export function ReportSynthesisPage({ accessToken }: ReportSynthesisPageProps) {
       return undefined;
     }
     let cancelled = false;
+    let failures = 0;
     const poll = async () => {
       try {
         const updated = await getReportRun(accessToken, activeRun.run_id);
         if (cancelled) return;
         lastPollAtRef.current = Date.now();
+        if (failures >= 3) setError((msg) => msg?.startsWith("Chưa lấy được tiến độ") ? undefined : msg);
         setActiveRun(updated);
         setRuns((prev) =>
           prev.map((item) => (item.run_id === updated.run_id ? { ...item, ...updated } : item)),
         );
-      } catch {
-        // Keep last visible state and let next tick retry.
+      } catch (caught) {
+        if (cancelled) return;
+        if (caught instanceof ApiRequestError && [401, 403, 404].includes(caught.status)) {
+          setActiveRun(null);
+          setError(caught.message);
+          return;
+        }
+        failures += 1;
+        if (failures === 3) setError("Chưa lấy được tiến độ. Đang thử kết nối lại…");
+        pollTimerRef.current = window.setTimeout(() => void poll(), Math.min(15000, 1500 * failures));
       }
     };
     pollTimerRef.current = window.setTimeout(() => void poll(), 1200);
@@ -268,15 +284,22 @@ export function ReportSynthesisPage({ accessToken }: ReportSynthesisPageProps) {
         publication_date_from: publicationFrom || undefined,
         publication_date_to: publicationTo || undefined,
         include_expired: includeExpired,
-        limit: MAX_SOURCES,
+        limit: 100,
       });
       setDiscoveredDocs(response.items);
       const room = Math.max(0, MAX_SOURCES - effectiveTempIds.length);
-      setSelectedDocIds(response.items.slice(0, room).map((d) => d.document_id));
+      // An issuer/year match from metadata alone needs manual selection.
+      const eligible = response.items.filter((d) =>
+        !q || (d.indicator_matched ?? d.matched_clauses > 0),
+      );
+      setSelectedDocIds(eligible.length <= room && response.items.length === response.total_found
+        ? eligible.map((d) => d.document_id) : []);
       setDiscoverInfo(
-        response.items.length > 0
+        response.notice ?? (response.items.length > 0 && !eligible.length
+          ? "Chưa đủ căn cứ để tự chọn nguồn. Hãy kiểm tra chỉ tiêu trong từng tài liệu."
+          : response.items.length > 0
           ? `Tìm thấy ${response.total_found} văn bản.`
-          : "Không tìm thấy văn bản khớp.",
+          : "Không tìm thấy văn bản khớp."),
       );
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "Không thể tìm nguồn từ kho hệ thống.");
@@ -698,7 +721,9 @@ export function ReportSynthesisPage({ accessToken }: ReportSynthesisPageProps) {
                         }
                         type="button"
                       >
-                        Chọn tất cả ({discoveredDocs.length})
+                        {discoveredDocs.length > MAX_SOURCES - effectiveTempIds.length
+                          ? "Chọn " + (MAX_SOURCES - effectiveTempIds.length) + " văn bản đầu"
+                          : "Chọn tất cả (" + discoveredDocs.length + ")"}
                       </button>
                       <button
                         className="cat-picker-link-btn"
@@ -721,13 +746,15 @@ export function ReportSynthesisPage({ accessToken }: ReportSynthesisPageProps) {
                             type="checkbox"
                           />
                           <div className="report-source-meta">
-                            <strong>
-                              {doc.doc_type_label}
-                              {doc.document_number ? ` ${doc.document_number}` : ""}
-                            </strong>
-                            <span>{doc.title}</span>
+                            {doc.document_number ? (
+                              <>
+                                <strong>{doc.doc_type_label} {doc.document_number}</strong>
+                                <span>{doc.title}</span>
+                              </>
+                            ) : <strong>{doc.title}</strong>}
                             <small>
                               {[
+                                !doc.document_number ? doc.doc_type_label : null,
                                 doc.issuing_body,
                                 doc.publication_date,
                                 doc.matched_clauses > 0 ? `${doc.matched_clauses} mục khớp` : null,
@@ -979,7 +1006,11 @@ export function ReportSynthesisPage({ accessToken }: ReportSynthesisPageProps) {
                   <h1>{report.title}</h1>
                   <p className="evidence-meta">{report.scope_summary}</p>
                   <div className="report-doc-badges">
-                    <span
+                    {report.verification_summary.total === 0 ? (
+                      <span className="status-pill status-info">
+                        Chưa có kết luận để kiểm chứng
+                      </span>
+                    ) : <span
                       className={`status-pill ${
                         report.verification_summary.needs_review === 0 && report.ai_used
                           ? "status-success"
@@ -988,9 +1019,9 @@ export function ReportSynthesisPage({ accessToken }: ReportSynthesisPageProps) {
                       title="Kiểm tra tự động xem số liệu/ý trích dẫn có xuất hiện trong ngữ cảnh tài liệu nguồn hay không"
                     >
                       <CheckCircle2 aria-hidden="true" className="ui-icon" size={13} strokeWidth={1.85} />
-                      Khớp nguồn {report.verification_summary.checked}/
+                      Khớp nội dung nguồn {report.verification_summary.checked}/
                       {report.verification_summary.total} ý
-                    </span>
+                    </span>}
                     {report.verification_summary.needs_review > 0 && (
                       <span className="status-pill status-warning">
                         <AlertTriangle aria-hidden="true" className="ui-icon" size={13} strokeWidth={1.85} />
@@ -1187,7 +1218,7 @@ export function ReportSynthesisPage({ accessToken }: ReportSynthesisPageProps) {
               })}
 
               {activeCitation && (
-                <aside className="report-citation-drawer" aria-label="Đối chiếu đoạn trích nguồn">
+                <aside ref={citationPanel} tabIndex={-1} className="report-citation-drawer" aria-label="Đối chiếu đoạn trích nguồn">
                   <div className="report-card-head">
                     <strong>
                       Đối chiếu nguồn: {activeCitation.source_label} ({activeCitation.location})
@@ -1201,6 +1232,15 @@ export function ReportSynthesisPage({ accessToken }: ReportSynthesisPageProps) {
                     </button>
                   </div>
                   <p className="report-citation-quote">“{activeCitation.quote_snippet}”</p>
+                  {activeCitation.origin === "system" && activeCitation.viewer_url && (
+                    <OpenOriginalButton
+                      accessToken={accessToken}
+                      url={activeCitation.viewer_url.replace(/\/pdf(?=\?|$)/, "/original")}
+                      sourceFormat={activeCitation.source_format || "pdf"}
+                      page={activeCitation.page}
+                      label={!activeCitation.source_format || activeCitation.source_format === "pdf" ? "Mở PDF gốc" : "Tải tệp gốc"}
+                    />
+                  )}
                 </aside>
               )}
 

@@ -963,6 +963,16 @@ def _has_numeric_threshold_divergence(
 ) -> bool:
     if not sig_a.amounts_and_percents or not sig_b.amounts_and_percents:
         return False
+    # A pair of observations is not a pair of prescriptive thresholds.
+    if text_a and text_b:
+        for sig, text in ((sig_a, text_a), (sig_b, text_b)):
+            normative = sig.deontic_polarities & {"prohibition", "obligation", "permission"}
+            if not normative and not re.search(
+                r"\b(?:phai|toi thieu|toi da|khong qua|khong duoi|khong vuot|it nhat|"
+                r"han muc|dinh muc|muc (?:thu|chi|phi|phat|huong)|phat tien|"
+                r"thue suat|quy dinh|bat buoc|gioi han|nguong)\b", text
+            ):
+                return False
     fam_a: dict[str, set[float]] = {}
     fam_b: dict[str, set[float]] = {}
     for span in sig_a.amounts_and_percents:

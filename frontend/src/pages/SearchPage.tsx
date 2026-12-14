@@ -248,6 +248,10 @@ export function SearchPage({
   const search = useCallback(async (next: SearchForm = form, nextExcluded = excluded) => {
     const q = next.q.trim();
     if (!accessToken || !q) return;
+    if (next.display === "history" && !next.asOfDate) {
+      setError("Hãy chọn ngày hiệu lực để đối chiếu lịch sử ban hành.");
+      return;
+    }
     let effectiveExcluded = nextExcluded;
     if (lastSearchedQueryRef.current && lastSearchedQueryRef.current !== q) {
       effectiveExcluded = [];
@@ -507,7 +511,7 @@ export function SearchPage({
               <label className="field-label">
                 Hiệu lực tại ngày
                 <input onChange={(event) => update({ asOfDate: event.target.value })} type="date"
-                       value={form.asOfDate} />
+                       required={form.display === "history"} value={form.asOfDate} />
               </label>
               <label className="field-label">
                 Ban hành từ ngày
@@ -539,7 +543,7 @@ export function SearchPage({
                 >
                   <option value="default">Mặc định (loại văn bản đã hết hiệu lực)</option>
                   <option value="all">Tất cả văn bản, kể cả hết hiệu lực</option>
-                  <option value="history">Đối chiếu lịch sử</option>
+                  <option value="history">Lịch sử đến ngày hiệu lực đã chọn</option>
                 </select>
               </label>
               <label className="checkbox-inline">

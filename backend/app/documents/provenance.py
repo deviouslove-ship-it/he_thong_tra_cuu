@@ -144,6 +144,31 @@ def validate_pdf_bytes(content: bytes) -> None:
         raise ValueError("PDF_ACTIVE_CONTENT_FORBIDDEN")
 
 
+def _publish_immutable(target: Path, content: bytes) -> None:
+    """Publish a fully flushed file once, even with concurrent writers."""
+    if target.exists():
+        return
+    temporary = NamedTemporaryFile(
+        mode="wb", prefix=".incoming-", dir=target.parent, delete=False
+    )
+    staged = Path(temporary.name)
+    try:
+        with temporary:
+            temporary.write(content)
+            temporary.flush()
+            os.fsync(temporary.fileno())
+        try:
+            if os.name == "nt":
+                # Windows rename fails if the destination exists (POSIX replaces it).
+                os.rename(staged, target)
+            else:
+                os.link(staged, target)
+        except FileExistsError:
+            pass  # Caller verifies the winning file against the expected hash.
+    finally:
+        staged.unlink(missing_ok=True)
+
+
 def save_immutable_pdf(
     content: bytes,
     destination: Path,
@@ -160,21 +185,7 @@ def save_immutable_pdf(
         )
     destination.mkdir(parents=True, exist_ok=True)
     target = destination / f"{digest}.pdf"
-    if not target.exists():
-        with NamedTemporaryFile(
-            mode="wb", prefix=".incoming-", suffix=".pdf", dir=destination, delete=False
-        ) as temporary:
-            temporary.write(stored_bytes)
-            temporary.flush()
-            os.fsync(temporary.fileno())
-            staged = Path(temporary.name)
-        try:
-            try:
-                os.link(staged, target)
-            except FileExistsError:
-                pass
-        finally:
-            staged.unlink(missing_ok=True)
+    _publish_immutable(target, stored_bytes)
     on_disk = target.read_bytes()
     if is_encrypted_envelope(on_disk):
         provider = key_provider or configured_key_provider()
@@ -207,21 +218,7 @@ def save_source_file(
         )
     destination.mkdir(parents=True, exist_ok=True)
     target = destination / f"{digest}.{source_format}"
-    if not target.exists():
-        with NamedTemporaryFile(
-            mode="wb", prefix=".incoming-", dir=destination, delete=False
-        ) as temporary:
-            temporary.write(stored_bytes)
-            temporary.flush()
-            os.fsync(temporary.fileno())
-            staged = Path(temporary.name)
-        try:
-            try:
-                os.link(staged, target)
-            except FileExistsError:
-                pass
-        finally:
-            staged.unlink(missing_ok=True)
+    _publish_immutable(target, stored_bytes)
     on_disk = target.read_bytes()
     if is_encrypted_envelope(on_disk):
         provider = key_provider or configured_key_provider()

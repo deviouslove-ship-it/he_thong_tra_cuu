@@ -29,6 +29,8 @@ from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID, uuid4
 
+import asyncpg
+
 from ..audit import append_audit
 from ..model_registry.profiles import OperatingMode
 from ..model_registry.runtime import (
@@ -685,9 +687,30 @@ class EmbeddingWorker:
         self.current_job_id = str(job_id)
         beat = asyncio.create_task(self._heartbeat(job_id))
         try:
-            outcome = await self._execute(job)
-            if outcome == "interrupted":
-                await self._requeue(job_id)
+            for attempt in range(MAX_CONSECUTIVE_FAILURES):
+                try:
+                    if attempt:
+                        if self._stopping:
+                            await self._requeue(job_id)
+                            return
+                        if await self._status(job_id) != "running":
+                            return  # paused, completed, or reclaimed by another worker
+                    # Recount committed vectors and fetch pending nodes again. A lost
+                    # acknowledgement does not mean the previous batch rolled back.
+                    outcome = await self._execute(job)
+                    if outcome == "interrupted":
+                        await self._requeue(job_id)
+                    return
+                except (asyncpg.PostgresConnectionError, ConnectionError) as exc:
+                    self.last_error = type(exc).__name__
+                    if attempt + 1 == MAX_CONSECUTIVE_FAILURES:
+                        if await self._status(job_id) == "running":
+                            await self._fail(job, "EMBEDDING_CONNECTION_LOST", self.last_error)
+                        return
+                    delay = self.backoff_seconds[min(attempt, len(self.backoff_seconds) - 1)]
+                    _LOG.warning("embedding job %s connection lost (%s), retry in %.1fs",
+                                 job_id, self.last_error, delay)
+                    await asyncio.sleep(delay)
         except asyncio.CancelledError:
             with contextlib.suppress(Exception):
                 await asyncio.wait_for(asyncio.shield(self._requeue(job_id)), 5)
@@ -832,6 +855,7 @@ class EmbeddingWorker:
         vector_type(dimensions)
         batch_size = int(job["batch_size"])
         consecutive = int(job["consecutive_failures"])
+        sample_failures = 0
         rate = float(job["rate_per_minute"]) if job["rate_per_minute"] else None
         await self._update(job_id, "phase = 'embedding'")
         total, done = await self._refresh_counts(job_id, index_id)
@@ -846,10 +870,13 @@ class EmbeddingWorker:
                 await set_system_security_context(connection)
                 rows = await pending_batch(connection, index_id, batch_size)
             if not rows:
-                finished = await self._finalize(job, index, dimensions)
+                finished = await self._finalize(job, index, dimensions, sample_failures)
                 if finished in ("completed", "failed", "interrupted", "stopped"):
                     return finished
+                if finished == "retry_sample":
+                    sample_failures += 1
                 continue  # new nodes appeared or a transient check failed: go on
+            sample_failures = 0
             started = time.monotonic()
             outcome: EmbeddingOutcome = await self.runtime.embed(
                 [node_text(row) for row in rows], profile_key=job["profile_key"],
@@ -863,7 +890,8 @@ class EmbeddingWorker:
                   or (outcome.revision or "") != index["model_revision"]
                   or outcome.dimensions != dimensions):
                 code = "EMBEDDING_MODEL_CHANGED"
-            elif not vectors_valid(outcome.vectors, dimensions):
+            elif (len(outcome.vectors) != len(rows)
+                  or not vectors_valid(outcome.vectors, dimensions)):
                 code = "EMBEDDING_INVALID"
             if code is not None:
                 if code in PERMANENT_ERRORS:
@@ -905,7 +933,9 @@ class EmbeddingWorker:
             if batches % COUNT_REFRESH_BATCHES == 0:
                 total, done = await self._refresh_counts(job_id, index_id)
 
-    async def _finalize(self, job: Any, index: Any, dimensions: int) -> str:
+    async def _finalize(
+        self, job: Any, index: Any, dimensions: int, sample_failures: int = 0,
+    ) -> str:
         job_id = UUID(str(job["id"]))
         index_id = UUID(str(index["id"]))
         await self._refresh_counts(job_id, index_id)
@@ -929,15 +959,17 @@ class EmbeddingWorker:
         sample = await self._sample_check(job, index, dimensions)
         sample_detail = self._last_sample_detail
         if sample is not None:
-            if sample in PERMANENT_ERRORS or sample == "EMBEDDING_SAMPLE_MISMATCH":
+            if (sample in PERMANENT_ERRORS or sample == "EMBEDDING_SAMPLE_MISMATCH"
+                    or sample_failures + 1 >= MAX_CONSECUTIVE_FAILURES):
                 await self._fail(job, sample, sample_detail)
                 return "failed"
             await self._record_error(
                 job, sample, sample_detail or "kiểm tra mẫu", failed_batch=False
             )
-            waited = await self._wait(job_id, self.backoff_seconds[0])
+            delay = self.backoff_seconds[min(sample_failures, len(self.backoff_seconds) - 1)]
+            waited = await self._wait(job_id, delay)
             return "interrupted" if waited == "interrupted" else (
-                "stopped" if waited == "stopped" else "pending")
+                "stopped" if waited == "stopped" else "retry_sample")
         await self._update(job_id, "phase = 'switching'")
         switched = await activate_index(self.pool, index_id)
         if switched["status"] == "pending":

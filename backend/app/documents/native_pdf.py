@@ -76,7 +76,7 @@ class ExtractedPage:
 
 
 def extract_native_pdf(
-    path: Path,
+    path: Path | bytes,
     ocr_engine: OcrEngine | None = None,
     *,
     max_pages: int | None = None,
@@ -88,7 +88,7 @@ def extract_native_pdf(
 
 
 def _extract_locked(
-    path: Path,
+    path: Path | bytes,
     ocr_engine: OcrEngine | None = None,
     *,
     max_pages: int | None = None,
@@ -104,7 +104,7 @@ def _extract_locked(
     except ImportError as exc:  # pragma: no cover - depends on deployment manifest
         raise RuntimeError("PDF_RUNTIME_NOT_CONFIGURED") from exc
 
-    document = pdfium.PdfDocument(str(path))
+    document = pdfium.PdfDocument(path if isinstance(path, bytes) else str(path))
     pages: list[ExtractedPage] = []
     total_characters = 0
     document_limit = max_document_characters()
@@ -123,7 +123,7 @@ def _extract_locked(
                         raise ValueError("PDF_RESOURCE_LIMIT_EXCEEDED")
                     text = text_page.get_text_range(0, char_count, errors="replace")
                     boxes: list[CharacterBox] = []
-                    for index in range(char_count):
+                    for index in range(0 if isinstance(path, bytes) else char_count):
                         box = text_page.get_charbox(index, loose=False)
                         if box:
                             left, bottom, right, top = box
@@ -196,6 +196,10 @@ def _extract_locked(
                 page.close()
     finally:
         document.close()
+    if isinstance(path, bytes):
+        import hashlib
+
+        return pages, hashlib.sha256(path).hexdigest()
     return pages, sha256_file(path)
 
 

@@ -21,13 +21,17 @@ from ..storage.comprehensive import ComprehensiveRequest, ComprehensiveSearch
 from ..storage.security_context import set_user_security_context
 from ..synthesis.checks import has_valid_vietnamese_diacritics
 from ..vietnamese_nlp.unicode_norm import fold_text
+from .discovery import discover_measure
 from .extractors import recover_node_table_segments
 from .facts import NumericFact, extract_facts_from_sources
 from .intent import (
     QuerySignals,
     SourceRelevance,
     classify_source_relevance,
+    covers_indicator,
     extract_query_signals,
+    identity_in_prompt,
+    indicator_terms,
     score_text_relevance,
 )
 from .operators import DirectAnswer, build_direct_answer
@@ -125,6 +129,8 @@ class SourceChunk:
     text: str
     is_table: bool = False
     viewer_url: str | None = None
+    page: int | None = None
+    source_format: str = "pdf"
 
 
 @dataclass(frozen=True)
@@ -1394,7 +1400,7 @@ class ReportService:
     ) -> dict[str, Any]:
         if self.comprehensive_search is None and self.pool is None:
             raise ReportServiceError("DATABASE_NOT_CONFIGURED", 503)
-        effective_limit = max(1, min(limit, MAX_REPORT_SOURCES))
+        effective_limit = max(1, min(limit, 100))
         q_clean = (query or "").strip()
 
         def _browse_to_item(doc: dict[str, Any]) -> dict[str, Any]:
@@ -1438,6 +1444,19 @@ class ReportService:
 
         if self.comprehensive_search is None:
             raise ReportServiceError("DATABASE_NOT_CONFIGURED", 503)
+        signals = extract_query_signals(q_clean)
+        if self.pool is not None and signals.operation != "none":
+            try:
+                measured = await discover_measure(
+                    self.pool, principal, signals, category_ids=category_ids, doc_types=doc_types,
+                    as_of_date=as_of_date, publication_date_from=publication_date_from,
+                    publication_date_to=publication_date_to, include_expired=include_expired,
+                    limit=effective_limit,
+                )
+            except TimeoutError as exc:
+                raise ReportServiceError("SEARCH_TIMEOUT", 504) from exc
+            if measured is not None:
+                return measured
         result_set = await self.comprehensive_search.run(
             UUID(principal.id),
             ComprehensiveRequest(
@@ -1457,17 +1476,30 @@ class ReportService:
             UUID(principal.id),
             result_set,
             page=1,
-            page_size=effective_limit,
+            page_size=min(effective_limit, 50),
             view="documents",
             clauses_per_document=2,
             tiers=("direct", "related", "weak"),
         )
+        docs = list(paged.get("documents", []))
+        total_found = int(paged.get("total_documents") or len(docs))
+        if effective_limit > 50 and total_found > 50:
+            more = await self.comprehensive_search.page(
+                UUID(principal.id), result_set, page=2, page_size=50, view="documents",
+                clauses_per_document=2, tiers=("direct", "related", "weak"),
+            )
+            docs.extend(more.get("documents", [])[:effective_limit - 50])
         items = []
         seen_ids: set[str] = set()
-        for doc in paged.get("documents", []):
+        evidence: dict[str, list[str]] = {}
+        for doc in docs:
             doc_id_str = str(doc["document_id"])
             seen_ids.add(doc_id_str)
             clauses = doc.get("clauses") or []
+            evidence[doc_id_str] = [
+                str(c.get("quote_exact") or (c.get("excerpt") or {}).get("text") or "")
+                for c in clauses
+            ]
             snippet = ""
             if clauses:
                 excerpt = clauses[0].get("excerpt") or {}
@@ -1484,11 +1516,11 @@ class ReportService:
                     "publication_date": doc.get("publication_date"),
                     "classification_level": doc.get("classification_level", "THUONG"),
                     "classification_rank": int(doc.get("classification_rank") or 0),
-                    "matched_clauses": int(doc.get("matched_clauses") or len(clauses)),
+                    "matched_clauses": int(doc.get("matched_clause_count", len(clauses))),
                     "snippet": snippet,
                 }
             )
-        total_found = int((paged.get("totals") or {}).get("documents") or len(items))
+
 
         # Multi-entity synthesis prompts (e.g. "So sánh Bắc Ninh và TP.HCM năm 2025...")
         # often return only 0-1 docs under strict AND-clause search because no single
@@ -1510,9 +1542,6 @@ class ReportService:
                 publication_date_from=publication_date_from,
                 publication_date_to=publication_date_to,
             )
-            signals = extract_query_signals(q_clean)
-            folded_prompt = signals.folded
-            prompt_compact = re.sub(r"[^0-9a-z]+", "", folded_prompt)
             scored_extras: list[tuple[float, dict[str, Any]]] = []
             for raw_doc in browsed.get("items", []):
                 did = str(raw_doc["id"])
@@ -1524,23 +1553,8 @@ class ReportService:
                 pub_s = str(raw_doc.get("publication_date") or "")
                 meta_text = f"{title_s} {body_s} {num_s} {pub_s}"
                 sc = score_text_relevance(meta_text, title_s, signals)
-                # Acronym & entity match (e.g. "Thành phố Hồ Chí Minh" <-> "TP.HCM").
-                if body_s:
-                    f_body = fold_text(body_s)
-                    words = [w for w in re.findall(r"[0-9a-z]+", f_body) if w]
-                    if len(words) >= 2:
-                        abbr = "".join(w[0] for w in words)
-                        collapsed = "".join(words)
-                        if (
-                            (len(abbr) >= 3 and abbr in prompt_compact)
-                            or (len(collapsed) >= 4 and collapsed in prompt_compact)
-                        ):
-                            sc += 12.0
-                        # Also match "TP <initials>" like "tphcm" from "thanh pho ho chi minh"
-                        if words[:2] == ["thanh", "pho"] and len(words) >= 3:
-                            tp_abbr = "tp" + "".join(w[0] for w in words[2:])
-                            if tp_abbr in prompt_compact:
-                                sc += 14.0
+                if identity_in_prompt(body_s, q_clean):
+                    sc += 12.0
                 if sc >= 4.0:
                     scored_extras.append((sc, raw_doc))
             scored_extras.sort(key=lambda pair: -pair[0])
@@ -1553,9 +1567,32 @@ class ReportService:
                     items.append(_browse_to_item(raw_doc))
             total_found = max(total_found, len(items))
 
+        named = [d for d in items if identity_in_prompt(str(d.get("issuing_body") or ""), q_clean)]
+        if named:
+            items = named
+        if signals.years:
+            same_year = [
+                d for d in items
+                if signals.years.intersection(re.findall(r"(?<!\d)(?:19|20)\d{2}(?!\d)",
+                                                        str(d.get("title") or "")))
+            ]
+            items = same_year
+        terms = indicator_terms(signals, (str(d.get("issuing_body") or "") for d in items))
+        if terms:
+            # Issuer/year alone can suggest a document, never select it for arithmetic.
+            for item in items:
+                texts = evidence.get(str(item["document_id"]), [])
+                item["indicator_matched"] = any(
+                    covers_indicator(terms, s) and bool(re.search(r"\d", s)) for s in texts
+                )
+            relevant = [item for item in items if item["indicator_matched"]]
+            if relevant:
+                items = relevant
+        if not items or total_found <= effective_limit:
+            total_found = len(items)
         return {
             "query": q_clean,
-            "understood": (paged.get("summary") or {}).get("understood"),
+            "understood": paged.get("understood"),
             "total_found": total_found,
             "items": items,
         }
@@ -1588,10 +1625,11 @@ class ReportService:
                        d.issuing_body,
                        d.classification_rank,
                        dv.id AS version_id,
+                       dv.source_format,
                        dv.publication_date
                 FROM documents d
                 JOIN LATERAL (
-                    SELECT v.id, v.publication_date
+                    SELECT v.id, v.source_format, v.publication_date
                     FROM document_versions v
                     JOIN source_provenance sp
                       ON sp.document_version_id = v.id
@@ -1690,7 +1728,10 @@ class ReportService:
                             heading=heading_val,
                             text=seg_text,
                             is_table=is_tbl,
-                            viewer_url=f"/api/v1/citations/ev_{node_id}/pdf",
+                            page=page_no,
+                            source_format=str(drow.get("source_format") or "pdf"),
+                            viewer_url=(f"/api/v1/citations/ev_{node_id}/pdf"
+                                        f"?as_of_date={as_of_date.isoformat()}"),
                         )
                     )
             bundles.append(
@@ -1766,14 +1807,17 @@ class ReportService:
         if total > MAX_REPORT_SOURCES:
             raise ReportServiceError("REPORT_TOO_MANY_SOURCES", 422)
 
-        run = self.store.create_run(
-            principal_id=principal.id,
-            prompt=prompt,
-            include_proposals=include_proposals,
-            use_ai=use_ai,
-            system_source_count=len(system_sources),
-            temp_source_count=len(temp_sources),
-        )
+        try:
+            run = self.store.create_run(
+                principal_id=principal.id,
+                prompt=prompt,
+                include_proposals=include_proposals,
+                use_ai=use_ai,
+                system_source_count=len(system_sources),
+                temp_source_count=len(temp_sources),
+            )
+        except ValueError as exc:
+            raise ReportServiceError(str(exc), 429) from exc
         all_sources = [*system_sources, *temp_sources]
         run.task = asyncio.create_task(
             self._execute_run(run, principal, all_sources),
@@ -2141,6 +2185,29 @@ class ReportService:
         principal: Principal,
         sources: list[ReportSourceBundle],
     ) -> None:
+        try:
+            await self._process_run(run, principal, sources)
+        except asyncio.CancelledError:
+            run.status = "cancelled"
+            run.phase = "cancelled"
+            run.phase_label = run.current_step = "Đã dừng tổng hợp theo yêu cầu."
+            raise
+        except Exception:
+            _LOG.exception("Report synthesis run %s failed", run.run_id)
+            run.status = "failed"
+            run.phase = "failed"
+            run.error_code = "REPORT_SYNTHESIS_FAILED"
+            run.error_message = "Không thể hoàn tất tổng hợp báo cáo do lỗi xử lý."
+            run.phase_label = run.current_step = run.error_message
+        finally:
+            run.completed_at = datetime.now(UTC)
+
+    async def _process_run(
+        self,
+        run: ReportRunRecord,
+        principal: Principal,
+        sources: list[ReportSourceBundle],
+    ) -> None:
         run.status = "running"
         max_rank = max((s.classification_rank for s in sources), default=0)
         ai_disabled = max_rank > self.max_ai_classification_rank
@@ -2156,10 +2223,10 @@ class ReportService:
             model_notice = "Chưa cấu hình mô hình AI; hiển thị kết quả trích xuất xác định."
 
         query_signals = extract_query_signals(run.prompt)
-        source_relevance: dict[str, SourceRelevance] = classify_source_relevance(
-            sources, query_signals
+        source_relevance: dict[str, SourceRelevance] = await asyncio.to_thread(
+            classify_source_relevance, sources, query_signals
         )
-        repeated_lines = _find_cross_source_repeated_lines(sources)
+        repeated_lines = await asyncio.to_thread(_find_cross_source_repeated_lines, sources)
         primary_sources = [
             s for s in sources if source_relevance.get(s.source_id, "primary") == "primary"
         ]
@@ -2168,7 +2235,8 @@ class ReportService:
         # Pre-select chunks so we can skip redundant per-source AI Map calls when
         # many short/tabular quantitative sources can go straight to structured Reduce.
         preselected: dict[str, list[SourceChunk]] = {
-            src.source_id: select_relevant_chunks(src.chunks, run.prompt) for src in sources
+            src.source_id: await asyncio.to_thread(select_relevant_chunks, src.chunks, run.prompt)
+            for src in sources
         }
         primary_avg_chars = (
             sum(
@@ -2307,7 +2375,8 @@ class ReportService:
                         tracker.completed_ai_maps, tracker.planned_ai_maps - 1
                     )
                 if mapped is None:
-                    mapped = _deterministic_map_source(
+                    mapped = await asyncio.to_thread(
+                        _deterministic_map_source,
                         source,
                         selected,
                         run.prompt,
@@ -2326,12 +2395,15 @@ class ReportService:
                 run.completed_at = datetime.now(UTC)
                 return
 
-            extracted_facts = extract_facts_from_sources(
+            extracted_facts = await asyncio.to_thread(
+                extract_facts_from_sources,
                 sources, selected_by_source, repeated_lines=repeated_lines
             )
-            direct_preview = build_direct_answer(
+            direct_preview = await asyncio.to_thread(
+                build_direct_answer,
                 signals=query_signals,
                 facts=extracted_facts,
+                source_entities=tuple(s.issuing_body for s in sources if s.issuing_body),
                 qualitative_items=[],
                 source_relevance=source_relevance,
             )
@@ -2343,6 +2415,7 @@ class ReportService:
             ] or mapped_list
             reduce_ai_active = (
                 ai_available and not ai_circuit_open and bool(primary_mapped_for_reduce)
+                and not (direct_preview and direct_preview.missing_indicator)
             )
             reduced: dict[str, Any] | None = None
             if reduce_ai_active:
@@ -2382,7 +2455,8 @@ class ReportService:
 
             tracker.enter_phase("verifying", "Đang đối chiếu số liệu và hoàn thiện báo cáo…")
             tracker.apply_to_run(run)
-            report = self._assemble_report(
+            report = await asyncio.to_thread(
+                self._assemble_report,
                 run=run,
                 sources=sources,
                 selected_by_source=selected_by_source,
@@ -2408,20 +2482,9 @@ class ReportService:
             tracker.apply_to_run(run, progress_done=run.progress_total)
             run.status = "completed"
             run.completed_at = datetime.now(UTC)
-        except asyncio.CancelledError:
-            tracker.enter_phase("cancelled", "Đã dừng tổng hợp theo yêu cầu.")
-            tracker.apply_to_run(run)
-            run.status = "cancelled"
-            run.completed_at = datetime.now(UTC)
+        except (Exception, asyncio.CancelledError):
+            run.elapsed_seconds = run.to_view(include_result=False)["elapsed_seconds"]
             raise
-        except Exception:
-            _LOG.exception("Report synthesis run %s failed", run.run_id)
-            tracker.enter_phase("failed", "Không thể hoàn tất tổng hợp báo cáo do lỗi xử lý.")
-            tracker.apply_to_run(run)
-            run.status = "failed"
-            run.error_code = "REPORT_SYNTHESIS_FAILED"
-            run.error_message = "Không thể hoàn tất tổng hợp báo cáo do lỗi xử lý."
-            run.completed_at = datetime.now(UTC)
 
     def _assemble_report(
         self,
@@ -2463,6 +2526,8 @@ class ReportService:
                     "source_label": src.label,
                     "location": chk.location,
                     "quote_snippet": _clean_snippet(chk.text),
+                    "page": chk.page,
+                    "source_format": chk.source_format,
                     "viewer_url": chk.viewer_url,
                 }
             src_opt = source_by_id.get(sid)
@@ -2480,6 +2545,8 @@ class ReportService:
                 "source_label": src_opt.label,
                 "location": chk_opt.location if chk_opt else "Toàn văn",
                 "quote_snippet": _clean_snippet(chk_opt.text) if chk_opt else "",
+                "page": chk_opt.page if chk_opt else None,
+                "source_format": chk_opt.source_format if chk_opt else None,
                 "viewer_url": chk_opt.viewer_url if chk_opt else None,
             }
 
@@ -2499,6 +2566,7 @@ class ReportService:
         direct_preview_check = build_direct_answer(
             signals=eff_signals,
             facts=eff_facts,
+            source_entities=tuple(s.issuing_body for s in sources if s.issuing_body),
             qualitative_items=[],
             source_relevance=relevance_map,
         )
@@ -2728,10 +2796,21 @@ class ReportService:
             else build_direct_answer(
                 signals=eff_signals,
                 facts=eff_facts,
+                source_entities=tuple(s.issuing_body for s in sources if s.issuing_body),
                 qualitative_items=all_section_items,
                 source_relevance=relevance_map,
             )
         )
+
+        uncertain = bool(direct_answer and any(
+            not calc.is_auto_calculated for calc in direct_answer.calculations
+        ))
+        if direct_answer:
+            for calc in direct_answer.calculations:
+                if calc.is_auto_calculated and len(calc.citations) == len(calc.derived_from):
+                    checked_count += 1
+                else:
+                    needs_review_count += 1
 
         title = (
             str(reduced.get("title")).strip()
@@ -2748,12 +2827,12 @@ class ReportService:
             if (
                 direct_answer is not None
                 and has_grounded_facts
-                and _is_negation_claim(raw_overview)
+                and (uncertain or _is_negation_claim(raw_overview))
             ):
                 overview = direct_answer.headline
                 if model_notice is None:
                     model_notice = (
-                        "Phần khái quát AI có khẳng định thiếu dữ liệu trái với bằng chứng nguồn; "
+                        "Cần đối chiếu kết luận AI với bằng chứng nguồn, "
                         "đã thay bằng kết luận đối chiếu trực tiếp từ nguồn."
                     )
             else:
@@ -2781,6 +2860,17 @@ class ReportService:
                 overview_lines.append(f"- **[{idx_m}] {unit_lbl}:** {raw_sum}")
             overview = "\n".join(overview_lines)
 
+        if direct_answer and direct_answer.missing_indicator:
+            # Neither a grounded but unrelated table nor AI prose can answer this question.
+            # Keep source previews available for manual inspection.
+            overview = direct_answer.headline
+            title = f"Báo cáo tổng hợp: {_truncate_words(run.prompt, 110)}"
+            sections_out = []
+            metrics_table = None
+            proposals_out = []
+            checked_count = 0
+            needs_review_count = 0
+
         sources_view = [
             {
                 "source_id": src.source_id,
@@ -2800,6 +2890,7 @@ class ReportService:
                         "heading": c.heading,
                         "snippet": _clean_snippet(c.text),
                         "is_table": c.is_table,
+                        "page": c.page,
                         "viewer_url": c.viewer_url,
                     }
                     for c in selected_by_source.get(src.source_id, [])[:4]

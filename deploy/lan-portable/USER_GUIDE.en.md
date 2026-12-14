@@ -2,9 +2,9 @@
 
 **Language / Ngôn ngữ:** English · Tiếng Việt: `HUONG_DAN_SU_DUNG.vi.md` (same folder)
 
-This guide accompanies the **Windows Web LAN Portable** package (source version `1.8.3`, checked against current source 2026-12-10) and describes startup, login, USER and ADMIN usage, document management, OCR, Local/LAN AI model configuration, backup/restore, and troubleshooting. Button names follow the Vietnamese interface of the current build, with English glosses where helpful. Perform administration, model changes, restore, or configuration changes only with permission and after understanding their impact. The system supports lookup only: AI output always requires expert verification and never replaces approved source documents.
+This guide accompanies the **Windows Web LAN Portable** package (source version `1.8.5`, checked against current source 2026-12-14) and describes startup, login, USER and ADMIN usage, document management, OCR, Local/LAN AI model configuration, backup/restore, and troubleshooting. Button names follow the Vietnamese interface of the current build, with English glosses where helpful. Perform administration, model changes, restore, or configuration changes only with permission and after understanding their impact. The system supports lookup only: AI output always requires expert verification and never replaces approved source documents.
 
-> This is a packaging template checked against source v1.8.3 (local/LAN-only AI, external AI APIs removed). This pass has not built/tested a new Portable ZIP. Check `MANIFEST.json` for actual delivered components and counts.
+> This is a packaging template checked against source v1.8.5 (local/LAN-only AI, external AI APIs removed). This pass has not built/tested a new Portable ZIP. Check `MANIFEST.json` for actual delivered components and counts.
 
 ## Contents
 
@@ -52,10 +52,23 @@ The nine categories: Law, Decree, Circular, Joint circular, Decision, Directive,
 
 1. Open the address from the operator in a browser, choose **Đăng nhập** (Log in), enter the account and password you were given. If asked, use **Đổi mật khẩu** (Change password) first. Do not share accounts.
 2. In **Hỏi đáp có căn cứ** (Grounded Q&A), enter a clear question with the document number and Article if known, and send it. By default, wholly expired (`repealed`/`replaced`) documents and repealed clauses are excluded while **Tạm ngưng hiệu lực** (`suspended`) documents stay visible and clearly badged; check **Bao gồm văn bản đã hết hiệu lực** in the scope bar when needed. Users can also submit **Đề xuất báo hết hiệu lực** on any document card for `REVIEWER`/`SYS_ADMIN` triage. You can stop or retry a running turn. Read the answer and each document card, the Article/Clause label, the excerpt and the effectivity. "Not found" means no suitable evidence in the current scope and store; it does not prove the rule does not exist.
-3. Choose **Xem tất cả kết quả tìm kiếm** (See all search results) to move the question to the search page. In **Tìm kiếm văn bản** (Document search), enter the text (supporting conversational prefixes, short document numbers like *"Luật 59/2014"*, hyphenated dates like `25-10-2009`, and queries over 20 words), choose **Tìm theo nghĩa (toàn diện)** (by meaning, comprehensive), **Tìm đủ các từ** (all words) or **Tìm chính xác cụm từ** (exact phrase), then press **Tìm kiếm** (Search). Open **Bộ lọc** (Filters) to choose category (5 color-coded groups with icons and quick search), document type (31 Vietnamese types in 5 groups), effectivity date, time range, and **Bao gồm văn bản đã hết hiệu lực**; after results appear you can filter further by status. Browse each group and page.
+3. Choose **Xem tất cả kết quả tìm kiếm** to transfer the question to **Tìm kiếm văn bản**, or enter text, a document number or a date. Choose **Tìm theo nghĩa (toàn diện)** (by meaning), **Tìm đủ các từ** (all words) or **Tìm chính xác cụm từ** (exact phrase). Meaning-based search offers **Mở rộng thêm khái niệm bằng AI (chậm hơn)** for optional AI expansion. Use **Bộ lọc tra cứu** to select categories, document type, classification, publication date bounds, effective date, time range and whether to include expired documents. Click **Tìm kiếm**. Once results appear, use **Trạng thái hiệu lực** (effectivity) and **Trạng thái xác minh** (verification). Changing either returns to the first page. A new search clears both.
 4. In **Hỏi đáp có căn cứ** (Grounded Q&A), **AI Overview** runs automatically in parallel in the left pane by default (controlled by **Tự động tổng quan AI** and automatically disabled above the AI classification ceiling); in search results or when auto-run is off, choose **Diễn giải AI** (AI interpretation) to synthesize from suitable evidence. Read the parts lacking evidence, warnings and linked sources; use **Diễn giải tiếp** (Continue interpreting) if offered. Statements checked automatically still need verification against the original document before use.
 5. Choose **Mở văn bản gốc** (Open original) on an evidence card. A PDF opens separately at the source page; Word/TXT downloads the original file. A refusal does not mean the file was deleted: the session, permission, source state or integrity check may have failed.
-6. In the **Tổng hợp & Báo cáo** (Report Synthesis) tab, users can synthesize up to **20 documents per run** from the System corpus, temporary personal uploads (**PDF, DOCX, DOC, TXT, XLSX, CSV** kept strictly in per-user RAM with 60-minute TTL and erased on logout), or both; background execution supports **Dừng** (Stop), trips cleanly to grounded deterministic fallback after 2 consecutive AI timeouts, and separates grounded synthesis from **AI reference proposals**.
+**Reading citations.** “Trích đoạn liên quan” provides context. For direct evidence, check the subject and scope in the sentence or provision containing the figure. Relevance and verified legal status are separate. Check effectivity before relying on an unverified provision.
+
+### Report Synthesis (Tổng hợp & Báo cáo)
+
+1. Open **Tổng hợp & Báo cáo**. Choose **Kho hệ thống** (system corpus), **Tệp máy tính** (local files) or **Kết hợp** (combined). A run uses 1–20 sources, including temporary uploads.
+2. In **Kho hệ thống**, use **Tìm nguồn phù hợp** to find sources in either of two ways.
+
+   - Leave the request blank and select at least one category, document type or publication date bound (**Ban hành từ ngày** or **Ban hành đến ngày**). An effective date or the option to include expired documents alone is insufficient for a blank request.
+   - Enter at least two characters to search by question. Specify the indicator, entities and reporting period. Expand ambiguous abbreviations. A publication date can differ from the reporting period.
+
+3. Review the checked items. The UI requests up to 100 candidates. Narrow the filters or select manually if there are too many candidates for the remaining slots or insufficient evidence to select automatically. For example, if 27 reports are found, select only those needed for the calculation.
+4. In local or combined mode, add PDF, DOCX, DOC, TXT, XLSX or CSV files. The limit is 25 MiB per file and 64 MiB per upload request including multipart overhead. Temporary data is held in RAM per account with a default 60-minute lifetime. Logout clears that account’s temporary uploads and report history on the serving process. Save any required results before signing out.
+5. Enter a request of 3–1,500 characters to run the report. Select **Trích xuất nhanh** for extraction without AI or **AI cục bộ** for local AI with optional **Đề xuất phương án (AI tham khảo)**. Check the source count and estimated duration, then select **Bắt đầu tổng hợp**. Use **Dừng** to stop a running job. Duration depends on hardware and input.
+6. Read **Trả lời nhanh** and check the formula, scope, period and units. Missing periods or approximate figures can prevent an exact difference. **Khớp nội dung nguồn** reports an automated check. Select a citation to inspect its excerpt. System sources with a viewer link offer **Mở PDF gốc** or **Tải tệp gốc**. Compare temporary uploads with your local originals. Use **Sao chép báo cáo** to copy Markdown.
 
 ### Read one PDF page from Q&A
 
@@ -66,13 +79,13 @@ The system returns the approved extracted text of that page when available, with
 ### Document comparison (upgraded source)
 
 1. Open the **So sánh văn bản** (Document comparison) tab, click **So sánh** (Compare) on a search result card, or click **So sánh chi tiết 2 văn bản này** from a conflict finding card.
-2. Pick a mode (**So sánh phiên bản**, **So sánh gốc – sửa đổi/bổ sung**, or **So sánh 2 văn bản cùng chủ đề**), optionally set **Hiệu lực tại ngày** (As-of date), and click **So sánh**.
+2. Choose **So sánh phiên bản** (versions), **So sánh gốc – sửa đổi/bổ sung** (base and amendment) or **So sánh 2 văn bản cùng chủ đề** (same topic). Filter the picker by category, document type or keyword. **Bao gồm văn bản đã hết hiệu lực** includes expired documents in the picker and related suggestions for side B. Use **Tải thêm** for more items. Choose the versions or documents, optionally set **Hiệu lực tại ngày**, then click **So sánh**.
 3. Filter by changed items or impact level, switch between **Song song (2 cột)** and **Gộp dòng (Inline)**, open original files via **Mở gốc vế A** / **Mở gốc vế B**, or copy Markdown. **Tóm tắt bằng AI** is optional and flags unverified claims as **Cần thẩm định**.
 
 ### Conflict review (upgraded source)
 
 1. Open **Rà soát mâu thuẫn** (Conflict review), choose **Chọn trực tiếp 2–20 văn bản**, **Tìm nhanh theo chủ đề** (topic quick-search), or **Quét theo 1 danh mục**, and apply optional filters (document type, content group, as-of date, include expired/replaced).
-2. Filter findings if needed (*Chờ rà soát*, *Đã xác nhận*, *Đã bỏ qua*, *Đã tạo đề xuất sửa đổi (nháp)*); **Bổ sung phân tích AI** is off by default and when enabled runs in the background queue using local AI only.
+2. Filter findings if needed (*Chờ rà soát*, *Đã xác nhận*, *Đã bỏ qua*, *Đã tạo đề xuất sửa đổi (nháp)*); **Bổ sung phân tích AI** is off by default and when enabled runs in the background queue using local AI only. The detector filters standard document boilerplate automatically. A draft amendment proposal still requires review.
 3. Monitor or cancel running scans, filter findings, inspect verbatim quotes and original links, and review the advisory **Đánh giá thứ bậc hiệu lực tham khảo** block (human verification is always required).
 
 ## 2. Ingest, OCR and review sources

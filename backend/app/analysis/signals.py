@@ -46,8 +46,31 @@ _DIEU_KEY = re.compile(
 _PROHIBITION = ("nghiêm cấm", "không được", "cấm")
 
 _DEADLINE = re.compile(
-    r"(\d+(?:[.,]\d+)?)\s*(ngày làm việc|ngày|tháng|năm|giờ)\b", re.IGNORECASE
+    r"(?<!\w)(\d+(?:[.,]\d+)?)[^\S\r\n]*(ngày làm việc|ngày|tháng|năm|giờ)\b", re.IGNORECASE
 )
+_OBSERVATION_PREFIX = re.compile(
+    r"\b(?:(?:cao|thấp|lớn|nhỏ|nhiều|ít|nhanh|chậm|tốt|kém)\s+nhất|"
+    r"bình quân|trung bình|kỷ lục|so với|thống kê|ghi nhận)"
+    r"(?:\s+(?:trong|suốt|qua|của|vòng|gần))*\s*$", re.IGNORECASE,
+)
+_OBSERVATION_SUFFIX = re.compile(r"^\s+(?:qua|gần đây|trở lại đây|vừa qua)\b", re.IGNORECASE)
+_DURATION_CUE = re.compile(
+    r"\b(?:thời hạn|thời gian|gia hạn|hiệu lực|kỳ hạn|không quá|phải|chậm nhất)\b",
+    re.IGNORECASE,
+)
+
+
+def _observation_window(text: str, match: re.Match[str]) -> bool:
+    """Do not interpret retrospective measurement windows as obligations."""
+    before = re.split(r"[.;,:\n]", text[max(0, match.start() - 100):match.start()])[-1]
+    if _DURATION_CUE.search(before):
+        return False
+    return bool(
+        _OBSERVATION_PREFIX.search(before)
+        or _OBSERVATION_SUFFIX.match(text[match.end():match.end() + 32])
+    )
+
+
 # Partial dates are stripped before _DEADLINE runs so "tháng 7 năm 2030" / "ngày 01 tháng 7"
 # are not read as durations.  Targeted additions to the reused checks._DATE_WORDS/_DATE_SLASH;
 # a genuine duration ("trong 7 năm", "gia hạn 01 tháng") has no leading ngày/tháng keyword
@@ -318,13 +341,14 @@ def extract_normative_signals(text: str) -> NormativeSignals:
 
     normalized = normalize_text(text)
     _, dates, _, plain = _facts(text)
-    stripped = normalized
+    stripped = "\n".join(normalize_text(line) for line in text.splitlines())
     for date_pattern in (_DATE_WORDS, _MONTH_YEAR, _DAY_MONTH, _DATE_SLASH):
         stripped = date_pattern.sub(" ", stripped)
     deadlines = tuple(
         DeadlineSpan(_parse_vi_number(match.group(1)), _unit_key(match.group(2)),
                      match.group(0))
         for match in _DEADLINE.finditer(stripped)
+        if not _observation_window(stripped, match)
     )
     amounts: list[QuantitySpan] = [
         QuantitySpan(

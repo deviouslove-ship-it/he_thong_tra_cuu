@@ -43,7 +43,7 @@ from .authorized_search import parse_classification_rank_filter
 from .cross_encoder import CrossEncoderClient, CrossEncoderError
 from .embeddings import active_index, format_query_for_embedding, semantic_candidates
 from .lookup_visibility import lookup_revision
-from .query_intent import QueryIntent, extract_query_intent
+from .query_intent import QueryIntent, plan_query
 from .relevance import TIER_ORDER, QueryTerms, analyze_terms, assess, unit_weights, word_plan
 from .search import SearchQuery, SearchQueryError, SearchService, parse_search_query
 from .search_paging import (
@@ -314,13 +314,13 @@ class ComprehensiveSearch:
             request.query, request.mode if request.mode in {"auto", "phrase", "keywords"}
             else "auto")
         intent = (
-            extract_query_intent(
+            plan_query(
                 request.terms_query or request.query,
-                has_document_number=bool(
+                number_hint=bool(
                     parsed.document_number or parsed.short_document_number
                 ),
-                has_date_hint=parsed.date_hint is not None,
-            )
+                date_hint=parsed.date_hint is not None,
+            ).intent
             if request.mode != "phrase"
             else QueryIntent(cleaned_query=request.query)
         )
@@ -374,6 +374,9 @@ class ComprehensiveSearch:
         as_of = request.as_of_date or date.today()
         display = request.display if request.display in {"default", "all", "history"} \
             else "default"
+        if display == "history":
+            # Historical snapshot: later publications cannot be part of the result.
+            effective_pub_to = min(as_of, effective_pub_to or as_of)
         effective_include_expired = (
             request.include_expired
             if request.include_expired is not None
@@ -702,7 +705,7 @@ class ComprehensiveSearch:
         assessed = await self._score_assess_inputs(
             assess_inputs, terms, fused, concepts,
             number_key=resolved_number_key or parsed.document_number,
-            query_text=parsed.original,
+            query_text=request.terms_query or parsed.original,
             date_hint=parsed.date_hint,
             date_doc_type=parsed.date_doc_type,
             structural_node_ids=structural_node_ids,
@@ -876,7 +879,7 @@ class ComprehensiveSearch:
                           "count": sum(1 for item in fused if item.section == key),
                           "collapsed": key == "terminated" and effective_include_expired}
                          for key in order],
-            "display": "all" if single else "default",
+            "display": "history" if display == "history" else ("all" if single else "default"),
             "include_expired": effective_include_expired,
             "empty_message": empty_message,
             "clause_level_warning": CLAUSE_LEVEL_WARNING if any(
@@ -886,7 +889,8 @@ class ComprehensiveSearch:
         now = time.monotonic()
         result = ResultSet(
             id=f"rs_{uuid4().hex}", principal_id=str(principal_id), created=now,
-            expires=now + self.store.ttl, query=parsed.original, as_of=as_of, display=display,
+            expires=now + self.store.ttl, query=request.terms_query or parsed.original,
+            as_of=as_of, display=display,
             candidates=fused, effectivity=documents, node_effectivity=nodes, groups=groups,
             summary=summary, lookup_revision=revision, allowed_documents=frozenset(allowed),
             clearance_rank=max(0, eff_clearance),
@@ -954,7 +958,10 @@ class ComprehensiveSearch:
     ) -> int:
         if inputs is None:
             return 0
+        from ..synthesis.evidence_check import EvidenceCheck
+
         head, rows, plan = inputs
+        check = EvidenceCheck.for_question(query_text) if query_text else None
         selected = [item for item in concepts if item.get("selected")]
         approved = bool(selected) and all(item.get("status") == "approved" for item in selected)
         query_folded = " ".join(re.findall(r"[0-9a-z]+", fold_text(query_text)))
@@ -1059,6 +1066,16 @@ class ComprehensiveSearch:
                     if item.match == "none":
                         item.match = "terms"
                     item.relevance = max(item.relevance, 0.9)
+                if check and item.tier == "direct" and not check.supports({
+                    "title": row.get("title"), "publication_date": pub_date,
+                    "doc_type": doc_type, "issuing_body": issuing_body,
+                    "document_number": row.get("document_number"),
+                    "quote_exact": row.get("text_original"), "listing": item.listing,
+                    "heading": " ".join(str(row.get(k) or "") for k in (
+                        "parent1", "parent2", "parent3", "label_original"
+                    )),
+                }):
+                    item.tier = "related"
                 count += 1
             return count
 
@@ -1140,17 +1157,48 @@ class ComprehensiveSearch:
 
     # ------------------------------------------------------------- paging
     def filtered(
-        self, result_set: ResultSet, *, statuses: Sequence[str] = (),
-        verifications: Sequence[str] = (), section: str | None = None,
-        tiers: Sequence[str] = (),
+        self, result_set: ResultSet, *, tiers: Sequence[str] = (),
     ) -> list[Candidate]:
-        return [
-            item for item in result_set.candidates
-            if (not statuses or item.status in statuses)
-            and (not verifications or item.verification in verifications)
-            and (section is None or item.section == section)
-            and (not tiers or item.tier in tiers)
-        ]
+        return [item for item in result_set.candidates if not tiers or item.tier in tiers]
+
+    async def _filter_scope(
+        self, principal_id: UUID, result_set: ResultSet, *, statuses: Sequence[str],
+        verifications: Sequence[str], section: str | None,
+    ) -> list[Candidate]:
+        """Filter before grouping or paging, retaining the original ranking.
+
+        The result set holds the two axes resolved for its date, including human
+        attestation caps and node overrides. Raw interval flags alone are insufficient.
+        Rejoin real nodes in the caller's transaction, never persist the ranked set.
+        """
+        candidates = result_set.candidates
+        if not candidates or not (statuses or verifications or section):
+            return candidates
+        async with self._connection(
+            principal_id, clearance_rank=result_set.clearance_rank,
+        ) as connection:
+            await self._check_current(connection, result_set)
+            matches = await connection.fetch(
+                """SELECT r.ord
+                   FROM unnest($1::uuid[], $2::text[], $3::text[], $4::text[])
+                     WITH ORDINALITY AS r(node_id, status, verification, section, ord)
+                   JOIN document_nodes n ON n.id = r.node_id AND n.review_status = 'approved'
+                   JOIN document_versions v ON v.id = n.document_version_id
+                     AND v.review_status = 'approved' AND v.retired_at IS NULL
+                   JOIN documents d ON d.id = n.document_id
+                     AND d.deleted_at IS NULL AND d.suspended_at IS NULL
+                   JOIN source_provenance p ON p.document_version_id = v.id
+                     AND p.verified_at IS NOT NULL
+                   WHERE ($5::text[] IS NULL OR r.status = ANY($5))
+                     AND ($6::text[] IS NULL OR r.verification = ANY($6))
+                     AND ($7::text IS NULL OR r.section = $7)
+                     AND node_source_text_valid(n.id)
+                   ORDER BY r.ord""",
+                [UUID(c.node_id) for c in candidates], [c.status for c in candidates],
+                [c.verification for c in candidates], [c.section for c in candidates],
+                list(statuses) or None, list(verifications) or None, section,
+            )
+        return [candidates[row["ord"] - 1] for row in matches]
 
     async def hydrate(
         self, principal_id: UUID, result_set: ResultSet, window: Sequence[Candidate],
@@ -1218,11 +1266,6 @@ class ComprehensiveSearch:
         if not initial_allowed.issubset(current_allowed):
             raise SearchQueryError("RESULT_SET_EXPIRED", 410)
 
-    @staticmethod
-    async def _check_revision(connection: Any, expected: int) -> None:
-        if await lookup_revision(connection) != expected:
-            raise SearchQueryError("RESULT_SET_EXPIRED", 410)
-
     def item_view(self, result_set: ResultSet, item: Candidate, row: Any,
                   position: int) -> dict[str, Any]:
         view = clause_view(result_set.effectivity.get(item.document_id),
@@ -1286,8 +1329,11 @@ class ComprehensiveSearch:
         section: str | None = None, tiers: Sequence[str] = (), view: str = "clauses",
         clauses_per_document: int = 5,
     ) -> dict[str, Any]:
-        items = self.filtered(result_set, statuses=statuses, verifications=verifications,
-                              section=section, tiers=tiers)
+        scoped = await self._filter_scope(
+            principal_id, result_set, statuses=statuses, verifications=verifications,
+            section=section,
+        )
+        items = [item for item in scoped if not tiers or item.tier in tiers]
         page = max(1, page)
         page_size = max(1, min(page_size, 50))
         common = {
@@ -1298,6 +1344,12 @@ class ComprehensiveSearch:
             "filters": {"status": list(statuses), "verification": list(verifications),
                         "section": section, "tier": list(tiers)},
             **result_set.summary,
+            "tiers": {name: sum(item.tier == name for item in scoped)
+                      for name in ("direct", "related", "weak", "unscored")},
+            "sections": [
+                {**entry, "count": sum(item.section == entry["key"] for item in items)}
+                for entry in result_set.summary.get("sections", [])
+            ],
         }
         if view == "documents":
             return {**common, **await self._document_page(
@@ -1371,9 +1423,12 @@ class ComprehensiveSearch:
     ) -> list[dict[str, Any]]:
         """Every matching clause of one document in the result set (Xem thêm khoản)."""
 
+        scoped = await self._filter_scope(
+            principal_id, result_set, statuses=statuses, verifications=verifications,
+            section=section,
+        )
         members = [(position, item) for position, item in enumerate(
-            self.filtered(result_set, statuses=statuses, verifications=verifications,
-                          section=section, tiers=tiers), start=1)
+            (item for item in scoped if not tiers or item.tier in tiers), start=1)
                    if item.document_id == document_id][:200]
         rows = await self.hydrate(principal_id, result_set, [item for _, item in members])
         return [self.item_view(result_set, item, rows[item.node_id], position)
@@ -1648,10 +1703,13 @@ class ComprehensiveSearch:
                                 covered_indices.add(i)
                                 covered_indices.add(i + 1)
 
-                    year_hit = bool(pub_year and pub_year in query_years)
+                    # The subject year can be in the title of a later publication.
+                    # Publication filters have already been applied to selected versions.
+                    title_years = query_years.intersection(title_folded.split())
+                    year_hit = bool(title_years or (pub_year and pub_year in query_years))
                     if year_hit:
                         for idx, tok in enumerate(query_folded_tokens):
-                            if tok == pub_year:
+                            if tok in title_years or tok == pub_year:
                                 covered_indices.add(idx)
 
                     if not covered_indices:

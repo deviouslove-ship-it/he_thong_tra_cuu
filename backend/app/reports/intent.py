@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Any, Literal
 
+from ..storage.query_intent import plan_query
 from ..vietnamese_nlp.unicode_norm import fold_text
 
 QueryOperation = Literal[
@@ -23,7 +25,6 @@ SourceRelevance = Literal["primary", "background"]
 
 _TOKEN_RE = re.compile(r"[0-9a-z]+")
 _YEAR_RE = re.compile(r"(?<!\d)((?:19|20)\d{2})(?!\d)")
-_YEAR_RANGE_RE = re.compile(r"(?<!\d)((?:19|20)\d{2})\s*[-–—]\s*((?:19|20)\d{2})(?!\d)")
 
 # General Vietnamese function words / generic report verbs (strictly domain-agnostic).
 _STOP_WORDS: frozenset[str] = frozenset(
@@ -51,6 +52,8 @@ _OP_PATTERNS: tuple[tuple[QueryOperation, tuple[str, ...]], ...] = (
         (
             "so sanh",
             "chenh lech",
+            "chenh nhau",
+            "chenh",
             "cao hon",
             "thap hon",
             "nhieu hon",
@@ -155,6 +158,12 @@ _GLOBAL_SCOPE_CUES: tuple[str, ...] = (
 )
 
 
+_CHANGE_QUERY = re.compile(
+    r"\b(?:tang|giam|thay doi|bien dong) (?:bao nhieu|may) "
+    r"(?P<unit>diem phan tram|phan tram|%)(?!\w)"
+)
+
+
 @dataclass(frozen=True)
 class QuerySignals:
     """Normalized linguistic & analytical signals extracted from a user prompt."""
@@ -170,6 +179,15 @@ class QuerySignals:
     numeric_phrases: tuple[str, ...]
     is_global_scope: bool
 
+    @property
+    def relative_change(self) -> bool:
+        change = _CHANGE_QUERY.search(self.folded)
+        return bool(change and change["unit"] in {"phan tram", "%"})
+
+    @property
+    def is_ratio(self) -> bool:
+        return bool(re.search(r"\b(?:ty le|ti le|ty trong)\b", self.folded))
+
 
 def _has_phrase(folded: str, phrase: str) -> bool:
     pat = rf"(?<![0-9a-z]){re.escape(phrase.strip())}(?![0-9a-z])"
@@ -181,20 +199,19 @@ def extract_query_signals(prompt: str) -> QuerySignals:
     folded = fold_text(prompt or "")
     raw_tokens = _TOKEN_RE.findall(folded)
 
-    # Expand year ranges like 2024-2026 into {2024, 2025, 2026}.
-    years_set: set[str] = set(_YEAR_RE.findall(folded))
-    for match in _YEAR_RANGE_RE.finditer(folded):
-        y1, y2 = int(match.group(1)), int(match.group(2))
-        if y1 < y2 and (y2 - y1) <= 10:
-            for yr in range(y1, y2 + 1):
-                years_set.add(str(yr))
-    years = frozenset(years_set)
+    years = plan_query(prompt).periods
 
     # Detect operations (ordered by specificity; retain secondary ops e.g. compare + trend).
     detected_ops: list[QueryOperation] = []
     for op, cues in _OP_PATTERNS:
-        if any(_has_phrase(folded, cue) for cue in cues):
+        separated = (
+            (op == "max" and re.search(r"\b(?:nhieu|cao|lon) (?:[a-z0-9]+ ){1,8}nhat\b", folded))
+            or (op == "min" and re.search(r"\b(?:it|thap|nho) (?:[a-z0-9]+ ){1,8}nhat\b", folded))
+        )
+        if separated or any(_has_phrase(folded, cue) for cue in cues):
             detected_ops.append(op)
+    if _CHANGE_QUERY.search(folded):
+        detected_ops = ["trend", *(op for op in detected_ops if op not in {"compare", "trend"})]
     primary_op: QueryOperation = detected_ops[0] if detected_ops else "none"
     secondary_ops = tuple(detected_ops[1:])
 
@@ -335,6 +352,123 @@ def _source_header_text(source: Any) -> str:
     return fold_text(" ".join(parts))
 
 
+def _identity_forms(name: str) -> set[str]:
+    words = _TOKEN_RE.findall(fold_text(name))
+    if len(words) < 2:
+        return set()
+    forms = {"".join(words), "".join(w[0] for w in words)}
+    if len(words[0]) <= 4:
+        suffix = "".join(w[0] for w in words[1:])
+        forms.update((words[0] + suffix, suffix))
+    if words[:2] == ["thanh", "pho"]:
+        forms.add("tp" + "".join(w[0] for w in words[2:]))
+        forms.add("tp" + "".join(words[2:]))
+    elif words[0] == "tp":
+        forms.add("thanhpho" + "".join(words[1:]))
+    return {form for form in forms if len(form) >= 3}
+
+
+def entity_key(name: str) -> str:
+    return re.sub(r"^thanh pho ", "tp ", " ".join(_TOKEN_RE.findall(fold_text(name))))
+
+
+def named_entities(names: Iterable[str], prompt: str) -> tuple[set[str], bool]:
+    """Resolve the longest matching names, without guessing ambiguous initials."""
+    choices: dict[str, set[str]] = {}
+    width = 1
+    for name in set(names):
+        if not name:
+            continue
+        width = max(width, len(name.split()) + 1)
+        for form in _identity_forms(name):
+            choices.setdefault(form, set()).add(entity_key(name))
+    tokens = _TOKEN_RE.findall(fold_text(prompt))
+    selected: set[str] = set()
+    i = 0
+    while i < len(tokens):
+        for size in range(min(width, len(tokens) - i), 0, -1):
+            matches = choices.get("".join(tokens[i:i + size]))
+            if not matches:
+                continue
+            full = entity_key(" ".join(tokens[i:i + size]))
+            if full in matches:
+                selected.add(full)
+            elif len(matches) > 1:
+                return selected, True
+            else:
+                selected.update(matches)
+            i += size
+            break
+        else:
+            i += 1
+    return selected, False
+
+
+def identity_in_prompt(name: str, prompt: str) -> bool:
+    """Match full names or initials at token boundaries, including retained prefixes."""
+    forms = _identity_forms(name)
+    if not forms:
+        return False
+    query = _TOKEN_RE.findall(fold_text(prompt))
+    return any(
+        compact in forms
+        for i in range(len(query))
+        for n in range(1, min(len(name.split()) + 1, len(query) - i) + 1)
+        for compact in ["".join(query[i:i + n])]
+    )
+
+
+def indicator_terms(signals: QuerySignals, entities: Iterable[str]) -> tuple[str, ...]:
+    """Separate the requested measure from operation, reporting period and source identities.
+
+    Keep compound measure words together, even when a component is a search stopword.
+    Never infer the requested measure from the highest scoring result.
+    """
+    if signals.operation == "none":
+        return ()
+    phrases = [p for p in signals.numeric_phrases if p.split()[-1].isdigit()]
+    if phrases:
+        return tuple(phrases[0].split())
+    content = _CHANGE_QUERY.sub(" ", signals.folded)
+    tokens = _TOKEN_RE.findall(content.split(";")[0].split("?")[0])
+    forms: set[str] = set()
+    width = 1
+    for entity in set(entities):
+        forms.update(_identity_forms(entity))
+        width = max(width, len(entity.split()) + 1)
+    cleaned: list[str] = []
+    i = 0
+    while i < len(tokens):
+        match = next((n for n in range(min(width, len(tokens) - i), 0, -1)
+                      if "".join(tokens[i:i + n]) in forms), 0)
+        if match:
+            i += match
+        else:
+            cleaned.append(tokens[i])
+            i += 1
+    text = re.sub(
+        r"\b(?:diem phan tram|noi nao|nhu the nao|the nao|ra sao|bao nhieu|thay doi ra sao)\b",
+        " ", " ".join(cleaned),
+    )
+    for _, cues in _OP_PATTERNS:
+        for cue in cues:
+            text = re.sub(rf"\b{re.escape(cue.strip())}\b", " ", text)
+    text = re.sub(
+        r"\b(?:dia phuong|don vi|thanh pho|tai lieu|van ban|bao cao|"
+        r"toc do|ty le|ti le|ty trong|ghi nhan|so lieu|phan tram|"
+        r"chi tieu|ca nuoc|toan quoc|khong tinh|nhan xet|giai doan)\b", " ", text,
+    )
+    noise = {"tinh", "huyen", "nao", "nam", "cac", "la", "trong", "tren", "cua",
+             "tai", "giua", "va", "co", "cho", "so", "theo", "tu", "den", "duoc",
+             "nhieu", "nhat", "it", "bao", "dat", "muc", "nay", "qua", "hay"}
+    return tuple(t for t in text.split() if not t.isdigit() and t not in noise)
+
+
+def covers_indicator(terms: tuple[str, ...], text: str) -> bool:
+    """Require an ordered phrase at word boundaries, not a year or issuer match."""
+    return not terms or _has_phrase(" ".join(_TOKEN_RE.findall(fold_text(text))), " ".join(terms))
+
+
 def _source_identity_bundle(source: Any) -> tuple[str, set[str]]:
     """Build normalized identity text + automatic acronym tokens for a source (no hardcoding).
 
@@ -410,6 +544,18 @@ def classify_source_relevance(
     all_primary: dict[str, SourceRelevance] = {
         str(getattr(s, "source_id", "")): "primary" for s in sources
     }
+    names = [str(getattr(s, "issuing_body", "") or "") for s in sources]
+    selected, ambiguous = named_entities(names, signals.raw_prompt)
+    if selected and not ambiguous:
+        relevant: dict[str, SourceRelevance] = {}
+        for source, name in zip(sources, names, strict=True):
+            years = set(_YEAR_RE.findall(f"{source.title} {source.label}"))
+            right_issuer = not name or entity_key(name) in selected
+            right_period = not signals.years or not years or bool(years & signals.years)
+            relevant[source.source_id] = (
+                "primary" if right_issuer and right_period else "background"
+            )
+        return relevant
     if len(sources) <= 2 or signals.is_global_scope:
         return all_primary
 

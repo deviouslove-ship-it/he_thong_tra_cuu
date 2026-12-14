@@ -933,23 +933,6 @@
         "title": "Body_preview_document_api_v1_admin_documents_preview_post",
         "type": "object"
       },
-      "Body_upload_temp_files_api_v1_reports_temp_files_post": {
-        "properties": {
-          "files": {
-            "items": {
-              "format": "binary",
-              "type": "string"
-            },
-            "title": "Files",
-            "type": "array"
-          }
-        },
-        "required": [
-          "files"
-        ],
-        "title": "Body_upload_temp_files_api_v1_reports_temp_files_post",
-        "type": "object"
-      },
       "BrowseDocumentItem": {
         "properties": {
           "category_ids": {
@@ -3004,7 +2987,7 @@
           },
           "limit": {
             "default": 20,
-            "maximum": 20.0,
+            "maximum": 100.0,
             "minimum": 1.0,
             "title": "Limit",
             "type": "integer"
@@ -20616,7 +20599,7 @@
     },
     "/api/v1/reports/discover": {
       "post": {
-        "description": "Find up to 20 matching authorized system documents so the user can review & tick them.",
+        "description": "Find authorized documents (default 20, maximum 100). Select at most 20 sources per report.",
         "operationId": "discover_report_sources_api_v1_reports_discover_post",
         "parameters": [
           {
@@ -21517,7 +21500,7 @@
         ]
       },
       "post": {
-        "description": "Upload one or more personal files to the user's isolated RAM-only report workspace.",
+        "description": "Upload personal files in RAM (25 MiB each, 64 MiB including multipart framing).",
         "operationId": "upload_temp_files_api_v1_reports_temp_files_post",
         "parameters": [
           {
@@ -21573,7 +21556,19 @@
           "content": {
             "multipart/form-data": {
               "schema": {
-                "$ref": "#/components/schemas/Body_upload_temp_files_api_v1_reports_temp_files_post"
+                "properties": {
+                  "files": {
+                    "items": {
+                      "format": "binary",
+                      "type": "string"
+                    },
+                    "type": "array"
+                  }
+                },
+                "required": [
+                  "files"
+                ],
+                "type": "object"
               }
             }
           },

@@ -159,6 +159,8 @@ class ReportStore:
         self._max_runs = max(1, max_runs_per_principal)
         self._temp_files: dict[str, TempUploadRecord] = {}
         self._runs: dict[str, ReportRunRecord] = {}
+        self.upload_slots = asyncio.Semaphore(2)
+        self.pending_uploads: dict[str, object] = {}
 
     def _now(self) -> datetime:
         return datetime.now(UTC)
@@ -179,6 +181,7 @@ class ReportStore:
 
     def purge_principal(self, principal_id: str) -> None:
         """Erase every temporary file and report run owned by ``principal_id`` (e.g. logout)."""
+        self.pending_uploads.pop(principal_id, None)
         for fid in [k for k, v in self._temp_files.items() if v.principal_id == principal_id]:
             self._temp_files.pop(fid, None)
         for rid in [k for k, v in self._runs.items() if v.principal_id == principal_id]:
@@ -199,10 +202,21 @@ class ReportStore:
             task.cancel()
         if tasks:
             await asyncio.gather(*tasks, return_exceptions=True)
+        self.pending_uploads.clear()
         self._temp_files.clear()
         self._runs.clear()
 
     # ---- Temporary personal files -----------------------------------------
+
+    def add_batch(
+        self, principal_id: str, batch: list[ExtractedTempSource]
+    ) -> list[TempUploadRecord]:
+        # Check capacity before the first mutation. No await between validation and commit.
+        hashes = {r.extracted.sha256 for r in self.list_temp_files(principal_id)}
+        hashes.update(item.sha256 for item in batch)
+        if len(hashes) > self._max_temp_files:
+            raise ValueError("REPORT_TOO_MANY_TEMP_FILES")
+        return [self.add_temp_file(principal_id, item) for item in batch]
 
     def add_temp_file(self, principal_id: str, extracted: ExtractedTempSource) -> TempUploadRecord:
         self.purge_expired()
@@ -246,6 +260,7 @@ class ReportStore:
         return True
 
     def clear_temp_files(self, principal_id: str) -> int:
+        self.pending_uploads.pop(principal_id, None)
         ids = [k for k, v in self._temp_files.items() if v.principal_id == principal_id]
         for fid in ids:
             self._temp_files.pop(fid, None)
@@ -271,8 +286,9 @@ class ReportStore:
                 [r for r in owned if r.status in {"completed", "failed", "cancelled"}],
                 key=lambda r: r.created_at,
             )
-            if finished:
-                self._runs.pop(finished[0].run_id, None)
+            if not finished:
+                raise ValueError("REPORT_TOO_MANY_RUNS")
+            self._runs.pop(finished[0].run_id, None)
         now = self._now()
         total_sources = system_source_count + temp_source_count
         run = ReportRunRecord(

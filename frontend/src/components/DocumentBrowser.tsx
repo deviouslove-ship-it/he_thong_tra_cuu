@@ -420,10 +420,12 @@ export function DocumentBrowser({
                       type="button"
                     >
                       <strong>
-                        {item.document_number ?? item.title}
+                        {item.document_number || item.title}
                         {isSelected ? " (Đã chọn)" : ""}
                       </strong>
-                      <span>{item.title}</span>
+                      {item.document_number && item.document_number !== item.title && (
+                        <span>{item.title}</span>
+                      )}
                       <small className="doc-browser-type-line" data-group={getDocTypeGroupKey(item.doc_type)}>
                         {(() => {
                           const TypeIcon = getDocTypeIcon(item.doc_type);
@@ -474,10 +476,12 @@ export function DocumentBrowser({
                       type="button"
                     >
                       <strong>
-                        {doc.document_number ?? doc.title}
+                        {doc.document_number || doc.display_title || doc.title}
                         {isSelected ? " (Đã chọn)" : ""}
                       </strong>
-                      <span>{doc.display_title ?? doc.title}</span>
+                      {doc.document_number && doc.document_number !== (doc.display_title || doc.title) && (
+                        <span>{doc.display_title || doc.title}</span>
+                      )}
                       <small className="doc-browser-type-line" data-group={getDocTypeGroupKey(doc.doc_type)}>
                         {(() => {
                           const TypeIcon = getDocTypeIcon(doc.doc_type);
@@ -527,7 +531,7 @@ export function DocumentBrowser({
                     <span className="doc-browser-item-main">
                       <span className="doc-browser-item-head">
                         <strong>
-                          {item.document_number ?? item.title}
+                          {item.document_number || item.title}
                           {isSelected ? " (Đã chọn)" : ""}
                         </strong>
                         <span className="tag doc-type-tag" data-group={getDocTypeGroupKey(item.doc_type)}>
@@ -546,7 +550,9 @@ export function DocumentBrowser({
                             </span>
                           )}
                       </span>
-                      <span className="doc-browser-item-title">{item.title}</span>
+                      {item.document_number && item.document_number !== item.title && (
+                        <span className="doc-browser-item-title">{item.title}</span>
+                      )}
                       <span className="doc-browser-item-meta">
                         {[
                           item.issuing_body,

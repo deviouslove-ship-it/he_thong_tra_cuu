@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { KeyRound, LogIn } from "lucide-react";
 import { changePassword, loginWithPassword } from "../api/client";
 import type { LoginResponse, UserInfo } from "../types";
@@ -23,6 +23,36 @@ export function LoginPanel({
   const [confirmPassword, setConfirmPassword] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
+  const dialog = useRef<HTMLElement>(null);
+
+  useLayoutEffect(() => {
+    const opener = document.activeElement;
+    return () => {
+      if (opener instanceof HTMLElement && opener.isConnected) opener.focus();
+    };
+  }, []);
+
+  useLayoutEffect(() => {
+    dialog.current?.querySelector("input")?.focus();
+  }, [pendingSession]);
+
+  function handleDialogKey(event: React.KeyboardEvent<HTMLElement>) {
+    if (event.key === "Escape" && !busy && !pendingSession && onCancel) {
+      event.preventDefault();
+      onCancel();
+      return;
+    }
+    if (event.key !== "Tab") return;
+    const fields = event.currentTarget.querySelectorAll<HTMLElement>(
+      "input:not(:disabled), button:not(:disabled)",
+    );
+    const first = fields[0];
+    const last = fields[fields.length - 1];
+    if (event.target === (event.shiftKey ? first : last)) {
+      event.preventDefault();
+      (event.shiftKey ? last : first)?.focus();
+    }
+  }
 
   async function submitLogin(event: React.FormEvent) {
     event.preventDefault();
@@ -74,6 +104,8 @@ export function LoginPanel({
   if (pendingSession) {
     return (
       <section
+        ref={dialog}
+        onKeyDown={handleDialogKey}
         aria-label="Đổi mật khẩu lần đầu"
         aria-modal="true"
         className="login-dialog"
@@ -125,6 +157,8 @@ export function LoginPanel({
 
   return (
     <section
+      ref={dialog}
+      onKeyDown={handleDialogKey}
       aria-label="Đăng nhập hệ thống"
       aria-modal="true"
       className="login-dialog"
@@ -159,7 +193,7 @@ export function LoginPanel({
         </label>
         <div className="form-actions">
           {onCancel && (
-            <button className="secondary-button" onClick={onCancel} type="button">
+            <button className="secondary-button" disabled={busy} onClick={onCancel} type="button">
               Đóng
             </button>
           )}

@@ -8,7 +8,15 @@ from typing import Any, Literal
 
 from ..vietnamese_nlp.unicode_norm import fold_text
 from .facts import NumericFact, format_vietnamese_number
-from .intent import QuerySignals, SourceRelevance, score_text_relevance
+from .intent import (
+    QuerySignals,
+    SourceRelevance,
+    covers_indicator,
+    entity_key,
+    indicator_terms,
+    named_entities,
+    score_text_relevance,
+)
 
 DirectAnswerMode = Literal["computed", "extracted", "qualitative"]
 
@@ -50,6 +58,7 @@ class DirectAnswer:
     calculations: tuple[DerivedCalculation, ...]
     citations: tuple[dict[str, Any], ...]
     mode: DirectAnswerMode
+    missing_indicator: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -69,6 +78,8 @@ def _fact_citation(fact: NumericFact) -> dict[str, Any]:
         "location": fact.location,
         "quote_snippet": fact.quote[:240],
         "viewer_url": fact.viewer_url,
+        "page": fact.page,
+        "source_format": fact.source_format,
     }
 
 
@@ -78,8 +89,40 @@ def _fact_label_with_period(fact: NumericFact) -> str:
     return fact.entity
 
 
-def _metric_tokens(text: str) -> set[str]:
-    return {t for t in re.findall(r"[0-9a-z]+", fold_text(text)) if len(t) >= 2}
+def _metric_tokens(text: str) -> tuple[str, ...]:
+    # Retain order and qualifiers. Shared measurement words do not identify a metric.
+    name = re.sub(r"\b(?:ty le|ti le|ty trong|so luong|phan tram)\b", " ", fold_text(text))
+    return tuple(re.findall(r"[0-9a-z]+", name))
+
+
+def _matches_indicator(
+    fact: NumericFact, signals: QuerySignals, terms: tuple[str, ...],
+) -> bool:
+    if signals.years and fact.period not in signals.years:
+        return False
+    label = fold_text(f"{fact.metric} {fact.unit}")
+    if not covers_indicator(terms, label) and not covers_indicator(terms, fact.metric_norm):
+        # A row may omit a trailing qualifier already present in the document title.
+        # At least a compound measure must be supported by the row itself.
+        if not (
+            len(terms) >= 3
+            and covers_indicator(terms[:-1], label)
+            and covers_indicator(terms[-1:], fact.source_title or fact.source_label)
+            and re.search(r"\b(?:ty le|ti le|ty trong)\b", signals.folded)
+        ):
+            return False
+    named_measures = [p for p in signals.numeric_phrases if p.split()[-1].isdigit()]
+    if named_measures and not any(
+        re.search(rf"\b{re.escape(phrase)}\b", label) for phrase in named_measures
+    ):
+        return False
+    # A ratio named in the question must be anchored in the metric itself. Words
+    # elsewhere in a paragraph (e.g. the report title) are not evidence of its subject.
+    ratio = re.search(r"\b(?:ty le|ti le|ty trong)\s+([a-z]+)\s+([a-z]+)\b", signals.folded)
+    if ratio and ratio[1] not in {"cua", "giua", "nay", "cao", "thap", "la", "theo"}:
+        if fact.unit != "%" or not re.search(rf"\b{ratio[1]}\s+{ratio[2]}\b", label):
+            return False
+    return True
 
 
 _SUB_UNIT_PROMPT_RE = re.compile(
@@ -107,25 +150,14 @@ def _metrics_compatible(a: NumericFact, b: NumericFact, signals: QuerySignals) -
         return False
     if a.scope != b.scope:
         return False
-    # If both facts match the same numeric phrase from the query (e.g. "diem 10"), compatible.
-    if signals.numeric_phrases:
-        fa = fold_text(f"{a.metric} {a.unit} {a.quote}")
-        fb = fold_text(f"{b.metric} {b.unit} {b.quote}")
-        for np in signals.numeric_phrases:
-            if np in fa and np in fb:
-                return True
-    toks_a = _metric_tokens(a.metric_norm or a.metric)
-    toks_b = _metric_tokens(b.metric_norm or b.metric)
-    if not toks_a or not toks_b:
-        return bool(a.unit)
-    overlap = len(toks_a & toks_b)
-    jaccard = overlap / max(1, len(toks_a | toks_b))
-    if jaccard >= 0.34 or overlap >= 2:
+    left = _metric_tokens(a.metric_norm or a.metric)
+    right = _metric_tokens(b.metric_norm or b.metric)
+    if left and left == right:
         return True
-    # Also accept when both share >=2 query terms (e.g. "ty le" + "giai ngan").
-    shared = toks_a & toks_b
-    query_shared = shared & set(signals.unigrams)
-    return len(query_shared) >= 2
+    # A compound counting unit can itself identify the requested measure.
+    if any(fold_text(a.unit) == phrase for phrase in signals.numeric_phrases):
+        return True
+    return False
 
 
 def _score_fact_for_query(
@@ -134,7 +166,7 @@ def _score_fact_for_query(
     source_relevance: dict[str, SourceRelevance],
 ) -> float:
     rel = source_relevance.get(fact.source_id, "primary")
-    if rel != "primary" and not signals.is_global_scope:
+    if rel != "primary":
         return -5.0
     if fact.scope == "national" and _prompt_excludes_national(signals):
         return -15.0
@@ -151,8 +183,6 @@ def _score_fact_for_query(
     # Bonus if unit matches explicit unit cues in prompt (e.g. "ty le" -> "%").
     if fact.unit == "%" and ("ty le" in signals.folded or "%" in signals.raw_prompt):
         score += 4.5
-    if fact.unit == "điểm 10" and "diem 10" in signals.folded:
-        score += 7.0
     if fact.unit and fact.unit in signals.folded:
         score += 3.5
     # Year match bonus/penalty when user asked specific years.
@@ -174,7 +204,7 @@ def _dedupe_best_per_entity_period(
     """Keep only the top-scoring fact per (entity, period, scope, unit)."""
     best: dict[tuple[str, str | None, str, str], tuple[float, NumericFact]] = {}
     for sc, fact in scored_facts:
-        key = (fold_text(fact.entity), fact.period, fact.scope, fact.unit)
+        key = (entity_key(fact.entity), fact.period, fact.scope, fact.unit)
         cur = best.get(key)
         if cur is None or sc > cur[0]:
             best[key] = (sc, fact)
@@ -192,11 +222,11 @@ def _filter_by_prompt_years(
     candidates: list[NumericFact],
     signals: QuerySignals,
 ) -> list[NumericFact]:
-    """Hard-filter candidates to requested years when prompt specifies years and matches exist."""
+    """Hard-filter candidates to requested years without falling back to unrelated periods."""
     if not signals.years:
         return candidates
     matching = [c for c in candidates if c.period in signals.years]
-    return matching if matching else candidates
+    return matching
 
 
 def _compute_compare(
@@ -211,7 +241,7 @@ def _compute_compare(
     def _valid_peer(c: NumericFact) -> bool:
         if not _metrics_compatible(anchor, c, signals):
             return False
-        same_entity = fold_text(c.entity) == fold_text(anchor.entity)
+        same_entity = entity_key(c.entity) == entity_key(anchor.entity)
         if same_entity:
             # Comparing the same entity is ONLY valid across two distinct, explicit periods.
             return (
@@ -219,6 +249,8 @@ def _compute_compare(
                 and anchor.period is not None
                 and c.period != anchor.period
             )
+        if c.period != anchor.period:
+            return False
         # Distinct entities: require distinct source unless both come from a multi-entity table.
         if c.source_id == anchor.source_id and c.chunk_id != anchor.chunk_id:
             return False
@@ -286,7 +318,7 @@ def _compute_trend(
     for f in candidates:
         if not f.period:
             continue
-        by_entity.setdefault(fold_text(f.entity), []).append(f)
+        by_entity.setdefault(entity_key(f.entity), []).append(f)
 
     for group in by_entity.values():
         if len(group) < 2:
@@ -302,14 +334,14 @@ def _compute_trend(
             continue
         ordered = sorted(by_period.values(), key=lambda x: str(x.period))
         first, last = ordered[0], ordered[-1]
-        cites = tuple(_fact_citation(f) for f in ordered[:4])
+        cites = tuple(_fact_citation(f) for f in ordered)
         series_str = " → ".join(f"{f.period}: {f.display_value}" for f in ordered)
-        if first.approx != "exact" or last.approx != "exact":
+        if any(f.approx != "exact" for f in ordered):
             return DerivedCalculation(
                 operation="trend",
                 summary_text=(
                     f"Diễn biến tại {first.entity}: {series_str} "
-                    "(có giá trị xấp xỉ nên không tính chênh lệch tuyệt đối)."
+                    "(có giá trị xấp xỉ nên không tính chênh lệch chính xác)."
                 ),
                 formula=series_str,
                 result_value=None,
@@ -319,12 +351,18 @@ def _compute_trend(
                 citations=cites,
                 is_auto_calculated=False,
             )
-        delta = round(last.value - first.value, 4)
-        diff_unit = _diff_unit_label(first.unit)
+        if signals.relative_change:
+            if first.value <= 0:
+                return _uncertain("trend", ordered, "giá trị kỳ gốc không dương")
+            delta = round((last.value - first.value) / first.value * 100, 4)
+            diff_unit = "%"
+        else:
+            delta = round(last.value - first.value, 4)
+            diff_unit = _diff_unit_label(first.unit)
         abs_disp = format_vietnamese_number(abs(delta), diff_unit)
         if abs(delta) < 1e-6:
             direction = "giữ nguyên"
-            summary = f"Tại {first.entity}, chỉ tiêu {direction} qua các kỳ ({series_str})."
+            summary = f"Tại {first.entity}, hai kỳ đầu và cuối bằng nhau ({series_str})."
         elif delta > 0:
             direction = "tăng"
             summary = (
@@ -340,7 +378,10 @@ def _compute_trend(
                 f"xuống {last.display_value} ({last.period}) (tính tự động)."
             )
         sign = "+" if delta > 0 else ("−" if delta < 0 else "")
-        formula = f"{last.display_value} − {first.display_value} = {sign}{abs_disp}"
+        expression = f"{last.display_value} − {first.display_value}"
+        if signals.relative_change:
+            expression = f"({expression}) / {first.display_value} × 100"
+        formula = f"{expression} = {sign}{abs_disp}"
         return DerivedCalculation(
             operation="trend",
             summary_text=summary,
@@ -352,6 +393,16 @@ def _compute_trend(
             citations=cites,
         )
     return None
+
+
+def _uncertain(kind: str, facts: list[NumericFact], reason: str) -> DerivedCalculation:
+    values = ", ".join(f"{_fact_label_with_period(f)}: {f.display_value}" for f in facts)
+    return DerivedCalculation(
+        operation=kind, summary_text=f"Chưa đủ căn cứ kết luận vì {reason}. {values}.",
+        formula=values, result_value=None, result_display="Cần xác minh", unit=facts[0].unit,
+        derived_from=tuple(f.fact_id for f in facts),
+        citations=tuple(_fact_citation(f) for f in facts), is_auto_calculated=False,
+    )
 
 
 def _compute_extremum(
@@ -379,29 +430,23 @@ def _compute_extremum(
     seen_ep: set[tuple[str, str | None]] = set()
     unique_compat: list[NumericFact] = []
     for c in compat:
-        ep = (fold_text(c.entity), c.period)
+        ep = (entity_key(c.entity), c.period)
         if ep not in seen_ep:
             seen_ep.add(ep)
             unique_compat.append(c)
+    if len(unique_compat) < 2:
+        return None
+    if any(f.approx != "exact" for f in unique_compat):
+        return _uncertain(kind, unique_compat, "có số ước lượng hoặc chỉ có giới hạn")
     reverse = kind in {"max", "rank"}
     ordered = sorted(unique_compat, key=lambda f: f.value, reverse=reverse)
     top = ordered[0]
-    top_lbl = _fact_label_with_period(top)
-    cites = tuple(_fact_citation(f) for f in ordered[:3])
-    if kind == "max":
-        summary = f"Cao nhất: {top_lbl} với {top.display_value}"
-    elif kind == "min":
-        summary = f"Thấp nhất: {top_lbl} với {top.display_value}"
-    else:
-        summary = f"Đứng đầu: {top_lbl} với {top.display_value}"
-    if len(ordered) > 1:
-        others = "; ".join(
-            f"{_fact_label_with_period(f)}: {f.display_value}" for f in ordered[1:4]
-        )
-        summary = f"{summary} (tiếp theo: {others})."
-    else:
-        summary = f"{summary}."
-    vals_preview = ", ".join(f.display_value for f in ordered[:5])
+    leaders = [f for f in ordered if f.value == top.value]
+    top_lbl = ", ".join(_fact_label_with_period(f) for f in leaders)
+    cites = tuple(_fact_citation(f) for f in ordered)
+    title = {"max": "Cao nhất", "min": "Thấp nhất", "rank": "Đứng đầu"}[kind]
+    summary = f"{title} trong các số liệu đối chiếu được: {top_lbl} với {top.display_value}."
+    vals_preview = ", ".join(f.display_value for f in ordered)
     return DerivedCalculation(
         operation=kind,
         summary_text=summary,
@@ -409,7 +454,7 @@ def _compute_extremum(
         result_value=top.value,
         result_display=top.display_value,
         unit=top.unit,
-        derived_from=tuple(f.fact_id for f in ordered[:5]),
+        derived_from=tuple(f.fact_id for f in ordered),
         citations=cites,
     )
 
@@ -426,15 +471,19 @@ def _compute_aggregate(
     compat = [
         c
         for c in candidates
-        if c.approx == "exact" and _metrics_compatible(anchor, c, signals)
+        if _metrics_compatible(anchor, c, signals)
     ]
     if len(compat) < 2:
         return None
+    if any(c.approx != "exact" for c in compat):
+        return _uncertain(kind, compat, "có giá trị không chính xác tuyệt đối")
+    if kind == "sum" and anchor.unit == "%":
+        return _uncertain(kind, compat, "chưa xác minh mẫu số và phần giao giữa các tỷ lệ")
     values = [c.value for c in compat]
     total = round(sum(values), 4)
     result = total if kind == "sum" else round(total / len(values), 4)
     res_disp = format_vietnamese_number(result, anchor.unit)
-    parts_str = " + ".join(c.display_value for c in compat[:6])
+    parts_str = " + ".join(c.display_value for c in compat)
     if kind == "sum":
         formula = f"{parts_str} = {res_disp}"
         summary = f"Tổng từ {len(compat)} mục cùng chỉ tiêu là {res_disp} (tính tự động)."
@@ -449,7 +498,7 @@ def _compute_aggregate(
         result_display=res_disp,
         unit=anchor.unit,
         derived_from=tuple(c.fact_id for c in compat),
-        citations=tuple(_fact_citation(c) for c in compat[:4]),
+        citations=tuple(_fact_citation(c) for c in compat),
     )
 
 
@@ -459,21 +508,85 @@ def build_direct_answer(
     facts: list[NumericFact],
     qualitative_items: list[dict[str, Any]],
     source_relevance: dict[str, SourceRelevance],
+    source_entities: tuple[str, ...] = (),
 ) -> DirectAnswer | None:
     """Build a concise, grounded direct-answer block for quantitative and qualitative prompts."""
     scored_facts: list[tuple[float, NumericFact]] = []
+    names = {fact.entity for fact in facts} | set(source_entities)
+    terms = indicator_terms(signals, names)
+    requested, ambiguous = named_entities(names, signals.raw_prompt)
+    if ambiguous:
+        return DirectAnswer(
+            headline="Tên viết tắt trùng nhiều đơn vị. Hãy ghi đầy đủ tên đơn vị.",
+            bullets=(), calculations=(), citations=(), mode="extracted", missing_indicator=True,
+        )
     for fact in facts:
+        if requested and entity_key(fact.entity) not in requested:
+            continue
+        if not _matches_indicator(fact, signals, terms):
+            continue
         sc = _score_fact_for_query(fact, signals, source_relevance)
         if sc > 1.5:
             scored_facts.append((sc, fact))
     scored_facts.sort(key=lambda pair: (-pair[0], -pair[1].confidence))
+    analytical = {"max", "min", "rank", "compare", "sum", "avg", "trend"}
+    if scored_facts and signals.operation in analytical:
+        anchor = scored_facts[0][1]
+        scored_facts = [
+            (sc, f) for sc, f in scored_facts
+            if f is anchor or _metrics_compatible(anchor, f, signals)
+        ]
     top_facts = _dedupe_best_per_entity_period(scored_facts)
+    if terms and not top_facts and (facts or signals.operation in analytical
+                                    or signals.operation == "count"):
+        missing_period = signals.years and not any(f.period in signals.years for f in facts)
+        return DirectAnswer(
+            headline=("Chưa đủ căn cứ cho kỳ " + ", ".join(sorted(signals.years))
+                      + " trong các nguồn đã chọn." if missing_period else
+                      "Chưa đủ căn cứ cho chỉ tiêu được hỏi trong các nguồn đã chọn."),
+            bullets=(), calculations=(), citations=(), mode="extracted", missing_indicator=True,
+        )
 
+    if top_facts and signals.operation in analytical:
+        covered = {(entity_key(f.entity), f.period) for f in top_facts}
+        missing: list[str] = []
+        for key in sorted(requested):
+            name = min(n for n in names if entity_key(n) == key)
+            for period in (sorted(signals.years) or [""]):
+                if not any(k == key and (not period or year == period) for k, year in covered):
+                    missing.append(f"{name} ({period})" if period else name)
+        if not requested and signals.operation == "trend":
+            missing.extend(sorted(signals.years - {f.period for f in top_facts if f.period}))
+        pair_needed = signals.operation in {"compare", "max", "min", "trend", "rank"}
+        if missing or (len(top_facts) < 2 and pair_needed):
+            reason = ("thiếu số liệu cho " + ", ".join(missing[:10]) if missing else
+                      "chưa đủ hai giá trị cùng chỉ tiêu và đơn vị để đối chiếu")
+            single = (f" {_fact_label_with_period(top_facts[0])}: {top_facts[0].display_value}."
+                      if len(top_facts) == 1 else "")
+            return DirectAnswer(
+                headline=f"Chưa đủ căn cứ kết luận vì {reason}.{single}",
+                bullets=tuple(f"{_fact_label_with_period(f)}: {f.display_value}"
+                              for f in top_facts[:10]),
+                citations=tuple(_fact_citation(f) for f in top_facts[:10]),
+                calculations=(), mode="extracted", missing_indicator=True,
+            )
+
+    values = {
+        (entity_key(f.entity), f.period, f.scope, f.unit, f.metric_norm): (f.value, f.approx)
+        for f in top_facts
+    }
+    conflicting = [
+        f for _, f in scored_facts
+        if values.get((entity_key(f.entity), f.period, f.scope, f.unit, f.metric_norm),
+                      (f.value, f.approx)) != (f.value, f.approx)
+    ]
     ops_to_try = [signals.operation, *signals.secondary_operations]
     calculations: list[DerivedCalculation] = []
     for op in ops_to_try:
         calc: DerivedCalculation | None = None
-        if op == "compare":
+        if conflicting and op in analytical:
+            calc = _uncertain(op, top_facts + conflicting, "cùng chỉ tiêu và kỳ có nhiều giá trị")
+        elif op == "compare":
             calc = _compute_compare(top_facts, signals)
         elif op == "trend":
             calc = _compute_trend(top_facts, signals)
@@ -510,7 +623,7 @@ def build_direct_answer(
             headline=primary_calc.summary_text,
             bullets=tuple(bullets[:4]),
             calculations=tuple(calculations),
-            citations=primary_calc.citations,
+            citations=tuple(cite for c in calculations for cite in c.citations),
             mode="computed" if primary_calc.is_auto_calculated else "extracted",
         )
 

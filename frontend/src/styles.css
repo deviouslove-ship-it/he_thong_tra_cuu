@@ -6349,6 +6349,28 @@ select option {
   flex-direction: column;
 }
 
+/* The submit bar sticks to its own scroll pane. Keep that pane inside the
+   usable viewport even when the ETA or a long report changes its content. */
+@media (min-width: 1021px) {
+  .user-view:has(.report-page) {
+    flex: 1 1 0;
+    min-height: 0;
+    overflow: hidden;
+  }
+
+  .report-layout {
+    grid-template-rows: minmax(0, 1fr);
+  }
+
+  .report-left-pane {
+    scroll-padding-bottom: 6rem;
+  }
+
+  .report-form {
+    flex: 0 0 auto;
+  }
+}
+
 .report-layout {
   flex: 1 1 auto;
   min-height: 0;
@@ -6563,6 +6585,7 @@ select option {
 .report-submit-bar {
   position: sticky;
   bottom: 0;
+  z-index: 1;
   padding-top: 4px;
   background: var(--color-background);
 }
@@ -7074,7 +7097,16 @@ select option {
 }
 
 @media (max-width: 1020px) {
+  .report-page {
+    height: auto;
+  }
+
   .report-layout {
     grid-template-columns: minmax(0, 1fr);
+  }
+
+  .report-left-pane,
+  .report-right-pane {
+    overflow: visible;
   }
 }

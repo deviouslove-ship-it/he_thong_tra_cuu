@@ -54,6 +54,7 @@ interface Fact {
 
 interface EvidenceChatProps {
   accessToken?: string;
+  isLoggingOut?: () => boolean;
   /** Optional: opens the document search page with the submitted question. */
   onViewAllResults?: (question: string) => void;
 }
@@ -120,6 +121,7 @@ function shortClauseLabel(label: string, number?: string | null): string {
 interface ChatEntry {
   id: string;
   question: string;
+  autoOverview?: boolean;
   status: "loading" | "done" | "stopped" | "error";
   result?: QueryResponse;
   pageText?: PageTextEntryState;
@@ -446,7 +448,7 @@ function ChatTurn({
 }
 
 export function EvidenceChat({
-  accessToken, onViewAllResults,
+  accessToken, onViewAllResults, isLoggingOut,
 }: EvidenceChatProps) {
   const [question, setQuestion] = useState("");
   const [submittedQuestion, setSubmittedQuestion] = useState<string>();
@@ -543,9 +545,12 @@ export function EvidenceChat({
       const owned = sessionRef.current;
       sessionRef.current = null;
       lastTurnRef.current = null;
-      if (owned) void deleteAgentSession(owned.token, owned.id).catch(() => undefined);
+      // Logout already purges all session memory on the server.
+      if (owned && !isLoggingOut?.()) {
+        void deleteAgentSession(owned.token, owned.id).catch(() => undefined);
+      }
     };
-  }, [accessToken]);
+  }, [accessToken, isLoggingOut]);
 
   useEffect(() => {
     abortRef.current?.abort();
@@ -1089,11 +1094,15 @@ export function EvidenceChat({
     const entryId = options.entryId ?? `entry-${entrySeq.current}`;
     const replaced = options.entryId !== undefined;
     setHistory((prev) => {
-      const settled = prev.map(settleStoppedEntry);
+      const settled = prev.map((entry) => ({
+        ...settleStoppedEntry(entry), autoOverview: false,
+      }));
       return replaced && settled.some((entry) => entry.id === entryId)
         ? settled.map((entry) => entry.id === entryId
-          ? { ...entry, status: "loading" as const, error: undefined, result: undefined } : entry)
-        : [...settled, { id: entryId, question: clean, status: "loading" as const }];
+          ? { ...entry, autoOverview: autoAiOverview, status: "loading" as const,
+              error: undefined, result: undefined } : entry)
+        : [...settled, { id: entryId, question: clean, autoOverview: autoAiOverview,
+            status: "loading" as const }];
     });
     setSelectedId(entryId);
     setCited(undefined);
@@ -1453,7 +1462,7 @@ export function EvidenceChat({
             {history.map((entry) => (
               <ChatTurn
                 accessToken={effectiveToken}
-                autoAiOverview={autoAiOverview}
+                autoAiOverview={Boolean(entry.autoOverview)}
                 entry={entry}
                 key={entry.id}
                 onAiResultChange={(next) => {

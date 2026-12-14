@@ -2,9 +2,9 @@
 
 **Ngôn ngữ / Language:** Tiếng Việt · English: `USER_GUIDE.en.md` (cùng thư mục)
 
-Tài liệu này đi kèm bản **Windows Web LAN Portable** (phiên bản nguồn `1.8.3`, đối chiếu nguồn ngày 10/12/2026) và mô tả đúng hệ thống: khởi động, đăng nhập, sử dụng USER và ADMIN, quản lý tài liệu, OCR, cấu hình mô hình AI nội bộ / LAN, sao lưu/phục hồi và xử lý lỗi. Tên nút theo giao diện tiếng Việt hiện tại. Chỉ thực hiện thao tác quản trị, thay model, phục hồi hoặc đổi cấu hình khi có quyền và sau khi hiểu ảnh hưởng tới hệ thống. Hệ thống chỉ hỗ trợ tra cứu: kết quả AI luôn cần chuyên viên kiểm tra, không thay thế văn bản gốc đã duyệt.
+Tài liệu này đi kèm bản **Windows Web LAN Portable** (phiên bản nguồn `1.8.5`, đối chiếu nguồn ngày 14/12/2026) và mô tả đúng hệ thống: khởi động, đăng nhập, sử dụng USER và ADMIN, quản lý tài liệu, OCR, cấu hình mô hình AI nội bộ / LAN, sao lưu/phục hồi và xử lý lỗi. Tên nút theo giao diện tiếng Việt hiện tại. Chỉ thực hiện thao tác quản trị, thay model, phục hồi hoặc đổi cấu hình khi có quyền và sau khi hiểu ảnh hưởng tới hệ thống. Hệ thống chỉ hỗ trợ tra cứu: kết quả AI luôn cần chuyên viên kiểm tra, không thay thế văn bản gốc đã duyệt.
 
-> Đây là mẫu hướng dẫn đối chiếu với source `1.8.3` (chỉ dùng AI cục bộ/LAN, bỏ hoàn toàn AI API ngoài). Đợt này chưa build/kiểm thử ZIP Portable mới. Thành phần và số liệu gói thực nhận phải đối chiếu `MANIFEST.json`.
+> Đây là mẫu hướng dẫn đối chiếu với source `1.8.5` (chỉ dùng AI cục bộ/LAN, bỏ hoàn toàn AI API ngoài). Đợt này chưa build/kiểm thử ZIP Portable mới. Thành phần và số liệu gói thực nhận phải đối chiếu `MANIFEST.json`.
 
 ## Mục lục
 
@@ -52,10 +52,23 @@ Chín danh mục: Luật, Nghị định, Thông tư, Thông tư liên tịch, Q
 
 1. Mở địa chỉ do người vận hành cung cấp trên trình duyệt, chọn **Đăng nhập**, nhập tài khoản và mật khẩu được cấp. Nếu được yêu cầu, dùng **Đổi mật khẩu** trước khi tiếp tục. Không dùng chung tài khoản.
 2. Tại **Hỏi đáp có căn cứ**, nhập câu hỏi rõ nội dung, số hiệu và Điều nếu biết; gửi câu hỏi. Mặc định hệ thống tách các văn bản đã **Hết hiệu lực** (`repealed`) hoặc **Bị thay thế** (`replaced`) và ẩn điều khoản bãi bỏ, đồng thời vẫn giữ văn bản **Tạm ngưng hiệu lực** (gắn nhãn rõ và xếp sau); tích **Bao gồm văn bản đã hết hiệu lực** ở thanh phạm vi nếu cần tra cứu cả văn bản đã hết hiệu lực. Trên thẻ văn bản có nút **Đề xuất báo hết hiệu lực** để người dùng gửi báo cáo cho `REVIEWER`/`SYS_ADMIN` thẩm định. Có thể dừng hoặc thử lại lượt đang xử lý. Đọc câu trả lời và từng thẻ văn bản, nhãn Điều/Khoản, trích đoạn và hiệu lực. “Chưa tìm thấy” nghĩa là không tìm thấy căn cứ phù hợp trong phạm vi và kho hiện tại, không chứng minh quy định không tồn tại.
-3. Chọn **Xem tất cả kết quả tìm kiếm** khi muốn chuyển câu hỏi sang trang tìm kiếm. Ở **Tìm kiếm văn bản**, nhập nội dung (hỗ trợ câu hội thoại mở đầu bằng *"Cho tôi biết…"*, số hiệu ngắn như *"Luật 59/2014"*, ngày dạng `25-10-2009` và câu dài >20 từ), chọn **Tìm theo nghĩa (toàn diện)**, **Tìm đủ các từ** hoặc **Tìm chính xác cụm từ**, rồi bấm **Tìm kiếm**. Mở **Bộ lọc** để chọn danh mục (phân 5 nhóm màu + icon có tìm nhanh không dấu), loại văn bản (31 loại chuẩn Việt Nam chia 5 nhóm), ngày hiệu lực, phạm vi thời gian và ô **Bao gồm văn bản đã hết hiệu lực**; có thể lọc thêm trạng thái sau khi có kết quả. Xem từng nhóm và trang kết quả.
+3. Chọn **Xem tất cả kết quả tìm kiếm** để chuyển câu hỏi sang **Tìm kiếm văn bản** hoặc nhập trực tiếp nội dung, số hiệu hay ngày. Chọn **Tìm theo nghĩa (toàn diện)**, **Tìm đủ các từ** hoặc **Tìm chính xác cụm từ**. Ở chế độ theo nghĩa, có thể bật **Mở rộng thêm khái niệm bằng AI (chậm hơn)**. Trong **Bộ lọc tra cứu**, chọn **Danh mục**, **Loại văn bản**, **Độ mật**, **Ban hành từ ngày**, **Ban hành đến ngày**, **Hiệu lực tại ngày**, **Phạm vi thời gian** và **Bao gồm văn bản đã hết hiệu lực** nếu cần. Bấm **Tìm kiếm**. Khi có kết quả, dùng **Trạng thái hiệu lực** và **Trạng thái xác minh** để lọc tiếp. Mỗi lần đổi hai bộ lọc này, danh sách trở về trang đầu. Lượt tìm mới đặt lại cả hai.
 4. Tại **Hỏi đáp có căn cứ**, **Tổng quan AI** tự động chạy song song mặc định ở khung trái (tắt/bật bằng công tắc **Tự động tổng quan AI**, tự động tắt khi vượt ngưỡng độ mật AI); ở kết quả tìm kiếm hoặc khi tắt chế độ tự động, chọn **Diễn giải AI** để tổng hợp từ những căn cứ phù hợp. Đọc phần thiếu căn cứ, cảnh báo và các nguồn đối chiếu; dùng **Diễn giải tiếp** nếu có. Các ý được kiểm tự động vẫn cần đối chiếu lại với văn bản gốc trước khi sử dụng.
 5. Chọn **Mở văn bản gốc** trên thẻ căn cứ. PDF mở riêng tại trang nguồn; Word/TXT tải đúng tệp gốc. Nếu bị từ chối, không có nghĩa tệp bị xóa: phiên, quyền, trạng thái nguồn hoặc kiểm tra toàn vẹn có thể không đạt.
-6. Ở tab **Tổng hợp & Báo cáo**, người dùng có thể tổng hợp tối đa **20 tài liệu/lượt** từ Kho hệ thống, tệp máy tính tạm (**PDF, DOCX, DOC, TXT, XLSX, CSV** lưu hoàn toàn trong RAM phiên làm việc, TTL 60 phút, tự xóa khi đăng xuất) hoặc kết hợp cả hai; tiến độ chạy nền hỗ trợ nút **Dừng**, tự chuyển tổng hợp xác định an toàn nếu AI cục bộ quá thời gian 2 lượt liên tiếp và tách biệt rõ phần có căn cứ với khối **Đề xuất phương án (AI tham khảo)**.
+**Đọc căn cứ.** “Trích đoạn liên quan” chỉ giúp tìm thêm thông tin. Với trích đoạn trực tiếp, kiểm tra chủ thể và phạm vi áp dụng ngay trong câu hoặc điều khoản chứa số liệu. Hiệu lực và mức độ liên quan là hai thông tin riêng. Nếu chưa có xác minh, hãy xem tình trạng hiệu lực trước khi sử dụng.
+
+### Tổng hợp & Báo cáo
+
+1. Mở **Tổng hợp & Báo cáo**. Chọn **Kho hệ thống**, **Tệp máy tính** hoặc **Kết hợp**. Một lượt dùng từ 1 đến 20 nguồn, tính cả tệp tạm.
+2. Trong **Kho hệ thống**, bấm **Tìm nguồn phù hợp**. Có hai cách tìm.
+
+   - Để trống câu hỏi và chọn ít nhất một danh mục, loại văn bản, **Ban hành từ ngày** hoặc **Ban hành đến ngày**. Chỉ đặt **Hiệu lực tại ngày** hay bật **Bao gồm văn bản đã hết hiệu lực** chưa đủ để tìm khi ô yêu cầu trống.
+   - Nhập từ 2 ký tự để tìm bằng câu hỏi. Nêu chỉ tiêu, địa phương và kỳ số liệu. Nếu tên viết tắt trùng nhiều đơn vị, hãy dùng tên đầy đủ. Ngày ban hành có thể khác kỳ báo cáo.
+
+3. Kiểm tra các ô đã tích. Giao diện yêu cầu tối đa 100 kết quả tìm nguồn. Nếu số tài liệu vượt chỗ còn lại hoặc chưa đủ căn cứ để tự chọn, hãy thu hẹp bộ lọc hoặc chọn tay. Ví dụ, khi lọc được 27 báo cáo, chỉ chọn những báo cáo cần cho phép tính.
+4. Với **Tệp máy tính** hoặc **Kết hợp**, có thể thêm PDF, DOCX, DOC, TXT, XLSX hoặc CSV. Giới hạn là 25 MiB mỗi tệp và 64 MiB cho cả yêu cầu tải lên, kể cả phần đóng gói. Tệp tạm nằm trong RAM theo tài khoản, thời hạn mặc định 60 phút. Đăng xuất sẽ xóa tệp tạm và lịch sử báo cáo của tài khoản trên tiến trình phục vụ. Lưu kết quả cần giữ trước khi đăng xuất.
+5. Nhập yêu cầu từ 3 đến 1.500 ký tự để chạy báo cáo. Chọn **Trích xuất nhanh** để xử lý không dùng AI hoặc **AI cục bộ** để có thêm tùy chọn **Đề xuất phương án (AI tham khảo)**. Kiểm tra số nguồn và thời gian dự kiến, bấm **Bắt đầu tổng hợp**. Có thể bấm **Dừng** trong khi chạy. Thời gian thực tế phụ thuộc máy và nguồn.
+6. Đọc **Trả lời nhanh**, đối chiếu công thức, phạm vi, kỳ và đơn vị. Thiếu một kỳ hoặc gặp số xấp xỉ có thể khiến hệ thống chưa kết luận được mức chênh lệch. **Khớp nội dung nguồn** là kết quả kiểm tra tự động. Bấm trích dẫn để xem đoạn nguồn. Với nguồn hệ thống có liên kết, chọn **Mở PDF gốc** hoặc **Tải tệp gốc**. Với tệp tạm, đối chiếu bản trên máy. Dùng **Sao chép báo cáo** để lấy Markdown.
 
 ### Đọc riêng một trang PDF trong Hỏi đáp
 
@@ -66,13 +79,13 @@ Hệ thống trả nguyên chữ đã trích xuất/duyệt của đúng trang k
 ### So sánh văn bản (trên source mới)
 
 1. Mở tab **So sánh văn bản** hoặc bấm **So sánh** trên thẻ kết quả tìm kiếm / **So sánh chi tiết 2 văn bản này** từ kết quả rà soát mâu thuẫn.
-2. Chọn chế độ **So sánh phiên bản**, **So sánh gốc – sửa đổi/bổ sung**, hoặc **So sánh 2 văn bản cùng chủ đề**; đặt **Hiệu lực tại ngày** nếu cần rồi bấm **So sánh**.
+2. Chọn **So sánh phiên bản**, **So sánh gốc – sửa đổi/bổ sung** hoặc **So sánh 2 văn bản cùng chủ đề**. Trong trình chọn, lọc theo danh mục, loại văn bản hoặc từ khóa. Bật **Bao gồm văn bản đã hết hiệu lực** nếu cần tìm cả trong gợi ý của Vế B. Dùng **Tải thêm** để xem tiếp. Chọn hai phiên bản hoặc hai văn bản phù hợp, đặt **Hiệu lực tại ngày** nếu cần rồi bấm **So sánh**.
 3. Lọc theo **Chỉ xem điểm thay đổi** / **Mức tác động**, chuyển chế độ xem **Song song (2 cột)** hoặc **Gộp dòng (Inline)**, bấm **Mở gốc vế A** / **Mở gốc vế B** để đối chiếu tệp gốc, hoặc xuất báo cáo Markdown. Nút **Tóm tắt bằng AI** là tùy chọn tham khảo; ý thiếu căn cứ được gắn nhãn **Cần thẩm định**.
 
 ### Rà soát mâu thuẫn (trên source mới)
 
 1. Mở tab **Rà soát mâu thuẫn**, chọn phạm vi **Chọn trực tiếp 2–20 văn bản**, **Tìm nhanh theo chủ đề** hoặc **Quét theo 1 danh mục** được cấp quyền; có thể lọc theo loại văn bản, nhóm nội dung, **Hiệu lực tại ngày**, hoặc bật bao gồm văn bản hết hiệu lực.
-2. Tùy chọn **Bổ sung phân tích AI** mặc định tắt; khi bật, lượt quét chạy nền qua model AI nội bộ.
+2. Tùy chọn **Bổ sung phân tích AI** mặc định tắt; khi bật, lượt quét chạy nền qua model AI nội bộ. Hệ thống tự lọc các đoạn khuôn mẫu thể thức. Đề xuất sửa đổi ở dạng nháp vẫn phải qua thẩm định.
 3. Theo dõi hoặc **Hủy lượt quét**, lọc phát hiện (*Trái ngược tiềm ẩn*, *Chồng chéo*, *Ngoại lệ / chi tiết hóa*, *Đã có quan hệ sửa đổi*), xem trích dẫn gốc và **Đánh giá thứ bậc hiệu lực tham khảo** (luôn là gợi ý tham khảo, cần chuyên viên thẩm định).
 
 ## 2. Nhập, OCR và duyệt nguồn

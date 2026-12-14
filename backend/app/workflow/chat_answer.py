@@ -38,6 +38,7 @@ from ..schemas import (
 )
 from ..storage.query_intent import extract_query_intent
 from ..storage.relevance import strip_distribution_footer
+from ..synthesis.evidence_check import EvidenceCheck
 from ..vietnamese_nlp.unicode_norm import canonical_document_number, fold_text
 
 # Leading words of a stored title that only repeat the document type ("Thông Tư Quy định…").
@@ -528,6 +529,36 @@ def _date(value: Any) -> date | None:
         return None
 
 
+def _table_supports_scope(
+    row: dict[str, Any], scope: str, phrases: Sequence[str], tokens: Sequence[str],
+) -> bool:
+    """Require one requested phrase across a title and repeated row labels."""
+    title = _folded_words(str(row.get("title") or ""))
+    scope_words = f" {_folded_words(scope)} "
+    cells = re.split(r"[;\n]", str(row.get("quote_exact") or ""))
+    labels: list[str] = []
+    for cell in cells:
+        label, sep, value = cell.partition(":")
+        if sep and _has_strong_figure(value):
+            label = re.sub(r"^\s*\d+[.)]\s*", "", label)
+            labels.append(_folded_words(label))
+    if len(set(labels)) < 2:
+        return False
+    for phrase in phrases:
+        words = _folded_words(phrase).split()
+        if len(words) < 3 or not set(tokens).issubset(words):
+            continue
+        if f" {' '.join(words)} " not in scope_words:
+            continue
+        for cut in range(2, len(words)):
+            prefix, suffix = " ".join(words[:cut]), " ".join(words[cut:])
+            if not f" {title}".endswith(f" {prefix}"):
+                continue
+            if all(f"{label} ".startswith(f"{suffix} ") for label in labels):
+                return True
+    return False
+
+
 def compose(
     *, question: str, phrases: Sequence[str], items: Sequence[dict[str, Any]],
     rules: Sequence[Rule], as_of: date, result_set_id: str | None = None,
@@ -538,10 +569,15 @@ def compose(
 ) -> Composition:
     """``items`` are hydrated result items (``ComprehensiveSearch.item_view``) in rank order."""
 
+    check = EvidenceCheck.for_question(question)
     by_document: OrderedDict[str, list[dict[str, Any]]] = OrderedDict()
     for item in items:
         if item.get("tier") not in ("direct", "related"):
             continue
+        if not check.matches_target(item):
+            continue
+        if item["tier"] == "direct" and not check.supports(item):
+            item = {**item, "tier": "related"}
         by_document.setdefault(item["document_id"], []).append(item)
 
     asks_form = bool(question and _ASK_FORM_RE.search(question))
@@ -643,18 +679,42 @@ def compose(
     topic_refs: OrderedDict[str, list[tuple[str, str]]] = OrderedDict()
     # What the question asks (penalty, deadline, ...): a document whose clauses only share
     # the subject must not be announced as regulating it (synthesis/focus.py).
-    from ..synthesis.focus import analyze_question, aspects_in
+    from ..synthesis.focus import aspects_in
 
-    focus = analyze_question(question)
+    focus = check.focus
     strict = {aspect.code for aspect in focus.aspects if aspect.strict}
     aspect_documents = 0
     for document_id in [*chosen, *references]:
         members = by_document[document_id]
         document_role = roles[document_id]
+        if document_role == "direct" and phrases and _ASK_FIGURE_RE.search(question):
+            # A table may omit its indicator because the title and a scope
+            # article already state it. Revalidate each row before promoting it.
+            scopes = [
+                m["quote_exact"] for m in members
+                if m["tier"] == "direct" and not m.get("listing")
+                and _FRAMEWORK_HEADING_RE.search(_topic_heading(m) or m["quote_exact"][:120])
+            ]
+            if scopes:
+                tokens = _query_focus_tokens(question, phrases)
+                members = [
+                    {**m, "tier": "direct"} if (
+                        m["tier"] == "related" and check.supports(m)
+                        and any(
+                            _table_supports_scope(m, scope, phrases, tokens) for scope in scopes
+                        )
+                    ) else m
+                    for m in members
+                ]
         limit = 1 if document_role == "reference" else max_clauses
         picked, also = _pick_clauses(members, rules, limit,
                                      keep_listing=document_role == "reference",
                                      question=question)
+        # An omitted hit cannot justify the answer shown to the reader.
+        if document_role == "direct" and not any(
+            item["tier"] == "direct" and not item.get("listing") for item in picked
+        ):
+            document_role = "related"
         if strict and document_role != "reference" and any(
                 strict <= aspects_in(focus, [item["quote_exact"], item.get("heading") or ""])
                 for item in members if not item.get("listing")):
@@ -801,6 +861,38 @@ def compose(
         if strict and not aspect_documents else None,
         quotes={item.evidence_id: item.quote_exact for item in composition.evidence},
     )
+    # A penalty in a specific case cannot establish a general rate. Quote it
+    # only as an example, retaining the related-only outcome and its scope.
+    if (
+        composition.answer.outcome == "related_only" and strict == {"muc_phat"}
+        and len(focus.subject) == 1 and len(focus.subject[0].split()) >= 3
+    ):
+        related_ids_shown = {
+            clause.evidence_id for doc in composition.documents if doc.role == "related"
+            for clause in doc.clauses if clause.tier == "related"
+        }
+        topic = f" {_folded_words(focus.subject[0])} "
+        for evidence in composition.evidence:
+            if evidence.evidence_id not in related_ids_shown:
+                continue
+            text = evidence.quote_exact
+            if topic not in f" {_folded_words(evidence.title)} " or len(text) > 260:
+                continue
+            if evidence.amendment_state in _TERMINAL_STATUSES or evidence.outside_scope:
+                continue
+            amount = _find_figure(text, unit_family="money")
+            if amount is None or not _M_UNIT_MONEY_RE.search(amount.group()):
+                continue
+            local = text[max(0, amount.start() - 60):amount.end()]
+            if "tham quyen" in fold_text(text):
+                continue
+            if not strict.issubset(aspects_in(focus, [local])):
+                continue
+            composition.answer.summary += (
+                f" Ví dụ chỉ cho trường hợp nêu tại {evidence.label}, "
+                f"{evidence.document_number or evidence.title}: “{text}”"
+            )
+            break
     return composition
 
 
@@ -947,9 +1039,9 @@ def _pick_clauses(
             fig_tier, prox = figure_signal(item)
             if not has_articles:
                 return (
+                    item.get("tier") != "direct",
                     framework(item),
                     short_section_header(item),
-                    item.get("tier") != "direct",
                     fig_tier == 2,
                     -prox,
                     fig_tier,
@@ -957,10 +1049,10 @@ def _pick_clauses(
                     int(item.get("rank") or 0),
                 )
             return (
+                item.get("tier") != "direct",
                 unnumbered_pen,
                 framework(item),
                 fig_tier,
-                item.get("tier") != "direct",
                 -prox,
                 -float(item.get("relevance") or 0.0),
                 int(item.get("rank") or 0),
@@ -987,8 +1079,9 @@ def _pick_clauses(
     also: dict[str, list[str]] = {}
     representative: dict[str, dict[str, Any]] = {}
     for group in groups:
-        ordered = sorted(group, key=lambda item: (heading_only(item) and len(group) > 1,
-                                                  order(item)))
+        ordered = sorted(group, key=lambda item: (
+            item["tier"] != "direct", heading_only(item) and len(group) > 1, order(item),
+        ))
         group[:] = ordered
     # First one clause per Điều, then a second clause of the same Điều if room is left.
     for round_index in (0, 1):
@@ -1015,6 +1108,8 @@ def _pick_clauses(
 def _article_list(document: AnswerDocument) -> str:
     seen: OrderedDict[str, str | None] = OrderedDict()
     for clause in document.clauses:
+        if document.role == "direct" and clause.tier != "direct":
+            continue
         text = (clause.excerpt.text or "").strip()
         heading = clause.heading
         if heading and _FORM_FILL_BLANKS_RE.search(heading):
@@ -1147,7 +1242,12 @@ def _best_excerpt(
             0 if clause.match in {"phrase", "number"} else 1,
         )
 
-    clauses = sorted(document.clauses, key=clause_rank)
+    # Keep related material in the evidence panel, never as the lead quotation
+    # of an answer that has been classified as direct.
+    clauses = sorted(
+        (c for c in document.clauses if document.role != "direct" or c.tier == "direct"),
+        key=clause_rank,
+    )
     for clause in clauses:
         text = clause_text(clause)
         clean = strip_distribution_footer(text).strip()
@@ -1175,6 +1275,12 @@ def _answer(
             return 1
         return 2
 
+    def verified_current(item: AnswerDocument) -> bool:
+        return (
+            item.effectivity is not None and item.effectivity.verification == "verified"
+            and effectivity_rank(item) == 0
+        )
+
     direct = sorted(
         (item for item in documents if item.role == "direct"), key=effectivity_rank
     )
@@ -1186,7 +1292,7 @@ def _answer(
     asks_amendment = bool(question and _ASK_AMENDMENT_RE.search(question))
     q_intent = extract_query_intent(question)
     is_doc_list_intent = bool(
-        (q_intent.doc_types or q_intent.sort_latest)
+        (q_intent.doc_type_phrase_folded or q_intent.sort_latest)
         and not asks_figure
         and not asks_amendment
         and not _ASK_OVERVIEW_RE.search(question or "")
@@ -1234,14 +1340,16 @@ def _answer(
                 f"{_short(lead_doc.title, 180)}."
             )
         else:
+            shown_note = f", đang hiển thị {len(direct)}" if extra_documents else ""
             summary = (
-                f"Tìm thấy **{len(direct)} {type_label}**{year_note} phù hợp trong kho — "
+                f"Tìm thấy **{len(direct) + extra_documents} {type_label}**{year_note} "
+                f"phù hợp trong kho{shown_note} — "
                 f"tiêu biểu là **{_document_name(lead_doc)}**{_pub_date_label(lead_doc)}: "
                 f"{_short(lead_doc.title, 180)}."
             )
     elif direct:
         outcome = "direct"
-        in_force = [item for item in direct if effectivity_rank(item) == 0]
+        in_force = [item for item in direct if verified_current(item)]
         q_tokens = _query_focus_tokens(question, phrases)
         lead_candidates = in_force + [item for item in direct if item not in in_force]
         lead_doc = lead_candidates[0]
@@ -1368,18 +1476,10 @@ def _answer(
                 )
     elif related:
         outcome = "related_only"
-        asks_figure = bool(question and _ASK_FIGURE_RE.search(question))
         # N24: never claim "no clause at all" while quoting a related clause below.
         summary = (f"Chưa có kết luận trả lời trực tiếp nội dung {subject}; có "
                    f"{len(related)} văn bản/đoạn liên quan được trích dẫn nguyên văn bên dưới "
                    "để đối chiếu. Nếu trích đoạn trả lời đúng câu hỏi, hãy đọc kỹ điều/khoản đó.")
-        rel_excerpt = _best_excerpt(
-            related[0], quotes=quotes, asks_figure=asks_figure,
-            question=question, phrases=phrases,
-        )
-        if rel_excerpt and _has_figure(rel_excerpt):
-            quoted_rel = _quote_with_figure(rel_excerpt, 240, question=question, phrases=phrases)
-            summary += f" Căn cứ liên quan nêu: “{quoted_rel}”."
     else:
         outcome = "not_found"
         scope = f" ({documents_in_scope} văn bản)" if documents_in_scope else ""
@@ -1388,6 +1488,11 @@ def _answer(
         if weak_count:
             notes.append(f"Có {weak_count} đoạn chỉ khớp một phần từ ngữ; có thể rà soát ở "
                          "trang Tìm kiếm văn bản.")
+    if related and not direct and phrases and quotes:
+        supporting_text = fold_text(" ".join(quotes.values()))
+        missing = [phrase for phrase in phrases if fold_text(phrase) not in supporting_text]
+        if missing:
+            notes.append("Chưa thấy trong các trích đoạn: " + ", ".join(missing[:3]) + ".")
     for document in [*direct, *related]:
         name = _document_name(document)
         if is_doc_list_intent:
@@ -1419,8 +1524,10 @@ def _answer(
             )
             if status_note:
                 label = f"Trích đoạn ({status_note})"
-            elif document.role == "direct":
+            elif document.role == "direct" and verified_current(document):
                 label = "Trích đoạn đang áp dụng"
+            elif document.role == "direct":
+                label = "Trích đoạn trực tiếp"
             else:
                 label = "Trích đoạn liên quan"
             quoted_pt = _quote_with_figure(excerpt, 260, question=question, phrases=phrases)

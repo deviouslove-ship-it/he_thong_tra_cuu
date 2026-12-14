@@ -190,8 +190,8 @@ function buildMarkdownReport(
     "",
     `- Chế độ: ${COMPARE_MODE_LABELS[result.mode]}`,
     `- Ngày đối chiếu: ${formatVnDate(result.as_of_date) ?? result.as_of_date}`,
-    `- Vế A: ${result.left_doc.document_number ?? result.left_doc.title} — ${result.left_doc.title} (phiên bản ${result.left_doc.version_number})`,
-    `- Vế B: ${result.right_doc.document_number ?? result.right_doc.title} — ${result.right_doc.title} (phiên bản ${result.right_doc.version_number})`,
+    `- Vế A: ${[result.left_doc.document_number, result.left_doc.title].filter(Boolean).join(" — ")} (phiên bản ${result.left_doc.version_number})`,
+    `- Vế B: ${[result.right_doc.document_number, result.right_doc.title].filter(Boolean).join(" — ")} (phiên bản ${result.right_doc.version_number})`,
     `- Bộ lọc khi sao chép: ${filters.onlyChanges ? "chỉ điểm thay đổi" : "tất cả các mục"}${filters.impactFilter === "high" ? ", chỉ tác động cốt lõi" : ""}`,
     `- Tổng số mục: ${summary.total_items} — Thêm mới: ${summary.added}; Bị bãi bỏ/Xóa: ${summary.removed}; Sửa đổi: ${summary.modified}; Đổi vị trí/số Điều: ${summary.moved_or_renumbered}; Không đổi: ${summary.unchanged}`,
     `- Thay đổi tác động cốt lõi (thời hạn/con số/nghĩa vụ – cấm đoán): ${summary.high_impact_changes}`,
@@ -786,12 +786,12 @@ export function DocumentComparePage({ accessToken, preset }: DocumentComparePage
 
         {leftPick && (
           <p className="compare-picked" data-side="left">
-            Vế A: <strong>{leftPick.document_number ?? leftPick.title}</strong> — {leftPick.title}
+            Vế A: <strong>{leftPick.document_number ?? leftPick.title}</strong>{leftPick.document_number && " — " + leftPick.title}
           </p>
         )}
         {mode !== "versions" && rightPick && (
           <p className="compare-picked" data-side="right">
-            Vế B: <strong>{rightPick.document_number ?? rightPick.title}</strong> — {rightPick.title}
+            Vế B: <strong>{rightPick.document_number ?? rightPick.title}</strong>{rightPick.document_number && " — " + rightPick.title}
           </p>
         )}
         {mode !== "versions" && leftPick && rightPick && leftPick.id === rightPick.id && (
@@ -835,7 +835,7 @@ export function DocumentComparePage({ accessToken, preset }: DocumentComparePage
           <div className="compare-result-head">
             <div className="compare-result-doc" data-side="left">
               <strong>{result.left_doc.document_number ?? result.left_doc.title}</strong>
-              <span>{result.left_doc.title}</span>
+              {result.left_doc.document_number && <span>{result.left_doc.title}</span>}
               <small>Phiên bản {result.left_doc.version_number}</small>
               {result.left_doc.has_ocr && (
                 <span className="tag tag-warning">OCR (từ bản scan)</span>
@@ -845,7 +845,7 @@ export function DocumentComparePage({ accessToken, preset }: DocumentComparePage
             <span className="compare-vs">so với</span>
             <div className="compare-result-doc" data-side="right">
               <strong>{result.right_doc.document_number ?? result.right_doc.title}</strong>
-              <span>{result.right_doc.title}</span>
+              {result.right_doc.document_number && <span>{result.right_doc.title}</span>}
               <small>Phiên bản {result.right_doc.version_number}</small>
               {result.right_doc.has_ocr && (
                 <span className="tag tag-warning">OCR (từ bản scan)</span>

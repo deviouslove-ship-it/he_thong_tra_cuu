@@ -152,6 +152,30 @@ it("never turns numbers from the evidence into facts and starts a new question w
   expect(screen.queryByRole("textbox", { name: "Sửa Số hiệu văn bản" })).not.toBeInTheDocument();
 });
 
+it("does not replay past questions when automatic summaries are re-enabled", async () => {
+  const fetcher = routes(BODY, []);
+  vi.stubGlobal("fetch", fetcher);
+  const view = render(<EvidenceChat accessToken="token" />);
+  const toggle = screen.getByRole("checkbox", { name: "Tự động tổng quan AI" });
+  expect(toggle).toBeChecked();
+  fireEvent.click(toggle);
+  await ask("Thủ tục bổ nhiệm");
+  fireEvent.click(toggle);
+  expect(toggle).toBeChecked();
+  expect(fetcher.mock.calls.some(([url]) => String(url).endsWith("/synthesis"))).toBe(false);
+
+  view.unmount();
+});
+
+it("leaves logout cleanup to the logout endpoint", async () => {
+  const fetcher = routes(BODY, []);
+  vi.stubGlobal("fetch", fetcher);
+  const view = render(<EvidenceChat accessToken="token" isLoggingOut={() => true} />);
+  await ask("Thủ tục bổ nhiệm");
+  view.unmount();
+  expect(fetcher.mock.calls.some(([, init]) => init?.method === "DELETE")).toBe(false);
+});
+
 it("removes a cached answer when AI reports that its evidence set expired", async () => {
   const fetcher = routes(BODY, []);
   const fallback = fetcher.getMockImplementation()!;

@@ -338,13 +338,13 @@ def query_document_number_key(raw: str) -> str | None:
         ):
             return canonical_document_number(number)
     bare = re.search(
-        r"\b\d{1,4}/\d{4}/[0-9A-Za-zÀ-ỹĐđ]+(?:-[0-9A-Za-zÀ-ỹĐđ]+)*\b",
+        r"\b\d{1,6}/\d{4}/[0-9A-Za-zÀ-ỹĐđ]+(?:-[0-9A-Za-zÀ-ỹĐđ]+)*\b",
         normalized,
     )
     if bare is None:
         # N23: công văn often has no year part: "12126/VPCP-KGVX".
         bare = re.search(
-            r"\b\d{1,6}/[A-Za-zÀ-ỹĐđ][0-9A-Za-zÀ-ỹĐđ]*(?:-[0-9A-Za-zÀ-ỹĐđ]+)*\b",
+            r"(?<!/)\b\d{1,6}/[A-Za-zÀ-ỹĐđ][0-9A-Za-zÀ-ỹĐđ]*(?:-[0-9A-Za-zÀ-ỹĐđ]+)*\b",
             normalized,
         )
     if bare is not None and not is_calendar_date(bare.group(0)):
@@ -356,7 +356,7 @@ def query_document_number_key(raw: str) -> str | None:
 # Selects, per authorized document, the newest approved version valid on the
 # requested date whose source provenance is verified.  Scope filters are applied
 # here so the node query only ever touches eligible versions.
-_SELECTED_VERSIONS_SQL = (
+SELECTED_VERSIONS_SQL = (
     "WITH allowed AS (" + ALLOWED_DOCUMENTS_SQL + """),
 latest AS (
     SELECT DISTINCT ON (dv.document_id) dv.document_id, dv.id AS version_id
@@ -699,7 +699,7 @@ class PostgresAuthorizedNodeSearch:
                             versions = [
                                 row["version_id"]
                                 for row in await connection.fetch(
-                                    _SELECTED_VERSIONS_SQL,
+                                    SELECTED_VERSIONS_SQL,
                                     as_of_date,
                                     category_ids or None,
                                     document_types or None,

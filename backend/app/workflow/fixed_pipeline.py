@@ -182,12 +182,21 @@ class FixedPipeline:
                 coverage_checks=CoverageChecks(source_verified=CoverageState.UNKNOWN),
                 explanation_unavailable=True,
             )
+        from ..synthesis.evidence_check import EvidenceCheck
+
         parsed_references = parse_legal_references(effective_query)
-        claim_evidence = evidence
+        check = EvidenceCheck.for_question(request.question)
+        claim_evidence = [
+            ref for ref in evidence if check.supports({
+                "document_number": ref.document_number, "title": ref.title,
+                "doc_type": doc_type_from_number(ref.document_number or ""),
+                "quote_exact": ref.quote_exact, "heading": ref.label,
+            })
+        ]
         if parsed_references.is_unique_local_reference:
             claim_evidence = [
                 item
-                for item in evidence
+                for item in claim_evidence
                 if self._matches_legal_reference(item, parsed_references)
             ]
         effective_checked = self._effectivity_coverage(evidence)
@@ -284,14 +293,14 @@ class FixedPipeline:
     ) -> ChatRetrievalResult | None:
         """Retrieve and compose; None = fall back to the extractive path (search busy)."""
 
-        from ..storage.authorized_search import query_document_number_key
+        from ..storage.query_intent import plan_query
         from ..storage.search import SearchQueryError
 
         chat = self.dependencies.chat_retrieval
         assert chat is not None
         # Only what the user typed decides whether this is a reference lookup.
         parsed = parse_legal_references(request.question)
-        number_key = query_document_number_key(request.question)
+        number_key = plan_query(request.question).number
         try:
             if parsed.is_unique_local_reference or number_key:
                 node_limit = 24 if number_key and not parsed.is_unique_local_reference else 12
@@ -311,7 +320,8 @@ class FixedPipeline:
                     ) == number_key:
                         direct.add(str(item.node_id))
                 return await chat.for_evidence(
-                    principal_id=principal_id, question=request.question, evidence=evidence,
+                    principal_id=principal_id, question=request.question,
+                    evidence=[item for item in evidence if str(item.node_id) in direct],
                     direct_nodes=direct, as_of=request.scope.as_of_date,
                 )
             return await chat.run(
@@ -517,6 +527,11 @@ class FixedPipeline:
         )
         if not article_pattern.search(item.label):
             return False
+        for part in (reference.clause, reference.point):
+            if part:
+                pattern = re.escape(part).replace(r"\ ", r"\s+")
+                if not re.search(rf"\b{pattern}\b", item.label, re.I):
+                    return False
         if len(parsed.document_numbers) > 1:
             return False
         if not parsed.document_numbers:

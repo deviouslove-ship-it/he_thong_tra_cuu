@@ -95,7 +95,6 @@ def stable_order_sql(number: str, source_hash: str, path: str, node_id: str) -> 
     )
 
 
-_NUMBER_KEY = number_key_sql("document_number")
 _NUMBER_MATCH = number_match_sql("document_number", "$12")
 _CONTENT_LOWER = vi_lower_sql("text_normalized")
 _EXACT = f"""(

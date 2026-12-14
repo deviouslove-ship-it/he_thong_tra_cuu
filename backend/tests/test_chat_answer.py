@@ -112,7 +112,8 @@ def test_answer_puts_in_force_document_first_and_quotes_it() -> None:
               rank=2),
     ]
     items[0]["effectivity"] = {"status": "replaced"}
-    items[1]["effectivity"] = {"status": "active"}
+    items[1]["effectivity"] = {"status": "active", "verification": "verified",
+                               "verified_by": "reviewer", "verified_at": "2026-11-01"}
     composed = compose(
         question="Mức lương tối thiểu vùng I là bao nhiêu?",
         phrases=["mức lương tối thiểu"], items=items, rules=[], as_of=AS_OF,
@@ -122,7 +123,55 @@ def test_answer_puts_in_force_document_first_and_quotes_it() -> None:
     assert answer.points[0].startswith("Thông tư 399/2026/NĐ-CP")
     assert "5.700.000" in answer.points[0]
     assert "Văn bản đang có hiệu lực" in answer.summary
+    assert "Trích đoạn đang áp dụng" in answer.points[0]
     assert "399/2026/NĐ-CP" in answer.summary
+
+
+def test_related_number_cannot_lead_an_answer_from_the_same_document() -> None:
+    document = str(uuid4())
+    weak = _item(document, "Khoản 1 Điều 8", "Xe thuế suất bằng 0%.", rank=1)
+    direct = _item(document, "Khoản 1 Điều 5", "Thuế suất thuế giá trị gia tăng là 5%.", rank=2)
+    weak["document_version_id"] = direct["document_version_id"]
+    weak["path"] = "000002:dieu:8"
+    direct["effectivity"] = {"status": "active", "verification": "unverified"}
+    for limit in (1, 4):
+        result = compose(
+            question="Mức thuế suất thuế giá trị gia tăng được quy định như thế nào?",
+            phrases=["thuế giá trị gia tăng"], items=[weak, direct], rules=[],
+            as_of=AS_OF, max_clauses=limit,
+        )
+        answer = result.answer
+        assert answer and answer.outcome == "direct"
+        assert "5%" in answer.summary and "0%" not in answer.summary
+        assert "5%" in answer.points[0] and "Điều 8" not in answer.points[0]
+        assert "đang có hiệu lực" not in answer.summary
+        assert "đang áp dụng" not in answer.points[0]
+        assert result.evidence[0].quote_exact == direct["quote_exact"]
+        if limit == 4:
+            assert result.documents[0].clauses[1].tier == "related"
+            assert result.evidence[1].quote_exact == weak["quote_exact"]
+
+
+def test_related_only_rate_is_not_repeated_in_the_summary() -> None:
+    result = compose(
+        question="Lãi suất tiền gửi là bao nhiêu?", phrases=["tiền gửi"],
+        items=[_item(str(uuid4()), "Điều 2", "Lãi suất cho vay là 6%.")],
+        rules=[], as_of=AS_OF,
+    )
+    assert result.answer and result.answer.outcome == "related_only"
+    assert "6%" not in result.answer.summary
+    assert result.evidence[0].quote_exact == "Lãi suất cho vay là 6%."
+
+
+def test_direct_text_without_effectivity_does_not_assert_active_status() -> None:
+    result = compose(
+        question="Lãi suất tiền gửi là bao nhiêu?", phrases=["tiền gửi"],
+        items=[_item(str(uuid4()), "Điều 3", "Lãi suất tiền gửi là 4,5%.")],
+        rules=[], as_of=AS_OF,
+    )
+    assert result.answer and result.answer.outcome == "direct"
+    assert "Trích đoạn trực tiếp" in result.answer.points[0]
+    assert "đang áp dụng" not in result.answer.points[0]
 
 
 # A real Điều 3 of a minimum-wage decree: the figure sits ~290 characters in, past the
@@ -393,6 +442,36 @@ async def test_chat_retrieval_raises_timeout_when_channels_timed_out_with_no_hit
         )
     assert exc_info.value.code == "SEARCH_TIMEOUT"
     assert exc_info.value.status_code == 504
+
+
+def test_mismatched_table_label_does_not_inherit_the_scope() -> None:
+    doc = str(uuid4())
+    title = "Quy định mức lương tối thiểu"
+    scope = _item(doc, "Điều 1", "Phạm vi điều chỉnh mức lương tối thiểu vùng.",
+                  title=title, heading="Điều 1. Phạm vi điều chỉnh")
+    unrelated = _item(doc, "Điều 8", "Nhóm I: 9.500.000 đồng; Nhóm II: 8.500.000 đồng.",
+                      title=title, tier="related")
+    result = compose(
+        question="Lương tối thiểu vùng là bao nhiêu?", phrases=["lương tối thiểu vùng"],
+        items=[scope, unrelated], rules=[], as_of=AS_OF,
+    )
+    assert result.answer and "9.500.000" not in result.answer.summary
+    assert result.documents[0].clauses[1].tier == "related"
+
+
+def test_penalty_authority_or_another_topic_is_not_an_applicable_amount() -> None:
+    for title, text in (
+        ("Quy định xử phạt vi phạm hành chính",
+         "Chủ tịch có thẩm quyền phạt tiền đến 9.000.000 đồng."),
+        ("Quy định về thủ tục khác", "Phạt tiền đến 9.000.000 đồng đối với một hành vi."),
+    ):
+        result = compose(
+            question="Mức xử phạt vi phạm hành chính được quy định như thế nào?",
+            phrases=["mức xử phạt vi phạm hành chính"],
+            items=[_item(str(uuid4()), "Điều 4", text, title=title)], rules=[], as_of=AS_OF,
+        )
+        assert result.answer and result.answer.outcome == "related_only"
+        assert "9.000.000" not in result.answer.summary
 
 
 def test_first_sentence_carries_figure_even_when_scope_clause_is_direct() -> None:

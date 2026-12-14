@@ -10,7 +10,9 @@ const reactDomRealPath = fs.realpathSync(path.dirname(require.resolve("react-dom
 
 export default defineConfig({
   plugins: [react()],
+  cacheDir: "../node_modules/.vite-evidence-tests",
   resolve: {
+    preserveSymlinks: process.platform === "win32",
     dedupe: ["react", "react-dom"],
     alias: {
       react: reactRealPath,

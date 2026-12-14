@@ -60,7 +60,8 @@ _UNIT_PATTERNS: tuple[tuple[str, str], ...] = (
     (r"công\s*trình|cong\s*trinh", "công trình"),
     (r"đơn\s*vị|don\s*vi", "đơn vị"),
     (r"ha|hecta", "ha"),
-    (r"km2|km²|km", "km"),
+    (r"km2|km²", "km²"),
+    (r"km", "km"),
     (r"tấn|tan", "tấn"),
     (r"tỷ|ty", "tỷ"),
     (r"triệu|trieu", "triệu"),
@@ -104,7 +105,10 @@ class NumericFact:
     location: str
     quote: str
     viewer_url: str | None = None
+    page: int | None = None
+    source_format: str = "pdf"
     scope: FactScope = "entity"
+    source_title: str = ""
 
 
 def parse_vietnamese_number(raw: str) -> float | None:
@@ -232,7 +236,8 @@ def _default_entity_for_source(source: Any) -> str:
 
 
 def _default_period_for_source(source: Any) -> str | None:
-    for field_name in ("publication_date", "label", "title"):
+    # Publication can be years later than the reporting period.
+    for field_name in ("title", "label"):
         raw = str(getattr(source, field_name, "") or "")
         m = _YEAR_RE.search(raw)
         if m:
@@ -335,7 +340,8 @@ def _extract_table_facts(
             # If the metric mentions "điểm 10" and unit is empty, inherit "điểm 10".
             if not unit and re.search(r"diem\s*10", fold_text(col0)):
                 unit = "điểm 10"
-            row_yr = _YEAR_RE.search(" ".join(row))
+            # A date in the source/reference column is not the observation period.
+            row_yr = _YEAR_RE.search(col0)
             period = row_yr.group(1) if row_yr else chunk_period
             folded_col0 = fold_text(col0)
             fact_scope: FactScope = "entity"
@@ -358,10 +364,13 @@ def _extract_table_facts(
                     confidence=0.95 if fact_scope == "entity" else 0.65,
                     source_id=source.source_id,
                     source_label=source.label,
+                    source_title=getattr(source, "title", "") or "",
                     chunk_id=chunk.chunk_id,
                     location=chunk.location,
                     quote=f"{col0}: {' | '.join(c for c in row[1:] if c)}",
                     viewer_url=chunk.viewer_url,
+                    page=getattr(chunk, "page", None),
+                    source_format=getattr(chunk, "source_format", "pdf"),
                     scope=fact_scope,
                 )
             )
@@ -395,10 +404,13 @@ def _extract_table_facts(
                         confidence=0.95,
                         source_id=source.source_id,
                         source_label=source.label,
+                        source_title=getattr(source, "title", "") or "",
                         chunk_id=chunk.chunk_id,
                         location=chunk.location,
                         quote=f"{entity} — {col_name}: {cell_val}",
                         viewer_url=chunk.viewer_url,
+                        page=getattr(chunk, "page", None),
+                        source_format=getattr(chunk, "source_format", "pdf"),
                     )
                 )
     return facts
@@ -520,7 +532,16 @@ def _extract_prose_facts(
                 else:
                     metric_label = metric_raw or unit or chunk.heading or "Chỉ tiêu"
                 metric_label = re.sub(r"\s+", " ", metric_label).strip()[:100]
-                norm = _normalize_metric(f"{local_left} {unit} {local_right[:28]}", entity)
+                # Do not attach a second indicator after a conjunction to this one.
+                right_label = re.split(r"[,;]|\s+(?:và|còn|nhưng)\s+", " " + local_right)[0]
+                if _normalize_metric(local_left, entity):
+                    descriptor = local_left
+                else:
+                    # Counted objects may follow the number ("12 vụ vi phạm").
+                    descriptor = f"{unit} {right_label}".strip()
+                    if right_label and unit and unit != "%":
+                        metric_label = descriptor[:100]
+                norm = _normalize_metric(f"{descriptor} {unit}", entity)
                 approx_prefix = (m.group("approx") or "").strip()
                 display = (
                     f"{approx_prefix} {format_vietnamese_number(val, unit)}".strip()
@@ -542,10 +563,13 @@ def _extract_prose_facts(
                         confidence=round(max(0.35, conf), 2),
                         source_id=source.source_id,
                         source_label=source.label,
+                        source_title=getattr(source, "title", "") or "",
                         chunk_id=chunk.chunk_id,
                         location=chunk.location,
                         quote=line[:260],
                         viewer_url=chunk.viewer_url,
+                        page=getattr(chunk, "page", None),
+                        source_format=getattr(chunk, "source_format", "pdf"),
                         scope=fact_scope,
                     )
                 )
@@ -589,11 +613,10 @@ def extract_facts_from_sources(
                 src_facts.extend(extracted)
                 seq += len(extracted)
 
-        # Deduplicate within the same source by (entity, scope, unit, rounded value),
-        # preferring facts that carry an explicit period and higher confidence (table > prose).
-        best_by_key: dict[tuple[str, str, str, float], NumericFact] = {}
+        # Equal values can occur in different years or for distinct indicators.
+        best_by_key: dict[tuple[str, str, str, float, str | None, str, str], NumericFact] = {}
         for f in src_facts:
-            key = (fold_text(f.entity), f.scope, f.unit, round(f.value, 4))
+            key = (fold_text(f.entity), f.scope, f.unit, f.value, f.period, f.metric_norm, f.approx)
             existing = best_by_key.get(key)
             if existing is None or (
                 (f.period is not None, f.confidence)

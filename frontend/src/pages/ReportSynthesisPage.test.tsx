@@ -411,7 +411,7 @@ it("renders live ETA progress, direct answer block, fast-mode toggle, and collap
     await screen.findByText(/Tính tự động từ nguồn/, undefined, { timeout: 4000 }),
   ).toBeInTheDocument();
   expect(screen.getByText(/540 tỷ đồng − 410 tỷ đồng = 130 tỷ đồng/)).toBeInTheDocument();
-  expect(screen.getByText(/Khớp nguồn 10\/10 ý/)).toBeInTheDocument();
+  expect(screen.getByText(/Khớp nội dung nguồn 10\/10 ý/)).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Xem thêm 2 mục" })).toBeInTheDocument();
   expect(screen.queryByText(/Nội dung chi tiết thứ 10/)).not.toBeInTheDocument();
 
@@ -419,4 +419,28 @@ it("renders live ETA progress, direct answer block, fast-mode toggle, and collap
   fireEvent.click(screen.getByRole("button", { name: "Xem thêm 2 mục" }));
   expect(screen.getByText(/Nội dung chi tiết thứ 10/)).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Thu gọn" })).toBeInTheDocument();
+});
+
+it("requires manual review for metadata-only and off-topic discoveries", async () => {
+  const reply = (value: unknown) => Promise.resolve(new Response(JSON.stringify(value)));
+  vi.stubGlobal("fetch", vi.fn((url: string) => {
+    if (url.endsWith("/categories")) return reply([]);
+    if (url.endsWith("/reports/discover")) return reply({
+      total_found: 2,
+      items: [
+        { document_id: "a", title: "Báo cáo học tập", matched_clauses: 0 },
+        { document_id: "b", title: "Báo cáo thi", matched_clauses: 2, indicator_matched: false },
+      ],
+    });
+    return reply({ items: [] });
+  }));
+  render(<ReportSynthesisPage accessToken="tok" />);
+  fireEvent.change(screen.getByLabelText("Nội dung cần tổng hợp"), {
+    target: { value: "So sánh tốc độ tăng trưởng GRDP năm 2024" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: /Tìm nguồn phù hợp/ }));
+  await screen.findByText(/Chưa đủ căn cứ để tự chọn nguồn/);
+  const selections = screen.getAllByRole("checkbox", { name: /Báo cáo/ });
+  expect(selections).toHaveLength(2);
+  for (const selection of selections) expect(selection).not.toBeChecked();
 });

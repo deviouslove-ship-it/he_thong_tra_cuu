@@ -86,9 +86,6 @@ export const DOC_TYPE_LABELS: Record<string, string> = {
 
 export const DOC_TYPE_CODES: readonly string[] = Object.keys(DOC_TYPE_LABELS);
 
-export const DOC_TYPE_OPTIONS: ReadonlyArray<{ value: string; label: string }> =
-  Object.entries(DOC_TYPE_LABELS).map(([value, label]) => ({ value, label }));
-
 export const ALLOWED_DOC_TYPES: ReadonlySet<string> = new Set(DOC_TYPE_CODES);
 
 export const EFFECTIVITY_WARNING_DOC_TYPES: ReadonlySet<string> = new Set([

@@ -19,7 +19,7 @@ from typing import Any, Final, Literal
 from defusedxml import ElementTree as SafeElementTree
 
 from ..documents.convert import PDF_MAGIC, decode_text, doc_paragraphs
-from ..documents.isolated import extract_isolated
+from ..documents.isolated import extract_report_pdf
 from ..documents.provenance import validate_pdf_bytes
 from ..vietnamese_nlp.unicode_norm import fold_text, unicode_nfc
 
@@ -46,11 +46,6 @@ _TOP_HEADING_RE = re.compile(
     r"[IVXLC]{1,5}\.\s+\S|\d{1,2}\.\s+[A-ZÀ-ỸĐ])",
 )
 _SUB_HEADING_RE = re.compile(r"^\d{1,2}\.\d{1,2}\.?\s+\S")
-_HEADING_RE = re.compile(
-    r"^(?:PHẦN\s+[IVXLC0-9]+|CHƯƠNG\s+[IVXLC0-9]+|MỤC\s+[IVXLC0-9]+|"
-    r"[IVXLC]{1,5}\.\s+\S|\d{1,2}\.\s+[A-ZÀ-ỸĐ]|\d{1,2}\.\d{1,2}\.?\s+\S)",
-    re.IGNORECASE,
-)
 _PUA_BULLET_LINE_RE = re.compile(
     r"^[ \t]*[\uf0b7\uf0a7\uf0d8\uf0fc\uf076\uf02d\uf0a0"
     r"\u2022\u25aa\u25cf\u25cb\u25a0\u2023\u2043]+[ \t]*"
@@ -608,13 +603,6 @@ _TABLE_COL_KEYWORDS: frozenset[str] = frozenset(
         "quy mo", "nam", "ky", "thang", "quy", "muc", "diem", "danh gia",
     }
 )
-_INLINE_VALUE_RE = re.compile(
-    r"(?:(?:hon|tren|duoi|gan|khoang|dat|tu|>|<|~|≈)\s+)?"
-    r"\d+(?:[.,]\d+)?(?:\s*(?:/\s*\d+)?)\s*"
-    r"(?:%|diem\s*10|diem\s*thi|diem\s*phan\s*tram|diem|truong|thi\s*sinh|bai\s*thi|"
-    r"bai|vu|nguoi|ty\s*dong|trieu\s*dong|nghin\s*dong|dong|ha|km|don\s*vi|ho|ca|mon)?",
-    re.IGNORECASE,
-)
 
 
 def _preserve_col_sanitize_line(raw: str) -> str:
@@ -914,12 +902,7 @@ def _detect_running_headers_footers(page_lines: list[list[str]]) -> set[str]:
 
 def _extract_pdf(content: bytes, filename: str) -> tuple[list[TempSection], list[str]]:
     validate_pdf_bytes(content)
-    pages, _sha = extract_isolated(
-        content,
-        max_pages=MAX_PDF_PAGES,
-        enable_ocr=False,
-        timeout_seconds=45.0,
-    )
+    pages = extract_report_pdf(content, max_pages=MAX_PDF_PAGES)
     sections: list[TempSection] = []
     warnings: list[str] = []
     empty_pages = 0

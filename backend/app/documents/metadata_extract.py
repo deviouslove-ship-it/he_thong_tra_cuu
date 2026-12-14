@@ -181,10 +181,6 @@ _TOP_LEVEL_UPPER_AGENCIES: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"\bTHỦ\s+TƯỚNG\s+CHÍNH\s+PHỦ\b"), "Thủ tướng Chính phủ"),
     (re.compile(r"\bCHÍNH\s+PHỦ\b"), "Chính phủ"),
 )
-_KNOWN_UPPER_AGENCIES: tuple[tuple[re.Pattern[str], str], ...] = (
-    *_SPECIFIC_UPPER_AGENCIES,
-    *_TOP_LEVEL_UPPER_AGENCIES,
-)
 _GENERIC_TOP_BODIES = frozenset({
     "Chính phủ",
     "Thủ tướng Chính phủ",

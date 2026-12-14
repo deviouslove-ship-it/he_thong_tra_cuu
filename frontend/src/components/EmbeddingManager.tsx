@@ -85,6 +85,7 @@ const ERROR_LABELS: Record<string, string> = {
   EMBEDDING_UNAVAILABLE: "model embedding không phản hồi",
   EMBEDDING_NOT_CONFIGURED: "chưa cấu hình model embedding",
   EMBEDDING_WORKER_ERROR: "lỗi của tiến trình nền",
+  EMBEDDING_CONNECTION_LOST: "mất kết nối sau nhiều lần thử, hãy kiểm tra dịch vụ rồi tiếp tục từ các nút còn thiếu",
 };
 
 function errorText(code: string | null | undefined): string {
