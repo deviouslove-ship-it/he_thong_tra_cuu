@@ -251,8 +251,6 @@ interface AiAnswerViewProps {
   compactInline?: boolean;
   /** Jump/highlight the cited evidence in the parallel right pane. */
   onCiteEvidence?: (evidenceId: string) => void;
-  /** Clicking a grounded follow-up chip submits or fills the follow-up question. */
-  onFollowUp?: (question: string) => void;
 }
 
 /**
@@ -269,7 +267,6 @@ export function AiAnswerView({
   anchorPrefix = "ai-",
   compactInline = false,
   onCiteEvidence,
-  onFollowUp,
 }: AiAnswerViewProps) {
   const answer: FocusedAnswer | undefined = result.answer;
   if (!answer) return null;
@@ -362,21 +359,6 @@ export function AiAnswerView({
         <ul className="answer-notes" aria-label="Lưu ý">
           {answer.notes.map((note) => <li key={note}>{note}</li>)}
         </ul>
-      )}
-      {compactInline && answer.follow_ups && answer.follow_ups.length > 0 && onFollowUp && (
-        <div className="ai-followups" aria-label="Gợi ý hỏi tiếp">
-          <span className="ai-followups-label">Hỏi tiếp:</span>
-          {answer.follow_ups.map((item) => (
-            <button
-              className="ai-followup-chip"
-              key={item}
-              onClick={() => onFollowUp(item)}
-              type="button"
-            >
-              {item}
-            </button>
-          ))}
-        </div>
       )}
       <div className="ai-answer-coverage">
         <span className="evidence-meta">{result.coverage.message}</span>

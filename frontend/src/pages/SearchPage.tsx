@@ -1,3 +1,4 @@
+import { WorkspaceHeading } from "../components/WorkspaceHeading";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ChevronLeft, ChevronRight, Search, SlidersHorizontal } from "lucide-react";
 
@@ -424,12 +425,11 @@ export function SearchPage({
   const effectivePageSize = result?.page_size || pageSize || PAGE_SIZE;
   const totalPages = result?.total_documents
     ? Math.max(1, Math.ceil(result.total_documents / effectivePageSize)) : 1;
-  const kindHint = KIND_OPTIONS.find((option) => option.value === form.kind)?.hint;
   const terminated = result?.sections.find((section) => section.key === "terminated");
 
   return (
     <div className="search-page">
-      <h1 className="sr-only">Tìm kiếm văn bản</h1>
+      <WorkspaceHeading title="Tìm kiếm văn bản" />
 
       <div className={filtersOpen ? "search-workspace" : "search-workspace filters-hidden"}>
         {filtersOpen && (
@@ -490,8 +490,7 @@ export function SearchPage({
               )}
               {categoriesLoaded && categories.length === 0 && (
                 <p className="evidence-meta zero-category-hint" role="status">
-                  Tài khoản hiện chưa được gán danh mục văn bản nào. Nếu tìm kiếm trả về 0 văn bản,
-                  vui lòng liên hệ Quản trị viên để cấp quyền danh mục.
+                  Tài khoản hiện chưa được gán danh mục văn bản nào.
                 </p>
               )}
               <label className="field-label">
@@ -615,7 +614,7 @@ export function SearchPage({
                   className="search-input"
                   maxLength={QUERY_MAX_CHARS}
                   onChange={(event) => update({ q: event.target.value })}
-                  placeholder="Ví dụ: bổ nhiệm, miễn nhiệm; báo cáo định kỳ; 55/2021/TT-BCA"
+                  placeholder="Nhập từ khóa, cụm từ hoặc số hiệu…"
                   type="search"
                   value={form.q}
                 />
@@ -638,6 +637,7 @@ export function SearchPage({
                           : "search-kind-option"
                       }
                       key={option.value}
+                      title={option.hint}
                     >
                       <input
                         checked={form.kind === option.value}
@@ -649,7 +649,6 @@ export function SearchPage({
                     </label>
                   ))}
                 </div>
-                {kindHint && <small className="evidence-meta">{kindHint}</small>}
                 {form.kind === "semantic" && (
                   <label className="checkbox-row">
                     <input
@@ -685,35 +684,6 @@ export function SearchPage({
           )}
           {error && <p className="status-pill status-danger" role="alert">{error}</p>}
           {busy && !result && <p className="chat-progress" role="status">Đang tìm…</p>}
-
-          {accessToken && !result && !busy && !error && (
-            <section aria-label="Gợi ý tra cứu nhanh" className="search-welcome-panel">
-              <div className="search-welcome-block">
-                <h2 className="search-welcome-title">Gợi ý cụm từ tra cứu nhanh</h2>
-                <div className="search-quick-chips">
-                  {[
-                    "báo cáo định kỳ",
-                    "bổ nhiệm, miễn nhiệm",
-                    "xử lý tố cáo",
-                    "khen thưởng, kỷ luật",
-                  ].map((sample) => (
-                    <button
-                      className="ai-prompt-chip"
-                      key={sample}
-                      onClick={() => {
-                        const next = { ...form, q: sample };
-                        setForm(next);
-                        void search(next);
-                      }}
-                      type="button"
-                    >
-                      {sample}
-                    </button>
-                  ))}
-                </div>
-              </div>
-            </section>
-          )}
 
           {result && (
             <section aria-label="Kết quả tìm kiếm" className="search-result-area" aria-live="polite">

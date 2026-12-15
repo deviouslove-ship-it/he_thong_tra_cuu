@@ -127,7 +127,7 @@ function DocumentPicker({
         mode="single"
         onDocTypeChange={onDocTypeChange}
         onSelect={onPick}
-        placeholder="Số hiệu hoặc từ khóa, ví dụ: 55/2021/TT-BCA"
+        placeholder="Số hiệu hoặc từ khóa"
         relatedSourceId={relatedSourceId}
         relatedSourceLabel={relatedSourceLabel}
         searchLabel={label}

@@ -87,7 +87,7 @@ export function DocumentBrowser({
   mode,
   searchLabel,
   docTypeLabel = "Loại văn bản",
-  placeholder = "Số hiệu, tiêu đề hoặc từ khóa (ví dụ: trục xuất, 55/2021/TT-BCA)",
+  placeholder = "Số hiệu, tiêu đề hoặc từ khóa",
   categories,
   initialCategoryId = "",
   docType: controlledDocType,

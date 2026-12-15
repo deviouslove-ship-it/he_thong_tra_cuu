@@ -14,6 +14,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'local-postgres.ps1')
 $projectRoot = Split-Path -Parent $PSScriptRoot
 if ([string]::IsNullOrWhiteSpace($ProgramsRoot)) {
     throw 'Set EVIDENCE_PROGRAMS_ROOT or pass -ProgramsRoot.'
@@ -32,7 +33,7 @@ $pnpmCjs = Join-Path $eragRoot 'tools/pnpm/node_modules/pnpm/bin/pnpm.cjs'
 
 New-Item -ItemType Directory -Force $docStore | Out-Null
 New-Item -ItemType Directory -Force (Join-Path $eragRoot 'audit') | Out-Null
-$requiredTools = @($pythonExe, (Join-Path $pgBin 'pg_ctl.exe'))
+$requiredTools = @($pythonExe, (Join-Path $pgBin 'pg_ctl.exe'), (Join-Path $pgBin 'pg_isready.exe'))
 if (-not $Lan) { $requiredTools += @($nodeExe, $pnpmCjs) }
 foreach ($requiredTool in $requiredTools) {
     if (-not (Test-Path -LiteralPath $requiredTool -PathType Leaf)) {
@@ -47,21 +48,7 @@ if ($Lan -and -not (Test-Path -LiteralPath (Join-Path $webRoot 'index.html') -Pa
 }
 if ($OpenFirewall -and -not $Lan) { throw '-OpenFirewall only applies together with -Lan.' }
 
-$ErrorActionPreference = 'Continue'
-$pgReady = & (Join-Path $pgBin 'pg_isready.exe') -h 127.0.0.1 -p 55432 -t 1 2>$null
-$pgExit = $LASTEXITCODE
-if ($pgExit -ne 0) {
-    & (Join-Path $pgBin 'pg_ctl.exe') -D $pgData -l $pgLog -o '-h 127.0.0.1 -p 55432' -w -t 15 start | Out-Host
-    if ($LASTEXITCODE -ne 0) { throw 'PostgreSQL could not start; inspect its log.' }
-    for ($p = 0; $p -lt 20; $p++) {
-        $null = & (Join-Path $pgBin 'pg_isready.exe') -h 127.0.0.1 -p 55432 -t 1 2>$null
-        if ($LASTEXITCODE -eq 0) { break }
-        Start-Sleep -Milliseconds 500
-    }
-}
-$ErrorActionPreference = 'Stop'
-$null = & (Join-Path $pgBin 'pg_isready.exe') -h 127.0.0.1 -p 55432 -t 1
-if ($LASTEXITCODE -ne 0) { throw 'PostgreSQL is not ready.' }
+[void](Start-LocalPostgres $pgBin $pgData 55432 $pgLog)
 
 $dbPassword = (Get-Content -LiteralPath $pwFile -Raw).Trim()
 $encodedDbPassword = [uri]::EscapeDataString($dbPassword)

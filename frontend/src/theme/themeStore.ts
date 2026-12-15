@@ -15,7 +15,7 @@ export const THEME_OPTIONS: ReadonlyArray<{
     id: "civic",
     label: "Xanh Công Vụ",
     description: "Trang trọng, tương phản cao",
-    swatches: ["#0f2744", "#1d4ed8", "#f4f6f9"],
+    swatches: ["#102b39", "#00766c", "#f3f6f9"],
   },
   {
     id: "archival",

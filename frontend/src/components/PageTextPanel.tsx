@@ -96,8 +96,7 @@ export function PageTextPanel({
       <section className="page-text-panel" aria-label="Chọn văn bản đọc trang">
         <p className="status-pill status-warning">Chưa rõ văn bản cần đọc trang {state.pageNumber}</p>
         <p className="evidence-meta">
-          Hãy nêu tên hoặc số hiệu văn bản trong câu hỏi (ví dụ: &ldquo;Đọc nội dung trang{" "}
-          {state.pageNumber} Nghị định ...&rdquo;), hoặc tra cứu văn bản trước rồi hỏi tiếp.
+          Nhập tên hoặc số hiệu văn bản.
         </p>
       </section>
     );

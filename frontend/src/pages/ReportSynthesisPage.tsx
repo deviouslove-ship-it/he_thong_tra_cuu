@@ -1,3 +1,5 @@
+import { MetricCell } from "../components/MetricCell";
+import { WorkspaceHeading } from "../components/WorkspaceHeading";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
@@ -524,6 +526,7 @@ export function ReportSynthesisPage({ accessToken }: ReportSynthesisPageProps) {
 
   return (
     <div className="report-page">
+      <WorkspaceHeading title="Tổng hợp & Báo cáo" />
       <div className="report-layout">
         <aside aria-label="Thiết lập nguồn và yêu cầu tổng hợp" className="report-left-pane">
           <form className="report-form" onSubmit={(event) => void handleStartReport(event)}>
@@ -568,7 +571,7 @@ export function ReportSynthesisPage({ accessToken }: ReportSynthesisPageProps) {
                 <textarea
                   maxLength={1500}
                   onChange={(event) => setPrompt(event.target.value)}
-                  placeholder="Nhập nội dung cần tổng hợp, đối chiếu số liệu hoặc đề xuất phương án…"
+                  placeholder="Nhập yêu cầu…"
                   rows={3}
                   value={prompt}
                 />
@@ -946,8 +949,11 @@ export function ReportSynthesisPage({ accessToken }: ReportSynthesisPageProps) {
           {!activeRun && (
             <div className="report-empty-state">
               <FileSpreadsheet aria-hidden="true" size={36} strokeWidth={1.5} />
-              <h2>Tổng hợp &amp; Báo cáo</h2>
-              <p>Chọn nguồn và nhập yêu cầu ở cột trái để tạo báo cáo.</p>
+              <h2>Kết quả tổng hợp</h2>
+              <div className="source-overview">
+                <div><strong>{effectiveDocIds.length}</strong>Văn bản trong kho</div>
+                <div><strong>{effectiveTempIds.length}</strong>Tệp tạm đã chọn</div>
+              </div>
             </div>
           )}
 
@@ -1130,7 +1136,7 @@ export function ReportSynthesisPage({ accessToken }: ReportSynthesisPageProps) {
                 report.metrics_table.columns.length > 0 &&
                 report.metrics_table.rows.length > 0 && (
                   <section className="report-section">
-                    <h3>II. {report.metrics_table.title}</h3>
+                    <h3>II. {report.metrics_table.title.replace(/^\d+[.)]\s+/, "")}</h3>
                     <div className="report-table-wrap">
                       <table className="report-metrics-table">
                         <thead>
@@ -1144,7 +1150,7 @@ export function ReportSynthesisPage({ accessToken }: ReportSynthesisPageProps) {
                           {report.metrics_table.rows.map((row, rIdx) => (
                             <tr key={rIdx}>
                               {row.map((cell, cIdx) => (
-                                <td key={cIdx}>{cell}</td>
+                                <MetricCell key={cIdx} text={cell} />
                               ))}
                             </tr>
                           ))}

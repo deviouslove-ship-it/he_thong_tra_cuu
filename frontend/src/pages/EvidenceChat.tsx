@@ -1,5 +1,6 @@
+import { WorkspaceHeading } from "../components/WorkspaceHeading";
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
-import { ChevronLeft, ChevronRight, Search, Send } from "lucide-react";
+import { BookOpen, ChevronLeft, ChevronRight, Plus, Search, Send } from "lucide-react";
 import {
   ApiRequestError,
   cancelAgentTurn,
@@ -177,7 +178,7 @@ function sleepWithAbort(ms: number, signal: AbortSignal): Promise<void> {
 
 const SPLIT_WIDTH_KEY = "evidence-rag.chat.left-width";
 const AUTO_AI_STORAGE_KEY = "evidence-rag.chat.auto-ai-overview";
-const SPLIT_DEFAULT = 42;
+const SPLIT_DEFAULT = 56;
 const SPLIT_MIN = 28;
 const SPLIT_MAX = 72;
 const STOPPED_MESSAGE = "Đã dừng lượt tra cứu hiện tại.";
@@ -305,7 +306,6 @@ interface ChatTurnProps {
   onSelect: () => void;
   onCite: (n: number) => void;
   onCiteEvidence: (evidenceId: string) => void;
-  onFollowUp: (question: string) => void;
   onExpired: () => void;
   onAiResultChange: (result: SynthesisResult | undefined) => void;
 }
@@ -319,7 +319,6 @@ function ChatTurn({
   onSelect,
   onCite,
   onCiteEvidence,
-  onFollowUp,
   onExpired,
   onAiResultChange,
 }: ChatTurnProps) {
@@ -419,7 +418,6 @@ function ChatTurn({
               key={answer.result_set_id}
               onCiteEvidence={onCiteEvidence}
               onExpired={onExpired}
-              onFollowUp={onFollowUp}
               onResultChange={handleAiResult}
               resultSetId={answer.result_set_id}
             />
@@ -470,6 +468,7 @@ export function EvidenceChat({
   const [history, setHistory] = useState<ChatEntry[]>([]);
   const [selectedId, setSelectedId] = useState<string>();
   const [tab, setTab] = useState<"chat" | "results">("chat");
+  const composerRef = useRef<HTMLTextAreaElement>(null);
   const [leftPct, setLeftPct] = useState(readStoredSplit);
   const [cited, setCited] = useState<{ entryId: string; n: number; tick: number }>();
   const [docPage, setDocPage] = useState(1);
@@ -623,7 +622,7 @@ export function EvidenceChat({
     };
   }, [accessToken]);
 
-  const selectedEntry = history.find((entry) => entry.id === selectedId) ?? history[history.length - 1];
+  const selectedEntry = history.find((entry) => entry.id === selectedId);
   const result = selectedEntry?.status === "done" ? selectedEntry.result : undefined;
   const views = useMemo(() => buildViews(result), [result]);
   const { evidence, clauseLabels, mainDocuments, referenceDocuments } = views;
@@ -1340,7 +1339,7 @@ export function EvidenceChat({
       setFacts(next);
       // The result of the latest question was built with the removed fact.
       setHistory((prev) => prev.slice(0, -1));
-      setSelectedId(undefined);
+      setSelectedId(history[history.length - 2]?.id);
       lastTurnRef.current = null;
       await refreshMemory();
     } catch (caught) {
@@ -1426,29 +1425,50 @@ export function EvidenceChat({
   const showChatPane = !narrow || tab === "chat";
   const showResultsPane = !narrow || tab === "results";
 
+  function startQuestion() {
+    // Keep an unsent draft, previous answers and scope available.
+    if (question.trim() === submittedQuestion) setQuestion("");
+    setSelectedId(undefined);
+    setCited(undefined);
+    setError(undefined);
+    setTab("chat");
+    requestAnimationFrame(() => composerRef.current?.focus());
+  }
+
+  const newQuestion = selectedEntry && (
+    <button type="button" className="primary-button" disabled={busy} onClick={startQuestion}>
+      <Plus size={17} aria-hidden="true" /> Câu hỏi mới
+    </button>
+  );
+
   return (
     <div className="chat-page chat-split-page">
-      <h1 className="sr-only">Hỏi đáp có căn cứ</h1>
+      <WorkspaceHeading title="Hỏi đáp có căn cứ">
+        {!narrow && newQuestion}
+      </WorkspaceHeading>
       {narrow && (
-        <div aria-label="Chọn khung hiển thị" className="chat-tabs" role="tablist">
-          <button
-            aria-selected={tab === "chat"}
-            className="chat-tab"
-            onClick={() => setTab("chat")}
-            role="tab"
-            type="button"
-          >
-            Hỏi đáp
-          </button>
-          <button
-            aria-selected={tab === "results"}
-            className="chat-tab"
-            onClick={() => setTab("results")}
-            role="tab"
-            type="button"
-          >
-            Kết quả
-          </button>
+        <div className="chat-tab-row">
+          <div aria-label="Chọn khung hiển thị" className="chat-tabs" role="tablist">
+            <button
+              aria-selected={tab === "chat"}
+              className="chat-tab"
+              onClick={() => setTab("chat")}
+              role="tab"
+              type="button"
+            >
+              Hỏi đáp
+            </button>
+            <button
+              aria-selected={tab === "results"}
+              className="chat-tab"
+              onClick={() => setTab("results")}
+              role="tab"
+              type="button"
+            >
+              Kết quả
+            </button>
+          </div>
+          {newQuestion}
         </div>
       )}
       <div
@@ -1458,7 +1478,7 @@ export function EvidenceChat({
         style={narrow ? undefined : { gridTemplateColumns: `${leftPct}% 10px minmax(0, 1fr)` }}
       >
         <section aria-label="Hỏi đáp" className="chat-pane chat-pane-left" hidden={!showChatPane}>
-          <div className="chat-messages" ref={messagesRef}>
+          <div className="chat-messages" ref={messagesRef} hidden={!history.length}>
             {history.map((entry) => (
               <ChatTurn
                 accessToken={effectiveToken}
@@ -1478,10 +1498,6 @@ export function EvidenceChat({
                   });
                   setQuestion(entry.question);
                 }}
-                onFollowUp={(nextQ) => {
-                  setQuestion(nextQ);
-                  void runQuery(nextQ);
-                }}
                 onSelect={() => {
                   setSelectedId(entry.id);
                   setCited(undefined);
@@ -1494,6 +1510,7 @@ export function EvidenceChat({
 
           <div className="composer chat-composer">
             <textarea
+              ref={composerRef}
               aria-label="Câu hỏi tra cứu"
               onChange={(event) => setQuestion(event.target.value)}
               onKeyDown={(event) => {
@@ -1502,7 +1519,7 @@ export function EvidenceChat({
                   submit();
                 }
               }}
-              placeholder="Nhập câu hỏi, ví dụ: Thủ tục bổ nhiệm, miễn nhiệm trong Công an nhân dân"
+              placeholder="Nhập câu hỏi, số hiệu hoặc từ khóa…"
               rows={2}
               value={question}
             />
@@ -1518,8 +1535,7 @@ export function EvidenceChat({
             )}
             {categoriesLoaded && !categoriesLoading && !categoriesError && categories.length === 0 && (
               <p className="evidence-meta zero-category-hint" role="status">
-                Tài khoản hiện chưa được gán danh mục văn bản nào. Nếu phạm vi trả về 0 văn bản,
-                vui lòng liên hệ Quản trị viên để cấp quyền danh mục.
+                Tài khoản hiện chưa được gán danh mục văn bản nào.
               </p>
             )}
             <div className="composer-options">
@@ -1669,7 +1685,7 @@ export function EvidenceChat({
             )}
             {!effectiveToken && (
               <p className="status-pill status-warning" role="status">
-                Đăng nhập để tra cứu và mở văn bản gốc.
+                Đăng nhập để tra cứu.
               </p>
             )}
           </div>
@@ -1703,7 +1719,10 @@ export function EvidenceChat({
             ref={resultsScrollRef}
           >
             {!selectedEntry && (
-              <p className="chat-pane-empty">Kết quả và căn cứ sẽ hiển thị ở đây</p>
+              <div className="workspace-empty">
+                  <BookOpen size={32} aria-hidden="true" />
+                  <strong>Kết quả và căn cứ</strong>
+                </div>
             )}
             {selectedEntry?.status === "loading" && (
               <p className="chat-pane-empty" role="status">Đang tìm căn cứ…</p>

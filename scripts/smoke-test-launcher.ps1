@@ -9,6 +9,28 @@ $reservation.Start()
 $testPort = $reservation.LocalEndpoint.Port
 $reservation.Stop()
 . $launcher -ProgramsRoot $stage -Action status -Port $testPort
+# Simulate recovery without touching the host's PostgreSQL installation.
+& {
+    function Get-LocalPostgresReadiness {
+        if ($checks.Count -gt 1) { return $checks.Dequeue() }
+        return $checks.Peek()
+    }
+    function Get-LocalPostgresStatus { return 0 }
+    function Start-Process { throw 'Must not start a second PostgreSQL instance' }
+    foreach ($sequence in @(@(0), @(1,1,0), @(1,2,0), @(2,0))) {
+        $checks = [Collections.Queue]::new([int[]]$sequence)
+        $owned = Start-LocalPostgres $stage $stage $testPort 'test.log' 5
+        if ($owned -or $checks.Peek() -ne 0) { throw 'Incorrect PostgreSQL readiness or ownership' }
+    }
+    $checks = [Collections.Queue]::new([int[]]@(1))
+    try {
+        [void](Start-LocalPostgres $stage $stage $testPort 'test.log' 1)
+        throw 'Expected PostgreSQL readiness timeout'
+    } catch {
+        if ($_.Exception.Message -notlike '*chua san sang*test.log*') { throw }
+    }
+    Write-Host 'PASS PostgreSQL ready, recovering, transient disconnect, pre-bind and timeout'
+}
 $python = (Resolve-Path -LiteralPath $PythonExe).Path
 $env:PYTHONPATH = Join-Path $repo 'backend'
 $env:DEV_ALLOW_IN_MEMORY_STORE = 'true'

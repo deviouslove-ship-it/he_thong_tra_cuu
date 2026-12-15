@@ -204,7 +204,8 @@ it("supports two-step bulk resolve with empty-page warning and clear note placeh
   }} />);
   await screen.findByTitle("PDF chờ duyệt: Báo cáo scan 2 trang");
   // Report skips effective-date prompt line.
-  expect(screen.queryByText(/Ngày hiệu lực đọc được/)).not.toBeInTheDocument();
+  expect(screen.queryByText(/Ngày hiệu lực/)).not.toBeInTheDocument();
+  expect(screen.getByText(/Nhận diện tự động · Ngày ban hành/)).toHaveTextContent("chưa nhận diện được");
   const textarea = screen.getByLabelText("Ghi nhận đã kiểm tra / hướng xử lý");
   expect(textarea).toHaveAttribute("placeholder", expect.stringContaining("PDF gốc"));
   const bulkStart = await screen.findByRole("button", { name: "Xác nhận xử lý tất cả tác vụ mở (2)" });

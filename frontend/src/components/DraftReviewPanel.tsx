@@ -123,8 +123,9 @@ function OcrPageCheck({ task, onShowPage }: { task: ReviewTask; onShowPage: (pag
   </div>;
 }
 
-export function DraftReviewPanel({ draft, accessToken, canResolve, canReextract, onUpdated }: {
+export function DraftReviewPanel({ draft, accessToken, canResolve, canReextract, onUpdated, recordDates }: {
   draft: PdfDraftListItem; accessToken: string; canResolve: boolean; canReextract: boolean;
+  recordDates?: { issue: string | null; effective?: string | null };
   onUpdated: () => Promise<void>;
 }) {
   const [pdfUrl, setPdfUrl] = useState<string>();
@@ -239,6 +240,10 @@ export function DraftReviewPanel({ draft, accessToken, canResolve, canReextract,
     } finally { resolving.current = false; setBusy(false); }
   }
 
+  const issue = formatVnDate(recordDates ? recordDates.issue : draft.detected_issue_date);
+  const effective = formatVnDate(recordDates ? recordDates.effective : draft.detected_effective_from);
+  const missingDate = recordDates ? "chưa có" : "chưa nhận diện được";
+  const showEffective = requiresEffectivityWarning(draft.doc_type);
   return <section className="admin-card" aria-label="Rà soát PDF nguồn">
     <h3>
       {draft.title}{" "}
@@ -246,17 +251,23 @@ export function DraftReviewPanel({ draft, accessToken, canResolve, canReextract,
     </h3>
     {error && <p role="alert">{error}</p>}
     {status && <p role="status">{status}</p>}
+    <div className="review-split">
+    <div className="review-original">
+    <h4>Bản gốc · {draft.page_count} trang</h4>
     {pdfUrl ? <iframe className="pdf-frame" key={pdfPage ?? 0} style={{ height: "55vh" }}
       src={pdfPage ? `${pdfUrl}#page=${pdfPage}` : pdfUrl} title={`PDF chờ duyệt: ${draft.title}`} />
       : <p>Đang mở PDF nguồn đã kiểm tra mã băm…</p>}
-    <p>Đối chiếu bản gốc và nội dung tác vụ trước khi ghi nhận xử lý. Đóng tác vụ chưa thay thế kiểm tra vị trí trích dẫn khi phê duyệt.</p>
+    </div>
+    <div className="review-checks">
+    <h4>Nội dung cần kiểm tra</h4>
+    <p>Khi duyệt, vẫn cần kiểm tra vị trí trích dẫn.</p>
     <p className="draft-dates">
-      Ngày ban hành đọc được: {formatVnDate(draft.detected_issue_date) ?? "chưa đọc được"}
-      {requiresEffectivityWarning(draft.doc_type) && (
-        <> · Ngày hiệu lực đọc được: {formatVnDate(draft.detected_effective_from) ?? "chưa đọc được"}</>
-      )}
-      . Phê duyệt nguồn đồng thời xác nhận thông tin ngày này.
-      {requiresEffectivityWarning(draft.doc_type) && draft.detected_effective_quote && (
+      {recordDates ? "Hồ sơ" : "Nhận diện tự động"} · Ngày ban hành: {issue ?? missingDate}
+      {showEffective && <> · Ngày hiệu lực: {effective ?? missingDate}</>}
+      {issue || (showEffective && effective)
+        ? ". Phê duyệt nguồn đồng thời xác nhận thông tin ngày này."
+        : ". Hãy đối chiếu ngày trên bản gốc trước khi duyệt."}
+      {showEffective && draft.detected_effective_quote && (
         <q> {draft.detected_effective_quote}</q>
       )}
     </p>
@@ -347,5 +358,7 @@ export function DraftReviewPanel({ draft, accessToken, canResolve, canReextract,
       </button>}
     </div>)}
     {tasks.length === 0 && <p>Không còn tác vụ mở trong danh sách đã tải.</p>}
+  </div>
+    </div>
   </section>;
 }

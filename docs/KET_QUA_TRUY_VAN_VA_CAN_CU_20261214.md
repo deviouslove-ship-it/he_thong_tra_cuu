@@ -1,6 +1,8 @@
 # Kết quả triển khai và kiểm thử truy vấn, căn cứ và báo cáo
 
-**Dự án Evidence RAG · 14/12/2026 · Giờ Việt Nam**
+**Hệ thống tra cứu · 14/12/2026 · Giờ Việt Nam**
+
+Tài liệu này ghi nhận đợt ngày 14/12/2026. Xem [nghiệm thu giao diện ngày 15/12/2026](KIEM_THU_GIAO_DIEN_CHROME_20261215.md) để đối chiếu bản web sau đó.
 
 [Phương án và tiêu chí nghiệm thu](PHUONG_AN_NANG_CAP_TRUY_VAN_VA_CAN_CU.md) · [Hướng dẫn sử dụng](HUONG_DAN_SU_DUNG_VA_CAU_HINH_AI.md)
 

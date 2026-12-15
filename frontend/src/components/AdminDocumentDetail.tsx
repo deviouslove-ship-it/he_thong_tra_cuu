@@ -975,8 +975,8 @@ export function AdminDocumentDetailPanel({
               document_id: summary.id, document_version_id: summary.version_id, title: summary.title,
               doc_type: summary.doc_type, document_number: summary.document_number, status: summary.review_status,
               sha256: "", page_count: detail.page_count, open_review_tasks: detail.open_review_tasks,
-              detected_issue_date: summary.publication_date, detected_effective_from: detail.effective_from,
-            }} accessToken={accessToken} canResolve canReextract={false} onUpdated={reload} />
+            }} recordDates={{ issue: summary.publication_date, effective: detail.effective_from }}
+              accessToken={accessToken} canResolve canReextract={false} onUpdated={reload} />
             <label className="field-label">Ghi chú quyết định
               <textarea value={reviewNote} maxLength={2000} disabled={unavailable}
                 onChange={(event) => setReviewNote(event.target.value)} />

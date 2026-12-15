@@ -10,6 +10,22 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+it("closes the mobile drawer without changing desktop collapse state", () => {
+  vi.stubGlobal("fetch", vi.fn().mockImplementation(() => Promise.resolve(jsonResponse({}))));
+  render(<App />);
+  const trigger = screen.getByRole("button", { name: "Mở menu điều hướng" });
+  fireEvent.click(trigger);
+  expect(within(screen.getByRole("complementary", { name: "Điều hướng chính" })).getByText("Hệ thống tra cứu")).toBeVisible();
+  expect(trigger).toHaveAttribute("aria-expanded", "true");
+  fireEvent.click(screen.getByRole("button", { name: "Đóng menu điều hướng" }));
+  expect(trigger).toHaveAttribute("aria-expanded", "false");
+  expect(trigger).toHaveFocus();
+  expect(screen.getByRole("button", { name: "Thu gọn thanh điều hướng" })).toBeInTheDocument();
+  fireEvent.click(trigger);
+  fireEvent.keyDown(document, { key: "Escape" });
+  expect(trigger).toHaveAttribute("aria-expanded", "false");
+});
+
 const RESTORED_USER = {
   id: "00000000-0000-0000-0000-000000000002",
   username: "chuyenvien",
@@ -65,7 +81,7 @@ it("does not show any mode badge when the backend is unavailable", async () => {
   expect(screen.queryByText(/offline/)).not.toBeInTheDocument();
 });
 
-it("renders the updated system branding, login subtitle, and 2-line versioned footer", async () => {
+it("keeps the page and login titles concise and retains the versioned footer", async () => {
   vi.stubGlobal(
     "fetch",
     vi.fn().mockResolvedValue(
@@ -76,12 +92,12 @@ it("renders the updated system branding, login subtitle, and 2-line versioned fo
   await waitFor(() => expect(fetch).toHaveBeenCalled());
 
   const header = screen.getAllByRole("banner")[0];
-  expect(within(header).getByText("Hệ thống tra cứu, tổng hợp và phân tích")).toBeInTheDocument();
-  expect(
-    within(header).getByText(
-      "Nền tảng tổng hợp dữ liệu, đối chiếu quy định, rà soát mâu thuẫn và kiểm chứng tính thống nhất của văn bản",
-    ),
-  ).toBeInTheDocument();
+  expect(within(header).getByText("Hỏi đáp có căn cứ")).toBeInTheDocument();
+  expect(within(header).queryByText(/Nền tảng tổng hợp dữ liệu/)).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: /Văn bản nào mới nhất|Những báo cáo nào/ })).not.toBeInTheDocument();
+  expect(screen.getByRole("textbox", { name: "Câu hỏi tra cứu" })).toHaveAttribute(
+    "placeholder", "Nhập câu hỏi, số hiệu hoặc từ khóa…",
+  );
 
   const footer = screen.getByRole("contentinfo");
   expect(footer).toHaveTextContent("© 2026 Tuấn Anh. Phát hành theo giấy phép Apache-2.0.");
@@ -89,16 +105,8 @@ it("renders the updated system branding, login subtitle, and 2-line versioned fo
 
   fireEvent.click(screen.getByRole("button", { name: "Đăng nhập" }));
   const loginDialog = await screen.findByRole("dialog", { name: "Đăng nhập hệ thống" });
-  expect(
-    within(loginDialog).getByRole("heading", {
-      name: "Đăng nhập Hệ thống tra cứu, tổng hợp và phân tích",
-    }),
-  ).toBeInTheDocument();
-  expect(
-    within(loginDialog).getByText(
-      "Nền tảng tổng hợp dữ liệu, đối chiếu quy định, rà soát mâu thuẫn và kiểm chứng tính thống nhất của văn bản",
-    ),
-  ).toBeInTheDocument();
+  expect(within(loginDialog).getByRole("heading", { name: "Đăng nhập hệ thống" })).toBeInTheDocument();
+  expect(within(loginDialog).queryByText(/Nền tảng tổng hợp dữ liệu/)).not.toBeInTheDocument();
 });
 
 it("keeps Admin Portal hidden for a pure USER and exposes it for SYS_ADMIN", async () => {

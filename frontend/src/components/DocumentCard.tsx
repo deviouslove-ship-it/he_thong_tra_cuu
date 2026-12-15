@@ -15,6 +15,7 @@ import {
   type DocClauseView,
   type DocView,
 } from "./documentDisplay";
+import { InlinePdf } from "./InlinePdf";
 import { OpenOriginalButton } from "./OpenOriginalButton";
 
 function Marked({ text, highlights }: { text: string; highlights: TextSpan[] }) {
@@ -136,6 +137,9 @@ function ClauseItem({ clause, sourceFormat, accessToken }: {
           />
         )}
       </div>
+      {sourceFormat === "pdf" && clause.originalUrl && accessToken && !!clause.page && (
+        <InlinePdf url={clause.originalUrl} page={clause.page} accessToken={accessToken} />
+      )}
     </li>
   );
 }

@@ -4,6 +4,8 @@ import {
   BookOpen,
   Building2,
   ChevronDown,
+  ChevronRight,
+  Files,
   Clock3,
   Cpu,
   FileCheck2,
@@ -23,6 +25,7 @@ import {
   Search,
   Tags,
   Users,
+  X,
 } from "lucide-react";
 
 import {
@@ -197,6 +200,32 @@ export default function App() {
   const [theme, setTheme] = useAppTheme();
   const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(readSidebarCollapsed);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const menuTriggerRef = useRef<HTMLButtonElement>(null);
+  const sidebarRef = useRef<HTMLElement>(null);
+  const contentRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!mobileNavOpen) return;
+    const content = contentRef.current;
+    const trigger = menuTriggerRef.current;
+    const desktop = window.matchMedia?.("(min-width: 981px)");
+    const onResize = () => {
+      if (desktop?.matches) setMobileNavOpen(false);
+    };
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setMobileNavOpen(false);
+    };
+    if (content) content.inert = true;
+    sidebarRef.current?.querySelector<HTMLButtonElement>(".sidebar-item.active, .sidebar-collapse-btn")?.focus();
+    document.addEventListener("keydown", onKey);
+    desktop?.addEventListener?.("change", onResize);
+    return () => {
+      document.removeEventListener("keydown", onKey);
+      desktop?.removeEventListener?.("change", onResize);
+      if (content) content.inert = false;
+      if (!desktop?.matches) trigger?.focus({ preventScroll: true });
+    };
+  }, [mobileNavOpen]);
   const [userMenuOpen, setUserMenuOpen] = useState(false);
   const userMenuRef = useRef<HTMLDivElement | null>(null);
 
@@ -225,8 +254,16 @@ export default function App() {
     setShowLogin(false);
     setShowChangePassword(false);
     clearStoredView();
+    // A shared link may seed the first search. Never carry its query or filters
+    // across logout or revocation into another account in the same tab.
+    clearUrlSearchParams();
+    setCpCurrent("");
+    setCpNew("");
+    setCpConfirm("");
+    setCpMessage(undefined);
+    setCpError(undefined);
     setSurface("user");
-    setUserView(initialUserView());
+    setUserView("chat");
     setSearchQuery(undefined);
     setComparePreset(undefined);
     setPendingAuthUser(undefined);
@@ -305,7 +342,7 @@ export default function App() {
         if (user.must_change_password) {
           // L19/L33: a restored session that still needs a password change must not
           // enter the app; return to the forced-change flow with a clear notice.
-          clearStoredToken();
+          clearSessionState();
           setPendingAuthUser(user.username);
           setAuthNotice("Phiên đăng nhập cần đổi mật khẩu trước khi tiếp tục sử dụng.");
           setShowLogin(true);
@@ -317,6 +354,9 @@ export default function App() {
         // A transient network failure must not destroy a still-valid stored token.
         if (caught instanceof ApiRequestError && caught.status === 401) {
           clearStoredToken();
+          clearStoredView();
+          clearUrlSearchParams();
+          setUserView("chat");
         } else {
           setAuthNotice("Không kết nối được máy chủ; phiên đăng nhập được giữ lại để thử lại.");
         }
@@ -325,7 +365,7 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [onAuthenticated]);
+  }, [onAuthenticated, clearSessionState]);
 
   useEffect(() => {
     if (!userMenuOpen) return undefined;
@@ -450,7 +490,7 @@ export default function App() {
 
   const activePageTitle =
     surface === "admin" && canOpenAdmin
-      ? ADMIN_TAB_TITLES[adminTab]
+      ? (adminTab === "ai_audit" && !isSysAdmin ? "Nhật ký kiểm toán" : ADMIN_TAB_TITLES[adminTab])
       : USER_VIEW_TITLES[userView];
 
   return (
@@ -467,14 +507,13 @@ export default function App() {
         />
       )}
 
-      <aside aria-label="Điều hướng chính" className="app-sidebar">
+      <aside id="main-sidebar" ref={sidebarRef} aria-label="Điều hướng chính" className="app-sidebar">
         <div className="sidebar-brand">
           <span aria-hidden="true" className="brand-mark">
-            §
+            <Files size={27} strokeWidth={1.9} />
           </span>
           <div className="sidebar-brand-text">
             <strong>Hệ thống tra cứu</strong>
-            <span>Tổng hợp &amp; phân tích nội bộ</span>
           </div>
         </div>
 
@@ -701,11 +740,11 @@ export default function App() {
                       : "sidebar-item"
                   }
                   onClick={() => openAdminSection("ai_audit")}
-                  title="Mô hình AI & Kiểm toán"
+                  title={isSysAdmin ? "Mô hình AI & Kiểm toán" : "Nhật ký kiểm toán"}
                   type="button"
                 >
                   <Cpu aria-hidden="true" className="ui-icon" size={17} strokeWidth={1.75} />
-                  <span className="sidebar-item-label">Mô hình AI &amp; Kiểm toán</span>
+                  <span className="sidebar-item-label">{isSysAdmin ? "Mô hình AI & Kiểm toán" : "Nhật ký kiểm toán"}</span>
                 </button>
               )}
             </nav>
@@ -714,25 +753,30 @@ export default function App() {
 
         <div className="sidebar-footer">
           <button
-            aria-label={sidebarCollapsed ? "Mở rộng thanh điều hướng" : "Thu gọn thanh điều hướng"}
+            aria-label={mobileNavOpen ? "Đóng menu điều hướng" : sidebarCollapsed ? "Mở rộng thanh điều hướng" : "Thu gọn thanh điều hướng"}
             className="sidebar-collapse-btn"
-            onClick={toggleSidebarCollapsed}
+            onClick={mobileNavOpen ? () => setMobileNavOpen(false) : toggleSidebarCollapsed}
             type="button"
           >
-            {sidebarCollapsed ? (
+            {mobileNavOpen ? (
+              <X aria-hidden="true" className="ui-icon" size={16} />
+            ) : sidebarCollapsed ? (
               <PanelLeftOpen aria-hidden="true" className="ui-icon" size={16} strokeWidth={1.75} />
             ) : (
               <PanelLeftClose aria-hidden="true" className="ui-icon" size={16} strokeWidth={1.75} />
             )}
-            <span className="sidebar-item-label">Thu gọn thanh bên</span>
+            <span className="sidebar-item-label">{mobileNavOpen ? "Đóng menu" : "Thu gọn thanh bên"}</span>
           </button>
         </div>
       </aside>
 
-      <div className="app-content-col">
+      <div className="app-content-col" ref={contentRef}>
         <header className="app-topbar">
           <div className="topbar-left">
             <button
+              ref={menuTriggerRef}
+              aria-controls="main-sidebar"
+              aria-expanded={mobileNavOpen}
               aria-label="Mở menu điều hướng"
               className="mobile-menu-btn"
               onClick={() => setMobileNavOpen((prev) => !prev)}
@@ -742,20 +786,14 @@ export default function App() {
             </button>
             <div className="brand-text">
               <div className="topbar-title-row">
-                <strong
-                  className="topbar-system-name"
-                  title="Hệ thống tra cứu, tổng hợp và phân tích"
-                >
-                  Hệ thống tra cứu, tổng hợp và phân tích
-                </strong>
-                <span aria-hidden="true" className="topbar-divider">
-                  /
-                </span>
+                {session && (
+                  <span className="workspace-path">
+                    {surface === "admin" ? (isSysAdmin ? "Quản trị" : canReview ? "Thẩm định" : canCurate ? "Biên tập" : "Kiểm toán") : "Tra cứu"}
+                    <ChevronRight size={16} aria-hidden="true" />
+                  </span>
+                )}
                 <span className="topbar-page-crumb">{activePageTitle}</span>
               </div>
-              <small title="Nền tảng tổng hợp dữ liệu, đối chiếu quy định, rà soát mâu thuẫn và kiểm chứng tính thống nhất của văn bản">
-                Nền tảng tổng hợp dữ liệu, đối chiếu quy định, rà soát mâu thuẫn và kiểm chứng tính thống nhất của văn bản
-              </small>
             </div>
           </div>
 
@@ -774,7 +812,10 @@ export default function App() {
                     <span aria-hidden="true" className="user-avatar">
                       {userInitials(session.user.display_name, session.user.username)}
                     </span>
-                    <span className="user-trigger-name">{session.user.display_name}</span>
+                    <span className="user-trigger-name">
+                      <strong>{session.user.display_name}</strong>
+                      <small aria-hidden="true">{formatRoleList(session.user.roles)}</small>
+                    </span>
                     <ChevronDown aria-hidden="true" className="ui-icon" size={15} strokeWidth={1.8} />
                   </button>
 
@@ -995,6 +1036,7 @@ export default function App() {
               activeTab={adminTab}
               currentUser={session.user}
               hideHeaderNav
+              pageTitle={activePageTitle}
               onTabChange={setAdminTab}
             />
           ) : (

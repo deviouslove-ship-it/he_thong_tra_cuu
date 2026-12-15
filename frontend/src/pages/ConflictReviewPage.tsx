@@ -781,7 +781,7 @@ function focusTopicDocuments<
               mode="multi"
               onIncludeExpiredChange={setIncludeExpired}
               onSelect={addPickedDocument}
-              placeholder="Số hiệu, tiêu đề hoặc từ khóa (ví dụ: 10/2024/NĐ-CP, trục xuất)"
+              placeholder="Số hiệu, tiêu đề hoặc từ khóa"
               relatedSourceId={pickedDocs[0]?.id}
               relatedSourceLabel={pickedDocs[0]?.document_number ?? pickedDocs[0]?.title}
               searchLabel="Tìm văn bản để thêm vào phạm vi"
@@ -826,7 +826,7 @@ function focusTopicDocuments<
                 <input
                   autoComplete="off"
                   onChange={(event) => setTopicQuery(event.target.value)}
-                  placeholder="Ví dụ: trục xuất người nước ngoài, thời hạn xử phạt vi phạm hành chính"
+                  placeholder="Nhập chủ đề cần rà soát…"
                   type="search"
                   value={topicQuery}
                 />

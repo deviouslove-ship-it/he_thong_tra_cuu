@@ -1,19 +1,19 @@
 :root,
 [data-theme="civic"] {
-  --color-brand-navy: #0f2744;
-  --color-brand-navy-hover: #0a1b30;
-  --color-action: #1d4ed8;
-  --color-action-hover: #1e40af;
-  --color-background: #f4f6f9;
+  --color-brand-navy: #102b39;
+  --color-brand-navy-hover: #09212c;
+  --color-action: #00766c;
+  --color-action-hover: #005c54;
+  --color-background: #f3f6f9;
   --color-surface: #ffffff;
-  --color-surface-muted: #eef2f7;
-  --color-text-primary: #0f172a;
-  --color-text-secondary: #475569;
-  --color-border: #dde4ee;
-  --color-border-strong: #c6d1e0;
-  --color-evidence-bg: #eff6ff;
-  --color-evidence-text: #1e40af;
-  --color-evidence-border: #bfdbfe;
+  --color-surface-muted: #f0f5f7;
+  --color-text-primary: #142f40;
+  --color-text-secondary: #516779;
+  --color-border: #dce5eb;
+  --color-border-strong: #bfced7;
+  --color-evidence-bg: #effaf7;
+  --color-evidence-text: #005c54;
+  --color-evidence-border: #97d4c6;
   --color-success: #047857;
   --color-success-bg: #ecfdf5;
   --color-warning: #92400e;
@@ -24,19 +24,19 @@
   --color-dirty-border: #c2410c;
   --color-overlay: rgb(15 23 42 / 52%);
   --color-focus-ring: var(--color-action);
-  --color-highlight-fill: rgb(29 78 216 / 16%);
-  --color-highlight-stroke: #1d4ed8;
-  --color-brand-subtle: #dbeafe;
+  --color-highlight-fill: rgb(239 185 41 / 32%);
+  --color-highlight-stroke: #00766c;
+  --color-brand-subtle: #e2f5ef;
   --color-viewer-canvas: #e2e8f0;
   --color-pdf-text: #111827;
   --color-white: #ffffff;
 
   /* Sidebar & Topbar tokens (Civic Navy) */
-  --color-sidebar-bg: #0f2744;
+  --color-sidebar-bg: #102b39;
   --color-sidebar-border: rgb(255 255 255 / 12%);
-  --color-sidebar-text: #cbd5e1;
-  --color-sidebar-muted: #8ca6c2;
-  --color-sidebar-active-bg: #1e40af;
+  --color-sidebar-text: #cadbe3;
+  --color-sidebar-muted: #97b4c1;
+  --color-sidebar-active-bg: #1c5057;
   --color-sidebar-active-text: #ffffff;
   --color-sidebar-hover: rgb(255 255 255 / 9%);
   --color-topbar-bg: #ffffff;

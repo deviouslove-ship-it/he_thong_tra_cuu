@@ -1,8 +1,8 @@
-# Tài liệu mô tả hệ thống — Hệ thống tra cứu, tổng hợp và phân tích
+# Tài liệu mô tả hệ thống — Hệ thống tra cứu
 
 **Ngôn ngữ / Language:** Tiếng Việt · [English](en/SYSTEM_DESCRIPTION.md)
 
-Tài liệu mô tả mã nguồn phiên bản `1.8.5` (cập nhật ngày 14/12/2026). Hệ thống dùng AI cục bộ hoặc trong LAN, giao diện web và các migration từ `0001` đến `0031`. Phiên bản và dữ liệu của một gói triển khai có thể khác. Xem [hướng dẫn sử dụng](HUONG_DAN_SU_DUNG_VA_CAU_HINH_AI.md) và [kết quả kiểm thử](KET_QUA_TRUY_VAN_VA_CAN_CU_20261214.md).
+Tài liệu mô tả mã nguồn phiên bản `1.8.5` (đối chiếu giao diện ngày 15/12/2026). Hệ thống dùng AI cục bộ hoặc trong LAN, giao diện web và các migration từ `0001` đến `0031`. Phiên bản và dữ liệu của một gói triển khai có thể khác. Xem [hướng dẫn sử dụng](HUONG_DAN_SU_DUNG_VA_CAU_HINH_AI.md) và [kết quả kiểm thử](KET_QUA_TRUY_VAN_VA_CAN_CU_20261214.md).
 
 ## Mục lục
 
@@ -19,7 +19,7 @@ Tài liệu mô tả mã nguồn phiên bản `1.8.5` (cập nhật ngày 14/12/
 
 ## 1. Mục tiêu và phạm vi
 
-**Hệ thống tra cứu, tổng hợp và phân tích** (*Nền tảng tổng hợp dữ liệu, đối chiếu quy định, rà soát mâu thuẫn và kiểm chứng tính thống nhất của văn bản*) hỗ trợ tra cứu văn bản tiếng Việt có căn cứ. Người dùng hỏi hoặc tìm trong kho được cấp quyền, xem đoạn và vị trí nguồn rồi mở tệp gốc. Tại Hỏi đáp, **Tổng quan AI** chạy song song tự động theo mặc định trên căn cứ đã truy xuất (có công tắc tắt và tự động tắt khi tài liệu vượt ngưỡng độ mật AI; ở trang Tìm kiếm vẫn chạy theo nút **Diễn giải AI**), luôn được kiểm chứng tự động bằng AI cục bộ/LAN; kết quả vẫn cần người có chuyên môn đối chiếu. Ứng dụng không tự tạo thẩm quyền pháp lý cho một kết luận hay biến một bản nháp thành nguồn đã duyệt.
+**Hệ thống tra cứu** (*Nền tảng tổng hợp dữ liệu, đối chiếu quy định, rà soát mâu thuẫn và kiểm chứng tính thống nhất của văn bản*) hỗ trợ tra cứu văn bản tiếng Việt có căn cứ. Người dùng hỏi hoặc tìm trong kho được cấp quyền, xem đoạn và vị trí nguồn rồi mở tệp gốc. Tại Hỏi đáp, **Tổng quan AI** chạy song song tự động theo mặc định trên căn cứ đã truy xuất (có công tắc tắt và tự động tắt khi tài liệu vượt ngưỡng độ mật AI; ở trang Tìm kiếm vẫn chạy theo nút **Diễn giải AI**), luôn được kiểm chứng tự động bằng AI cục bộ/LAN; kết quả vẫn cần người có chuyên môn đối chiếu. Ứng dụng không tự tạo thẩm quyền pháp lý cho một kết luận hay biến một bản nháp thành nguồn đã duyệt.
 
 Đối tượng gồm người tra cứu; biên tập viên nhập và chuẩn bị tài liệu; người thẩm định nguồn, OCR và hiệu lực; quản trị viên tài khoản, danh mục và AI; kiểm toán viên xem nhật ký. Một tài khoản có thể mang nhiều vai trò, nhưng thao tác cụ thể vẫn chịu kiểm tra quyền và phạm vi tài liệu.
 
@@ -46,13 +46,17 @@ React/TypeScript trong `frontend/` cung cấp Hỏi đáp, Tìm kiếm, So sánh
 
 | Vai trò (mã / hiển thị) | Chức năng và giới hạn |
 |---|---|
-| `USER` (**Người tra cứu**) | Đăng nhập, hỏi đáp, tìm kiếm, so sánh văn bản, chạy rà soát mâu thuẫn, xem căn cứ và mở tệp được phép; quyền đọc lọc cứng theo mức độ mật (`0 = Thường`, `1 = Mật`, `2 = Tối mật`, `3 = Tuyệt mật`) và ACL ở tầng SQL/RLS. |
+| `USER` (**Người tra cứu**) | Đăng nhập, hỏi đáp, tìm kiếm, so sánh văn bản, chạy rà soát mâu thuẫn, tổng hợp báo cáo, xem căn cứ và mở tệp được phép; quyền đọc lọc cứng theo mức độ mật (`0 = Thường`, `1 = Mật`, `2 = Tối mật`, `3 = Tuyệt mật`) và ACL ở tầng SQL/RLS. |
 | `CURATOR` (**Biên tập nguồn**) | Nhập tệp, tạo nháp (gắn độ mật không vượt quá bậc mật của bản thân), kiểm tra/trích xuất lại, gửi duyệt theo danh mục được cấp. Người tạo không tự phê duyệt nháp của mình. |
 | `REVIEWER` (**Thẩm định nguồn**) | Rà soát tác vụ nguồn và trang OCR, chọn danh mục, ghi chú, duyệt hoặc từ chối văn bản `<= clearance_rank`; xử lý đề xuất hiệu lực, nhãn và thẩm định phát hiện mâu thuẫn (chỉ tạo `draft`) trong **Danh mục được xác nhận hiệu lực**. |
 | `SYS_ADMIN` (**Quản trị hệ thống**) | Quản lý danh mục, tài khoản, vai trò, bậc độ mật (`clearance_rank`, hạn hiệu lực), ngoại lệ tài liệu (`explicit_acl_only`), quy tắc thứ bậc hiệu lực (nhãn cơ quan tiếng Việt), registry, phân công AI và embedding. `SYS_ADMIN` không mặc nhiên có quyền đọc mọi nội dung hoặc hỏi đáp. |
 | `AUDITOR` (**Kiểm toán**) | Xem chức năng kiểm toán theo quyền được cấp; không suy ra quyền sửa cấu hình AI hay đọc mọi tài liệu. |
 
 Backend kiểm tra phiên, quyền thao tác RBAC, mức độ mật 4 bậc (`clearance_rank`) và PostgreSQL Row-Level Security (`app_current_user_id()`, `app_document_readable()`) ở phía server trước truy xuất và trước khi mở trích dẫn/tệp gốc. Tài khoản mới tạo có `all_categories = false` (trừ `chuyenvien` được cấp danh mục khởi tạo khi seed); quản trị viên cấp **Truy cập tất cả danh mục** (`all_categories = true`, được view `authorized_categories` từ migration `0022` hỗ trợ mở rộng trên mọi danh mục chưa xóa trong giới hạn `<= clearance_rank`) hoặc từng **Danh mục được tra cứu** trong Admin Portal, đồng thời giữ ngoại lệ `explicit_acl_only` / `document_acl` trên từng văn bản và cấu hình **Danh mục được xác nhận hiệu lực (người duyệt)** riêng cho **Thẩm định nguồn** (`REVIEWER`). Tab **Thẩm định mâu thuẫn** trong Admin Portal hiển thị cho `REVIEWER` (API hậu kiểm cũng chấp nhận `CURATOR`/`REVIEWER` qua `require_document_reviewer`).
+
+Thanh bên kết hợp các vai trò trên cùng tài khoản. **Quản lý văn bản** dành cho `CURATOR`, `REVIEWER` và `SYS_ADMIN`. **Tài liệu & Duyệt nguồn** dành cho `CURATOR` và `REVIEWER`. Ba mục **Hiệu lực văn bản**, **Thẩm định mâu thuẫn** và **Từ điển khái niệm** hiện khi có `REVIEWER`. Quản trị hệ thống quản lý thứ bậc, danh mục, tài khoản và AI. Kiểm toán viên không kiêm quản trị hệ thống vào thẳng nhật ký. Quyền thao tác trên từng tài liệu còn phụ thuộc danh mục, độ mật và trạng thái hồ sơ.
+
+[Hướng dẫn vận hành](HUONG_DAN_SU_DUNG_VA_CAU_HINH_AI.md) · [Kiểm tra Chrome ngày 15/12](KIEM_THU_GIAO_DIEN_CHROME_20261215.md)
 
 ## 4. Nhập và duyệt tài liệu
 
@@ -135,7 +139,7 @@ Trang tìm theo nghĩa, đủ các từ hoặc chính xác cụm từ; có bộ 
 
 ### Diễn giải AI & Tổng quan AI song song
 
-Tại **Hỏi đáp có căn cứ**, **Tổng quan AI** (`POST /api/v1/synthesis`, chế độ `focused`) tự động chạy song song ngay ở khung trái sau mỗi câu hỏi (mặc định bật qua công tắc **Tự động tổng quan AI**, tự động tắt khi kết quả có văn bản vượt ngưỡng `EVIDENCE_MAX_AI_CLASSIFICATION_RANK`, và luôn có thể kích hoạt thủ công bằng nút **Diễn giải AI** khi tắt tự động hoặc ở trang Tìm kiếm). Hệ thống lấy tối đa 6–8 điều khoản trực tiếp liên quan, phân biệt vấn đề cần trả lời với nội dung chỉ cùng chủ đề (hỗ trợ cả các khía cạnh pháp lý lẫn 4 khía cạnh hành chính/báo cáo: `chi_tieu_so_lieu`, `tien_do_ke_hoach`, `nhiem_vu_phan_cong`, `ton_tai_kien_nghi`), tự chọn hồ sơ prompt xác định theo ngữ cảnh tài liệu (`normative` / `administrative` / `mixed`; với văn bản hành chính thông thường dùng `loai_tai_lieu` và `ngay_ban_hanh` thay vì gắn `"hieu_luc": "chưa xác minh"`) và gửi tới model của giai đoạn `summarize`. Mỗi ý trả về được đối chiếu mã căn cứ, con số, ngày, nhãn Điều/Khoản, chủ đề, mức hỗ trợ và dấu hiệu phủ định/ngoại lệ; ý không đạt bị loại hoặc đánh dấu cần đối chiếu. Giao diện hiển thị định dạng tô đậm ý trọng tâm (số hiệu, thời hạn, số liệu — render an toàn bằng React node), huy hiệu `Đã đối chiếu X/Y ý`, thẻ dẫn chứng `[số hiệu · Điều]` nhảy trực tiếp sang cột phải, câu hỏi gợi ý tiếp theo và bộ lọc **Tất cả / Nguồn AI viện dẫn**; **Diễn giải tiếp** xử lý thêm văn bản chưa xử lý. Model lỗi hoặc không có đủ căn cứ không làm biến mất câu trả lời xác định (Tier 1) và các căn cứ gốc. Kiểm tra bằng quy tắc không bảo đảm diễn giải đúng về pháp lý.
+Tại **Hỏi đáp có căn cứ**, **Tổng quan AI** (`POST /api/v1/synthesis`, chế độ `focused`) tự động chạy song song ngay ở khung trái sau mỗi câu hỏi (mặc định bật qua công tắc **Tự động tổng quan AI**, tự động tắt khi kết quả có văn bản vượt ngưỡng `EVIDENCE_MAX_AI_CLASSIFICATION_RANK`, và luôn có thể kích hoạt thủ công bằng nút **Diễn giải AI** khi tắt tự động hoặc ở trang Tìm kiếm). Hệ thống lấy tối đa 6–8 điều khoản trực tiếp liên quan, phân biệt vấn đề cần trả lời với nội dung chỉ cùng chủ đề (hỗ trợ cả các khía cạnh pháp lý lẫn 4 khía cạnh hành chính/báo cáo: `chi_tieu_so_lieu`, `tien_do_ke_hoach`, `nhiem_vu_phan_cong`, `ton_tai_kien_nghi`), tự chọn hồ sơ prompt xác định theo ngữ cảnh tài liệu (`normative` / `administrative` / `mixed`; với văn bản hành chính thông thường dùng `loai_tai_lieu` và `ngay_ban_hanh` thay vì gắn `"hieu_luc": "chưa xác minh"`) và gửi tới model của giai đoạn `summarize`. Mỗi ý trả về được đối chiếu mã căn cứ, con số, ngày, nhãn Điều/Khoản, chủ đề, mức hỗ trợ và dấu hiệu phủ định/ngoại lệ; ý không đạt bị loại hoặc đánh dấu cần đối chiếu. Giao diện hiển thị định dạng tô đậm ý trọng tâm (số hiệu, thời hạn, số liệu — render an toàn bằng React node), huy hiệu `Đã đối chiếu X/Y ý`, thẻ dẫn chứng `[số hiệu · Điều]` nhảy trực tiếp sang cột phải và bộ lọc **Tất cả / Nguồn AI viện dẫn**; **Diễn giải tiếp** xử lý thêm văn bản chưa xử lý. Model lỗi hoặc không có đủ căn cứ không làm biến mất câu trả lời xác định (Tier 1) và các căn cứ gốc. Kiểm tra bằng quy tắc không bảo đảm diễn giải đúng về pháp lý.
 
 ```mermaid
 sequenceDiagram

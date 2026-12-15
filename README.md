@@ -1,11 +1,21 @@
-# Hệ thống tra cứu, tổng hợp và phân tích
+# Hệ thống tra cứu
 
 **Ngôn ngữ / Language:** Tiếng Việt · [English](README.en.md)  
 **Phiên bản hiển thị** `1.8.5 (14/12/2026)` · `© 2026 Tuấn Anh. Phát hành theo giấy phép Apache-2.0.`
 
 Nền tảng tổng hợp dữ liệu, đối chiếu quy định, rà soát mâu thuẫn và kiểm chứng tính thống nhất của văn bản bằng tiếng Việt, có căn cứ nguồn. Một backend FastAPI, một PostgreSQL và một kho tài liệu bất biến theo SHA-256 phục vụ hoàn toàn qua trình duyệt web gồm **User Portal** (hỏi đáp, tìm kiếm văn bản, so sánh văn bản, rà soát mâu thuẫn, tổng hợp & báo cáo) và **Admin Portal** (đã gỡ bỏ hoàn toàn bản desktop Windows Tauri). Mọi xử lý AI đều chạy **cục bộ / mạng nội bộ LAN (`LOCAL`)**; triển khai mạng LAN **bắt buộc HTTPS (TLS 1.2+)**.
 
+### Giao diện cập nhật ngày 15/12/2026
+
+Tên trên tab trình duyệt và thanh bên là **Hệ thống tra cứu**. Chân trang vẫn hiển thị phiên bản `1.8.5 (14/12/2026)`. Đợt này cập nhật mã nguồn và bản web. Với gói Portable phân phối riêng, hãy kiểm tra phiên bản trong `MANIFEST.json`.
+
+- Ở **Hỏi đáp**, nhập câu hỏi ở cuối khung bên trái. **Câu hỏi mới** bỏ chọn kết quả cũ, giữ lịch sử trong phiên và nội dung đang soạn. Màn hình hẹp có hai thẻ **Hỏi đáp** và **Kết quả**.
+- Thanh bên hiển thị chức năng theo vai trò. Người có vai trò thẩm định thấy **Hiệu lực văn bản**. Kiểm toán viên không kiêm quản trị hệ thống vào thẳng **Nhật ký kiểm toán**.
+- [Hướng dẫn người dùng và quản trị](docs/HUONG_DAN_SU_DUNG_VA_CAU_HINH_AI.md) · [Nghiệm thu Chrome và các thao tác ghi dữ liệu](docs/KIEM_THU_GIAO_DIEN_CHROME_20261215.md)
+
 ## Chạy cục bộ
+
+Trên Windows, dùng `Mo-ung-dung-test.bat` để mở, `Dung-ung-dung-test.bat` để dừng và `Khoi-dong-lai-ung-dung-test.bat` để khởi động lại. Giữ `scripts/local-postgres.ps1` cùng bộ mã nguồn. Trình khởi động kiểm tra PostgreSQL đã nhận kết nối trước khi truy vấn. Khi máy chủ đang phục hồi, chờ tiến trình hoàn tất. Nếu quá thời gian chờ, kiểm tra đường dẫn nhật ký được thông báo.
 
 Để dùng bản web đã dựng trong `frontend/dist`, mở PowerShell tại thư mục dự án, chạy `.\ung-dung-test.ps1 -Action start`, rồi mở [ứng dụng thử nghiệm](http://127.0.0.1:8000/). Dùng `-Action status` để kiểm tra, `-Action stop` để dừng hoặc `-Action restart` để nạp lại backend sau khi sửa Python. Nếu chỉ đổi gói web, tải lại trang.
 
@@ -99,7 +109,7 @@ quyền hay trạng thái duyệt.
 - **Hỏi đáp có căn cứ**: giao diện hai khung; khung trái lưu lịch sử câu hỏi/trả lời trong phiên
   (RAM), tự động chạy **Tổng quan AI** song song theo mặc định sau mỗi câu hỏi (tô đậm số hiệu,
   ngày/thời hạn, số liệu trọng tâm; hiển thị huy hiệu `Đã đối chiếu X/Y ý`, thẻ dẫn chứng
-  `[số hiệu · Điều]` nhảy trực tiếp sang nguồn tương ứng và câu hỏi gợi ý tiếp theo; có công tắc
+  `[số hiệu · Điều]` nhảy trực tiếp sang nguồn tương ứng; có công tắc
   **Tự động tổng quan AI** để tắt/bật và tự động tắt khi tài liệu vượt ngưỡng độ mật AI), khung phải
   hiển thị thẻ căn cứ song song kèm bộ lọc **Tất cả / Nguồn AI viện dẫn**. Khung nhập hỗ trợ bộ chọn
   danh mục thu gọn dạng chip và bộ lọc **Loại văn bản** trực tiếp. Căn cứ tự phân trang theo chiều
@@ -125,8 +135,8 @@ quyền hay trạng thái duyệt.
 - **Tổng hợp & Báo cáo** có ba chế độ nguồn **Kết hợp**, **Kho hệ thống** và **Tệp máy tính**. Có thể lọc thuần theo danh mục, loại văn bản hoặc ngày ban hành. Giao diện yêu cầu tối đa 100 kết quả tìm nguồn. Mỗi lượt tổng hợp dùng 1–20 nguồn. Chọn **Trích xuất nhanh** hoặc **AI cục bộ**, kiểm tra phạm vi số liệu, đơn vị và trích dẫn trước khi dùng. Xem [hướng dẫn thao tác](docs/HUONG_DAN_SU_DUNG_VA_CAU_HINH_AI.md#tổng-hợp--báo-cáo).
 - **Admin Portal**: [Quản lý văn bản](docs/HUONG_DAN_SU_DUNG_VA_CAU_HINH_AI.md#quản-lý-văn-bản)
   hỗ trợ tìm/lọc, chi tiết, lịch sử phiên bản, sửa OCR, tạm ngừng và xóa mềm theo quyền.
-  Cổng quản trị còn có tài liệu & duyệt nguồn (31 loại văn bản chuẩn Việt Nam gồm đủ nhóm quy phạm và hành chính/Đảng như Hiến pháp, Lệnh, Nghị quyết liên tịch, Công điện, Kết luận, Quy định, Quy chế, Chương trình, Đề án, Kế hoạch, Báo cáo, Tờ trình, Thông báo, Hướng dẫn, Biên bản; hỗ trợ đồng bộ danh mục qua `scripts/sync_vietnam_categories.py`, phân trang **Tải thêm bản nháp** với tổng đếm `X-Total-Count` và **Xác nhận tất cả tác vụ mở** 2 bước có cảnh báo trang OCR rỗng), **Danh mục** (tinh gọn theo 5 nhóm màu & bộ 38 icon Lucide đồng bộ toàn app, có công tắc *Ẩn danh mục trống* / *Ưu tiên danh mục có văn bản* mặc định tắt, nút icon-only hover/focus và menu cảm ứng `⋯`),
-  tài khoản RBAC/ABAC, **Hiệu lực văn bản** (cho phép `REVIEWER`/`SYS_ADMIN` đánh dấu/thu hồi hết hiệu lực toàn bộ không giới hạn ngày kết thúc, lọc văn bản nhanh và duyệt hàng đợi **Đề xuất báo hết hiệu lực** từ người dùng), **Thẩm định mâu thuẫn** (hiển thị trong Admin Portal cho `REVIEWER` —
+  Cổng quản trị còn có tài liệu & duyệt nguồn (31 loại văn bản chuẩn Việt Nam gồm đủ nhóm quy phạm và hành chính/Đảng như Hiến pháp, Lệnh, Nghị quyết liên tịch, Công điện, Kết luận, Quy định, Quy chế, Chương trình, Đề án, Kế hoạch, Báo cáo, Tờ trình, Thông báo, Hướng dẫn, Biên bản; hỗ trợ đồng bộ danh mục qua `scripts/sync_vietnam_categories.py`, phân trang **Tải thêm bản nháp** với tổng đếm `X-Total-Count` và **Xác nhận xử lý tất cả tác vụ mở** 2 bước có cảnh báo trang OCR rỗng), **Danh mục** (tinh gọn theo 5 nhóm màu & bộ 38 icon Lucide đồng bộ toàn app, có công tắc *Ẩn danh mục trống* / *Ưu tiên danh mục có văn bản* mặc định tắt, nút khi rê chuột hoặc dùng bàn phím và menu `⋯` trên màn hình hẹp hoặc cảm ứng),
+  tài khoản RBAC/ABAC, **Hiệu lực văn bản** (thanh bên hiển thị cho `REVIEWER` để đánh dấu hoặc thu hồi hết hiệu lực toàn bộ không giới hạn ngày kết thúc, lọc văn bản nhanh và duyệt hàng đợi **Đề xuất báo hết hiệu lực** từ người dùng), **Thẩm định mâu thuẫn** (hiển thị trong Admin Portal cho `REVIEWER` —
   Kiểm duyệt viên; endpoint hậu kiểm của backend cũng nhận `CURATOR`/`REVIEWER` qua
   `require_document_reviewer` — để xác nhận/bỏ qua và tạo đề xuất sửa đổi luôn ở trạng thái
   `draft` trước khi qua quy trình **Hiệu lực văn bản**), **Từ điển khái niệm** (`REVIEWER` đề xuất & duyệt cặp viết tắt/đồng nghĩa tách bạch người tạo và người duyệt), **Thứ bậc văn bản** (SYS_ADMIN quản lý
@@ -172,6 +182,7 @@ $env:EVIDENCE_TEST_DATABASE_URL = "postgresql://evidence_dev_admin:$pw@127.0.0.1
 |---|---|
 | `AGENTS.md` | Nguyên tắc vận hành và bất biến hệ thống ngắn gọn cho công cụ/lập trình viên |
 | [Phương án truy vấn và căn cứ](docs/PHUONG_AN_NANG_CAP_TRUY_VAN_VA_CAN_CU.md) | Thiết kế, thứ tự triển khai và tiêu chí nghiệm thu |
+| [Kế hoạch giao diện](docs/KE_HOACH_NANG_CAP_GIAO_DIEN.md) | Luồng thao tác và tiêu chí nghiệm thu theo vai trò |
 | [Kết quả QA ngày 14/12/2026](docs/KET_QUA_TRUY_VAN_VA_CAN_CU_20261214.md) | Bộ 15 câu, đối chứng PDF, bản web đã kiểm tra và giới hạn còn lại |
 | `docs/TAI_LIEU_MO_TA_HE_THONG.md` | Mô tả hệ thống và vòng đời văn bản (bản tiếng Anh: [`docs/en/SYSTEM_DESCRIPTION.md`](docs/en/SYSTEM_DESCRIPTION.md)) |
 | `docs/HUONG_DAN_SU_DUNG_VA_CAU_HINH_AI.md` | Hướng dẫn sử dụng và quản trị, gồm Quản lý văn bản (bản tiếng Anh: [`docs/en/USER_ADMIN_AND_AI_GUIDE.md`](docs/en/USER_ADMIN_AND_AI_GUIDE.md)) |

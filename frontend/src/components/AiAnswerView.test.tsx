@@ -103,3 +103,14 @@ it("shows the classification badge on evidence cards of classified documents (L3
   const support = screen.getByRole("region", { name: "Căn cứ hỗ trợ" });
   expect(within(support).getByText(/Tối mật/)).toBeInTheDocument();
 });
+
+it("does not render follow-up prompts returned by the server in the overview", () => {
+  const question = "Văn bản nào thay thế quy định này?";
+  render(<AiAnswerView compactInline result={result({
+    lead: { text: "Có một căn cứ.", evidence_ids: [], notes: [] },
+    follow_ups: [question],
+  })} />);
+  expect(screen.getByText("Có một căn cứ.")).toBeInTheDocument();
+  expect(screen.queryByText(question)).not.toBeInTheDocument();
+  expect(screen.queryByLabelText("Gợi ý hỏi tiếp")).not.toBeInTheDocument();
+});

@@ -13,7 +13,6 @@ interface AiInterpretationProps {
   /** Compact Google AI Overview mode for the left chat pane. */
   compactInline?: boolean;
   onCiteEvidence?: (evidenceId: string) => void;
-  onFollowUp?: (question: string) => void;
   onResultChange?: (result: SynthesisResult | undefined) => void;
 }
 
@@ -30,7 +29,6 @@ export function AiInterpretation({
   autoRun = false,
   compactInline = false,
   onCiteEvidence,
-  onFollowUp,
   onResultChange,
 }: AiInterpretationProps) {
   const [result, setResult] = useState<SynthesisResult>();
@@ -157,7 +155,6 @@ export function AiInterpretation({
           compactInline={compactInline}
           onCiteEvidence={onCiteEvidence}
           onContinue={() => void run(true)}
-          onFollowUp={onFollowUp}
           result={result}
         />
       )}

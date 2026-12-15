@@ -1,6 +1,8 @@
 # Phương án nâng cấp truy vấn và kiểm chứng căn cứ
 
-**Evidence RAG · 14/12/2026 · Tài liệu thiết kế và nghiệm thu**
+**Hệ thống tra cứu · 14/12/2026 · Tài liệu thiết kế và nghiệm thu**
+
+Tài liệu này ghi nhận đợt ngày 14/12/2026. Xem [nghiệm thu giao diện ngày 15/12/2026](KIEM_THU_GIAO_DIEN_CHROME_20261215.md) để đối chiếu bản web sau đó.
 
 ## Mục tiêu
 

@@ -49,4 +49,13 @@ it("opens the document search view from the user portal navigation", async () =>
   expect(
     screen.queryByText("Đăng nhập để tìm kiếm trong văn bản đã duyệt."),
   ).not.toBeInTheDocument();
+
+  expect(screen.queryByRole("region", { name: "Gợi ý tra cứu nhanh" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "báo cáo định kỳ" })).not.toBeInTheDocument();
+  window.history.replaceState(null, "", "/?q=giáo+dục&category_id=abc");
+  fireEvent.click(screen.getByRole("button", { name: /Chuyên viên/ }));
+  fireEvent.click(screen.getByRole("menuitem", { name: "Đăng xuất" }));
+  expect(window.location.search).toBe("");
+  expect(screen.queryByRole("searchbox")).not.toBeInTheDocument();
+  expect(screen.getByRole("heading", { name: "Hỏi đáp có căn cứ" })).toBeInTheDocument();
 });

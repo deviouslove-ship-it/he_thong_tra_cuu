@@ -318,6 +318,18 @@ it("keeps the submitted question attached to its result while editing a draft", 
   fireEvent.change(composer, { target: { value: "Câu hỏi B" } });
   expect(screen.getByText("Câu hỏi A")).toBeInTheDocument();
   expect(composer).toHaveValue("Câu hỏi B");
+  const startNew = () => fireEvent.click(screen.getByRole("button", { name: "Câu hỏi mới" }));
+  const previous = screen.getByRole("button", { name: "Câu hỏi A" });
+  startNew();
+  expect(previous).toHaveAttribute("aria-pressed", "false");
+  expect(composer).toHaveValue("Câu hỏi B");
+  expect(screen.getByText("Kết quả và căn cứ")).toBeInTheDocument();
+  fireEvent.click(previous);
+  expect(previous).toHaveAttribute("aria-pressed", "true");
+  fireEvent.change(composer, { target: { value: "Câu hỏi A" } });
+  startNew();
+  expect(composer).toHaveValue("");
+  expect(screen.queryByRole("button", { name: "Câu hỏi mới" })).not.toBeInTheDocument();
 });
 
 it("clears derived facts and results when a remembered message is deleted", async () => {

@@ -1,3 +1,5 @@
+import { PermissionChanges } from "../components/PermissionChanges";
+import { WorkspaceHeading } from "../components/WorkspaceHeading";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   AlertTriangle,
@@ -104,6 +106,7 @@ interface AdminPortalProps {
   activeTab?: AdminTab;
   onTabChange?: (tab: AdminTab) => void;
   hideHeaderNav?: boolean;
+  pageTitle?: string;
 }
 
 const ALL_ROLES = ["USER", "CURATOR", "REVIEWER", "SYS_ADMIN", "AUDITOR"] as const;
@@ -202,6 +205,7 @@ export function AdminPortal({
   activeTab,
   onTabChange,
   hideHeaderNav = false,
+  pageTitle,
 }: AdminPortalProps) {
   const canCurate = currentUser.roles.includes("CURATOR");
   const canReview = currentUser.roles.includes("REVIEWER");
@@ -237,6 +241,8 @@ export function AdminPortal({
   const [users, setUsers] = useState<AdminUserItem[]>([]);
   const [registry, setRegistry] = useState<ModelRegistryState>({ profiles: [], routes: [] });
   const [audit, setAudit] = useState<AuditEventsResponse>();
+  const [auditSelection, setAuditSelection] = useState<string>();
+  const selectedEvent = audit?.events?.find((event) => event.id === auditSelection) ?? audit?.events?.[0];
   const [auditFilters, setAuditFilters] = useState({
     action: "", username: "", from: "", to: "",
   });
@@ -301,7 +307,9 @@ export function AdminPortal({
   const [reviewCategoryIdsByDraft, setReviewCategoryIdsByDraft] =
     useState<Record<string, string[]>>({});
   const [reviewNoteByDraft, setReviewNoteByDraft] = useState<Record<string, string>>({});
-  const [reviewDraft, setReviewDraft] = useState<PdfDraftListItem>();
+  const reviewRef = useRef<HTMLDivElement>(null);
+  const [reviewDraftId, setReviewDraftId] = useState<string>();
+  const reviewDraft = reviewDraftId ? drafts.find((item) => item.document_version_id === reviewDraftId) : undefined;
   // L41: a rejection has its own required reason, separate from the review note.
   const [rejectReason, setRejectReason] = useState("");
   const [rejectingVersion, setRejectingVersion] = useState<string>();
@@ -329,6 +337,7 @@ export function AdminPortal({
   const [uClearanceRank, setUClearanceRank] = useState(0);
   const [uClearanceExpiresAt, setUClearanceExpiresAt] = useState("");
   const [uClearanceNote, setUClearanceNote] = useState("");
+  const editorRef = useRef<HTMLElement>(null);
   const [userFilter, setUserFilter] = useState("");
 
   // AI Registry state
@@ -1064,8 +1073,177 @@ export function AdminPortal({
     finally { mutationPending.current = false; setBusy(false); }
   }
 
+  // Reuse the same controls in the queue and the selected document. Only
+  // one set is mounted so notes and approval actions always target one draft.
+  function draftActions(item: PdfDraftListItem) {
+    return (
+      <>
+      {canCurate && item.status === "draft" && (
+        <button
+          className="secondary-button"
+          onClick={() => void runMutation(() => handleSubmitDraft(item.document_version_id))}
+          type="button"
+        >
+          <Send aria-hidden="true" className="ui-icon" size={15} strokeWidth={1.75} />
+          Gửi duyệt
+        </button>
+      )}
+      {canCurate && item.status === "rejected" && (
+        <>
+          {item.review_note && (
+            <p className="evidence-meta">Lý do từ chối: {item.review_note}</p>
+          )}
+          <button
+            className="secondary-button"
+            onClick={() => {
+              setReviewDraftId(undefined);
+              setResubmitTarget(item);
+              setDocTitle(item.title);
+              setDocNumber(item.document_number ?? "");
+              setTab("documents");
+            }}
+            type="button"
+          >
+            <FileUp aria-hidden="true" className="ui-icon" size={15} strokeWidth={1.75} />
+            Mở sửa &amp; Nộp lại
+          </button>
+        </>
+      )}
+      {canReview && item.status === "pending_review" && (
+        <div className="form-stack">
+          {/* N13/N14: note and categories are bound to this draft's id. */}
+          <label className="field-label">
+            Ghi chú thẩm định nguồn
+            <input
+              aria-label="Ghi chú thẩm định nguồn"
+              onChange={(e) =>
+                setReviewNoteFor(item.document_version_id, e.target.value)}
+              placeholder="Nhập kết quả đối chiếu bản gốc và nguồn công bố (bắt buộc)..."
+              type="text"
+              value={reviewNoteFor(item.document_version_id)}
+            />
+          </label>
+          <fieldset className="field-set">
+            <legend>Danh mục áp dụng khi phê duyệt</legend>
+            <GroupedCategoryPicker
+              categories={categories}
+              compact
+              highlightDocType={item.doc_type}
+              maxHeight={200}
+              onChange={(nextIds) =>
+                setReviewCategoryIdsByDraft((prev) => ({
+                  ...prev,
+                  [item.document_version_id]: nextIds,
+                }))}
+              selectedIds={reviewCategoriesFor(item.document_version_id)}
+              showDocCounts
+            />
+          </fieldset>
+          {draftApproveBlockedReason(item) && (
+            <p className="evidence-meta" role="status">
+              Chưa thể phê duyệt: {draftApproveBlockedReason(item)}
+            </p>
+          )}
+          <button
+            className="primary-button"
+            disabled={busy || reviewCategoriesFor(item.document_version_id).length === 0
+              || item.open_review_tasks > 0
+              || !reviewNoteFor(item.document_version_id).trim()}
+            onClick={() => void runMutation(() => handleApproveDraft(item))}
+            title={
+              item.open_review_tasks > 0
+                ? `Còn ${item.open_review_tasks} tác vụ rà soát mở chưa xử lý`
+                : reviewCategoriesFor(item.document_version_id).length === 0
+                ? "Chọn ít nhất 1 danh mục áp dụng trước khi phê duyệt"
+                : !reviewNoteFor(item.document_version_id).trim()
+                ? "Nhập ghi chú thẩm định nguồn trước khi phê duyệt"
+                : undefined
+            }
+            type="button"
+          >
+            <CheckCircle2 aria-hidden="true" className="ui-icon" size={15} strokeWidth={1.75} />
+            Phê duyệt & Phát hành
+          </button>
+          {rejectingVersion === item.document_version_id ? (
+            <div className="form-stack">
+              <input
+                aria-label="Lý do từ chối riêng"
+                disabled={busy}
+                maxLength={2000}
+                onChange={(event) => {
+                  setRejectReason(event.target.value);
+                  if (rejectInlineError?.versionId === item.document_version_id) {
+                    setRejectInlineError(undefined);
+                  }
+                }}
+                placeholder="Lý do từ chối (bắt buộc)"
+                type="text"
+                value={rejectReason}
+              />
+              {!rejectReason.trim() && (
+                <p className="evidence-meta" role="status">
+                  Nhập lý do từ chối ở trên để mở khóa nút Xác nhận từ chối.
+                </p>
+              )}
+              {rejectInlineError?.versionId === item.document_version_id && (
+                <p className="status-pill status-danger" role="alert">
+                  {rejectInlineError.message}
+                </p>
+              )}
+              <div className="form-actions">
+                <button
+                  className="primary-button"
+                  disabled={busy || !rejectReason.trim()}
+                  onClick={() => void runMutation(() => handleRejectDraft(item))}
+                  title={
+                    !rejectReason.trim()
+                      ? "Nhập lý do từ chối trước khi xác nhận"
+                      : undefined
+                  }
+                  type="button"
+                >
+                  Xác nhận từ chối
+                </button>
+                <button
+                  className="secondary-button"
+                  onClick={() => {
+                    setRejectingVersion(undefined);
+                    setRejectReason("");
+                    setRejectInlineError(undefined);
+                  }}
+                  type="button"
+                >
+                  Hủy
+                </button>
+              </div>
+            </div>
+          ) : (
+            <button
+              className="secondary-button"
+              onClick={() => {
+                setRejectingVersion(item.document_version_id);
+                setRejectReason("");
+                setRejectInlineError(undefined);
+              }}
+              type="button"
+            >
+              <XCircle aria-hidden="true" className="ui-icon" size={15} strokeWidth={1.75} />
+              Từ chối
+            </button>
+          )}
+        </div>
+      )}
+      </>
+    );
+  }
+
   return (
     <div className="admin-portal" aria-label="Cổng quản trị hệ thống">
+      {hideHeaderNav && pageTitle && tab !== "manage_documents" && (
+        <WorkspaceHeading title={pageTitle}>
+          {tab === "ai_audit" && !isSysAdmin && <span className="workspace-count">Chỉ xem</span>}
+        </WorkspaceHeading>
+      )}
       {!hideHeaderNav && (
         <header className="admin-header">
           <div>
@@ -1191,9 +1369,9 @@ export function AdminPortal({
           canCurate={canCurate} canReview={canReview} isSysAdmin={isSysAdmin} onChanged={refreshAll} />}
 
       {tab === "documents" && (
-        <div className="admin-grid">
+        <div className="admin-grid draft-workspace" data-reviewing={!!reviewDraft}>
           {canCurate && (
-            <section className="admin-card" aria-label="Nhập văn bản PDF nháp">
+            <section className="admin-card draft-upload" aria-label="Nhập văn bản PDF nháp" hidden={!!reviewDraft}>
               <h2>Nhập văn bản nguồn</h2>
               {resubmitTarget && (
                 <p className="admin-banner status" role="status">
@@ -1232,7 +1410,7 @@ export function AdminPortal({
                   />
                 </label>
                 <label className="field-label">
-                  Số hiệu (ví dụ: 381/2026/NĐ-CP)
+                  Số hiệu
                   <input
                     disabled={busy}
                     onChange={(e) => {
@@ -1479,14 +1657,14 @@ export function AdminPortal({
             </section>
           )}
 
-          <section className="admin-card" aria-label="Hàng đợi rà soát và phê duyệt">
+          <section className="admin-card draft-queue" aria-label="Hàng đợi rà soát và phê duyệt">
             <h2>
               Hàng đợi nháp & Phê duyệt
               {draftsTotal > 0 ? ` (${drafts.length}/${draftsTotal})` : ""}
             </h2>
             <div className="admin-list">
               {drafts.map((item) => (
-                <article className="evidence-card" key={item.document_version_id}>
+                <article className="evidence-card" data-active={reviewDraft?.document_version_id === item.document_version_id} key={item.document_version_id}>
                   <h3>
                     {item.document_number ? `${item.document_number} · ` : ""}
                     {item.title}{" "}
@@ -1501,163 +1679,16 @@ export function AdminPortal({
                     <code>{item.sha256.slice(0, 12)}…</code>
                   </p>
                   <footer>
-                    <button className="secondary-button" type="button" onClick={() => setReviewDraft(item)}>
+                    <button className="secondary-button" type="button" onClick={() => {
+                        setReviewDraftId(item.document_version_id);
+                        requestAnimationFrame(() => {
+                          reviewRef.current?.focus({ preventScroll: true });
+                          reviewRef.current?.scrollIntoView?.({ block: "start" });
+                        });
+                      }}>
                       Mở PDF &amp; rà soát
                     </button>
-                    {canCurate && item.status === "draft" && (
-                      <button
-                        className="secondary-button"
-                        onClick={() => void runMutation(() => handleSubmitDraft(item.document_version_id))}
-                        type="button"
-                      >
-                        <Send aria-hidden="true" className="ui-icon" size={15} strokeWidth={1.75} />
-                        Gửi duyệt
-                      </button>
-                    )}
-                    {canCurate && item.status === "rejected" && (
-                      <>
-                        {item.review_note && (
-                          <p className="evidence-meta">Lý do từ chối: {item.review_note}</p>
-                        )}
-                        <button
-                          className="secondary-button"
-                          onClick={() => {
-                            setResubmitTarget(item);
-                            setDocTitle(item.title);
-                            setDocNumber(item.document_number ?? "");
-                            setTab("documents");
-                          }}
-                          type="button"
-                        >
-                          <FileUp aria-hidden="true" className="ui-icon" size={15} strokeWidth={1.75} />
-                          Mở sửa &amp; Nộp lại
-                        </button>
-                      </>
-                    )}
-                    {canReview && item.status === "pending_review" && (
-                      <div className="form-stack">
-                        {/* N13/N14: note and categories are bound to this draft's id. */}
-                        <label className="field-label">
-                          Ghi chú thẩm định nguồn
-                          <input
-                            aria-label="Ghi chú thẩm định nguồn"
-                            onChange={(e) =>
-                              setReviewNoteFor(item.document_version_id, e.target.value)}
-                            placeholder="Nhập kết quả đối chiếu bản gốc và nguồn công bố (bắt buộc)..."
-                            type="text"
-                            value={reviewNoteFor(item.document_version_id)}
-                          />
-                        </label>
-                        <fieldset className="field-set">
-                          <legend>Danh mục áp dụng khi phê duyệt</legend>
-                          <GroupedCategoryPicker
-                            categories={categories}
-                            compact
-                            highlightDocType={item.doc_type}
-                            maxHeight={200}
-                            onChange={(nextIds) =>
-                              setReviewCategoryIdsByDraft((prev) => ({
-                                ...prev,
-                                [item.document_version_id]: nextIds,
-                              }))}
-                            selectedIds={reviewCategoriesFor(item.document_version_id)}
-                            showDocCounts
-                          />
-                        </fieldset>
-                        {draftApproveBlockedReason(item) && (
-                          <p className="evidence-meta" role="status">
-                            Chưa thể phê duyệt: {draftApproveBlockedReason(item)}
-                          </p>
-                        )}
-                        <button
-                          className="primary-button"
-                          disabled={busy || reviewCategoriesFor(item.document_version_id).length === 0
-                            || item.open_review_tasks > 0
-                            || !reviewNoteFor(item.document_version_id).trim()}
-                          onClick={() => void runMutation(() => handleApproveDraft(item))}
-                          title={
-                            item.open_review_tasks > 0
-                              ? `Còn ${item.open_review_tasks} tác vụ rà soát mở chưa xử lý`
-                              : reviewCategoriesFor(item.document_version_id).length === 0
-                              ? "Chọn ít nhất 1 danh mục áp dụng trước khi phê duyệt"
-                              : !reviewNoteFor(item.document_version_id).trim()
-                              ? "Nhập ghi chú thẩm định nguồn trước khi phê duyệt"
-                              : undefined
-                          }
-                          type="button"
-                        >
-                          <CheckCircle2 aria-hidden="true" className="ui-icon" size={15} strokeWidth={1.75} />
-                          Phê duyệt & Phát hành
-                        </button>
-                        {rejectingVersion === item.document_version_id ? (
-                          <div className="form-stack">
-                            <input
-                              aria-label="Lý do từ chối riêng"
-                              disabled={busy}
-                              maxLength={2000}
-                              onChange={(event) => {
-                                setRejectReason(event.target.value);
-                                if (rejectInlineError?.versionId === item.document_version_id) {
-                                  setRejectInlineError(undefined);
-                                }
-                              }}
-                              placeholder="Lý do từ chối (bắt buộc)"
-                              type="text"
-                              value={rejectReason}
-                            />
-                            {!rejectReason.trim() && (
-                              <p className="evidence-meta" role="status">
-                                Nhập lý do từ chối ở trên để mở khóa nút Xác nhận từ chối.
-                              </p>
-                            )}
-                            {rejectInlineError?.versionId === item.document_version_id && (
-                              <p className="status-pill status-danger" role="alert">
-                                {rejectInlineError.message}
-                              </p>
-                            )}
-                            <div className="form-actions">
-                              <button
-                                className="primary-button"
-                                disabled={busy || !rejectReason.trim()}
-                                onClick={() => void runMutation(() => handleRejectDraft(item))}
-                                title={
-                                  !rejectReason.trim()
-                                    ? "Nhập lý do từ chối trước khi xác nhận"
-                                    : undefined
-                                }
-                                type="button"
-                              >
-                                Xác nhận từ chối
-                              </button>
-                              <button
-                                className="secondary-button"
-                                onClick={() => {
-                                  setRejectingVersion(undefined);
-                                  setRejectReason("");
-                                  setRejectInlineError(undefined);
-                                }}
-                                type="button"
-                              >
-                                Hủy
-                              </button>
-                            </div>
-                          </div>
-                        ) : (
-                          <button
-                            className="secondary-button"
-                            onClick={() => {
-                              setRejectingVersion(item.document_version_id);
-                              setRejectReason("");
-                              setRejectInlineError(undefined);
-                            }}
-                            type="button"
-                          >
-                            <XCircle aria-hidden="true" className="ui-icon" size={15} strokeWidth={1.75} />
-                            Từ chối
-                          </button>
-                        )}
-                      </div>
-                    )}
+                    {!reviewDraft && draftActions(item)}
                   </footer>
                 </article>
               ))}
@@ -1678,11 +1709,18 @@ export function AdminPortal({
               )}
             </div>
           </section>
-          {reviewDraft && <DraftReviewPanel key={reviewDraft.document_version_id}
+          {reviewDraft && <div className="review-workspace" ref={reviewRef} tabIndex={-1}>
+            <div className="review-toolbar">
+              <strong>Đối chiếu hồ sơ · {DRAFT_STATUS_LABELS[reviewDraft.status] ?? reviewDraft.status}</strong>
+              <button type="button" className="secondary-button" onClick={() => setReviewDraftId(undefined)}>Đóng đối chiếu</button>
+            </div>
+            <DraftReviewPanel key={reviewDraft.document_version_id}
             draft={reviewDraft} accessToken={accessToken}
             canResolve={canReview && reviewDraft.status === "pending_review"}
             canReextract={canCurate}
-            onUpdated={refreshAll} />}
+            onUpdated={refreshAll} />
+            <div className="draft-decision">{draftActions(reviewDraft)}</div>
+          </div>}
         </div>
       )}
 
@@ -1854,6 +1892,10 @@ export function AdminPortal({
       )}
 
       {tab === "users" && isSysAdmin && (() => {
+        const current = users.find((u) => u.username.toLowerCase() === uName.trim().toLowerCase());
+        function showEditor() {
+          requestAnimationFrame(() => editorRef.current?.focus());
+        }
         const needle = userFilter.trim().toLowerCase();
         const filteredUsers = needle
           ? users.filter((u) =>
@@ -1878,7 +1920,7 @@ export function AdminPortal({
                 />
                 <button
                   className="secondary-button btn-compact"
-                  onClick={() => resetUserForm()}
+                  onClick={() => { resetUserForm(); showEditor(); }}
                   type="button"
                 >
                   <UserPlus aria-hidden="true" className="ui-icon" size={15} strokeWidth={1.75} />
@@ -1900,7 +1942,7 @@ export function AdminPortal({
                 </thead>
                 <tbody>
                   {filteredUsers.map((u) => (
-                    <tr key={u.id}>
+                    <tr key={u.id} data-active={current?.id === u.id}>
                       <td>
                         <strong>{u.display_name}</strong>
                         <div className="table-subtext">{u.username}</div>
@@ -1947,6 +1989,7 @@ export function AdminPortal({
                           <button
                             className="secondary-button btn-compact"
                             onClick={() => {
+                              showEditor();
                               setUName(u.username);
                               setUDisplay(u.display_name);
                               setUPass("");
@@ -2020,9 +2063,10 @@ export function AdminPortal({
             </div>
           </section>
 
-          <section className="admin-card admin-user-editor-card" aria-label="Tạo hoặc cập nhật tài khoản">
+          <section ref={editorRef} tabIndex={-1} className="admin-card admin-user-editor-card" aria-label="Tạo hoặc cập nhật tài khoản">
             <div className="compact-card-header">
-              <h2>{uName ? `Cập nhật: ${uName}` : "Thêm tài khoản mới"}</h2>
+              <h2>{current ? `Cập nhật: ${current.username}` : "Thêm tài khoản mới"}</h2>
+              {current && <button type="button" className="link-button" onClick={resetUserForm}>Hủy chỉnh sửa</button>}
             </div>
             <form className="form-stack" noValidate onSubmit={(event) => { event.preventDefault(); void runMutation(() => handleUpsertUser(event)); }}>
               <div className="compact-form-grid">
@@ -2048,10 +2092,10 @@ export function AdminPortal({
                 </label>
               </div>
               <label className="field-label">
-                Mật khẩu khởi tạo / Đặt lại mật khẩu mới (≥ 12 ký tự — để trống nếu giữ nguyên)
+                {current ? "Mật khẩu mới (để trống nếu giữ nguyên)" : "Mật khẩu khởi tạo"}
                 <input
                   onChange={(e) => setUPass(e.target.value)}
-                  placeholder="Nhập mật khẩu mới (≥ 12 ký tự)"
+                  placeholder="Tối thiểu 12 ký tự"
                   type="password"
                   value={uPass}
                 />
@@ -2153,8 +2197,7 @@ export function AdminPortal({
               </div>
               {editingSelf && (
                 <p className="evidence-meta">
-                  Không thể tự thay đổi vai trò hoặc cấp độ mật của chính mình; hệ thống sẽ từ chối
-                  thao tác tự nâng quyền.
+                  Không thể tự đổi vai trò hoặc cấp độ mật.
                 </p>
               )}
               <label className="field-label">
@@ -2187,6 +2230,10 @@ export function AdminPortal({
                   {editingSelf ? " — không thể tự khóa chính mình" : ""}
                 </span>
               </label>
+              <PermissionChanges current={current} categoryNames={categoryLabelById}
+                roles={uRoles} rank={uClearanceRank} all={uAllCategories} categories={uCategoryIds}
+                review={uReviewCats} disabled={uDisabled} expires={uClearanceExpiresAt}
+                mustChange={uMustChange} resetPassword={!!uPass} />
               <div className="form-actions">
                 <button className="primary-button" disabled={busy} type="submit">
                   Lưu tài khoản
@@ -2335,7 +2382,7 @@ export function AdminPortal({
                   </button>
                 </div>
               </form>
-              <div className="admin-list">
+              <div className="audit-workspace"><div className="admin-list">
                 {(() => {
                   const total = audit?.total ?? audit?.events.length ?? 0;
                   const offset = audit?.offset ?? auditQuery.offset;
@@ -2348,12 +2395,15 @@ export function AdminPortal({
                 })()}
                 {audit?.events.map((ev) => {
                   const detail = auditDetailText(ev);
-                  return <div className="evidence-card compact-admin-item" key={ev.id}>
+                  return <div className="evidence-card compact-admin-item" data-active={ev.id === selectedEvent?.id} key={ev.id}>
                     <div className="compact-admin-row">
                       <strong>
                         {formatAuditAction(ev.action)} · {auditTargetText(ev)}
                       </strong>
-                      <code>#{ev.event_hash.slice(0, 10)}</code>
+                      <button type="button" className="link-button" aria-pressed={ev.id === selectedEvent?.id}
+                        onClick={() => setAuditSelection(ev.id)}>
+                        Chi tiết #{ev.event_hash.slice(0, 10)}
+                      </button>
                     </div>
                     <p className="evidence-meta">
                       Tài khoản: {ev.username ?? "hệ thống"} · {formatAuditTime(ev.occurred_at)}
@@ -2388,6 +2438,36 @@ export function AdminPortal({
                     <ChevronRight aria-hidden="true" className="ui-icon" size={14} strokeWidth={1.85} />
                   </button>
                 </div>
+              </div>
+            {selectedEvent && (
+                <aside className="event-inspector" aria-label="Chi tiết sự kiện" aria-live="polite">
+                  <h3>Chi tiết sự kiện</h3>
+                  <strong>{formatAuditAction(selectedEvent.action)}</strong>
+                  <p>{formatAuditTime(selectedEvent.occurred_at)}</p>
+                  <dl>
+                    <dt>Người thực hiện</dt>
+                    <dd>{selectedEvent.username ?? "Hệ thống"}</dd>
+                    <dt>Đối tượng</dt>
+                    <dd>{auditTargetText(selectedEvent)}</dd>
+                    <dt>Mã băm sự kiện</dt>
+                    <dd><code>{selectedEvent.event_hash}</code></dd>
+                  </dl>
+                  {selectedEvent.target_id && (
+                    <>
+                      <h4>Cùng đối tượng trên trang này</h4>
+                      <ul>
+                        {audit?.events.filter((event) => event.target_type === selectedEvent.target_type &&
+                          event.target_id === selectedEvent.target_id).map((event) => (
+                          <li key={event.id}>
+                            <time>{formatAuditTime(event.occurred_at)}</time>
+                            {formatAuditAction(event.action)} · {event.username ?? "Hệ thống"}
+                          </li>
+                        ))}
+                      </ul>
+                    </>
+                  )}
+                </aside>
+              )}
               </div>
             </section>
           )}

@@ -26,6 +26,7 @@ $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 
 $repo = $PSScriptRoot
+. (Join-Path $repo 'scripts\local-postgres.ps1')
 $repoParent = Split-Path -Parent $repo
 
 function Resolve-ProgramsRoot([string]$Explicit) {
@@ -311,7 +312,16 @@ function Stop-OwnedProcess([ValidateSet('backend', 'ollama')][string]$Name, [int
 }
 
 if ($Action -eq 'status') {
-    Write-Host ("PostgreSQL ({0}): {1}" -f $pgPort, $(if (Test-Port $pgPort) { 'dang chay' } else { 'dung' }))
+    $pgState = 'thieu pg_isready.exe'
+    if (Test-Path -LiteralPath (Join-Path $pgBin 'pg_isready.exe') -PathType Leaf) {
+        $pgState = switch (Get-LocalPostgresReadiness $pgBin $pgPort) {
+            0 { 'san sang' }
+            1 { 'chua nhan ket noi (co the dang khoi dong hoac phuc hoi)' }
+            2 { 'khong phan hoi' }
+            default { 'loi kiem tra' }
+        }
+    }
+    Write-Host ("PostgreSQL ({0}): {1}" -f $pgPort, $pgState)
     Write-Host ("Ollama ({0}):     {1}" -f $ollamaPort, $(if (Test-Port $ollamaPort) { 'dang chay' } else { 'dung' }))
     $h = Get-Health
     Write-Host ("Ung dung ({0}):   {1}" -f $Port, $(if ($h -and $h.status -eq 'ok') { "dang chay - $url" } else { 'dung' }))
@@ -337,7 +347,8 @@ if ($Action -eq 'stop') {
 if (-not (Test-Path -LiteralPath $erag -PathType Container)) {
     throw "Khong tim thay thu muc runtime EvidenceRAG tai: $erag. Dat bien moi truong EVIDENCE_PROGRAMS_ROOT hoac truyen -ProgramsRoot <thu_muc_chua_EvidenceRAG>."
 }
-foreach ($needed in @($python, $backendRunner, (Join-Path $pgBin 'pg_ctl.exe'), $pgPasswordFile, (Join-Path $webRoot 'index.html'))) {
+foreach ($needed in @($python, $backendRunner, (Join-Path $pgBin 'pg_ctl.exe'), (Join-Path $pgBin 'pg_isready.exe'),
+                      (Join-Path $pgBin 'psql.exe'), $pgPasswordFile, (Join-Path $webRoot 'index.html'))) {
     if (-not (Test-Path -LiteralPath $needed)) {
         throw "Thieu: $needed (ProgramsRoot=$programs; co the dat EVIDENCE_PROGRAMS_ROOT hoac truyen -ProgramsRoot)"
     }
@@ -345,30 +356,12 @@ foreach ($needed in @($python, $backendRunner, (Join-Path $pgBin 'pg_ctl.exe'), 
 New-Item -ItemType Directory -Force -Path $logDir | Out-Null
 
 Write-Host "[1/4] PostgreSQL..."
-if (-not (Test-Port $pgPort)) {
-    $pgArgs = "start -D `"$pgData`" -o `"-h 127.0.0.1 -p $pgPort`" -l `"$(Join-Path $logDir 'postgres-test-app.log')`" -t 60"
-    Start-Process -FilePath (Join-Path $pgBin 'pg_ctl.exe') -ArgumentList $pgArgs -WindowStyle Hidden
-    if (-not (Wait-Port $pgPort 60)) { throw "PostgreSQL khong khoi dong duoc. Xem $(Join-Path $logDir 'postgres-test-app.log')" }
-    Start-Sleep -Seconds 2
+if (Start-LocalPostgres $pgBin $pgData $pgPort (Join-Path $logDir 'postgres-test-app.log')) {
     $postgresId = [int](Get-Content -LiteralPath (Join-Path $pgData 'postmaster.pid') -TotalCount 1)
     Save-OwnedProcess 'postgres' (Get-Process -Id $postgresId)
 }
 
-$pgPassword = (Get-Content -LiteralPath $pgPasswordFile -Raw).Trim()
-$psqlExe = Join-Path $pgBin 'psql.exe'
-$availableDbs = @()
-if (Test-Path -LiteralPath $psqlExe -PathType Leaf) {
-    $prevPgPassword = $env:PGPASSWORD
-    try {
-        $env:PGPASSWORD = $pgPassword
-        $rawDbs = & $psqlExe -h 127.0.0.1 -p $pgPort -U evidence_dev_admin -d postgres -tAc "SELECT datname FROM pg_database WHERE NOT datistemplate ORDER BY datname;" 2>$null
-        if ($LASTEXITCODE -eq 0 -and $rawDbs) {
-            $availableDbs = @($rawDbs | ForEach-Object { $_.Trim() } | Where-Object { $_ })
-        }
-    } finally {
-        if ($null -eq $prevPgPassword) { Remove-Item Env:PGPASSWORD -ErrorAction SilentlyContinue } else { $env:PGPASSWORD = $prevPgPassword }
-    }
-}
+$availableDbs = @(Get-LocalDatabaseNames $pgBin $pgPort $pgPasswordFile)
 
 if ([string]::IsNullOrWhiteSpace($Database)) {
     if ($availableDbs -contains 'evidence_rerank_eval') {

@@ -164,10 +164,7 @@ export function LoginPanel({
       className="login-dialog"
       role="dialog"
     >
-      <h2>Đăng nhập Hệ thống tra cứu, tổng hợp và phân tích</h2>
-      <p className="login-subtitle">
-        Nền tảng tổng hợp dữ liệu, đối chiếu quy định, rà soát mâu thuẫn và kiểm chứng tính thống nhất của văn bản
-      </p>
+      <h2>Đăng nhập hệ thống</h2>
       <form onSubmit={submitLogin} className="form-stack">
         <label className="field-label">
           Tên đăng nhập
