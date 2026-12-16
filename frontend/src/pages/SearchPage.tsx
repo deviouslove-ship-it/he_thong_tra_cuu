@@ -1,4 +1,3 @@
-import { WorkspaceHeading } from "../components/WorkspaceHeading";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ChevronLeft, ChevronRight, Search, SlidersHorizontal } from "lucide-react";
 
@@ -429,8 +428,6 @@ export function SearchPage({
 
   return (
     <div className="search-page">
-      <WorkspaceHeading title="Tìm kiếm văn bản" />
-
       <div className={filtersOpen ? "search-workspace" : "search-workspace filters-hidden"}>
         {filtersOpen && (
           <aside aria-label="Bộ lọc tìm kiếm" className="search-filter-rail" id="search-filters">

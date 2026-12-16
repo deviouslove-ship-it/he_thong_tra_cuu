@@ -8,10 +8,11 @@
 #>
 param(
     [Parameter(Mandatory = $true)]
-    [ValidateSet('start', 'stop', 'status', 'backup', 'restore', 'verify', 'firewall', 'trust-ca')]
+    [ValidateSet('start', 'stop', 'status', 'backup', 'restore', 'verify', 'firewall', 'trust-ca', 'service', 'install-service', 'uninstall-service')]
     [string]$Action,
     [string]$Path = '',
-    [switch]$Yes
+    [switch]$Yes,
+    [switch]$OpenBrowser
 )
 
 $ErrorActionPreference = 'Stop'
@@ -30,6 +31,8 @@ $script:OllamaExe = Join-Path $OllamaDir 'ollama.exe'
 $script:TessDir = Join-Path $Rt 'tesseract'
 $script:ModelsDir = Join-Path $Root 'models\ollama'
 $script:BackendDir = Join-Path $Root 'app\backend'
+$script:ScriptsDir = Join-Path $Root 'app\scripts'
+$script:CleanBootstrapScript = Join-Path $ScriptsDir 'bootstrap_clean_portable.py'
 $script:WebRoot = Join-Path $Root 'app\web'
 $script:DataDir = Join-Path $Root 'data'
 $script:PgData = Join-Path $DataDir 'postgres'
@@ -45,7 +48,9 @@ $script:ConfigFile = Join-Path $Root 'config\evidence.env'
 $script:ManifestFile = Join-Path $Root 'MANIFEST.json'
 $script:ChecksumFile = Join-Path $Root 'checksums.sha256'
 $script:PgPassFile = Join-Path $SecretDir 'postgres.password'
+$script:FirstLoginFile = Join-Path $SecretDir 'first-login.txt'
 $script:LauncherLog = Join-Path $LogDir 'launcher.log'
+$script:ServiceTaskName = 'EvidenceRAG_Server'
 $script:DbName = 'evidence_rag'
 $script:DbUser = 'evidence_admin'
 $script:LegacyOllamaPort = 11434
@@ -372,13 +377,25 @@ function Test-OllamaModel($Model) {
     $manifestPath = Join-Path $ModelsDir ($Model.manifest -replace '/', '\')
     if (-not (Test-Path -LiteralPath $manifestPath)) { return "thieu manifest cua model $($Model.name): $manifestPath" }
     try { $manifest = Get-Content -LiteralPath $manifestPath -Raw -Encoding UTF8 | ConvertFrom-Json } catch { return "manifest model $($Model.name) khong doc duoc" }
-    $layers = @($manifest.config) + @($manifest.layers)
+    $layers = @()
+    if ($manifest.PSObject.Properties['config'] -and $manifest.config -and $manifest.config.digest) { $layers += $manifest.config }
+    if ($manifest.PSObject.Properties['layers'] -and $manifest.layers) { $layers += @($manifest.layers) }
+    if ($manifest.PSObject.Properties['files'] -and $manifest.files) { $layers += @($manifest.files) }
     foreach ($layer in $layers) {
+        if (-not $layer.digest) { continue }
         $blob = Join-Path $ModelsDir ('blobs\' + ([string]$layer.digest).Replace(':', '-'))
         if (-not (Test-Path -LiteralPath $blob)) { return "thieu tep model $($Model.name): $blob" }
-        if ((Get-Item -LiteralPath $blob).Length -ne [int64]$layer.size) { return "tep model $($Model.name) sai kich thuoc: $blob" }
+        if ($layer.PSObject.Properties['size'] -and [int64]$layer.size -gt 0 -and (Get-Item -LiteralPath $blob).Length -ne [int64]$layer.size) {
+            return "tep model $($Model.name) sai kich thuoc: $blob"
+        }
     }
     return ''
+}
+
+function Test-IsCleanPackage($Manifest) {
+    if ($Manifest -and $Manifest.PSObject.Properties['seed_mode'] -and [string]$Manifest.seed_mode -eq 'clean') { return $true }
+    if ((-not (Test-Path -LiteralPath (Join-Path $SeedDir 'evidence-rag.dump'))) -and (Test-Path -LiteralPath $CleanBootstrapScript)) { return $true }
+    return $false
 }
 
 function Test-Preflight($Cfg, $Manifest) {
@@ -402,6 +419,7 @@ function Test-Preflight($Cfg, $Manifest) {
     Write-Ok ("Runtime: Python, PostgreSQL + pgvector, Ollama, Tesseract (vie+eng) day du.")
     Write-Ok ("Model AI cuc bo: " + ((@($Manifest.models) | ForEach-Object { $_.name }) -join ', ') + " (tep trong models\ollama day du).")
 
+    $isClean = Test-IsCleanPackage $Manifest
     $hasCluster = Test-Path -LiteralPath (Join-Path $PgData 'PG_VERSION')
     if ($hasCluster) {
         $dataMajor = (Read-TextOrEmpty (Join-Path $PgData 'PG_VERSION')).Trim()
@@ -413,11 +431,19 @@ function Test-Preflight($Cfg, $Manifest) {
             throw 'Co data\postgres nhung thieu secrets\postgres.password (mat khau co so du lieu). Khoi phuc tep nay tu ban sao luu cua thu muc, hoac dung Restore-Data.bat.'
         }
         Write-Ok 'Co so du lieu: data\postgres san sang.'
+    } elseif ($isClean) {
+        if (-not (Test-Path -LiteralPath $CleanBootstrapScript)) {
+            throw 'Goi du lieu sach thieu app\scripts\bootstrap_clean_portable.py.'
+        }
+        Write-Ok 'Co so du lieu: ban sach, se tu dong khoi tao DB + 31 danh muc + cau hinh AI (chi lan dau).'
     } else {
         foreach ($item in (Join-Path $SeedDir 'evidence-rag.dump'), (Join-Path $SeedDir 'seed-manifest.json')) {
             if (-not (Test-Path -LiteralPath $item)) { throw "Chua co data\postgres va cung khong co du lieu goc de khoi tao: thieu $($item.Substring($Root.Length + 1))" }
         }
         Write-Ok 'Co so du lieu: chua khoi tao, se tao tu du lieu goc trong seed\ (chi lan dau).'
+    }
+    if ($isClean) {
+        New-Item -ItemType Directory -Force (Join-Path $DocStore 'originals'), (Join-Path $DocStore 'sources') | Out-Null
     }
     if (-not (Test-Path -LiteralPath (Join-Path $DocStore 'originals'))) { throw 'Thieu kho tai lieu goc data\documents\originals.' }
 
@@ -535,6 +561,95 @@ function New-ClusterFromDump([string]$Target, [string]$Dump, $Expected, [int]$Po
         return $actual
     } finally {
         if ($started) { try { $null = Invoke-Pg 'pg_ctl.exe' @('stop', '-D', $Target, '-m', 'fast', '-w', '-t', '120') 'pg_ctl-stop-init' 180 } catch { } }
+    }
+}
+
+function New-CleanCluster([string]$Target, [int]$Port) {
+    if (Test-Path -LiteralPath $Target) { Remove-Item -LiteralPath $Target -Recurse -Force }
+    if (-not (Test-Path -LiteralPath $PgPassFile)) { Write-Utf8File $PgPassFile (New-Secret 32) }
+    $rc = Invoke-Pg 'initdb.exe' @('-D', $Target, '-U', $DbUser, '-E', 'UTF8', '--locale=C', '-A', 'scram-sha-256', "--pwfile=$PgPassFile") 'initdb' 300
+    if ($rc -ne 0) { Show-LogTail (Join-Path $LogDir 'initdb.err.log'); throw 'initdb that bai.' }
+    $started = $false
+    try {
+        Start-PgServer $Target $Port 'postgres-init'
+        $started = $true
+        $conn = New-PgConn $Port 'postgres'
+        $null = Invoke-Psql $conn @("CREATE DATABASE $DbName ENCODING 'UTF8' TEMPLATE template0") -Tag 'psql-create'
+        $appConn = New-PgConn $Port $DbName
+        $null = Invoke-Psql $appConn @('CREATE EXTENSION IF NOT EXISTS pgcrypto; CREATE EXTENSION IF NOT EXISTS vector;') -Tag 'psql-ext'
+    } finally {
+        if ($started) { try { $null = Invoke-Pg 'pg_ctl.exe' @('stop', '-D', $Target, '-m', 'fast', '-w', '-t', '120') 'pg_ctl-stop-init' 180 } catch { } }
+    }
+}
+
+function Invoke-CleanBootstrap([int]$DbPort, [int]$OllamaPort, $Manifest) {
+    $genModel = ''
+    $embedModel = ''
+    $embedDims = 1024
+    foreach ($m in @($Manifest.models)) {
+        if ($m.role -eq 'embedding' -and -not $embedModel) {
+            $embedModel = [string]$m.name
+            if ($m.PSObject.Properties['dimensions'] -and [int]$m.dimensions -gt 0) { $embedDims = [int]$m.dimensions }
+        } elseif ($m.role -ne 'embedding' -and $m.role -ne 'rerank' -and -not $genModel) {
+            $genModel = [string]$m.name
+        }
+    }
+    $bootPw = 'Evr!' + (New-Secret 14) + '9a'
+    $encoded = [uri]::EscapeDataString((Get-PgPassword))
+    $bootEnv = @{
+        DATABASE_URL                   = "postgresql://${DbUser}:${encoded}@127.0.0.1:${DbPort}/${DbName}"
+        EVIDENCE_DOCUMENT_STORE_ROOT   = $DocStore
+        EVIDENCE_BOOTSTRAP_PASSWORD    = $bootPw
+        EVIDENCE_OLLAMA_PORT           = "$OllamaPort"
+        EVIDENCE_PORTABLE_GEN_MODEL    = $genModel
+        EVIDENCE_PORTABLE_EMBED_MODEL  = $embedModel
+        EVIDENCE_PORTABLE_EMBED_DIMS   = "$embedDims"
+        EVIDENCE_PORTABLE_PROBE_MODELS = 'true'
+        AI_OPERATING_MODE              = 'LOCAL'
+        PYTHONPATH                     = "$SitePackages;$BackendDir"
+        PYTHONNOUSERSITE               = '1'
+        PYTHONPYCACHEPREFIX            = (Join-Path $RunDir 'pycache')
+        PYTHONIOENCODING               = 'utf-8'
+        PYTHONUTF8                     = '1'
+    }
+    $out = Join-Path $LogDir 'bootstrap-clean.out.log'
+    $err = Join-Path $LogDir 'bootstrap-clean.err.log'
+    $rc = Invoke-Tool -Exe $Py -Arguments @('-s', $CleanBootstrapScript) -OutFile $out -ErrFile $err -WorkingDirectory $BackendDir -Environment $bootEnv -TimeoutSeconds 300
+    if ($rc -ne 0) {
+        Show-LogTail $err 25
+        throw 'Khoi tao du lieu sach (bootstrap_clean_portable.py) that bai.'
+    }
+    $resultText = (Read-TextOrEmpty $out).Trim()
+    $result = $null
+    try { $result = $resultText | ConvertFrom-Json } catch { }
+    if ($result -and [int]$result.users_created -gt 0) {
+        $lines = @(
+            'HE THONG TRA CUU (EVIDENCE RAG) - TAI KHOAN KHOI TAO LAN DAU'
+            '============================================================'
+            ("Tao luc : {0}" -f (Get-Date).ToString('yyyy-MM-dd HH:mm:ss'))
+            ''
+            'Mat khau khoi tao chung cho 4 tai khoan ben duoi (BAT BUOC doi o lan dang nhap dau):'
+            "  Mat khau : $bootPw"
+            ''
+            'Danh sach tai khoan:'
+            '  - admin       : SYS_ADMIN, AUDITOR  (Quan tri he thong, AI, danh muc, kiem toan)'
+            '  - curator     : CURATOR, USER       (Nap van ban, sua ban nhap, OCR, tra cuu)'
+            '  - reviewer    : REVIEWER, USER      (Tham dinh, phe duyet, xac nhan hieu luc, tra cuu)'
+            '  - chuyenvien  : USER                (Hoi dap, tim kiem, so sanh, bao cao)'
+            ''
+            'Luu y: Bao mat tep nay va xoa sau khi da doi mat khau tat ca tai khoan.'
+        )
+        [IO.File]::WriteAllText($FirstLoginFile, ($lines -join "`r`n") + "`r`n", (New-Object Text.UTF8Encoding($true)))
+        Write-Ok ("Da khoi tao 31 danh muc chuan VN, 4 tai khoan, ho so AI ($genModel / $embedModel) va chi muc vector.")
+        Write-Host ''
+        Write-Host '  +------------------------------------------------------------------+' -ForegroundColor Yellow
+        Write-Host '  |  TAI KHOAN KHOI TAO LAN DAU (bat buoc doi mat khau khi dang nhap)|' -ForegroundColor Yellow
+        Write-Host ("  |  Tai khoan: admin / curator / reviewer / chuyenvien              |") -ForegroundColor Yellow
+        Write-Host ("  |  Mat khau : {0,-53}|" -f $bootPw) -ForegroundColor White
+        Write-Host '  |  Da luu tai: secrets\first-login.txt                             |' -ForegroundColor Yellow
+        Write-Host '  +------------------------------------------------------------------+' -ForegroundColor Yellow
+    } else {
+        Write-Ok "Co so du lieu da khoi tao truoc do; giu nguyen tai khoan, danh muc va cau hinh AI."
     }
 }
 
@@ -688,17 +803,31 @@ function Start-Stack {
         Get-ChildItem -LiteralPath $Root -Recurse -File -ErrorAction SilentlyContinue | Unblock-File -ErrorAction SilentlyContinue
     }
 
+    $isClean = Test-IsCleanPackage $manifest
+    $cleanBootFlag = Join-Path $DataDir '.clean-bootstrapped'
+    $needsCleanBootstrap = $isClean -and (-not (Test-Path -LiteralPath $cleanBootFlag))
     Write-Step '[2/6] Co so du lieu PostgreSQL + pgvector'
     if (-not (Test-Path -LiteralPath (Join-Path $PgData 'PG_VERSION'))) {
-        Write-Info 'Lan dau: khoi tao co so du lieu rieng tu ban du lieu goc (khong dung PostgreSQL cua may).'
-        Write-Info 'Quy trinh: initdb -> pg_restore -> doi chieu noi dung tung bang -> chi khi khop moi dua vao su dung.'
-        $expected = Get-Content -LiteralPath (Join-Path $SeedDir 'seed-manifest.json') -Raw -Encoding UTF8 | ConvertFrom-Json
-        $stage = $PgData + '.initializing'
-        $started = Get-Date
-        $null = New-ClusterFromDump $stage (Join-Path $SeedDir 'evidence-rag.dump') $expected.fingerprint $cfg.PgPort
-        Move-Directory $stage $PgData
-        Write-Utf8File $OllamaPortFile "$LegacyOllamaPort"
-        Write-Ok ("Da tao data\postgres tu du lieu goc ({0:N0} giay). Noi dung moi bang da duoc doi chieu khop." -f ((Get-Date) - $started).TotalSeconds)
+        if ($isClean) {
+            Write-Info 'Lan dau (ban sach): khoi tao PostgreSQL 18.6 + pgvector rieng trong data\postgres...'
+            $stage = $PgData + '.initializing'
+            $started = Get-Date
+            New-CleanCluster $stage $cfg.PgPort
+            Move-Directory $stage $PgData
+            Write-Utf8File $OllamaPortFile "$($cfg.OllamaPort)"
+            $needsCleanBootstrap = $true
+            Write-Ok ("Da tao cum PostgreSQL sach ({0:N0} giay)." -f ((Get-Date) - $started).TotalSeconds)
+        } else {
+            Write-Info 'Lan dau: khoi tao co so du lieu rieng tu ban du lieu goc (khong dung PostgreSQL cua may).'
+            Write-Info 'Quy trinh: initdb -> pg_restore -> doi chieu noi dung tung bang -> chi khi khop moi dua vao su dung.'
+            $expected = Get-Content -LiteralPath (Join-Path $SeedDir 'seed-manifest.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+            $stage = $PgData + '.initializing'
+            $started = Get-Date
+            $null = New-ClusterFromDump $stage (Join-Path $SeedDir 'evidence-rag.dump') $expected.fingerprint $cfg.PgPort
+            Move-Directory $stage $PgData
+            Write-Utf8File $OllamaPortFile "$LegacyOllamaPort"
+            Write-Ok ("Da tao data\postgres tu du lieu goc ({0:N0} giay). Noi dung moi bang da duoc doi chieu khop." -f ((Get-Date) - $started).TotalSeconds)
+        }
     }
     if (-not $pgState.Running) {
         Start-PgServer $PgData $cfg.PgPort 'postgres'
@@ -709,10 +838,12 @@ function Start-Stack {
         Write-Ok "PostgreSQL da chay san (PID $($pgState.ProcessId), cong $($pgState.Port))."
     }
     $dbPort = $pgState.Port
-    $conn = New-PgConn $dbPort
-    $summary = (Invoke-Psql $conn @("SELECT (SELECT count(*) FROM documents) || '|' || (SELECT count(*) FROM node_embeddings) || '|' || (SELECT count(*) FROM users) || '|' || (SELECT extversion FROM pg_extension WHERE extname = 'vector')") -Tag 'psql-summary').Trim().Split('|')
-    Write-Ok ("Du lieu: {0} tai lieu, {1} vector, {2} tai khoan, pgvector {3}." -f $summary[0], $summary[1], $summary[2], $summary[3])
-    Sync-OllamaEndpoint $cfg.OllamaPort
+    if (-not $needsCleanBootstrap) {
+        $conn = New-PgConn $dbPort
+        $summary = (Invoke-Psql $conn @("SELECT (SELECT count(*) FROM documents) || '|' || (SELECT count(*) FROM node_embeddings) || '|' || (SELECT count(*) FROM users) || '|' || (SELECT extversion FROM pg_extension WHERE extname = 'vector')") -Tag 'psql-summary').Trim().Split('|')
+        Write-Ok ("Du lieu: {0} tai lieu, {1} vector, {2} tai khoan, pgvector {3}." -f $summary[0], $summary[1], $summary[2], $summary[3])
+        Sync-OllamaEndpoint $cfg.OllamaPort
+    }
 
     Write-Step '[3/6] Ollama (AI cuc bo, chi nghe localhost)'
     if (-not $ollamaProc) {
@@ -744,6 +875,12 @@ function Start-Stack {
         if ($names -notcontains $model.name) { throw "Ollama khong thay model $($model.name) trong models\ollama (tim thay: $($names -join ', '))." }
     }
     Write-Ok ("Ollama nhan day du model: " + ((@($manifest.models) | ForEach-Object { $_.name }) -join ', ') + ".")
+
+    if ($needsCleanBootstrap) {
+        Write-Info 'Dang ap dung 31 migration, tao 31 danh muc chuan VN, 4 tai khoan va cau hinh AI cuc bo...'
+        Invoke-CleanBootstrap $dbPort $cfg.OllamaPort $manifest
+        Write-Utf8File $cleanBootFlag (Get-Date).ToUniversalTime().ToString('o')
+    }
 
     Write-Step '[4/6] May chu FastAPI (web + API + OCR)'
     if (-not $backendProc) {
@@ -800,7 +937,9 @@ function Start-Stack {
     if ($modeResp -and $modeResp.Status -eq 200) { Write-Ok ("Che do AI cua he thong: " + (($modeResp.Body | ConvertFrom-Json) | ConvertTo-Json -Compress)) }
     $warnings = 0
     foreach ($model in @($manifest.models)) {
-        if ($model.role -eq 'embedding') {
+        if ($model.role -eq 'rerank') {
+            Write-Ok "Model rerank $($model.name) san sang trong models\ollama (tuy chon)."
+        } elseif ($model.role -eq 'embedding') {
             try {
                 $body = (@{ model = $model.name; input = 'kiem tra' } | ConvertTo-Json -Compress)
                 $r = Invoke-Http "http://127.0.0.1:$($cfg.OllamaPort)/api/embed" 'POST' $body 180
@@ -854,13 +993,86 @@ function Start-Stack {
     Write-Step '[6/6] Hoan tat'
     if ($warnings -gt 0) { Write-Warn "May chu web HTTPS chay, nhung $warnings model AI chua phan hoi; cac chuc nang AI co the cham hoac tam khong dung duoc. Xem logs\ollama.err.log." }
     Show-Access $cfg $tls
+    if ($OpenBrowser) {
+        try { Start-Process ("https://127.0.0.1:{0}/" -f $cfg.HttpPort) | Out-Null } catch { }
+    }
     Write-Log 'Start xong.'
+}
+
+function Install-BackgroundService {
+    $principal = [Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()
+    if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
+        throw 'Can quyen Administrator de dang ky dich vu chay nen Windows.'
+    }
+    $psExe = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+    $scriptPath = Join-Path $PSScriptRoot 'portable.ps1'
+    Get-ScheduledTask -TaskName $ServiceTaskName -ErrorAction SilentlyContinue | Stop-ScheduledTask -ErrorAction SilentlyContinue
+    Start-Sleep -Seconds 1
+    $action = New-ScheduledTaskAction -Execute $psExe -Argument ("-NoProfile -ExecutionPolicy Bypass -File `"{0}`" -Action service" -f $scriptPath) -WorkingDirectory $Root
+    $trigger = New-ScheduledTaskTrigger -AtStartup
+    $taskPrincipal = New-ScheduledTaskPrincipal -UserId 'NT AUTHORITY\SYSTEM' -LogonType ServiceAccount -RunLevel Highest
+    $settings = New-ScheduledTaskSettingsSet `
+        -AllowStartIfOnBatteries `
+        -DontStopIfGoingOnBatteries `
+        -ExecutionTimeLimit (New-TimeSpan -Days 0) `
+        -RestartCount 999 `
+        -RestartInterval (New-TimeSpan -Minutes 1) `
+        -StartWhenAvailable
+    Register-ScheduledTask -TaskName $ServiceTaskName -Action $action -Trigger $trigger -Principal $taskPrincipal -Settings $settings -Force | Out-Null
+    Start-ScheduledTask -TaskName $ServiceTaskName
+    Write-Ok "Da dang ky va khoi chay dich vu nen '$ServiceTaskName' (tu khoi dong cung Windows, doc lap voi KPI_System_Server)."
+}
+
+function Uninstall-BackgroundService {
+    $principal = [Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()
+    if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
+        throw 'Can quyen Administrator de go dich vu chay nen Windows.'
+    }
+    if (Get-ScheduledTask -TaskName $ServiceTaskName -ErrorAction SilentlyContinue) {
+        Stop-ScheduledTask -TaskName $ServiceTaskName -ErrorAction SilentlyContinue
+        Unregister-ScheduledTask -TaskName $ServiceTaskName -Confirm:$false
+        Write-Ok "Da go Scheduled Task '$ServiceTaskName'."
+    } else {
+        Write-Info "Khong tim thay Scheduled Task '$ServiceTaskName'."
+    }
+    Stop-Stack
+}
+
+function Run-ServiceWatchdog {
+    Write-Log 'Bat dau che do dich vu nen (service watchdog).'
+    Start-Stack
+    # Release launcher.lock before entering monitor loop so Status/Backup/Stop can run cleanly!
+    if ($script:LockStreamRef) {
+        try { $script:LockStreamRef.Dispose() } catch { }
+        $script:LockStreamRef = $null
+    }
+    $stopMarker = Join-Path $RunDir 'service-stop.flag'
+    Remove-Item -LiteralPath $stopMarker -Force -ErrorAction SilentlyContinue
+    while ($true) {
+        Start-Sleep -Seconds 15
+        if (Test-Path -LiteralPath $stopMarker) {
+            Write-Log 'Nhan tin hieu service-stop.flag; thoat watchdog.'
+            break
+        }
+        $pg = Get-PgState $PgData
+        $ollama = Get-OwnProcess 'ollama' $OllamaExe
+        $backend = Get-OwnProcess 'backend' $Py
+        if (-not $pg.Running -or -not $ollama -or -not $backend) {
+            Write-Log "Phat hien thanh phan dung (pg=$($pg.Running), ollama=$([bool]$ollama), backend=$([bool]$backend)); tu dong khoi dong lai..." 'WARN'
+            try {
+                Start-Stack
+            } catch {
+                Write-Log "Tu dong khoi dong lai that bai: $($_.Exception.Message)" 'ERROR'
+            }
+        }
+    }
 }
 
 # ---- action: stop --------------------------------------------------------------------------
 function Stop-Stack([switch]$Quiet) {
     if (-not $Quiet) { Write-Host ''; Write-Host '  EVIDENCE RAG - DUNG MAY CHU' -ForegroundColor White }
     $stoppedAny = $false
+    Write-Utf8File (Join-Path $RunDir 'service-stop.flag') 'stop'
     $backend = Get-OwnProcess 'backend' $Py
     if ($backend) { Stop-Gracefully $backend.Id 'May chu web/API' 40; $stoppedAny = $true } else { Write-Info 'May chu web/API khong chay.' }
     Remove-Item -LiteralPath (Join-Path $RunDir 'backend.pid') -Force -ErrorAction SilentlyContinue
@@ -961,20 +1173,29 @@ function Set-TrustedLanCa {
         throw 'Can quyen Administrator: chuot phai vao Trust-LAN-CA.bat > Run as administrator.'
     }
     $certutil = Join-Path $env:SystemRoot 'System32\certutil.exe'
-    $caFile = Join-Path $TlsDir 'evidence-local-ca.crt'
+    $caFiles = @(
+        @{ Path = (Join-Path $TlsDir 'evidence-local-ca.crt'); Cn = 'Evidence RAG Local LAN CA' },
+        @{ Path = (Join-Path $TlsDir 'evidence-iis-ca.crt'); Cn = 'Evidence RAG IIS Local CA' }
+    )
     if ($mode -eq 'add') {
-        if (-not (Test-Path -LiteralPath $caFile)) {
-            throw 'Chua co secrets\tls\evidence-local-ca.crt. Hay chay Start-Server.bat it nhat mot lan de tao CA noi bo.'
+        $installed = 0
+        foreach ($ca in $caFiles) {
+            if (-not (Test-Path -LiteralPath $ca.Path)) { continue }
+            $rc = Invoke-Tool -Exe $certutil -Arguments @('-addstore', '-f', 'Root', $ca.Path) `
+                -OutFile (Join-Path $LogDir 'certutil.out.log') -ErrFile (Join-Path $LogDir 'certutil.err.log') -TimeoutSeconds 60
+            if ($rc -ne 0) { Show-LogTail (Join-Path $LogDir 'certutil.err.log'); throw "Khong cai duoc chung chi $($ca.Cn) vao Windows Root Store." }
+            Write-Ok "Da cai chung chi $($ca.Cn) vao Trusted Root Certification Authorities."
+            $installed++
         }
-        $rc = Invoke-Tool -Exe $certutil -Arguments @('-addstore', '-f', 'Root', $caFile) `
-            -OutFile (Join-Path $LogDir 'certutil.out.log') -ErrFile (Join-Path $LogDir 'certutil.err.log') -TimeoutSeconds 60
-        if ($rc -ne 0) { Show-LogTail (Join-Path $LogDir 'certutil.err.log'); throw 'Khong cai duoc chung chi CA noi bo vao Windows Root Store.' }
-        Write-Ok 'Da cai chung chi Evidence RAG Local LAN CA vao Trusted Root Certification Authorities.'
+        if ($installed -eq 0) {
+            throw 'Chua co tep chung chi CA trong secrets\tls\. Hay chay Chay_He_Thong.bat hoac Tu_Dong_Cau_Hinh_IIS_DNS.bat it nhat mot lan.'
+        }
     } else {
-        $rc = Invoke-Tool -Exe $certutil -Arguments @('-delstore', 'Root', 'Evidence RAG Local LAN CA') `
-            -OutFile (Join-Path $LogDir 'certutil.out.log') -ErrFile (Join-Path $LogDir 'certutil.err.log') -TimeoutSeconds 60
-        if ($rc -ne 0) { Show-LogTail (Join-Path $LogDir 'certutil.err.log'); throw 'Khong go duoc chung chi CA noi bo khoi Windows Root Store.' }
-        Write-Ok 'Da go chung chi Evidence RAG Local LAN CA khoi Trusted Root Certification Authorities.'
+        foreach ($ca in $caFiles) {
+            $null = Invoke-Tool -Exe $certutil -Arguments @('-delstore', 'Root', $ca.Cn) `
+                -OutFile (Join-Path $LogDir 'certutil.out.log') -ErrFile (Join-Path $LogDir 'certutil.err.log') -TimeoutSeconds 60
+        }
+        Write-Ok 'Da go cac chung chi CA noi bo cua Evidence RAG khoi Windows Root Store.'
     }
 }
 
@@ -1155,15 +1376,18 @@ function Restore-Backup {
 }
 
 # ---- main ----------------------------------------------------------------------------------
-$lockStream = $null
+$script:LockStreamRef = $null
 $script:StartedNow = @{}
 try {
     Initialize-Environment
-    $lockFile = Join-Path $RunDir 'launcher.lock'
-    try {
-        $lockStream = New-Object IO.FileStream($lockFile, [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
-    } catch {
-        throw 'Mot lenh khac cua bo portable (Start/Stop/Backup/Restore) dang chay. Doi no ket thuc roi thu lai.'
+    $needsLock = ($Action -notin @('install-service', 'uninstall-service', 'status'))
+    if ($needsLock) {
+        $lockFile = Join-Path $RunDir 'launcher.lock'
+        try {
+            $script:LockStreamRef = New-Object IO.FileStream($lockFile, [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
+        } catch {
+            throw 'Mot lenh khac cua bo portable (Start/Stop/Backup/Restore) dang chay. Doi no ket thuc roi thu lai.'
+        }
     }
     switch ($Action) {
         'start' { Start-Stack }
@@ -1174,6 +1398,9 @@ try {
         'verify' { Invoke-VerifyPackage }
         'firewall' { Set-LanFirewall }
         'trust-ca' { Set-TrustedLanCa }
+        'service' { Run-ServiceWatchdog }
+        'install-service' { Install-BackgroundService }
+        'uninstall-service' { Uninstall-BackgroundService }
     }
     exit 0
 } catch {
@@ -1182,7 +1409,7 @@ try {
     Write-Log ($_.ScriptStackTrace) 'ERROR'
     Write-Host ''
     Write-Host "        Chi tiet: $LauncherLog" -ForegroundColor DarkGray
-    if ($Action -eq 'start' -and $script:StartedNow.Count -gt 0) {
+    if (($Action -eq 'start' -or $Action -eq 'service') -and $script:StartedNow.Count -gt 0) {
         # Roll back: stop only what this run started, so a failed start never leaves a half-running system.
         Write-Host '        Dang dung cac thanh phan vua khoi dong de tranh de he thong o trang thai nua chung...' -ForegroundColor DarkGray
         try {
@@ -1194,5 +1421,5 @@ try {
     }
     exit 1
 } finally {
-    if ($lockStream) { $lockStream.Dispose() }
+    if ($script:LockStreamRef) { $script:LockStreamRef.Dispose() }
 }

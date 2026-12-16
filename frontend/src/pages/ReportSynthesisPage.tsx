@@ -1,5 +1,4 @@
 import { MetricCell } from "../components/MetricCell";
-import { WorkspaceHeading } from "../components/WorkspaceHeading";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
@@ -526,7 +525,6 @@ export function ReportSynthesisPage({ accessToken }: ReportSynthesisPageProps) {
 
   return (
     <div className="report-page">
-      <WorkspaceHeading title="Tổng hợp & Báo cáo" />
       <div className="report-layout">
         <aside aria-label="Thiết lập nguồn và yêu cầu tổng hợp" className="report-left-pane">
           <form className="report-form" onSubmit={(event) => void handleStartReport(event)}>
@@ -579,7 +577,7 @@ export function ReportSynthesisPage({ accessToken }: ReportSynthesisPageProps) {
               <div className="report-field-block">
                 <span className="report-sub-label">Chế độ xử lý</span>
                 <div
-                  className="search-segmented report-mode-switch"
+                  className="search-segmented report-mode-switch report-mode-switch-2"
                   role="radiogroup"
                   aria-label="Chế độ xử lý báo cáo"
                 >

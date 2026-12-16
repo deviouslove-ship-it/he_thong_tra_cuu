@@ -7,13 +7,15 @@ Grounded lookup, synthesis, regulation comparison, conflict review, and consiste
 
 This is the English counterpart of `README.md`. The Vietnamese file is the original.
 
-### Web interface updated on 15 December 2026
+### Web interface & packaging updated on 16 December 2026
 
-The browser tab and sidebar show **Hệ thống tra cứu**. The footer still identifies release `1.8.5 (14/12/2026)`. The new interface is a source and web update. Check the manifest for any separately distributed Portable archive.
+The browser tab and sidebar show **Hệ thống tra cứu**. The footer identifies release `1.8.5 (14/12/2026)`. Check `MANIFEST.json` for any separately distributed Portable archive.
 
+- Each workspace title renders **once** in the topbar (`<h1>`), removing duplicate heading banners from the page body. The desktop sidebar fits the application title and every role menu label on one line without truncation, and desktop layouts have been audited across `1024×768`, `1280×720`, `1366×768`, and `1920×1080` so no text or primary action button is clipped or hidden.
 - In **Hỏi đáp**, start at the bottom of the question pane. **Câu hỏi mới** clears a submitted question while retaining the session history and any unsent draft. Narrow screens use separate question and result tabs.
 - Navigation follows the signed-in roles. Reviewers see **Hiệu lực văn bản**. An auditor without the system administrator role opens **Nhật ký kiểm toán** directly.
-- [User and administration guide](docs/en/USER_ADMIN_AND_AI_GUIDE.md) · [Chrome test report, including reversible changes](docs/KIEM_THU_GIAO_DIEN_CHROME_20261215.md)
+- Added the **All-in-One Clean Portable** packager (`scripts/build-clean-portable.ps1` + `scripts/bootstrap_clean_portable.py`) and zero-dependency ASP.NET 4.x **IIS HTTPS 443 (SNI) & internal DNS** automation (`deploy/lan-portable/tools/setup_iis_dns.ps1` + `EvidenceReverseProxy.cs`), defaulting to `https://tonghop.p11.bca` with HTTP `80` → HTTPS `443` `301` redirect while coexisting safely with other IIS/Python services on the same Windows Server.
+- [User and administration guide](docs/en/USER_ADMIN_AND_AI_GUIDE.md) · [UI plan and updates (Vietnamese)](docs/KE_HOACH_NANG_CAP_GIAO_DIEN.md) · [Chrome test report, 15 December](docs/KIEM_THU_GIAO_DIEN_CHROME_20261215.md)
 
 ## Run locally
 
@@ -53,7 +55,7 @@ uv pip sync backend/requirements-dev.lock
 
 `backend/uv.lock` pins the whole dependency tree (including the `dev` and `ocr` extras). `backend/requirements-dev.lock` is the `uv pip compile --extra dev --generate-hashes --python-version 3.11` output. Both include **`pypdf`** (it pulls in no further packages) together with `pypdfium2`. `pypdf` is required: on PDF intake the backend reads text from form-widget appearances (the document number and issue date filled into blank header slots). Without `pypdf` those fields stay empty.
 
-The offline and LAN packages (`scripts/package-portable.ps1`, `scripts/build-lan-portable.ps1`) do not install from PyPI. They copy `EvidenceRAG\backend-venv\Lib\site-packages` — that venv must already be installed from the lock files above — then check `import pypdf` before packaging. A package missing `pypdf` stops.
+The offline and LAN packages (`scripts/package-portable.ps1`, `scripts/build-lan-portable.ps1`, `scripts/build-clean-portable.ps1`) do not install from PyPI. They copy `EvidenceRAG\backend-venv\Lib\site-packages` (or `backend\.venv\Lib\site-packages`) — that venv must already be installed from the lock files above — then check `import pypdf` before packaging. A package missing `pypdf` stops.
 
 On the first run against an empty database, `scripts/seed_local_runtime.py` creates a trial category and four accounts that use the password `EVIDENCE_BOOTSTRAP_PASSWORD`; a password change is forced at first login:
 
@@ -79,6 +81,18 @@ The development machine builds a clean package that runs on any 64-bit Windows m
 Copy the folder (or zip) to the target machine and run `start.cmd`. On first run the package creates an empty database, a random database password and random initial passwords for the four accounts (printed on screen, saved in `secrets\first-login.txt`, change forced at first login). Access addresses (IP, host name) are detected at run time; ports and bind addresses are in `config\evidence.env`. This package enforces mandatory HTTPS (`https://<machine IP>:8000/`, TLS 1.2+) and provisions its own local CA in `secrets\tls\`. Operator guide: `README.txt` inside the package (source: `deploy/portable/`). The package contains no data or passwords from the development machine.
 
 For the offline package with local models see [`deploy/lan-portable/README.en.txt`](deploy/lan-portable/README.en.txt) and [`deploy/windows/README.en.md`](deploy/windows/README.en.md).
+
+#### All-in-One Clean Portable with Ollama, OCR & IIS HTTPS 443 (recommended for offline Windows Server)
+
+To build a full self-contained clean package (Python 3.11, PostgreSQL 18.6 + pgvector, Ollama + 3 local models, Tesseract `vie+eng+osd`, built `frontend/dist`, `EvidenceReverseProxy.dll`, and 1-click Vietnamese `.bat` launchers), run:
+
+```powershell
+.\scripts\build-clean-portable.ps1 -OutputDirectory <target folder> -Zip
+```
+
+- **Clean first-boot bootstrap**: `scripts/bootstrap_clean_portable.py` applies all 31 migrations (`0001`–`0031`), seeds 31 standard Vietnamese categories, creates 4 starter accounts (`admin`, `curator`, `reviewer`, `chuyenvien` with forced password change on first login), registers and probes 3 ready local Ollama profiles (`ollama-qwen35-4b`, `ollama-qwen35-4b-ocr`, `ollama-qwen3-embed-06b`), configures 8 stage routes (including `report` at 120 s / 8,192 output tokens), and activates a 1,024-dim HNSW `embedding_indices` entry.
+- **24/7 operation & safe coexistence**: run `Khoi_Dong_He_Thong.bat` or register Windows Scheduled Task `EvidenceRAG_Server` via `Cai_Dat_Chay_Tu_Dong.bat`. Default isolated ports (`PostgreSQL 55433`, `Ollama 21434`, `Backend HTTPS 8800`) avoid collisions with existing services on ports `8000` / `5432` / `11434`.
+- **Automated IIS HTTPS 443 (SNI) & internal DNS**: run `Tu_Dong_Cau_Hinh_IIS_DNS.bat` as Administrator to provision a local IIS Root CA (`secrets\tls\evidence-iis-ca.crt`) and SAN server certificate, bind IIS Site `EvidenceRAG_System` / AppPool `EvidenceRAG_Pool` on **HTTPS 443 (SNI)** defaulting to `https://tonghop.p11.bca` (with HTTP `80` → HTTPS `443` `301` redirect), and preserve existing DNS zones and IIS sites. On LAN workstations, install `secrets\tls\evidence-iis-ca.crt` once (or run `tools\Trust-LAN-CA.bat` / push via GPO) to eliminate browser certificate warnings. See [`deploy/lan-portable/USER_GUIDE.en.md`](deploy/lan-portable/USER_GUIDE.en.md).
 
 ### Let others test over the LAN from the development machine (mandatory HTTPS web)
 

@@ -1,4 +1,3 @@
-import { WorkspaceHeading } from "../components/WorkspaceHeading";
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
 import { BookOpen, ChevronLeft, ChevronRight, Plus, Search, Send } from "lucide-react";
 import {
@@ -1443,9 +1442,9 @@ export function EvidenceChat({
 
   return (
     <div className="chat-page chat-split-page">
-      <WorkspaceHeading title="Hỏi đáp có căn cứ">
-        {!narrow && newQuestion}
-      </WorkspaceHeading>
+      {!narrow && newQuestion && (
+        <div className="chat-action-bar">{newQuestion}</div>
+      )}
       {narrow && (
         <div className="chat-tab-row">
           <div aria-label="Chọn khung hiển thị" className="chat-tabs" role="tablist">

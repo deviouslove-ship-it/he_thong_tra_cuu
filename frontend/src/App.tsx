@@ -792,7 +792,7 @@ export default function App() {
                     <ChevronRight size={16} aria-hidden="true" />
                   </span>
                 )}
-                <span className="topbar-page-crumb">{activePageTitle}</span>
+                <h1 className="topbar-page-crumb">{activePageTitle}</h1>
               </div>
             </div>
           </div>
@@ -814,7 +814,11 @@ export default function App() {
                     </span>
                     <span className="user-trigger-name">
                       <strong>{session.user.display_name}</strong>
-                      <small aria-hidden="true">{formatRoleList(session.user.roles)}</small>
+                      <small aria-hidden="true">
+                        {session.user.roles.length > 2
+                          ? `${formatRoleList(session.user.roles.slice(0, 2))} +${session.user.roles.length - 2}`
+                          : formatRoleList(session.user.roles)}
+                      </small>
                     </span>
                     <ChevronDown aria-hidden="true" className="ui-icon" size={15} strokeWidth={1.8} />
                   </button>
@@ -1036,7 +1040,6 @@ export default function App() {
               activeTab={adminTab}
               currentUser={session.user}
               hideHeaderNav
-              pageTitle={activePageTitle}
               onTabChange={setAdminTab}
             />
           ) : (

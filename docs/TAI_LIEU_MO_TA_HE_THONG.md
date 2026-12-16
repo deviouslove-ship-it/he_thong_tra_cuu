@@ -2,7 +2,7 @@
 
 **Ngôn ngữ / Language:** Tiếng Việt · [English](en/SYSTEM_DESCRIPTION.md)
 
-Tài liệu mô tả mã nguồn phiên bản `1.8.5` (đối chiếu giao diện ngày 15/12/2026). Hệ thống dùng AI cục bộ hoặc trong LAN, giao diện web và các migration từ `0001` đến `0031`. Phiên bản và dữ liệu của một gói triển khai có thể khác. Xem [hướng dẫn sử dụng](HUONG_DAN_SU_DUNG_VA_CAU_HINH_AI.md) và [kết quả kiểm thử](KET_QUA_TRUY_VAN_VA_CAN_CU_20261214.md).
+Tài liệu mô tả mã nguồn phiên bản `1.8.5` (đối chiếu giao diện và triển khai ngày 16/12/2026). Hệ thống dùng AI cục bộ hoặc trong LAN, giao diện web và các migration từ `0001` đến `0031`. Phiên bản và dữ liệu của một gói triển khai có thể khác. Xem [hướng dẫn sử dụng](HUONG_DAN_SU_DUNG_VA_CAU_HINH_AI.md) và [kết quả kiểm thử](KET_QUA_TRUY_VAN_VA_CAN_CU_20261214.md).
 
 ## Mục lục
 
@@ -54,7 +54,7 @@ React/TypeScript trong `frontend/` cung cấp Hỏi đáp, Tìm kiếm, So sánh
 
 Backend kiểm tra phiên, quyền thao tác RBAC, mức độ mật 4 bậc (`clearance_rank`) và PostgreSQL Row-Level Security (`app_current_user_id()`, `app_document_readable()`) ở phía server trước truy xuất và trước khi mở trích dẫn/tệp gốc. Tài khoản mới tạo có `all_categories = false` (trừ `chuyenvien` được cấp danh mục khởi tạo khi seed); quản trị viên cấp **Truy cập tất cả danh mục** (`all_categories = true`, được view `authorized_categories` từ migration `0022` hỗ trợ mở rộng trên mọi danh mục chưa xóa trong giới hạn `<= clearance_rank`) hoặc từng **Danh mục được tra cứu** trong Admin Portal, đồng thời giữ ngoại lệ `explicit_acl_only` / `document_acl` trên từng văn bản và cấu hình **Danh mục được xác nhận hiệu lực (người duyệt)** riêng cho **Thẩm định nguồn** (`REVIEWER`). Tab **Thẩm định mâu thuẫn** trong Admin Portal hiển thị cho `REVIEWER` (API hậu kiểm cũng chấp nhận `CURATOR`/`REVIEWER` qua `require_document_reviewer`).
 
-Thanh bên kết hợp các vai trò trên cùng tài khoản. **Quản lý văn bản** dành cho `CURATOR`, `REVIEWER` và `SYS_ADMIN`. **Tài liệu & Duyệt nguồn** dành cho `CURATOR` và `REVIEWER`. Ba mục **Hiệu lực văn bản**, **Thẩm định mâu thuẫn** và **Từ điển khái niệm** hiện khi có `REVIEWER`. Quản trị hệ thống quản lý thứ bậc, danh mục, tài khoản và AI. Kiểm toán viên không kiêm quản trị hệ thống vào thẳng nhật ký. Quyền thao tác trên từng tài liệu còn phụ thuộc danh mục, độ mật và trạng thái hồ sơ.
+Thanh bên kết hợp các vai trò trên cùng tài khoản và chỉ hiển thị **một tiêu đề trang `<h1>` duy nhất** trên thanh đầu trang (`topbar`), loại bỏ hàng tiêu đề trùng lặp trong nội dung các phân hệ. Trên màn hình máy tính (`1024×768` đến `1920×1080`), thanh bên mở rộng đủ hiển thị trọn vẹn tên ứng dụng và toàn bộ mục điều hướng trên một dòng không bị cắt chữ. **Quản lý văn bản** dành cho `CURATOR`, `REVIEWER` và `SYS_ADMIN`. **Tài liệu & Duyệt nguồn** dành cho `CURATOR` và `REVIEWER`. Ba mục **Hiệu lực văn bản**, **Thẩm định mâu thuẫn** và **Từ điển khái niệm** hiện khi có `REVIEWER`. Quản trị hệ thống quản lý thứ bậc, danh mục, tài khoản và AI. Kiểm toán viên không kiêm quản trị hệ thống vào thẳng nhật ký. Quyền thao tác trên từng tài liệu còn phụ thuộc danh mục, độ mật và trạng thái hồ sơ.
 
 [Hướng dẫn vận hành](HUONG_DAN_SU_DUNG_VA_CAU_HINH_AI.md) · [Kiểm tra Chrome ngày 15/12](KIEM_THU_GIAO_DIEN_CHROME_20261215.md)
 
@@ -183,7 +183,7 @@ USER chọn phạm vi theo 3 chế độ: **Chọn trực tiếp 2–20 văn b�
 
 **Kết quả.** `intent.py`, `facts.py` và `operators.py` phân tích chỉ tiêu, đơn vị, kỳ, phạm vi địa phương, đơn vị con hoặc toàn quốc và độ chính xác. Khối **Trả lời nhanh** nêu phép tính có đủ căn cứ hoặc ghi rõ dữ liệu thiếu. Không lấy số xấp xỉ làm đầu vào cho chênh lệch chính xác. Hậu kiểm gắn `needs_review` cho ý cần xem lại. Huy hiệu **Khớp nội dung nguồn** phản ánh đối chiếu tự động. Người dùng có thể mở nguồn hệ thống có liên kết hoặc sao chép Markdown.
 
-**Tiến độ.** `GET /api/v1/reports/estimate` cung cấp ước lượng. Nút **Dừng** gửi yêu cầu hủy. Từ 1.021 px, cột nguồn và kết quả cuộn riêng. Ở chiều rộng nhỏ hơn, hai phần xếp thành một cột.
+**Tiến độ.** `GET /api/v1/reports/estimate` cung cấp ước lượng. Nút **Dừng** gửi yêu cầu hủy. Từ `1.121 px` trở lên, cột nguồn và kết quả cuộn riêng kèm thanh hành động dính nền đặc ở đáy cột trái (`z-index: 12`). Ở chiều rộng `<= 1.120 px`, hai phần xếp thành một cột để đảm bảo không cắt chữ hoặc khuất nút thao tác trên màn hình PC cỡ nhỏ (ví dụ `1024×768`). Tương tự, trang **Tìm kiếm văn bản** chuyển cột bộ lọc xuống dưới ô tìm kiếm ở `<= 1.180 px` để ô tìm và nút **Tìm kiếm** luôn nằm trong vùng nhìn đầu tiên.
 
 ## 6. Truy xuất, hiệu lực và chỉ mục
 
@@ -216,7 +216,7 @@ API dùng Bearer token; kiểm quyền phía server và kiểm lại tại đi�
 
 ## 9. Triển khai và vận hành
 
-`deploy/lan-portable/` chứa nguồn launcher Windows LAN và `deploy/r760-production/` chứa bộ mẫu cấu hình triển khai sản xuất đa worker (1–2 server Dell PowerEdge R760, Windows Server 2025, Caddy TLS, PostgreSQL 18.6, Valkey/Memurai RAM-only, GPU RTX 5880 Ada): khởi động/dừng server, PostgreSQL/pgvector, AI cục bộ và kiểm sẵn sàng; máy trạm truy cập web theo địa chỉ HTTPS LAN. PostgreSQL và dịch vụ AI nội bộ nghe loopback hoặc LAN cho phép, cổng web nghe LAN qua HTTPS bắt buộc. Gói cụ thể cần có runtime/model/tessdata, dữ liệu và manifest phù hợp: source launcher không chứng minh mọi gói hiện có đã chứa đủ thành phần hay cập nhật cùng revision source.
+`deploy/lan-portable/` chứa nguồn launcher Windows LAN (hỗ trợ cả chế độ khôi phục từ `seed\` lẫn chế độ khởi tạo **DB sạch** lần đầu qua `scripts/bootstrap_clean_portable.py`, chế độ chạy nền 24/7 qua Windows Scheduled Task `EvidenceRAG_Server`, và Reverse Proxy IIS ASP.NET 4.x không cần ARR/URL Rewrite tại `deploy/lan-portable/iis_site/EvidenceReverseProxy.cs` kèm script `setup_iis_dns.ps1` cấu hình tự động **HTTPS cổng 443 SNI** mặc định `https://tonghop.p11.bca`, chuyển hướng `301` từ HTTP cổng 80, hỗ trợ flush SSE thời gian thực và chuyển tiếp `Range` PDF, chạy song song không xung đột với các IIS site khác trên cùng máy chủ). `scripts/build-clean-portable.ps1` đóng gói bản **All-in-One Clean Portable** (Python 3.11, PostgreSQL 18.6 + pgvector, Ollama + 3 model local hỗ trợ cả `manifests` và `manifests-v2`, Tesseract `vie+eng+osd`, bản web `frontend/dist`, `EvidenceReverseProxy.dll` và các file `.bat` 1-click tiếng Việt). `deploy/r760-production/` chứa bộ mẫu cấu hình triển khai sản xuất đa worker (1–2 server Dell PowerEdge R760, Windows Server 2025, Caddy TLS, PostgreSQL 18.6, Valkey/Memurai RAM-only, GPU RTX 5880 Ada). PostgreSQL (`55433`) và dịch vụ AI nội bộ (`21434`) chỉ nghe loopback hoặc LAN cho phép; cổng web (`8800` trực tiếp hoặc `443` qua IIS SNI) bắt buộc HTTPS. Gói cụ thể cần kiểm tra `MANIFEST.json` và `checksums.sha256` đi kèm bản phát hành.
 
 Backup tạo bản chụp DB và kho tệp kèm hash; restore kiểm bản sao, yêu cầu xác nhận và giữ bản dữ liệu trước phục hồi theo launcher. Cần bảo vệ bản sao lưu như dữ liệu nghiệp vụ. Quy trình thao tác chi tiết và giới hạn từng gói xem [hướng dẫn sử dụng](HUONG_DAN_SU_DUNG_VA_CAU_HINH_AI.md) và `deploy/lan-portable/README.txt`.
 
@@ -229,6 +229,6 @@ Các mốc trước tháng 12 bổ sung đọc trang và OCR, so sánh, rà soá
 Phiên bản `1.8.3` bổ sung tổng hợp báo cáo, tệp tạm và giai đoạn AI `report`. Gói web thử nghiệm và bản ZIP Portable có quy trình phát hành riêng.
 
 - Bản đóng gói Portable đợt 11/11/2026 dùng `qwen3:1.7b` và đã ngừng phát hành; không suy ra OCR AI, So sánh văn bản, Rà soát mâu thuẫn, v1.6.0 hay ADR-012 đã có trong bản đóng gói cũ đó.
-- Báo cáo Portable ghi đã thử đổi thư mục/ổ trên máy phát triển, chưa xác nhận chuyển sang máy Windows vật lý khác; tính sẵn có của model, runtime và dữ liệu cần kiểm tra gói thực tế.
+- Gói **All-in-One Clean Portable** (`scripts/build-clean-portable.ps1`) kèm IIS HTTPS `443` SNI (`https://tonghop.p11.bca`) đã được đóng gói và kiểm chứng thực tế trên máy chủ Windows Server offline riêng biệt (chạy song song cùng dịch vụ IIS khác trên cùng máy chủ, khởi tạo sạch 31 migration, 31 danh mục, 4 tài khoản, 3 hồ sơ Ollama `ready` và chỉ mục HNSW `1024` chiều); tuy vậy tính sẵn có của model, runtime và dữ liệu của từng gói phân phối cụ thể vẫn cần đối chiếu `MANIFEST.json` và `checksums.sha256` thực tế.
 - OCR có thể sai, đặc biệt số hiệu và điều kiện; reviewer phải đối chiếu. Kiểm tra diễn giải tự động không thay thế thẩm định pháp lý. Có giới hạn truy xuất, timeout, đồng thời và thiếu chỉ mục có thể ảnh hưởng kết quả.
 - Nguồn kiểm chứng thực thi: `scripts/verify.ps1`, `scripts/validate_architecture_invariants.py`, `docs/openapi.json` và mã nguồn tương ứng. Ưu tiên mã nguồn, schema và cấu hình đang triển khai khi đối chiếu.

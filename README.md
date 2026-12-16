@@ -5,13 +5,15 @@
 
 Nền tảng tổng hợp dữ liệu, đối chiếu quy định, rà soát mâu thuẫn và kiểm chứng tính thống nhất của văn bản bằng tiếng Việt, có căn cứ nguồn. Một backend FastAPI, một PostgreSQL và một kho tài liệu bất biến theo SHA-256 phục vụ hoàn toàn qua trình duyệt web gồm **User Portal** (hỏi đáp, tìm kiếm văn bản, so sánh văn bản, rà soát mâu thuẫn, tổng hợp & báo cáo) và **Admin Portal** (đã gỡ bỏ hoàn toàn bản desktop Windows Tauri). Mọi xử lý AI đều chạy **cục bộ / mạng nội bộ LAN (`LOCAL`)**; triển khai mạng LAN **bắt buộc HTTPS (TLS 1.2+)**.
 
-### Giao diện cập nhật ngày 15/12/2026
+### Giao diện & triển khai cập nhật ngày 16/12/2026
 
-Tên trên tab trình duyệt và thanh bên là **Hệ thống tra cứu**. Chân trang vẫn hiển thị phiên bản `1.8.5 (14/12/2026)`. Đợt này cập nhật mã nguồn và bản web. Với gói Portable phân phối riêng, hãy kiểm tra phiên bản trong `MANIFEST.json`.
+Tên trên tab trình duyệt và thanh bên là **Hệ thống tra cứu**. Chân trang hiển thị phiên bản `1.8.5 (14/12/2026)`. Với gói Portable phân phối riêng, kiểm tra phiên bản và thành phần trong `MANIFEST.json`.
 
+- Tiêu đề trang hiển thị **duy nhất 1 lần** trên thanh đầu trang (`<h1>`), loại bỏ hàng tiêu đề trùng lặp trong nội dung các trang. Thanh bên máy tính mở rộng đủ hiển thị trọn vẹn tên ứng dụng và toàn bộ mục điều hướng trên 1 dòng; bố cục màn hình PC đã rà soát không vỡ, không cắt chữ và không khuất nút thao tác ở các độ phân giải `1024×768`, `1280×720`, `1366×768` và `1920×1080`.
 - Ở **Hỏi đáp**, nhập câu hỏi ở cuối khung bên trái. **Câu hỏi mới** bỏ chọn kết quả cũ, giữ lịch sử trong phiên và nội dung đang soạn. Màn hình hẹp có hai thẻ **Hỏi đáp** và **Kết quả**.
 - Thanh bên hiển thị chức năng theo vai trò. Người có vai trò thẩm định thấy **Hiệu lực văn bản**. Kiểm toán viên không kiêm quản trị hệ thống vào thẳng **Nhật ký kiểm toán**.
-- [Hướng dẫn người dùng và quản trị](docs/HUONG_DAN_SU_DUNG_VA_CAU_HINH_AI.md) · [Nghiệm thu Chrome và các thao tác ghi dữ liệu](docs/KIEM_THU_GIAO_DIEN_CHROME_20261215.md)
+- Bổ sung bộ đóng gói **All-in-One Clean Portable** (`scripts/build-clean-portable.ps1` + `scripts/bootstrap_clean_portable.py`) kèm trình tự động cấu hình **IIS HTTPS 443 (SNI) & DNS nội bộ** (`deploy/lan-portable/tools/setup_iis_dns.ps1` + `EvidenceReverseProxy.cs`), mặc định tên miền `https://tonghop.p11.bca` với chuyển hướng `301` từ HTTP `80`, chạy song song an toàn với các dịch vụ IIS/Python khác trên cùng Windows Server.
+- [Hướng dẫn người dùng và quản trị](docs/HUONG_DAN_SU_DUNG_VA_CAU_HINH_AI.md) · [Kế hoạch & cập nhật giao diện](docs/KE_HOACH_NANG_CAP_GIAO_DIEN.md) · [Nghiệm thu Chrome ngày 15/12](docs/KIEM_THU_GIAO_DIEN_CHROME_20261215.md)
 
 ## Chạy cục bộ
 
@@ -55,7 +57,7 @@ uv pip sync backend/requirements-dev.lock
 
 `backend/uv.lock` khóa cả cây phụ thuộc (kể cả extra `dev` và `ocr`). `backend/requirements-dev.lock` là bản `uv pip compile --extra dev --generate-hashes --python-version 3.11`. Cả hai đều gồm **`pypdf`** (không kéo thêm gói nào) cùng `pypdfium2`. `pypdf` là phụ thuộc bắt buộc: khi nạp PDF, backend đọc chữ trong appearance của form widget (số hiệu, ngày ban hành điền vào chỗ trống của header). Thiếu `pypdf` thì các trường đó không điền được.
 
-Gói offline và gói LAN (`scripts/package-portable.ps1`, `scripts/build-lan-portable.ps1`) không cài lại từ PyPI. Chúng sao chép `EvidenceRAG\backend-venv\Lib\site-packages` — venv phải đã cài từ khóa ở trên — rồi kiểm tra `import pypdf` trước khi đóng gói. Gói thiếu `pypdf` sẽ dừng.
+Gói offline và gói LAN (`scripts/package-portable.ps1`, `scripts/build-lan-portable.ps1`, `scripts/build-clean-portable.ps1`) không cài lại từ PyPI. Chúng sao chép `EvidenceRAG\backend-venv\Lib\site-packages` (hoặc `backend\.venv\Lib\site-packages`) — venv phải đã cài từ khóa ở trên — rồi kiểm tra `import pypdf` trước khi đóng gói. Gói thiếu `pypdf` sẽ dừng.
 
 Lần chạy đầu trên DB trống, `scripts/seed_local_runtime.py` tạo một danh mục thử và bốn
 tài khoản dùng mật khẩu `EVIDENCE_BOOTSTRAP_PASSWORD`, bắt buộc đổi ở lần đăng nhập đầu:
@@ -87,6 +89,18 @@ khoản (in ra màn hình, lưu ở `secrets\first-login.txt`, buộc đổi ở
 `config\evidence.env`. Gói này bắt buộc HTTPS (`https://<IP máy>:8000/`, TLS 1.2+) và tự tạo
 CA nội bộ trong `secrets\tls\`. Hướng dẫn cho người vận hành: `README.txt` trong gói
 (nguồn: `deploy/portable/`). Gói không chứa dữ liệu hay mật khẩu của máy phát triển.
+
+#### Gói All-in-One Clean Portable kèm Ollama, OCR & IIS HTTPS 443 (khuyên dùng cho Windows Server offline)
+
+Để tạo bản đóng gói tự chứa đầy đủ (Python 3.11, PostgreSQL 18.6 + pgvector, Ollama + 3 model local, Tesseract `vie+eng+osd`, bản web `frontend/dist`, reverse proxy IIS `EvidenceReverseProxy.dll` và các phím tắt `.bat` tiếng Việt), chạy:
+
+```powershell
+.\scripts\build-clean-portable.ps1 -OutputDirectory <thư mục đích> -Zip
+```
+
+- **Dữ liệu sạch ở lần chạy đầu**: `scripts/bootstrap_clean_portable.py` tự áp đủ 31 migration (`0001`–`0031`), tạo sẵn 31 danh mục văn bản chuẩn Việt Nam, 4 tài khoản khởi tạo (`admin`, `curator`, `reviewer`, `chuyenvien` — buộc đổi mật khẩu ở lần đăng nhập đầu), 3 hồ sơ Ollama cục bộ sẵn sàng (`ollama-qwen35-4b`, `ollama-qwen35-4b-ocr`, `ollama-qwen3-embed-06b`), 8 định tuyến AI (gồm `report` 120s / 8.192 token) và chỉ mục HNSW `1024` chiều đang hoạt động.
+- **Vận hành & chạy nền 24/7**: chạy `Khoi_Dong_He_Thong.bat` (mở trực tiếp) hoặc `Cai_Dat_Chay_Tu_Dong.bat` (Scheduled Task `EvidenceRAG_Server`). Các cổng mặc định (`PostgreSQL 55433`, `Ollama 21434`, `Backend HTTPS 8800`) tách biệt hoàn toàn với các hệ thống chạy cổng `8000` / `5432` / `11434`.
+- **Tự động cấu hình IIS HTTPS 443 (SNI) & DNS nội bộ**: chạy `Tu_Dong_Cau_Hinh_IIS_DNS.bat` (Run as Administrator) để tự tạo IIS Root CA (`secrets\tls\evidence-iis-ca.crt`), chứng chỉ máy chủ SAN theo tên miền + IP, gắn IIS Site `EvidenceRAG_System` / AppPool `EvidenceRAG_Pool` trên **HTTPS cổng 443 (SNI)** mặc định `https://tonghop.p11.bca` (HTTP cổng 80 tự chuyển hướng `301` sang HTTPS), giữ nguyên các vùng DNS và IIS site sẵn có trên máy chủ. Trên máy trạm LAN, cài một lần `secrets\tls\evidence-iis-ca.crt` (hoặc chạy `tools\Trust-LAN-CA.bat` / triển khai qua GPO) để trình duyệt tin cậy không báo cảnh báo. Xem chi tiết trong [`deploy/lan-portable/HUONG_DAN_SU_DUNG.vi.md`](deploy/lan-portable/HUONG_DAN_SU_DUNG.vi.md).
 
 ### Chạy cho người khác test qua mạng LAN từ máy phát triển (web HTTPS bắt buộc)
 

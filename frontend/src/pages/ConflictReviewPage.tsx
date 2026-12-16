@@ -354,9 +354,6 @@ export function ConflictReviewPage({
   if (!accessToken) {
     return (
       <section className="conflict-page" aria-label="Rà soát mâu thuẫn">
-        <header className="conflict-header">
-          <h1>Rà soát mâu thuẫn văn bản</h1>
-        </header>
         <p className="status-pill status-warning" role="status">
           Đăng nhập để rà soát mâu thuẫn văn bản trong phạm vi được phép.
         </p>
@@ -730,10 +727,6 @@ function focusTopicDocuments<
 
   return (
     <div className="conflict-page">
-      <header className="conflict-header">
-        <h1>Rà soát mâu thuẫn văn bản</h1>
-      </header>
-
       <section className="admin-card conflict-form-card" aria-label="Khởi tạo lượt quét mâu thuẫn">
         <h2>Thiết lập phạm vi rà soát</h2>
 

@@ -92,7 +92,8 @@ it("keeps the page and login titles concise and retains the versioned footer", a
   await waitFor(() => expect(fetch).toHaveBeenCalled());
 
   const header = screen.getAllByRole("banner")[0];
-  expect(within(header).getByText("Hỏi đáp có căn cứ")).toBeInTheDocument();
+  expect(within(header).getByRole("heading", { name: "Hỏi đáp có căn cứ" })).toBeInTheDocument();
+  expect(screen.getAllByText("Hỏi đáp có căn cứ")).toHaveLength(1);
   expect(within(header).queryByText(/Nền tảng tổng hợp dữ liệu/)).not.toBeInTheDocument();
   expect(screen.queryByRole("button", { name: /Văn bản nào mới nhất|Những báo cáo nào/ })).not.toBeInTheDocument();
   expect(screen.getByRole("textbox", { name: "Câu hỏi tra cứu" })).toHaveAttribute(

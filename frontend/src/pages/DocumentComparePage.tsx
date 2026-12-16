@@ -606,10 +606,6 @@ export function DocumentComparePage({ accessToken, preset }: DocumentComparePage
 
   return (
     <div className="compare-page">
-      <header className="compare-header">
-        <h1>So sánh văn bản</h1>
-      </header>
-
       {!accessToken && (
         <p className="status-pill status-warning" role="status">
           Đăng nhập để so sánh văn bản trong phạm vi được phép.

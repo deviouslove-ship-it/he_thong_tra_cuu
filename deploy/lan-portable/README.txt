@@ -4,8 +4,9 @@ EVIDENCE RAG - BẢN CHẠY DI ĐỘNG CHO MẠNG LAN (WINDOWS, OFFLINE)
 Ngôn ngữ / Language: Tiếng Việt (bản gốc) · English: README.en.txt cùng thư mục.
 Hướng dẫn sử dụng đầy đủ: HUONG_DAN_SU_DUNG.vi.md (tiếng Việt) và USER_GUIDE.en.md (English), cùng thư mục.
 
-Đây là mẫu hướng dẫn cho lần đóng gói từ source nâng cấp v1.8.5 (đối chiếu source 14/12/2026).
-Chưa xác nhận một gói Portable mới; đối chiếu MANIFEST.json của gói thực nhận.
+Tài liệu vận hành bộ khởi chạy LAN Portable v1.8.5 (đối chiếu source 16/12/2026).
+Hỗ trợ cả gói All-in-One Clean Portable (scripts\build-clean-portable.ps1, dữ liệu sạch + IIS HTTPS 443 SNI)
+và gói có dữ liệu mẫu (seed\). Luôn đối chiếu MANIFEST.json của gói thực nhận.
 
 Mọi thứ nằm trong thư mục này: giao diện web, máy chủ FastAPI, PostgreSQL + pgvector (cơ sở dữ
 liệu, chỉ mục, vector), kho tài liệu gốc, Tesseract OCR tiếng Việt, Ollama và các model AI cục bộ.
@@ -28,18 +29,22 @@ YÊU CẦU MÁY CHẠY
     [4] khởi động máy chủ web/API qua HTTPS bắt buộc (TLS 1.2+, không hỗ trợ HTTP);
     [5] kiểm tra sẵn sàng qua HTTPS (web, API, model embedding và model sinh văn bản chạy offline);
     [6] in địa chỉ truy cập qua IP LAN, ví dụ  https://192.168.1.15:8800/
-  Lần chạy ĐẦU TIÊN mất thêm 1-3 phút: gói tự khởi tạo cơ sở dữ liệu riêng từ bản dữ liệu gốc
-  (thư mục seed\), rồi đối chiếu nội dung từng bảng với bản gốc trước khi dùng. Dữ liệu, vector
-  và chỉ mục được khôi phục nguyên trạng, KHÔNG nạp lại tài liệu, KHÔNG OCR lại, KHÔNG tạo lại
-  vector. Các lần sau khởi động trong vài chục giây.
+  Lần chạy ĐẦU TIÊN:
+    - Gói Clean Portable (không có seed\): tự khởi tạo DB sạch qua scripts\bootstrap_clean_portable.py
+      (31 migration, 31 danh mục chuẩn Việt Nam, 4 tài khoản lưu mật khẩu đầu ở secrets\first-login.txt,
+      3 hồ sơ Ollama cục bộ sẵn sàng và chỉ mục HNSW 1024 chiều).
+    - Gói có seed\: mất thêm 1-3 phút để khôi phục DB từ seed\ và đối chiếu từng bảng; dữ liệu, vector
+      và chỉ mục được giữ nguyên.
+  Các lần sau khởi động trong vài chục giây. Hỗ trợ chạy nền 24/7 qua tác vụ EvidenceRAG_Server
+  (Cai_Dat_Chay_Tu_Dong.bat) và IIS HTTPS 443 SNI (Tu_Dong_Cau_Hinh_IIS_DNS.bat -> https://tonghop.p11.bca).
   Chạy lại Start-Server.bat khi máy chủ đang chạy thì không tạo tiến trình thứ hai.
   Nếu có lỗi, cửa sổ ghi rõ thành phần nào thiếu hoặc lỗi; chi tiết ở  logs\launcher.log.
 
 2. NGƯỜI DÙNG TRONG LAN
-  Gửi địa chỉ https://<IP máy chủ>:8800/ cho người dùng; họ mở bằng trình duyệt.
-  Lần đầu máy trạm truy cập nếu dùng CA nội bộ tự tạo: cài tệp secrets\tls\evidence-local-ca.crt
-  (hoặc chạy tools\Trust-LAN-CA.bat với quyền Administrator trên máy trạm / triển khai qua GPO)
-  để trình duyệt tin cậy hoàn toàn không hiện cảnh báo chứng chỉ.
+  Gửi địa chỉ https://tonghop.p11.bca (nếu cấu hình IIS HTTPS 443) hoặc https://<IP máy chủ>:8800/ cho người dùng.
+  Lần đầu máy trạm truy cập nếu dùng CA nội bộ tự tạo: cài tệp secrets\tls\evidence-iis-ca.crt (qua IIS 443)
+  hoặc secrets\tls\evidence-local-ca.crt (cổng 8800), hoặc chạy tools\Trust-LAN-CA.bat với quyền Administrator
+  trên máy trạm / triển khai qua GPO để trình duyệt tin cậy hoàn toàn không hiện cảnh báo chứng chỉ.
   Tài khoản, vai trò, quyền theo danh mục (ACL) và nhật ký kiểm toán được giữ trong cơ sở dữ liệu của gói.
   Tài khoản demo: xem file Acount_Demo.md ở thư mục gốc nếu gói thử nghiệm có kèm; không sao chép mật khẩu vào tài liệu công khai.
   Đổi mật khẩu sau khi nhận (xem HUONG_DAN_SU_DUNG.vi.md, mục 0).
@@ -79,8 +84,8 @@ YÊU CẦU MÁY CHẠY
   Cách nhanh: chạy Stop-Server.bat, chép NGUYÊN thư mục sang máy mới (đổi ổ đĩa, thư mục, tên máy
   đều được: mọi đường dẫn là tương đối, địa chỉ IP dò lại mỗi lần chạy). Nếu PostgreSQL báo
   không tương thích thì dùng cách an toàn ở trên; Start-Server.bat không tự xóa hay ghi đè dữ liệu.
-  Hiện gói đã được kiểm thử chạy ở thư mục/ổ đĩa khác trên máy phát triển; việc chuyển sang máy
-  Windows vật lý khác CHƯA được kiểm chứng.
+  Gói All-in-One Clean Portable kèm IIS HTTPS 443 SNI đã được kiểm chứng thực tế trên máy chủ Windows Server
+  offline riêng biệt; khi chuyển máy mới cần chạy lại Tu_Dong_Cau_Hinh_IIS_DNS.bat (nếu dùng IIS).
 
 7. CẤU HÌNH  (config\evidence.env)
   Địa chỉ nghe, cổng web, cổng PostgreSQL/Ollama, chế độ AI, giới hạn. Sửa xong chạy Stop-Server.bat
@@ -108,5 +113,6 @@ YÊU CẦU MÁY CHẠY
 10. BẢO MẬT
   - Chỉ máy chủ web HTTPS lắng nghe LAN; PostgreSQL và Ollama chỉ nghe 127.0.0.1.
   - Bắt buộc HTTPS (TLS 1.2+) kèm HSTS; khóa riêng TLS và mật khẩu cơ sở dữ liệu lưu trong secrets\
-    (không chia sẻ thư mục secrets\; chỉ phát hành tệp công khai secrets\tls\evidence-local-ca.crt cho máy trạm).
+    (không chia sẻ thư mục secrets\; chỉ phát hành tệp CA công khai secrets\tls\evidence-iis-ca.crt
+    hoặc secrets\tls\evidence-local-ca.crt cho máy trạm).
   - Gói không chứa API key, token hay phiên đăng nhập.

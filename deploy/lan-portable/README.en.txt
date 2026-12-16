@@ -4,8 +4,9 @@ EVIDENCE RAG - PORTABLE LAN PACKAGE (WINDOWS, OFFLINE)
 Language / Ngon ngu: this is the English counterpart of README.txt (the Vietnamese original).
 Complete user guides: USER_GUIDE.en.md (English) and HUONG_DAN_SU_DUNG.vi.md (Vietnamese), same folder.
 
-This is a template for packaging the upgraded source v1.8.5 (synced against source 2026-12-14).
-A new Portable package has not been verified. Check the delivered MANIFEST.json.
+Operator guide for the LAN Portable launcher v1.8.5 (synced against source 2026-12-16).
+Supports both the All-in-One Clean Portable build (scripts\build-clean-portable.ps1, clean DB + IIS HTTPS 443 SNI)
+and pre-seeded (seed\) packages. Always verify the delivered MANIFEST.json.
 
 Everything is in this folder: the web interface, the FastAPI server, PostgreSQL + pgvector (database,
 indexes, vectors), the original document store, Tesseract OCR for Vietnamese, Ollama and the local AI
@@ -28,17 +29,22 @@ MACHINE REQUIREMENTS
     [4] starts the web/API server over mandatory HTTPS (TLS 1.2+, plaintext HTTP disabled);
     [5] checks readiness over HTTPS (web, API, embedding model and text-generation model working offline);
     [6] prints the access address through the LAN IP, for example  https://192.168.1.15:8800/
-  The FIRST run takes 1-3 more minutes: the package initialises its own database from the original
-  data copy (folder seed\), then compares the content of every table with the original before use.
-  Data, vectors and indexes are restored as they were: documents are NOT re-imported, NOT re-OCR'd,
-  vectors are NOT recreated. Later runs start in a few tens of seconds.
+  The FIRST run:
+    - Clean Portable (no seed\ folder): bootstraps a clean DB via scripts\bootstrap_clean_portable.py
+      (31 migrations, 31 standard Vietnamese categories, 4 starter accounts with initial password in
+      secrets\first-login.txt, 3 ready local Ollama profiles, and an active 1024-dim HNSW index).
+    - Pre-seeded (seed\) package: takes 1-3 extra minutes to restore from seed\ and compare every table;
+      documents, vectors and indexes are preserved intact.
+  Later runs start in a few tens of seconds. Supports 24/7 background execution via Scheduled Task
+  EvidenceRAG_Server (Cai_Dat_Chay_Tu_Dong.bat) and IIS HTTPS 443 SNI (Tu_Dong_Cau_Hinh_IIS_DNS.bat -> https://tonghop.p11.bca).
   Running Start-Server.bat again while the server is running does not create a second process.
   If there is an error, the window names the missing or failing component; details are in  logs\launcher.log.
 
 2. USERS ON THE LAN
-  Send the address https://<server IP>:8800/ to users; they open it in a browser.
-  When using the built-in local LAN CA, install secrets\tls\evidence-local-ca.crt once on client
-  machines (or run tools\Trust-LAN-CA.bat as Administrator / deploy via GPO) so browsers trust HTTPS cleanly.
+  Send https://tonghop.p11.bca (when using IIS HTTPS 443) or https://<server IP>:8800/ to users.
+  When using a built-in local CA, install secrets\tls\evidence-iis-ca.crt (IIS 443) or
+  secrets\tls\evidence-local-ca.crt (direct :8800) once on client machines (or run tools\Trust-LAN-CA.bat
+  as Administrator / deploy via GPO) so browsers trust HTTPS cleanly.
   Accounts, roles, per-category permissions (ACL) and the audit log are kept in the package database.
   Demo accounts: check Acount_Demo.md at the root if supplied with the test package.
   Do not copy passwords into public documentation. See USER_GUIDE.en.md, section 0.
@@ -79,8 +85,8 @@ MACHINE REQUIREMENTS
   The quick way: run Stop-Server.bat, copy the WHOLE folder to the new machine (changing drive, folder or
   machine name is fine: every path is relative and the IP address is detected on each run). If PostgreSQL
   reports incompatibility, use the safe way above; Start-Server.bat never deletes or overwrites data by itself.
-  So far the package has been tested running from a different folder/drive on the development machine;
-  moving to another physical Windows machine has NOT been verified.
+  The All-in-One Clean Portable package with IIS HTTPS 443 SNI has been verified on a separate offline
+  Windows Server; when moving to a new host, re-run Tu_Dong_Cau_Hinh_IIS_DNS.bat if using IIS.
 
 7. CONFIGURATION  (config\evidence.env)
   Bind address, web port, PostgreSQL/Ollama ports, local AI settings, limits. After editing, run Stop-Server.bat
@@ -109,5 +115,6 @@ MACHINE REQUIREMENTS
 10. SECURITY
   - Only the HTTPS web server listens on the LAN; PostgreSQL and Ollama listen on 127.0.0.1 only.
   - Mandatory HTTPS (TLS 1.2+) with HSTS; TLS private keys and the database password live in secrets\
-    (never share secrets\; distribute only the public CA file secrets\tls\evidence-local-ca.crt to clients).
+    (never share secrets\; distribute only the public CA file secrets\tls\evidence-iis-ca.crt or
+    secrets\tls\evidence-local-ca.crt to clients).
   - The package contains no API keys, tokens or login sessions.

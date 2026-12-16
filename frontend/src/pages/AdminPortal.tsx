@@ -1,5 +1,4 @@
 import { PermissionChanges } from "../components/PermissionChanges";
-import { WorkspaceHeading } from "../components/WorkspaceHeading";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   AlertTriangle,
@@ -106,7 +105,6 @@ interface AdminPortalProps {
   activeTab?: AdminTab;
   onTabChange?: (tab: AdminTab) => void;
   hideHeaderNav?: boolean;
-  pageTitle?: string;
 }
 
 const ALL_ROLES = ["USER", "CURATOR", "REVIEWER", "SYS_ADMIN", "AUDITOR"] as const;
@@ -205,7 +203,6 @@ export function AdminPortal({
   activeTab,
   onTabChange,
   hideHeaderNav = false,
-  pageTitle,
 }: AdminPortalProps) {
   const canCurate = currentUser.roles.includes("CURATOR");
   const canReview = currentUser.roles.includes("REVIEWER");
@@ -1239,10 +1236,10 @@ export function AdminPortal({
 
   return (
     <div className="admin-portal" aria-label="Cổng quản trị hệ thống">
-      {hideHeaderNav && pageTitle && tab !== "manage_documents" && (
-        <WorkspaceHeading title={pageTitle}>
-          {tab === "ai_audit" && !isSysAdmin && <span className="workspace-count">Chỉ xem</span>}
-        </WorkspaceHeading>
+      {hideHeaderNav && tab === "ai_audit" && !isSysAdmin && (
+        <div className="workspace-heading workspace-heading-end">
+          <span className="workspace-count">Chỉ xem</span>
+        </div>
       )}
       {!hideHeaderNav && (
         <header className="admin-header">

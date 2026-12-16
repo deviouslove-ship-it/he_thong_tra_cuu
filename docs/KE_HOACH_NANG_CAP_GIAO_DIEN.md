@@ -28,3 +28,8 @@ Mỗi phiên đăng nhập tách biệt bằng đăng xuất. Không ghi mật k
 ## Trạng thái ngày 15/12/2026
 
 Đã triển khai và đóng gói web trên máy thử nghiệm. Khung soạn nằm ở đáy cả trước và sau câu hỏi đầu tiên. Đã kiểm tra vòng đời phê duyệt và xóa mềm bằng một phiếu giả lập. Xem [biên bản nghiệm thu Chrome](KIEM_THU_GIAO_DIEN_CHROME_20261215.md) để biết các thao tác đã kiểm chứng, giới hạn dữ liệu thử và cách khôi phục.
+
+## Cập nhật ngày 16/12/2026
+
+- **Khử trùng lặp tiêu đề trang**: đưa tiêu đề trên thanh đầu trang (`topbar-page-crumb`) thành thẻ `<h1>` duy nhất cho mọi trang; xóa các hàng tiêu đề lặp lại trong thân trang (Hỏi đáp, Tìm kiếm, Tổng hợp & Báo cáo, So sánh, Rà soát mâu thuẫn, Cổng quản trị) và gỡ bỏ thành phần dư `WorkspaceHeading.tsx`, giữ thanh hành động gọn cho nút **Câu hỏi mới** khi có kết quả đang chọn và bổ sung kiểm thử tự động trong `App.test.tsx`.
+- **Rà soát hiển thị PC đa độ phân giải (`1024×768`, `1280×720`, `1366×768`, `1920×1080`)**: mở rộng thanh bên máy tính (`clamp(244px, 17.5vw, 266px)`) để 100% mục điều hướng và tiêu đề **Hệ thống tra cứu** nằm gọn 1 dòng không bị dấu `...`; sửa thanh gửi dính nền đặc (`z-index: 12`) và xếp 1 cột ở `<= 1.120 px` cho **Tổng hợp & Báo cáo**; đưa cột bộ lọc **Tìm kiếm văn bản** xuống dưới ở `<= 1.180 px` để ô tìm và nút **Tìm kiếm** luôn nằm trong vùng nhìn đầu tiên; sửa nhãn nhóm/bộ đếm danh mục (`Đã chọn 0/4`), độ rộng bộ lọc chọn văn bản và căn đáy nút trong lưới biểu mẫu quản trị. Đã nghiệm thu bằng ESLint (`0` cảnh báo), Vite build, Vitest và kiểm tra trực tiếp trên trình duyệt ở cả 4 kích thước màn hình.
