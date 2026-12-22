@@ -203,3 +203,27 @@ async def test_stored_symbol_number_ranks_first_even_when_absent_from_the_body(
     assert spaced and spaced[0]["document_number"] == "BC-TEST-15"
     hidden = await documents_for(outsider, "BC-TEST-15")
     assert all(item["document_number"] != "BC-TEST-15" for item in hidden)
+
+
+async def test_named_provision_is_filtered_before_paging(database: tuple[Any, Any]) -> None:
+    pool, connection = database
+    principal, category = uuid4(), uuid4()
+    await _insert_user(connection, principal, "reader-provision")
+    await connection.execute(
+        "INSERT INTO categories (id, name, code) VALUES ($1, 'Fixture', 'provision')", category,
+    )
+    await connection.execute(
+        "INSERT INTO category_acl (category_id, user_id) VALUES ($1, $2)", category, principal,
+    )
+    _, node = await _insert_document(
+        connection, category_id=category, document_number=ASKED, label="000042:dieu:138/khoan:3",
+    )
+    search = SearchService(pool, audit_enabled=False)
+    for target, match in [("khoản 3 Điều 138", True), ("khoản 3 Điều 13", False),
+                          ("khoản 2 Điều 138", False)]:
+        result = await search.search_documents(
+            principal_id=principal, raw_query=f"{ASKED} {target}", clause_page_size=1,
+        )
+        assert [str(c.node_id) for d in result.results for c in d.clauses] == (
+            [str(node)] if match else []
+        )

@@ -7,6 +7,12 @@ Grounded lookup, synthesis, regulation comparison, conflict review, and consiste
 
 This is the English counterpart of `README.md`. The Vietnamese file is the original.
 
+### Q&A and document lookup · 22 December 2026
+
+- Type a question and select **Tra cứu** or press **Ctrl + Enter**. Open **Bộ lọc** to change categories, document type, effective date or inclusion of expired documents. Submitting the question collapses the panel and keeps your choices.
+- To locate a specific clause, enter the document number and provision, for example `31/2024/QH15 khoản 3 Điều 138`. Check the lookup date and verification status on the evidence card before applying a rule.
+- [Q&A guide](docs/en/USER_ADMIN_AND_AI_GUIDE.md) · [Retrieval and effectivity checks](docs/search-v1-runbook.en.md)
+
 ### Web interface & packaging updated on 16 December 2026
 
 The browser tab and sidebar show **Hệ thống tra cứu**. The footer identifies release `1.8.5 (14/12/2026)`. Check `MANIFEST.json` for any separately distributed Portable archive.

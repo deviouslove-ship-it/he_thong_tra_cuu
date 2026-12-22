@@ -30,6 +30,7 @@ from uuid import UUID
 
 from ..audit import append_audit
 from ..audit_batch import AuditBatchWriter, AuditUnavailableError
+from ..effectivity.node_paths import parse_target_path
 from ..effectivity.store import (
     CLAUSE_LEVEL_WARNING,
     DOC_NOT_EXPIRED_SQL,
@@ -132,6 +133,16 @@ class SearchQuery:
         return self.phrase is not None
 
     @property
+    def article_paths(self) -> list[str]:
+        """Match the requested provision itself before ranking and paging."""
+        if self.is_phrase or not (self.document_number or self.short_document_number):
+            return []
+        return [
+            pattern
+            for pattern in parse_target_path(self.original) if "dieu:" in pattern
+        ]
+
+    @property
     def terms_text(self) -> str:
         return " ".join(self.terms)
 
@@ -219,6 +230,14 @@ def _quoted_phrase(raw: str) -> str | None:
         return None
     value = match.group(1).strip()
     return value or None
+
+
+def restrict_to_paths(base_sql: str) -> str:
+    # The page and exact-candidate queries both bind 17 common parameters.
+    return base_sql.replace(
+        NODE_FILTER, f"({NODE_FILTER}) AND n.path ~ ANY($18::text[])"
+                     " AND node_source_text_valid(n.id)"
+    )
 
 
 def parse_search_query(raw: str, mode: str = "auto") -> SearchQuery:
@@ -1051,6 +1070,10 @@ class SearchService:
             base_sql = _BASE_SQL.replace(
                 _EXPIRED_CLAUSE_FILTER, "" if include_expired else _CLAUSE_NOT_EXPIRED_SQL
             )
+            paths = parsed.article_paths if doc_number_filter else []
+            if paths:
+                base_sql = restrict_to_paths(base_sql)
+                window_params = (*window_params, paths)
             kind = "approximate" if approximate_only else "phrase" if parsed.is_phrase else "terms"
             rows = await self._fetch_rows(
                 connection, document_page_sql(base_sql, kind, candidate_limit), window_params,
@@ -1099,7 +1122,8 @@ class SearchService:
                 totals["clauses"] = self._count_cap
                 totals["capped"] = 1
             phrase_found = bool(rows[0]["phrase_found"])
-            if include_approximate_count and kind == "terms" and totals["clauses"] <= 200:
+            if (include_approximate_count and not paths
+                    and kind == "terms" and totals["clauses"] <= 200):
                 count = await connection.fetchrow(
                     self._approx_count_sql(include_expired=include_expired),
                     *params, doc_number_filter,

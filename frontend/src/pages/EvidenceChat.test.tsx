@@ -50,6 +50,7 @@ it("refreshes the default date across days but keeps a date the user chose", asy
     return Promise.resolve(baseRoutes(url) ?? new Response("{}", { status: 200 }));
   }));
   render(<EvidenceChat accessToken="fixture-token" />);
+  fireEvent.click(screen.getByRole("button", { name: "Bộ lọc" }));
   const date = await screen.findByLabelText("Ngày hiệu lực");
   expect(date).toHaveValue("2026-10-27");
   today.mockReturnValue("2026-10-28");
@@ -91,6 +92,7 @@ it("clears the previous account's category scope and manually chosen date", asyn
     return Promise.resolve(baseRoutes(url) ?? new Response("{}", { status: 200 }));
   }));
   const { rerender } = render(<EvidenceChat accessToken="account-one" />);
+  fireEvent.click(screen.getByRole("button", { name: "Bộ lọc" }));
   await screen.findByLabelText("Chọn danh mục");
   fireEvent.click(screen.getByLabelText("Chọn danh mục"));
   fireEvent.click(screen.getByLabelText("Danh mục A"));
@@ -115,6 +117,7 @@ it("unlocks controls when a session expires while refreshing preferences", async
     return Promise.resolve(known ?? new Response("{}", { status: 200 }));
   }));
   render(<EvidenceChat accessToken="fixture-token" />);
+  fireEvent.click(screen.getByRole("button", { name: "Bộ lọc" }));
   await screen.findByLabelText("Chọn danh mục");
   fireEvent.click(screen.getByLabelText("Chọn danh mục"));
   fireEvent.click(screen.getByLabelText("Danh mục A"));
@@ -396,6 +399,7 @@ it("only offers a category preference after a category is selected and displays 
   });
   vi.stubGlobal("fetch", fetcher);
   render(<EvidenceChat accessToken="fixture-token" />);
+  fireEvent.click(screen.getByRole("button", { name: "Bộ lọc" }));
   await screen.findByLabelText("Chọn danh mục");
   fireEvent.click(screen.getByText(/^Bộ nhớ phiên \(\d+\)$/));
   const setting = screen.getByRole("checkbox", { name: /Dùng phạm vi danh mục hiện tại/ });
@@ -426,6 +430,7 @@ it("uses a new turn when the scope changes before retry", async () => {
   fireEvent.change(screen.getByRole("textbox", { name: "Câu hỏi tra cứu" }), { target: { value: "Câu hỏi" } });
   fireEvent.click(screen.getByRole("button", { name: "Tra cứu" }));
   await screen.findByRole("button", { name: "Thử lại" });
+  fireEvent.click(screen.getByRole("button", { name: "Bộ lọc" }));
   fireEvent.change(screen.getByLabelText("Ngày hiệu lực"), { target: { value: "2026-01-15" } });
   fireEvent.click(screen.getByRole("button", { name: "Thử lại" }));
   await waitFor(() => expect(fetcher.mock.calls.filter(([url]) => String(url).endsWith("/turns"))).toHaveLength(2));

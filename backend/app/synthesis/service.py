@@ -376,7 +376,7 @@ class SynthesisService:
         documents = {view["document_id"] for view, _ in items}
         return focused.build_plan(
             focus, classified, rules=await self.retrieval.rules(),
-            relations=await self.retrieval.relations(principal_id, documents),
+            relations=await self.retrieval.relations(principal_id, documents, result_set.as_of),
             as_of=result_set.as_of,
             max_per_batch=max_per_batch, ocr_nodes=ocr_nodes,
         )

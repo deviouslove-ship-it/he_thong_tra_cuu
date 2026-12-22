@@ -5,6 +5,12 @@
 
 Nền tảng tổng hợp dữ liệu, đối chiếu quy định, rà soát mâu thuẫn và kiểm chứng tính thống nhất của văn bản bằng tiếng Việt, có căn cứ nguồn. Một backend FastAPI, một PostgreSQL và một kho tài liệu bất biến theo SHA-256 phục vụ hoàn toàn qua trình duyệt web gồm **User Portal** (hỏi đáp, tìm kiếm văn bản, so sánh văn bản, rà soát mâu thuẫn, tổng hợp & báo cáo) và **Admin Portal** (đã gỡ bỏ hoàn toàn bản desktop Windows Tauri). Mọi xử lý AI đều chạy **cục bộ / mạng nội bộ LAN (`LOCAL`)**; triển khai mạng LAN **bắt buộc HTTPS (TLS 1.2+)**.
 
+### Hỏi đáp và tra cứu · 22/12/2026
+
+- Nhập câu hỏi và chọn **Tra cứu** hoặc nhấn **Ctrl + Enter**. Mở **Bộ lọc** để đổi danh mục, loại văn bản, ngày hiệu lực và phạm vi văn bản hết hiệu lực. Khi gửi câu hỏi, bảng thu lại và giữ các lựa chọn.
+- Có thể tra thẳng tới khoản bằng số hiệu, ví dụ `31/2024/QH15 khoản 3 Điều 138`. Kiểm tra ngày tra cứu và trạng thái xác minh trên thẻ căn cứ trước khi áp dụng.
+- [Hướng dẫn hỏi đáp](docs/HUONG_DAN_SU_DUNG_VA_CAU_HINH_AI.md) · [Kiểm tra truy xuất và hiệu lực](docs/search-v1-runbook.md)
+
 ### Giao diện & triển khai cập nhật ngày 16/12/2026
 
 Tên trên tab trình duyệt và thanh bên là **Hệ thống tra cứu**. Chân trang hiển thị phiên bản `1.8.5 (14/12/2026)`. Với gói Portable phân phối riêng, kiểm tra phiên bản và thành phần trong `MANIFEST.json`.

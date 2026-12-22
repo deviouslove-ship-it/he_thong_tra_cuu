@@ -14,10 +14,13 @@ from __future__ import annotations
 import re
 import time
 from dataclasses import dataclass
+from datetime import date
 from typing import Any
 from uuid import UUID
 
+from ..effectivity.node_paths import parse_target_path
 from ..schemas import DocumentRelation, EvidenceRef, Scope, ScopeMode
+from ..synthesis.land_use import LandUseQuestion
 from ..workflow.chat_answer import Composition, Rule, compose
 from .authorized_search import ALLOWED_DOCUMENTS_SQL
 from .comprehensive import (
@@ -83,7 +86,8 @@ class ChatRetrieval:
     async def run(
         self, *, principal_id: UUID, scope: Scope, question: str,
     ) -> ChatRetrievalResult:
-        query = question.strip()
+        land = LandUseQuestion.parse(question)
+        query = land.keywords if land else question.strip()
         if len(query) > MAX_QUERY_CHARS or len(_TOKEN_RE.findall(query)) > MAX_TERMS:
             query = keyword_query(question)
         result = await self.comprehensive.run(principal_id, ComprehensiveRequest(
@@ -92,7 +96,7 @@ class ChatRetrieval:
             if scope.scope_mode == ScopeMode.SELECTED else None,
             doc_types=list(scope.document_types) or None,
             as_of_date=scope.as_of_date, display="default", rerank=self.rerank_enabled,
-            semantic_query=question, terms_query=question,
+            semantic_query=question, terms_query=query if land else question,
             classification_levels=tuple(getattr(scope, "classification_levels", ()) or ()),
             include_expired=bool(getattr(scope, "include_expired", False)),
         ))
@@ -107,16 +111,20 @@ class ChatRetrieval:
         counts: dict[str, int] = {}
         for item in relevant:
             counts[item.document_id] = counts.get(item.document_id, 0) + 1
-        selected = self._select(relevant)
+        # Date ranges and the qualifying article heading can rank far apart.
+        selected = relevant[:120] if land else self._select(relevant)
         rows = await self.comprehensive.hydrate(principal_id, result, selected)
         items = [self.comprehensive.item_view(result, item, rows[item.node_id], position)
                  for position, item in enumerate(selected, start=1) if item.node_id in rows]
+        if land:
+            for view in items:
+                view["parent_id"] = str(rows[view["node_id"]]["parent_id"])
         composition = compose(
             question=question, phrases=result.summary.get("understood", {}).get("phrases", []),
             items=items, rules=await self.rules(), as_of=result.as_of,
             result_set_id=result.id,
             verified_relations=await self.relations(
-                principal_id, {item["document_id"] for item in items}),
+                principal_id, {item["document_id"] for item in items}, result.as_of),
             max_documents=self.max_documents, max_clauses=self.max_clauses,
             weak_count=weak,
             documents_in_scope=result.summary.get("scope", {}).get("documents_in_scope"),
@@ -153,6 +161,13 @@ class ChatRetrieval:
             rows = {row["node_id"]: row for row in await connection.fetch(
                 _HYDRATE_SQL, [item.node_id for item in evidence], versions)}
             weights = await unit_weights(connection, versions, terms) if not terms.empty else {}
+        # A point cites its parent clause in its label. If the clause itself
+        # was retrieved, do not let one of its points stand in for that clause.
+        paths = parse_target_path(question)
+        if len(paths) == 1 and "/khoan:" in paths[0]:
+            exact = {key for key, row in rows.items() if re.search(paths[0], row["path"] or "")}
+            if exact & direct_nodes:
+                evidence = [ref for ref in evidence if str(ref.node_id) in exact]
         plan = word_plan(terms, weights)
         items: list[dict[str, Any]] = []
         for position, ref in enumerate(evidence, start=1):
@@ -216,7 +231,7 @@ class ChatRetrieval:
         composition = compose(
             question=question, phrases=terms.phrases, items=items, rules=await self.rules(),
             as_of=as_of, verified_relations=await self.relations(
-                principal_id, {item["document_id"] for item in items}),
+                principal_id, {item["document_id"] for item in items}, as_of),
             max_documents=self.max_documents, max_clauses=self.max_clauses,
         )
         return ChatRetrievalResult(composition, None, terms.phrases)
@@ -241,7 +256,7 @@ class ChatRetrieval:
         return rules
 
     async def relations(
-        self, principal_id: UUID, document_ids: set[str],
+        self, principal_id: UUID, document_ids: set[str], as_of: date,
     ) -> dict[str, list[DocumentRelation]]:
         """Approved (reviewed) document-level relations only; proposals are not shown."""
 
@@ -262,12 +277,15 @@ class ChatRetrieval:
                        JOIN allowed td_allowed ON td_allowed.document_id = a.target_document_id
                        JOIN documents td ON td.id = td_allowed.document_id
                        WHERE a.review_status = 'approved' AND a.superseded_by IS NULL
+                         AND a.valid_from <= $2 AND (a.valid_to IS NULL OR $2 < a.valid_to)
+                         AND (a.action NOT IN ('replace', 'suspend', 'repeal')
+                              OR (a.condition_text IS NULL AND a.target_path IS NULL))
                          AND (a.scope = 'document'
                               OR a.action IN ('modify', 'repeal_partial'))
                          AND (a.source_document_id = ANY($1::uuid[])
                               OR a.target_document_id = ANY($1::uuid[]))
                        LIMIT 200""",
-                    [UUID(item) for item in document_ids],
+                    [UUID(item) for item in document_ids], as_of,
                 )
         except Exception:
             return {}

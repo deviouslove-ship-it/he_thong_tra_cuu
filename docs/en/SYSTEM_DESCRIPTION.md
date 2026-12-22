@@ -2,7 +2,7 @@
 
 **Language / Ngôn ngữ:** [Tiếng Việt](../TAI_LIEU_MO_TA_HE_THONG.md) · English
 
-This document covers the `1.8.5` codebase (interface and deployment reviewed on 2026-12-16). The app uses local or LAN AI, a browser interface and migrations `0001` through `0031`. Deployment contents and data may differ. See the [user guide](USER_ADMIN_AND_AI_GUIDE.md) and [QA evidence in Vietnamese](../KET_QUA_TRUY_VAN_VA_CAN_CU_20261214.md).
+This document covers the `1.8.5` codebase (Q&A and retrieval updated on 2026-12-22, deployment reviewed on 2026-12-16). The app uses local or LAN AI, a browser interface and migrations `0001` through `0031`. Deployment contents and data may differ. See the [user guide](USER_ADMIN_AND_AI_GUIDE.md) and [QA evidence in Vietnamese](../KET_QUA_TRUY_VAN_VA_CAN_CU_20261214.md).
 
 ## Contents
 
@@ -100,6 +100,8 @@ Suspending lookup and soft deletion keep the source file, vectors, categories an
 
 ### Grounded Q&A
 
+**Updated 22 December 2026.** The question and send button share a row. The **Bộ lọc** panel collapses on submit while preserving the scope and date sent to the API.
+
 1. A USER sends a question from the interface; the API authenticates, determines the permitted scope and analyses any phrase, document number or Article mentioned.
 2. The backend retrieves candidates from the approved store, filters by permission and effectivity, checks sources and selects evidence. Results stream over SSE; the interface has stop/retry and manages session content in RAM.
 3. A structured answer is built from metadata and evidence, with a document card, Article/Clause/Point (or Section/Part for administrative documents), excerpt and effectivity status. Unverified-effectivity warnings apply strictly to the **11 statutory document types** (`constitution`, `code`, `law`, `ordinance`, `decree_law`, `order`, `joint_resolution`, `decree`, `circular`, `joint_circular`, `decision`); `resolution`, `directive`, `consolidated`, and all administrative/Party document types omit unverified-effectivity warnings while still warning if explicitly marked `REPEALED`/`REPLACED`/`SUSPENDED`. Single-document overview questions summarize the main Article/Section headings (filtering out dotted form templates). Provisions that merely mention the topic are distinguished from direct provisions. A question about a penalty, deadline or other strict matter with no suitable clause returns "not found" instead of a guess. Before labeling an excerpt, `synthesis/evidence_check.py` checks the subject and the requested aspect in local context. For percentages it checks the clause containing the figure. `workflow/chat_answer.py` separates direct and related excerpts. The “Trích đoạn đang áp dụng” label also requires appropriate effectivity and verification. Retrieval rank alone cannot establish legal status.
@@ -107,6 +109,10 @@ Suspending lookup and soft deletion keep the source file, vectors, categories an
 5. **Request one page's text**: the USER selects the intended document and asks, for example, “Cho tôi nội dung text trang 17”. This means PDF page 17; a printed page number needs a verified mapping. The API checks ACL, source revision and page bounds. Stored extracted/reviewed text is returned directly; if unavailable or the user asks to reread the image, the backend renders only that page and a worker calls the local OCR stage. The interface shows progress, allows cancellation, copying and opening the original page, and preserves warnings or unreadable regions. AI image output is unverified and expires after one hour; it is not approved evidence.
 
 The Admin OCR AI flow is separate from USER page reading. A CURATOR opens a draft version, chooses **Đọc lại trang này bằng OCR AI**, compares the image, existing text and proposal, edits if needed, then applies it as a new draft with an audit record. A different REVIEWER must still check the page and approve it. The source PDF is never overwritten.
+
+**Evidence selection.** When a query names a document and provision, search matches the structural path before pagination. If Q&A retrieves the requested clause, it prefers that clause over a subordinate point. Before assigning direct evidence, Q&A checks each provision’s status and whether approved relations apply on the lookup date. Future, suspended, repealed or replaced provisions can appear only for context.
+
+**Interpretation limits.** The `direct` label describes relevance. Effectivity and verification are separate checks. For supported questions about when a household without land papers started using land, the system combines the parent article’s conditions with the dates in the clause. A year containing a cutoff requires a more precise date. Applications already received require a separate check of transitional provisions. Timing alone cannot establish eligibility for a certificate.
 
 ### Document search
 

@@ -1100,3 +1100,73 @@ def test_effectivity_question_prioritizes_effectivity_and_replacement_article() 
 
 
 
+
+
+def test_future_and_suspended_clauses_do_not_displace_applicable_sibling() -> None:
+    doc = str(uuid4())
+    items = []
+    for rank, status in enumerate(("not_yet_effective", "suspended", "active"), 1):
+        item = _item(doc, f"Điều {rank}", f"Mức phụ cấp là {rank} triệu đồng.", rank=rank)
+        item["effectivity"] = {"level": "node", "status": status}
+        items.append(item)
+    result = compose(question="Mức phụ cấp?", phrases=["phụ cấp"], items=items,
+                     rules=[], as_of=AS_OF)
+    assert [c.label for c in result.documents[0].clauses if c.tier == "direct"] == ["Điều 3"]
+    assert result.answer and "3 triệu" in result.answer.summary
+    future = compose(question="Mức phụ cấp?", phrases=[], items=items[:1], rules=[], as_of=AS_OF)
+    assert future.answer and future.answer.outcome == "related_only"
+    assert future.documents[0].clauses[0].tier == "related"
+
+
+def test_land_use_time_depends_on_heading_period_and_effectivity() -> None:
+    old, new = str(uuid4()), str(uuid4())
+    heading = "Cấp Giấy chứng nhận cho hộ gia đình sử dụng đất không có giấy tờ"
+    a = _item(old, "Điều 101", heading, node_type="article")
+    b = _item(new, "Điều 138", heading, node_type="article")
+    other = _item(new, "Điều 96", "Bồi thường về đất nông nghiệp", node_type="article")
+
+    def clause(parent: dict, label: str, period: str) -> dict:
+        item = _item(parent["document_id"], label,
+                     f"Hộ gia đình sử dụng đất {period}, không có tranh chấp "
+                     "thì được cấp Giấy chứng nhận quyền sử dụng đất.", tier="related")
+        return {**item, "parent_id": parent["node_id"]}
+
+    cutoff = "trước ngày 01 tháng 7 năm 2004"
+    items = [other, clause(other, "Khoản 3 Điều 96", cutoff),
+             a, clause(a, "Khoản 2 Điều 101", cutoff), b,
+             clause(b, "Khoản 1 Điều 138", "trước ngày 18 tháng 12 năm 1980"),
+             clause(b, "Khoản 3 Điều 138",
+                    "từ ngày 15 tháng 10 năm 1993 đến trước ngày 01 tháng 7 năm 2014")]
+    question = ("Hộ gia đình sử dụng đất ổn định từ năm 2008, không có giấy tờ, "
+                "không vi phạm, không tranh chấp. Chỉ xét mốc thời gian sử dụng đất "
+                "để cấp giấy chứng nhận lần đầu?")
+    for day, old_status, new_status, label, expected in [
+        (date(2024, 7, 31), "active", "not_yet_effective", "Khoản 2 Điều 101", "nằm ngoài"),
+        (date(2024, 8, 1), "replaced", "unknown", "Khoản 3 Điều 138", "nằm trong"),
+    ]:
+        for item in items:
+            item["effectivity"] = {
+                "status": old_status if item["document_id"] == old else new_status,
+            }
+        result = compose(question=question, phrases=[], items=items, rules=[], as_of=day)
+        assert result.answer and result.answer.outcome == "direct"
+        assert label in result.answer.summary and expected in result.answer.summary
+        direct = [c.label for d in result.documents for c in d.clauses if c.tier == "direct"]
+        assert direct == [label]
+        assert "chưa xác minh" in result.answer.summary
+        assert all("Điều 96" not in e.label for e in result.evidence)
+
+
+def test_pending_land_application_requires_transitional_evidence() -> None:
+    doc = str(uuid4())
+    question = ("Hồ sơ cấp giấy chứng nhận quyền sử dụng đất đã được tiếp nhận "
+                "trước ngày luật có hiệu lực thì xử lý thế nào?")
+    ordinary = _item(doc, "Điều 9", "Cấp giấy chứng nhận quyền sử dụng đất theo thời điểm.")
+    transition = _item(doc, "Khoản 2 Điều 256",
+                       "Hồ sơ cấp Giấy chứng nhận quyền sử dụng đất đã được tiếp nhận "
+                       "nhưng chưa cấp khi luật có hiệu lực thì tiếp tục giải quyết.")
+    result = compose(question=question, phrases=[], items=[ordinary, transition],
+                     rules=[], as_of=AS_OF)
+    assert result.answer and "chuyển tiếp" in result.answer.summary
+    assert [e.label for e in result.evidence] == ["Khoản 2 Điều 256"]
+    assert result.evidence[0].quote_exact == transition["quote_exact"]

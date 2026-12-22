@@ -2,7 +2,7 @@
 
 **Ngôn ngữ / Language:** Tiếng Việt · [English](en/SYSTEM_DESCRIPTION.md)
 
-Tài liệu mô tả mã nguồn phiên bản `1.8.5` (đối chiếu giao diện và triển khai ngày 16/12/2026). Hệ thống dùng AI cục bộ hoặc trong LAN, giao diện web và các migration từ `0001` đến `0031`. Phiên bản và dữ liệu của một gói triển khai có thể khác. Xem [hướng dẫn sử dụng](HUONG_DAN_SU_DUNG_VA_CAU_HINH_AI.md) và [kết quả kiểm thử](KET_QUA_TRUY_VAN_VA_CAN_CU_20261214.md).
+Tài liệu mô tả mã nguồn phiên bản `1.8.5` (cập nhật hỏi đáp và truy xuất ngày 22/12/2026, đối chiếu triển khai ngày 16/12/2026). Hệ thống dùng AI cục bộ hoặc trong LAN, giao diện web và các migration từ `0001` đến `0031`. Phiên bản và dữ liệu của một gói triển khai có thể khác. Xem [hướng dẫn sử dụng](HUONG_DAN_SU_DUNG_VA_CAU_HINH_AI.md) và [kết quả kiểm thử](KET_QUA_TRUY_VAN_VA_CAN_CU_20261214.md).
 
 ## Mục lục
 
@@ -123,6 +123,8 @@ embedding tiếp tục do luồng Model Registry hiện có quản lý.
 
 ### Hỏi đáp có căn cứ
 
+**Cập nhật 22/12/2026.** Ô nhập và nút gửi nằm cùng hàng. Bảng **Bộ lọc** thu gọn khi gửi câu hỏi. Việc thu gọn giữ nguyên phạm vi và ngày được gửi tới API.
+
 1. USER gửi câu hỏi từ giao diện; API xác thực, xác định phạm vi được phép và phân tích cụm từ, số hiệu hoặc Điều được nêu.
 2. Backend truy xuất ứng viên trong kho đã duyệt, lọc quyền và hiệu lực, kiểm nguồn và chọn căn cứ. Kết quả trả qua luồng SSE; giao diện có dừng/thử lại và quản lý nội dung phiên trong RAM.
 3. Câu trả lời có cấu trúc được dựng từ metadata và căn cứ, kèm thẻ văn bản, Điều/Khoản/Điểm (hoặc Mục/Phần với văn bản hành chính), đoạn trích và tình trạng hiệu lực. Cảnh báo *"hiệu lực chưa được xác minh"* chỉ áp dụng cho **11 loại văn bản quy phạm** (`constitution`, `code`, `law`, `ordinance`, `decree_law`, `order`, `joint_resolution`, `decree`, `circular`, `joint_circular`, `decision`); các loại còn lại (gồm `Nghị quyết`, `Chỉ thị`, `Văn bản hợp nhất` và toàn bộ nhóm hành chính/Đảng/nội bộ) không bật cảnh báo chưa xác minh hiệu lực, nhưng vẫn cảnh báo nếu bị đánh dấu tường minh là đã bãi bỏ/thay thế/tạm ngưng. Với câu hỏi tổng quan trên một văn bản duy nhất, câu trả lời liệt kê danh mục các Điều/Mục chính (lọc bỏ tiêu đề dòng chấm biểu mẫu). Trường hợp chỉ nhắc đến chủ đề được phân biệt với điều khoản trực tiếp. Câu hỏi đòi hỏi mức phạt, thời hạn hoặc vấn đề chặt mà không có khoản phù hợp trả “chưa tìm thấy”, không suy đoán. Trước khi ghi nhãn, `synthesis/evidence_check.py` kiểm tra chủ thể và nội dung được hỏi trong ngữ cảnh gần. Với tỷ lệ, kiểm tra mệnh đề chứa số để tránh ghép tỷ lệ của câu khác. `workflow/chat_answer.py` tách “Trích đoạn trực tiếp” khỏi “Trích đoạn liên quan”. Nhãn “Trích đoạn đang áp dụng” còn cần điều kiện hiệu lực và xác minh. Điểm truy xuất cao không tự xác nhận hiệu lực.
@@ -130,6 +132,10 @@ embedding tiếp tục do luồng Model Registry hiện có quản lý.
 5. **Yêu cầu chữ của một trang**: USER chọn đúng văn bản và nhập yêu cầu như “Cho tôi nội dung text trang 17”. Mặc định đây là trang PDF thứ 17; nếu nói số trang in cần xác định ánh xạ. API kiểm ACL, revision và giới hạn trang. Chữ trang đã trích xuất/duyệt được trả trực tiếp; nếu không có chữ dùng được hoặc người dùng nói “đọc lại từ ảnh”, backend render trang được chọn, rồi worker gọi stage OCR local. Giao diện cho biết đang xử lý, cho hủy, sao chép chữ, giữ cảnh báo/vùng không đọc rõ và mở trang gốc. Kết quả ảnh AI là nội dung chưa đối chiếu, hết hạn sau một giờ, không được coi là căn cứ đã duyệt.
 
 Luồng quản trị OCR AI tách khỏi yêu cầu đọc của USER. CURATOR mở chi tiết bản nháp, chọn trang **Đọc lại trang này bằng OCR AI**, xem ảnh/chữ hiện tại/đề xuất và sửa nội dung trước khi áp dụng. Việc áp dụng tạo bản nháp hiệu chỉnh mới và audit; REVIEWER khác vẫn phải rà từng trang và duyệt. Source PDF không bị ghi đè.
+
+**Cách chọn căn cứ.** Khi người dùng chỉ rõ số hiệu và điều khoản, hệ thống đối chiếu đường dẫn cấu trúc trước khi phân trang. Trong hỏi đáp, nếu lấy được đúng khoản, hệ thống ưu tiên khoản đó thay vì một điểm con. Trước khi đưa vào nhóm trả lời trực tiếp, hệ thống kiểm tra trạng thái từng điều khoản và khoảng áp dụng của quan hệ đã duyệt tại ngày tra cứu. Căn cứ chưa có hiệu lực, tạm ngưng, đã bị bãi bỏ hoặc thay thế chỉ có thể xuất hiện để đối chiếu.
+
+**Giới hạn diễn giải.** Nhãn `direct` mô tả mức độ liên quan của đoạn trích. Trạng thái hiệu lực và mức xác minh được kiểm tra riêng. Với một số câu hỏi về thời điểm sử dụng đất của hộ gia đình không có giấy tờ, hệ thống kết hợp điều kiện ở điều cha với mốc ngày tại khoản. Khi năm sử dụng đất chứa ngày chuyển mốc, cần biết ngày cụ thể. Hồ sơ đã tiếp nhận cần đối chiếu quy định chuyển tiếp. Chỉ xét mốc thời gian chưa đủ để kết luận được cấp giấy.
 
 ### Tìm kiếm văn bản
 

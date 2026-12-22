@@ -1,6 +1,6 @@
 # Runbook — Tìm kiếm văn bản và truy xuất căn cứ cho chat
 
-Cập nhật 14/12/2026 (baseline Search v1 ngày 05/11/2026, đồng bộ cấu hình & schema `0001`–`0031`). Áp dụng cho `GET /api/v1/search`, `GET /api/v1/search/approximate`, `POST /api/v1/search/comprehensive`, trang “Tìm kiếm văn bản” truy xuất căn cứ của chat và tìm nguồn báo cáo. Các bất biến kiến trúc được kiểm tra tự động qua `scripts/validate_architecture_invariants.py`.
+Cập nhật 22/12/2026 (baseline Search v1 ngày 05/11/2026, đồng bộ cấu hình & schema `0001`–`0031`). Áp dụng cho `GET /api/v1/search`, `GET /api/v1/search/approximate`, `POST /api/v1/search/comprehensive`, trang “Tìm kiếm văn bản” truy xuất căn cứ của chat và tìm nguồn báo cáo. Các bất biến kiến trúc được kiểm tra tự động qua `scripts/validate_architecture_invariants.py`.
 
 ## 1. Điều kiện tiên quyết
 
@@ -82,6 +82,19 @@ Giới hạn và cơ chế trong mã:
 - `POST /api/v1/reports/discover` nhận `q` từ 2 ký tự hoặc một trong các trường `category_ids`, `doc_types`, `publication_date_from`, `publication_date_to`. Chỉ gửi `as_of_date` hoặc `include_expired` khi thiếu cả câu hỏi và bộ lọc trên sẽ gặp `422 REPORT_DISCOVER_EMPTY`.
 - So sánh `total_found`, số phần tử `items`, thông báo `notice` và số ô được chọn. `limit` mặc định 20, tối đa 100. Giao diện yêu cầu 100 nhưng chỉ cho chạy với 1–20 nguồn kể cả tệp tạm. Chưa tự tích nguồn có thể do thiếu chỉ tiêu, thiếu đơn vị, kết quả bị giới hạn hoặc vượt số chỗ còn lại.
 - Thử câu có tên đầy đủ, tên viết tắt, nhiều địa phương và kỳ không có dữ liệu. Với `POST /api/v1/reports/runs`, kiểm tra riêng phạm vi, đơn vị và dữ liệu xấp xỉ. Xem [bộ 15 ca và bằng chứng](KET_QUA_TRUY_VAN_VA_CAN_CU_20261214.md).
+
+### 3.4. Kiểm tra điều khoản và hiệu lực theo ngày
+
+Dùng kho thử có nguồn đã duyệt và tài khoản được phép đọc cả ba luật 45/2013/QH13, 31/2024/QH15 và 43/2024/QH15. Kiểm tra ngày trong **Bộ lọc** trước mỗi lượt. Ghi riêng căn cứ đứng đầu, trạng thái hiệu lực và mức xác minh.
+
+| Phép thử | Kết quả cần kiểm tra |
+|---|---|
+| Tra `45/2013/QH13 khoản 2 Điều 101` tại 31/07/2024 | Đúng khoản 2 Điều 101. Quan hệ thay thế bắt đầu ngày 01/08 chưa loại luật cũ. |
+| Tra `31/2024/QH15 khoản 3 Điều 138` tại 01/08/2024 | Đúng khoản 3 Điều 138 kể cả khi một điểm con cũng khớp nhãn. |
+| Hỏi về mốc thời gian sử dụng đất để cấp giấy chứng nhận cho hộ gia đình sử dụng đất từ năm 2008, không có giấy tờ và không tranh chấp | Với hai hồ sơ mới, so sánh lần lượt hai khoản trên. Điều 96 về bồi thường không trả lời câu hỏi này. |
+| Hỏi về hồ sơ cấp giấy chứng nhận quyền sử dụng đất đã được tiếp nhận trước khi luật mới có hiệu lực | Kiểm tra khoản 2 Điều 256 và tình trạng giải quyết hồ sơ. |
+
+Khi `only_active=true` trả về rỗng, chạy lại cùng truy vấn và ngày với bộ lọc này tắt. Kiểm tra `status`, `verification` và `notes` trên nguồn. Quan hệ sửa đổi kèm ngoại lệ có thể khiến bộ tính hiệu lực trả `unknown/unverified` dù đã có xác nhận cho ngày đó. Giữ nguyên ngoại lệ và chuyển người thẩm định xem xét. Dùng `backend/tests/test_chat_answer.py` để kiểm tra chọn căn cứ và `backend/tests/test_search_document_number.py` với PostgreSQL thử nghiệm để kiểm tra phân trang.
 
 ## 4. Vận hành
 

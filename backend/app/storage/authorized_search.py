@@ -18,6 +18,7 @@ from typing import Any, Protocol
 from uuid import UUID
 
 from ..auth_acl.classification import normalize_classification
+from ..effectivity.node_paths import parse_target_path
 from ..effectivity.store import (
     DOC_NOT_EXPIRED_SQL,
     EFFECTIVE_STATUS_LATERAL,
@@ -396,12 +397,13 @@ _DOC_NUMBER_KEY = number_key_sql("d.document_number")
 # the legacy label channel run only when the precise channels found fewer
 # candidates than requested.  Expensive work (tsvector, ranking, span checks)
 # is done on the bounded candidate set only.  ``$8`` matches the raw label with
-# explicit case classes, so no per-label lower-casing is needed for it.
+# explicit case classes or the structural path for a specific clause or point.
 @lru_cache(maxsize=2)
 def _chat_search_sql(builtin_unicode: bool) -> str:
     def lower(expression: str) -> str:
         return vi_lower_sql(expression, builtin_unicode=builtin_unicode)
 
+    provision = "($8::text <> '' AND (n.path ~ $8 OR COALESCE(n.label_original ~ $8, FALSE)))"
     return f"""
 WITH number_docs AS MATERIALIZED (
     SELECT dv.id AS version_id
@@ -421,7 +423,7 @@ WITH number_docs AS MATERIALIZED (
      FROM document_nodes n
      WHERE n.document_version_id IN (SELECT version_id FROM number_docs)
        AND n.review_status = 'approved'
-     ORDER BY ($8::text <> '' AND COALESCE(n.label_original ~ $8::text, FALSE)) DESC,
+     ORDER BY {provision} DESC,
               n.page_start NULLS LAST, n.id
      LIMIT $9)
     UNION ALL
@@ -445,7 +447,7 @@ WITH number_docs AS MATERIALIZED (
      FROM document_nodes n
      WHERE $8::text <> '' AND NOT EXISTS (SELECT 1 FROM number_docs)
        AND n.document_version_id = ANY($1::uuid[]) AND n.review_status = 'approved'
-       AND n.label_original IS NOT NULL AND n.label_original ~ $8::text
+       AND {provision}
      LIMIT $9)
 ), primary_count AS (
     SELECT count(DISTINCT id) AS found FROM primary_ids
@@ -485,7 +487,7 @@ WITH number_docs AS MATERIALIZED (
         dv.original_file_sha256,
         COALESCE(eff.status, 'unknown') AS amendment_state,
         ($7::text <> '' AND {_DOC_NUMBER_KEY} = $7::text) AS number_match,
-        ($8::text <> '' AND COALESCE(n.label_original ~ $8::text, FALSE)) AS article_match,
+        {provision} AS article_match,
         ($3::text <> '' AND (
             lex.exact @@ plainto_tsquery('simple'::regconfig, $3::text)
             OR lex.folded @@ plainto_tsquery('simple'::regconfig, $4::text)
@@ -666,6 +668,10 @@ class PostgresAuthorizedNodeSearch:
             if article_number
             else ""
         )
+        if parsed.is_unique_local_reference and parsed.references[0].clause:
+            targets = parse_target_path(query)
+            if len(targets) == 1:
+                article_pattern = targets[0]
         keywords = _extract_search_keywords(
             query, strip_references=bool(number_key or article_pattern)
         )

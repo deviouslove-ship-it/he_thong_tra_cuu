@@ -121,7 +121,9 @@ class EvidenceCheck:
             context = f"{title} {issuer} {context}"
         subjects = [
             fold_text(s).split() for s in self.focus.subject
-            if len(s.split()) >= 2 and fold_text(s) not in _TYPE_LABELS and fold_text(s) not in {
+            if len(s.split()) >= 2
+            and not (self.plan.number and fold_text(s) == "quy dinh gi")
+            and fold_text(s) not in _TYPE_LABELS and fold_text(s) not in {
                 "van ban moi nhat", "van ban", "bao cao", "de cap", "luat so",
                 "van ban so", "van ban gan day nhat",
             }

@@ -39,6 +39,7 @@ from ..schemas import (
 from ..storage.query_intent import extract_query_intent
 from ..storage.relevance import strip_distribution_footer
 from ..synthesis.evidence_check import EvidenceCheck
+from ..synthesis.land_use import LandUseQuestion
 from ..vietnamese_nlp.unicode_norm import canonical_document_number, fold_text
 
 # Leading words of a stored title that only repeat the document type ("Thông Tư Quy định…").
@@ -118,7 +119,7 @@ def _phrase_coverage(
     for raw_phrase in phrases:
         clean_phrase = " ".join((raw_phrase or "").split())
         folded_phrase = _folded_words(clean_phrase)
-        if not folded_phrase or folded_phrase in seen_folded:
+        if not folded_phrase or folded_phrase == "quy dinh gi" or folded_phrase in seen_folded:
             continue
         seen_folded.add(folded_phrase)
         if f" {folded_phrase} " in padded_text:
@@ -139,16 +140,6 @@ _REPEAL_LEAD_RE = re.compile(
 )
 _EFFECTIVITY_QUESTION_RE = re.compile(
     r"\b(?:hiệu\s+lực|bãi\s+bỏ|thay\s+thế|hết\s+hiệu\s+lực)\b",
-    re.IGNORECASE,
-)
-_CURRENT_QUESTION_RE = re.compile(
-    r"\b(?:hiện\s+đang|hiện\s+nay|hiện\s+hành|đang\s+áp\s+dụng|đang\s+có\s+hiệu\s+lực|"
-    r"đang\s+thực\s+hiện|mới\s+nhất)\b",
-    re.IGNORECASE,
-)
-_HISTORICAL_QUESTION_RE = re.compile(
-    r"\b(?:trước\s+đây|trước\s+ngày|đã\s+bị\s+bãi\s+bỏ|đã\s+bị\s+thay\s+thế|"
-    r"đã\s+hết\s+hiệu\s+lực|quy\s+định\s+cũ|văn\s+bản\s+cũ|lịch\s+sử)\b",
     re.IGNORECASE,
 )
 _TERMINAL_STATUSES = frozenset({
@@ -559,6 +550,13 @@ def _table_supports_scope(
     return False
 
 
+def _inapplicable(item: dict[str, Any]) -> bool:
+    view = _effectivity(item.get("effectivity"))
+    return view is not None and (
+        view.status == AmendmentStatus.NOT_YET_EFFECTIVE or view.status in _TERMINAL_STATUSES
+    )
+
+
 def compose(
     *, question: str, phrases: Sequence[str], items: Sequence[dict[str, Any]],
     rules: Sequence[Rule], as_of: date, result_set_id: str | None = None,
@@ -570,26 +568,30 @@ def compose(
     """``items`` are hydrated result items (``ComprehensiveSearch.item_view``) in rank order."""
 
     check = EvidenceCheck.for_question(question)
+    land = LandUseQuestion.parse(question)
+    if land and not check.plan.number:
+        items = land.select(items)
+    else:
+        land = None
     by_document: OrderedDict[str, list[dict[str, Any]]] = OrderedDict()
     for item in items:
         if item.get("tier") not in ("direct", "related"):
             continue
         if not check.matches_target(item):
             continue
-        if item["tier"] == "direct" and not check.supports(item):
+        if item["tier"] == "direct" and (
+            _inapplicable(item) or (not land and not check.supports(item))
+        ):
             item = {**item, "tier": "related"}
         by_document.setdefault(item["document_id"], []).append(item)
 
     asks_form = bool(question and _ASK_FORM_RE.search(question))
-    asks_current = bool(question and _CURRENT_QUESTION_RE.search(question))
-    asks_historical = bool(question and _HISTORICAL_QUESTION_RE.search(question))
-    prefer_current = asks_current or not asks_historical
 
     def doc_status(members: list[dict[str, Any]]) -> AmendmentStatus | None:
         statuses: list[AmendmentStatus] = []
         for m in members:
             eff = _effectivity(m.get("effectivity"))
-            if eff is not None:
+            if eff is not None and eff.level == "document":
                 statuses.append(eff.status)
         for st in statuses:
             if st in _TERMINAL_STATUSES:
@@ -649,18 +651,10 @@ def compose(
         return "reference"
 
     roles = {document: role(members) for document, members in by_document.items()}
-    # Repealed/replaced/suspended documents must not stay in the "nêu trực tiếp" (direct)
-    # group when asking about currently applicable rules (or whenever an active/non-terminated
-    # direct document already answers the question).
-    if prefer_current:
-        has_live_direct = any(
-            roles[d] == "direct" and not is_terminated_doc(d, by_document[d])
-            for d in by_document
-        )
-        if has_live_direct or asks_current:
-            for d, members in by_document.items():
-                if roles[d] == "direct" and is_terminated_doc(d, members):
-                    roles[d] = "related"
+    # The relation lookup is already scoped to as_of, including historical queries.
+    for d, members in by_document.items():
+        if roles[d] == "direct" and is_terminated_doc(d, members):
+            roles[d] = "related"
 
     direct_ids = sorted(
         (d for d in by_document if roles[d] == "direct"),
@@ -682,7 +676,8 @@ def compose(
     from ..synthesis.focus import aspects_in
 
     focus = check.focus
-    strict = {aspect.code for aspect in focus.aspects if aspect.strict}
+    # The dedicated time-window check already binds the condition to its subject.
+    strict = {aspect.code for aspect in focus.aspects if aspect.strict and not land}
     aspect_documents = 0
     for document_id in [*chosen, *references]:
         members = by_document[document_id]
@@ -699,7 +694,7 @@ def compose(
                 tokens = _query_focus_tokens(question, phrases)
                 members = [
                     {**m, "tier": "direct"} if (
-                        m["tier"] == "related" and check.supports(m)
+                        m["tier"] == "related" and not _inapplicable(m) and check.supports(m)
                         and any(
                             _table_supports_scope(m, scope, phrases, tokens) for scope in scopes
                         )
@@ -717,17 +712,9 @@ def compose(
             document_role = "related"
         if strict and document_role != "reference" and any(
                 strict <= aspects_in(focus, [item["quote_exact"], item.get("heading") or ""])
-                for item in members if not item.get("listing")):
+                for item in members if not item.get("listing") and not _inapplicable(item)):
             aspect_documents += 1
         first = picked[0]
-        first_eff = _effectivity(first.get("effectivity"))
-        if (
-            document_role == "direct"
-            and prefer_current
-            and first_eff is not None
-            and first_eff.status in _TERMINAL_STATUSES
-        ):
-            document_role = "related"
         clauses: list[AnswerClause] = []
         compose_asks_figure = bool(question and _ASK_FIGURE_RE.search(question))
         compose_q_tokens = _query_focus_tokens(question, phrases)
@@ -859,7 +846,7 @@ def compose(
         documents_in_scope=documents_in_scope,
         missing_aspect=(focus.aspect_label, focus.subject_text)
         if strict and not aspect_documents else None,
-        quotes={item.evidence_id: item.quote_exact for item in composition.evidence},
+        quotes={item.evidence_id: item.quote_exact for item in composition.evidence}, land=land,
     )
     # A penalty in a specific case cannot establish a general rate. Quote it
     # only as an example, retaining the related-only outcome and its scope.
@@ -878,7 +865,9 @@ def compose(
             text = evidence.quote_exact
             if topic not in f" {_folded_words(evidence.title)} " or len(text) > 260:
                 continue
-            if evidence.amendment_state in _TERMINAL_STATUSES or evidence.outside_scope:
+            if (evidence.amendment_state in _TERMINAL_STATUSES
+                    or evidence.amendment_state == AmendmentStatus.NOT_YET_EFFECTIVE
+                    or evidence.outside_scope):
                 continue
             amount = _find_figure(text, unit_family="money")
             if amount is None or not _M_UNIT_MONEY_RE.search(amount.group()):
@@ -1264,6 +1253,7 @@ def _answer(
     extra_documents: int, weak_count: int, documents_in_scope: int | None,
     missing_aspect: tuple[str, str] | None = None,
     quotes: Mapping[str, str] | None = None,
+    land: LandUseQuestion | None = None,
 ) -> ChatAnswer:
     def effectivity_rank(item: AnswerDocument) -> int:
         """L11: documents in force are listed before replaced/repealed ones."""
@@ -1427,7 +1417,13 @@ def _answer(
             and len(lead_doc.clauses) >= 2
             and ("(" in overview_list or ";" in overview_list)
         )
-        if has_rich_overview:
+        if land and quotes:
+            clause = next(c for c in lead_doc.clauses if c.tier == "direct")
+            summary = land.summary(
+                clause.label, _document_name(lead_doc), quotes[clause.evidence_id],
+                verified_current(lead_doc), as_of,
+            )
+        elif has_rich_overview:
             lead_prefix = (
                 f"Văn bản đang có hiệu lực tại ngày {as_of:%d/%m/%Y}: "
                 f"**{_document_name(lead_doc)}**{_pub_date_label(lead_doc)}"

@@ -289,6 +289,10 @@ it("sends selected document type in scope and collapses category picker on Xong"
   vi.stubGlobal("fetch", baseFetcher);
   render(<EvidenceChat accessToken="token" />);
 
+  const filters = screen.getByRole("button", { name: "Bộ lọc" });
+  expect(filters).toHaveAttribute("aria-expanded", "false");
+  expect(screen.getByLabelText("Lọc loại văn bản")).not.toBeVisible();
+  fireEvent.click(filters);
   // Pick a document type filter
   const docTypeSelect = await screen.findByLabelText("Lọc loại văn bản");
   fireEvent.change(docTypeSelect, { target: { value: "circular" } });
@@ -300,7 +304,13 @@ it("sends selected document type in scope and collapses category picker on Xong"
   fireEvent.click(screen.getByRole("button", { name: "Xong" }));
   expect(screen.queryByRole("button", { name: "Xong" })).not.toBeInTheDocument();
 
+  fireEvent.keyDown(docTypeSelect, { key: "Escape" });
+  expect(filters).toHaveFocus();
+  expect(docTypeSelect).not.toBeVisible();
+  fireEvent.click(filters);
+  expect(docTypeSelect).toHaveValue("circular");
   await ask("thông tư mới nhất năm 2026");
+  expect(filters).toHaveAttribute("aria-expanded", "false");
   expect(turns.length).toBeGreaterThanOrEqual(1);
   const payload = JSON.parse(String(turns[0]?.body));
   expect(payload.scope.document_types).toEqual(["circular"]);

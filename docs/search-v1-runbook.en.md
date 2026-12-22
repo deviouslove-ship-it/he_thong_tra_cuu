@@ -4,7 +4,7 @@ English counterpart of `docs/search-v1-runbook.md`. The Vietnamese file is the o
 
 # Runbook — Search for administrative documents (văn bản) and evidence (căn cứ) retrieval for chat
 
-Updated 2026-12-14 (Search v1 baseline 2026-11-05, synced to current configuration & migrations `0001`–`0031`). Applies to `GET /api/v1/search`, `GET /api/v1/search/approximate`, `POST /api/v1/search/comprehensive`, the “Tìm kiếm văn bản” (“Search administrative documents”) page, chat evidence retrieval and report source discovery. Architecture invariants are enforced via `scripts/validate_architecture_invariants.py`.
+Updated 2026-12-22 (Search v1 baseline 2026-11-05, synced to current configuration & migrations `0001`–`0031`). Applies to `GET /api/v1/search`, `GET /api/v1/search/approximate`, `POST /api/v1/search/comprehensive`, the “Tìm kiếm văn bản” (“Search administrative documents”) page, chat evidence retrieval and report source discovery. Architecture invariants are enforced via `scripts/validate_architecture_invariants.py`.
 
 ## 1. Prerequisites
 
@@ -74,6 +74,19 @@ Code-level limits and runtime behavior:
 - `POST /api/v1/reports/discover` needs a trimmed `q` of at least two characters or one of `category_ids`, `doc_types`, `publication_date_from` and `publication_date_to`. With neither, sending only `as_of_date` or `include_expired` returns `422 REPORT_DISCOVER_EMPTY`.
 - Compare `total_found`, the length of `items`, any `notice` and the checked items. The default `limit` is 20 and the maximum is 100. The UI requests 100 candidates. A run uses 1–20 sources including temporary files. Missing indicators, missing entities, truncated results and insufficient slots can prevent automatic selection.
 - Test full names, abbreviations, multiple entities and absent reporting periods. For `POST /api/v1/reports/runs`, verify scope, units and approximations separately. See [the 15 cases and evidence in Vietnamese](KET_QUA_TRUY_VAN_VA_CAN_CU_20261214.md).
+
+### 3.4. Check provision selection and effectivity by date
+
+Use an approved test corpus and an account authorized to read laws 45/2013/QH13, 31/2024/QH15 and 43/2024/QH15. Check the date in **Bộ lọc** before each run. Record the leading provision, effective status and verification state separately.
+
+| Test | Expected observation |
+|---|---|
+| Search for `45/2013/QH13 khoản 2 Điều 101` on 31 July 2024 | Clause 2 of Article 101. A replacement starting on 1 August must not exclude the earlier law on 31 July. |
+| Search for `31/2024/QH15 khoản 3 Điều 138` on 1 August 2024 | Clause 3 of Article 138, even when a subordinate point also matches the label. |
+| Ask in Vietnamese about the time criterion for a household using land since 2008 without papers or a dispute | Compare the two provisions above for separate new applications. Article 96 on compensation does not answer this question. |
+| Ask about a land certificate application already received before the new law took effect | Check Clause 2 of Article 256 and the application’s processing status. |
+
+If `only_active=true` yields no results, repeat the same query for the same date with this filter off. Inspect the source’s `status`, `verification` and `notes`. An amendment with exceptions can result in `unknown/unverified` even when an attestation covers that date. Preserve the exception and refer it to a reviewer. Run `backend/tests/test_chat_answer.py` for evidence selection and `backend/tests/test_search_document_number.py` against disposable PostgreSQL for pagination.
 
 ## 4. Operations
 

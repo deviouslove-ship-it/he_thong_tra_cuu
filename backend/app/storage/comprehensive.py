@@ -390,7 +390,7 @@ class ComprehensiveSearch:
         # L15: a bare document number (full or short "<Loại VB> <số>/<năm>") is answered
         # by the exact channel; embedding it only adds noise and latency.
         bare_number = bool((parsed.document_number or parsed.short_document_number) and terms.empty)
-        if bare_number:
+        if bare_number or parsed.article_paths:
             channels = tuple(channel for channel in channels if channel == "exact") or ("exact",)
             concepts: list[dict[str, Any]] = []
         else:
@@ -1519,6 +1519,9 @@ class ComprehensiveSearch:
                   fold_text(parsed.terms_text))
         kind = "phrase" if parsed.is_phrase else "terms"
         base_sql = getattr(search_module, "_FAST_EXACT_BASE_SQL", search_module._BASE_SQL)
+        if number_param and parsed.article_paths:
+            base_sql = search_module.restrict_to_paths(base_sql)
+            window = (*window, parsed.article_paths)
         rows = await self.search._fetch_rows(
             connection, candidates_sql(base_sql, kind, cap + 1), window
         )
@@ -2474,7 +2477,8 @@ def _strip(raw: str) -> str:
 
 
 _HYDRATE_SQL = """
-SELECT n.id::text AS node_id, n.document_version_id, d.document_number, d.title, d.doc_type,
+SELECT n.id::text AS node_id, n.parent_id, n.document_version_id,
+       d.document_number, d.title, d.doc_type,
        d.classification_level, d.classification_rank,
        COALESCE(n.citation_label, n.label_original, n.node_type::text) AS label,
        n.text_original, COALESCE(sp.page_number, n.page_start) AS page_number,
@@ -2507,7 +2511,7 @@ JOIN source_pages sp
  AND substring(sp.text_original FROM ss.original_offset + 1 FOR ss.original_length)
      = ss.text_original
 WHERE n.id = ANY($1::uuid[]) AND n.document_version_id = ANY($2::uuid[])
-  AND n.review_status = 'approved'
+  AND n.review_status = 'approved' AND node_source_text_valid(n.id)
 """
 
 # Texts used only to judge relevance inside the server; nothing here is returned.

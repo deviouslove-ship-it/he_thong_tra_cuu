@@ -102,8 +102,10 @@
   font-size: 1rem; max-width: 94%; text-align: left; overflow-wrap: anywhere;
 }
 .chat-pane .chat-turn-question.message-user[aria-pressed=true] { border-color: var(--color-evidence-border); background: var(--color-evidence-bg); }
-.chat-composer.composer { background: var(--color-surface); padding: 14px 16px; }
-.chat-pane .chat-composer textarea { border-radius: 11px; padding: 12px; min-height: 72px; line-height: 1.5; font-size: 1rem; }
+.app-shell .composer-input :is(.primary-button,.secondary-button) {
+  min-height: 42px;
+  padding: 8px 13px;
+}
 .chat-results-scroll > *, .chat-messages > * { flex-shrink: 0; }
 .workspace-empty, .report-empty-state {
   display: flex; align-items: center; flex-direction: column; gap: 12px; margin: auto;
@@ -113,7 +115,7 @@
 .workspace-empty strong { font-size: 1.14rem; color: var(--color-text-primary); }
 /* Keep the input at the bottom even before the first turn. */
 .chat-pane-left .chat-messages[hidden] { display: none; }
-.chat-messages[hidden] + .chat-composer.composer {
+.chat-messages[hidden] + .chat-composer {
   margin-block-start: auto;
   max-height: 100%;
 }
@@ -212,7 +214,7 @@
   .chat-split-page .workspace-heading { display: none; }
   .app-shell .user-menu-trigger { padding: 3px 6px 3px 4px; gap: 6px; min-height: 44px; }
   .app-shell .chat-split-page { padding: 8px; gap: 7px; }
-  .chat-composer.composer { padding: 9px; }
+  .chat-composer { padding: 9px; }
   .chat-messages, .chat-results-scroll { padding: 10px; }
   .audit-workspace, .review-split { grid-template-columns: minmax(0,1fr); }
   .review-original { position: static; }
@@ -253,8 +255,4 @@
   .draft-workspace[data-reviewing=true] { grid-template-columns: minmax(0,1fr); }
   .draft-workspace[data-reviewing=true] .review-workspace { grid-column: 1; }
   .draft-workspace[data-reviewing=true] .draft-queue { position: static; }
-}
-@media (max-height: 800px), (max-width: 760px) {
-  .chat-composer.composer { padding: 9px 12px; }
-  .chat-pane .chat-composer textarea { min-height: 54px; padding: 8px; }
 }

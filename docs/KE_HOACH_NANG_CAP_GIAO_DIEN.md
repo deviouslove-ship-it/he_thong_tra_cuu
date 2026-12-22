@@ -33,3 +33,11 @@ Mỗi phiên đăng nhập tách biệt bằng đăng xuất. Không ghi mật k
 
 - **Khử trùng lặp tiêu đề trang**: đưa tiêu đề trên thanh đầu trang (`topbar-page-crumb`) thành thẻ `<h1>` duy nhất cho mọi trang; xóa các hàng tiêu đề lặp lại trong thân trang (Hỏi đáp, Tìm kiếm, Tổng hợp & Báo cáo, So sánh, Rà soát mâu thuẫn, Cổng quản trị) và gỡ bỏ thành phần dư `WorkspaceHeading.tsx`, giữ thanh hành động gọn cho nút **Câu hỏi mới** khi có kết quả đang chọn và bổ sung kiểm thử tự động trong `App.test.tsx`.
 - **Rà soát hiển thị PC đa độ phân giải (`1024×768`, `1280×720`, `1366×768`, `1920×1080`)**: mở rộng thanh bên máy tính (`clamp(244px, 17.5vw, 266px)`) để 100% mục điều hướng và tiêu đề **Hệ thống tra cứu** nằm gọn 1 dòng không bị dấu `...`; sửa thanh gửi dính nền đặc (`z-index: 12`) và xếp 1 cột ở `<= 1.120 px` cho **Tổng hợp & Báo cáo**; đưa cột bộ lọc **Tìm kiếm văn bản** xuống dưới ở `<= 1.180 px` để ô tìm và nút **Tìm kiếm** luôn nằm trong vùng nhìn đầu tiên; sửa nhãn nhóm/bộ đếm danh mục (`Đã chọn 0/4`), độ rộng bộ lọc chọn văn bản và căn đáy nút trong lưới biểu mẫu quản trị. Đã nghiệm thu bằng ESLint (`0` cảnh báo), Vite build, Vitest và kiểm tra trực tiếp trên trình duyệt ở cả 4 kích thước màn hình.
+
+## Cập nhật ngày 22/12/2026
+
+Khung **Hỏi đáp** dành hàng đầu cho câu hỏi và nút gửi. Hàng dưới giữ **Bộ lọc**, ngày hiệu lực, tóm tắt phạm vi khi đủ chỗ và tùy chọn tổng quan AI. Ô nhập tự mở rộng khi gõ nhiều dòng. Bộ lọc đóng khi gửi và giữ lựa chọn cho lượt sau.
+
+Đã đo trên Edge với dữ liệu phản hồi mô phỏng và cùng một khung rộng 686 px. Khi ô nhập trống và bộ lọc đóng, chiều cao vùng soạn giảm từ 243 px xuống 97 px. Vùng đọc tăng từ 310 px lên 456 px. Kích thước thực tế phụ thuộc độ rộng khung, phông chữ và độ dài câu hỏi.
+
+Đã kiểm tra ở các độ rộng cửa sổ 320, 390, 768, 1024, 1280 và 1536 px với chế độ giảm chuyển động. Khi kiểm thử lại, kiểm tra **Esc** trả tiêu điểm về **Bộ lọc**, các lựa chọn còn nguyên khi mở lại và **Dừng** thay nút gửi trong lúc chờ kết quả.

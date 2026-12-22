@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
-import { BookOpen, ChevronLeft, ChevronRight, Plus, Search, Send } from "lucide-react";
+import { BookOpen, CalendarDays, ChevronDown, ChevronLeft, ChevronRight, Plus, Search, Send, SlidersHorizontal } from "lucide-react";
 import {
   ApiRequestError,
   cancelAgentTurn,
@@ -35,6 +35,7 @@ import {
 } from "../components/pageTextIntent";
 import { DOC_TYPE_GROUPS } from "../components/categoryGroups";
 import {
+  DOC_TYPE_LABELS,
   formatVnDate,
   fromAnswerDocument,
   fromEvidence,
@@ -456,6 +457,8 @@ export function EvidenceChat({
   const [categoriesError, setCategoriesError] = useState<string>();
   const [scopeMode, setScopeMode] = useState<"ALL_AUTHORIZED" | "SELECTED">("ALL_AUTHORIZED");
   const [selectedCategories, setSelectedCategories] = useState<string[]>([]);
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const filtersButton = useRef<HTMLButtonElement>(null);
   const [categoryPickerOpen, setCategoryPickerOpen] = useState(false);
   const [selectedDocType, setSelectedDocType] = useState("");
   const categoryScopeRef = useRef<HTMLDivElement | null>(null);
@@ -557,6 +560,8 @@ export function EvidenceChat({
     setDefaultCategoryIds([]);
     setScopeMode("ALL_AUTHORIZED");
     setSelectedCategories([]);
+    setFiltersOpen(false);
+    setCategoryPickerOpen(false);
     dateManuallySet.current = false;
     setAsOfDate(localDateISO());
     memoryBusyRef.current = false;
@@ -1078,6 +1083,8 @@ export function EvidenceChat({
       setError("Hãy chọn ít nhất một danh mục trước khi tra cứu.");
       return;
     }
+    setFiltersOpen(false);
+    setCategoryPickerOpen(false);
     abortRef.current?.abort();
     cancelQueuedPageRead();
     const controller = new AbortController();
@@ -1196,7 +1203,6 @@ export function EvidenceChat({
         return;
       }
 
-      setCategoryPickerOpen(false);
       const payload = {
         question: clean,
         facts: sentFacts
@@ -1391,6 +1397,13 @@ export function EvidenceChat({
         ? `Danh mục mặc định đã lưu (${defaultCategoryIds.length})`
         : "Tất cả danh mục được phép"
       : `Đã chọn ${selectedCategories.length} danh mục`;
+  const filterSummary = [
+    selectedDocType && DOC_TYPE_LABELS[selectedDocType],
+    includeExpired && "Cả văn bản hết hiệu lực",
+    scopeLabel,
+  ].filter(Boolean).join(" · ");
+  const filterCount = [scopeMode === "SELECTED", selectedDocType, includeExpired, asOfDate !== localDateISO()]
+    .filter(Boolean).length;
   const coverageEntries = Object.entries(result?.coverage_checks ?? {});
   const selectedIsLatest = Boolean(selectedEntry) && selectedEntry?.id === latestEntry?.id;
 
@@ -1507,21 +1520,93 @@ export function EvidenceChat({
             ))}
           </div>
 
-          <div className="composer chat-composer">
-            <textarea
-              ref={composerRef}
-              aria-label="Câu hỏi tra cứu"
-              onChange={(event) => setQuestion(event.target.value)}
-              onKeyDown={(event) => {
-                if (event.key === "Enter" && (event.ctrlKey || event.metaKey) && canSubmit) {
-                  event.preventDefault();
-                  submit();
-                }
-              }}
-              placeholder="Nhập câu hỏi, số hiệu hoặc từ khóa…"
-              rows={2}
-              value={question}
-            />
+          <div
+            className="composer chat-composer"
+            onKeyDown={(event) => {
+              if (event.key === "Escape" && filtersOpen && !categoryPickerOpen) {
+                setFiltersOpen(false);
+                filtersButton.current?.focus();
+              }
+            }}
+          >
+            <div className="composer-input">
+              <textarea
+                ref={composerRef}
+                aria-label="Câu hỏi tra cứu"
+                onChange={(event) => setQuestion(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter" && (event.ctrlKey || event.metaKey) && canSubmit) {
+                    event.preventDefault();
+                    submit();
+                  }
+                }}
+                placeholder="Nhập câu hỏi, số hiệu hoặc từ khóa…"
+                rows={1}
+                value={question}
+              />
+              {busy ? (
+                <button className="secondary-button" onClick={stopCurrentQuery} type="button">
+                  Dừng
+                </button>
+              ) : (
+                <button
+                  aria-label="Tra cứu"
+                  className="primary-button"
+                  title="Tra cứu (Ctrl + Enter)"
+                  disabled={!canSubmit}
+                  onClick={submit}
+                  type="button"
+                >
+                  <Send aria-hidden="true" className="ui-icon" size={16} strokeWidth={1.75} />
+                  <span>Tra cứu</span>
+                </button>
+              )}
+            </div>
+            <div className="composer-actions">
+              <button
+                ref={filtersButton}
+                aria-controls="chat-filters"
+                aria-expanded={filtersOpen}
+                className="composer-filters secondary-button btn-compact"
+                onClick={() => {
+                  setCategoryPickerOpen(false);
+                  setFiltersOpen(!filtersOpen);
+                }}
+                type="button"
+              >
+                <SlidersHorizontal aria-hidden="true" size={15} />
+                Bộ lọc{filterCount > 0 && ` (${filterCount})`}
+                <ChevronDown aria-hidden="true" size={14} />
+              </button>
+              <span className="composer-date" title="Ngày hiệu lực">
+                <CalendarDays aria-hidden="true" size={15} />
+                {formatVnDate(asOfDate) ?? asOfDate}
+              </span>
+              <span className="scope-line" title={filterSummary}>
+                Phạm vi: {filterSummary}
+              </span>
+              <label
+                className="composer-ai"
+                title="Tự động tạo tổng quan AI và đối chiếu song song với văn bản gốc ngay sau mỗi câu hỏi"
+              >
+                <input
+                  aria-label="Tự động tổng quan AI"
+                  checked={autoAiOverview}
+                  onChange={(event) => {
+                    const next = event.target.checked;
+                    setAutoAiOverview(next);
+                    try {
+                      window.localStorage.setItem(AUTO_AI_STORAGE_KEY, next ? "1" : "0");
+                    } catch {
+                      // Ignore storage restrictions.
+                    }
+                  }}
+                  type="checkbox"
+                />{" "}
+                <span>Tự động tổng quan AI</span>
+                <span aria-hidden="true">AI</span>
+              </label>
+            </div>
             {categoriesError && (
               <p className="status-pill status-danger" role="alert">
                 {categoriesError}
@@ -1537,7 +1622,7 @@ export function EvidenceChat({
                 Tài khoản hiện chưa được gán danh mục văn bản nào.
               </p>
             )}
-            <div className="composer-options">
+            <div className="composer-options" id="chat-filters" hidden={!filtersOpen}>
               {categories.length > 0 && (
                 <div
                   className="scope-selector"
@@ -1636,46 +1721,6 @@ export function EvidenceChat({
                 />{" "}
                 Bao gồm văn bản đã hết hiệu lực
               </label>
-              <label
-                className="date-inline"
-                title="Tự động tạo tổng quan AI và đối chiếu song song với văn bản gốc ngay sau mỗi câu hỏi"
-              >
-                <input
-                  checked={autoAiOverview}
-                  onChange={(event) => {
-                    const next = event.target.checked;
-                    setAutoAiOverview(next);
-                    try {
-                      window.localStorage.setItem(AUTO_AI_STORAGE_KEY, next ? "1" : "0");
-                    } catch {
-                      // Ignore storage restrictions.
-                    }
-                  }}
-                  type="checkbox"
-                />{" "}
-                Tự động tổng quan AI
-              </label>
-            </div>
-            <div className="composer-actions">
-              <span className="scope-line">
-                Phạm vi: {scopeLabel} · {formatVnDate(asOfDate) ?? asOfDate}
-              </span>
-              <div className="action-group">
-                {busy && (
-                  <button className="secondary-button" onClick={stopCurrentQuery} type="button">
-                    Dừng
-                  </button>
-                )}
-                <button
-                  className="primary-button"
-                  disabled={!canSubmit}
-                  onClick={submit}
-                  type="button"
-                >
-                  <Send aria-hidden="true" className="ui-icon" size={15} strokeWidth={1.75} />
-                  {busy ? "Đang tra cứu…" : "Tra cứu"}
-                </button>
-              </div>
             </div>
             {error && (
               <p className="status-pill status-danger" role="alert">
