@@ -18,7 +18,7 @@ import re
 import time
 from collections import deque
 from collections.abc import Callable, Coroutine, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from ipaddress import IPv4Address, IPv6Address
 from statistics import median
 from typing import Any, cast
@@ -237,7 +237,11 @@ def _uses_ollama_native(profile: ModelProfile, stage: str = "") -> bool:
     if stage == "ocr" or "ocr" in profile.capabilities:
         return True
     params = profile.params if isinstance(profile.params, dict) else {}
-    return bool(params.get("ollama_native"))
+    # Local summaries need Ollama's native thinking controls. Keep explicit
+    # transport choices and the routing of other stages unchanged.
+    if "ollama_native" in params:
+        return bool(params["ollama_native"])
+    return stage == "summarize" and _is_loopback_endpoint(profile.endpoint)
 
 
 def validate_profile(
@@ -858,6 +862,10 @@ class RegistryRuntime:
         force_max_tokens = stage == "report"
         adapter: OpenAICompatibleAdapter
         if _uses_ollama_native(profile, stage):
+            # Summaries are parsed as JSON. Constrain decoding only for this
+            # call, preserving any more specific schema supplied by the profile.
+            if stage == "summarize" and "response_format" not in profile.params:
+                profile = replace(profile, params={**profile.params, "json_mode": True})
             adapter = OllamaLocalAdapter(
                 timeout_seconds=timeout,
                 max_response_bytes=self.policy.max_response_bytes,

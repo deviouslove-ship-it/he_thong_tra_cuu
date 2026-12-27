@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 from ..vietnamese_nlp.unicode_norm import fold_text
+from .extractors import pipe_cells
 
 ApproxKind = Literal["exact", "gt", "lt", "approx"]
 FactScope = Literal["entity", "sub_unit", "national"]
@@ -250,18 +251,23 @@ def _default_period_for_source(source: Any) -> str | None:
     return None
 
 
-def _parse_markdown_table(text: str) -> tuple[list[str], list[list[str]]] | None:
+def _parse_markdown_table(
+    text: str, *, reviewed_pdf: bool = False,
+) -> tuple[list[str], list[list[str]]] | None:
     lines = [ln.strip() for ln in text.splitlines() if ln.strip().startswith("|")]
     if len(lines) < 3:
         return None
-    header = [c.strip() for c in lines[0].strip("|").split("|")]
+    def columns(line: str) -> list[str]:
+        return pipe_cells(line) if reviewed_pdf else [c.strip() for c in line.strip("|").split("|")]
+
+    header = columns(lines[0])
     if len(header) < 2:
         return None
     if not _TABLE_SEP_RE.match(lines[1]):
         return None
     rows: list[list[str]] = []
     for ln in lines[2:]:
-        cells = [c.strip() for c in ln.strip("|").split("|")]
+        cells = columns(ln)
         if len(cells) < 2:
             continue
         while len(cells) < len(header):
@@ -318,7 +324,9 @@ def _extract_table_facts(
     default_period: str | None,
     seq_start: int,
 ) -> list[NumericFact]:
-    parsed = _parse_markdown_table(chunk.text)
+    reviewed_pdf = (getattr(source, "origin", "") == "system"
+                    and getattr(chunk, "source_format", "") == "pdf")
+    parsed = _parse_markdown_table(chunk.text, reviewed_pdf=reviewed_pdf)
     if parsed is None:
         return []
     columns, rows = parsed
@@ -332,6 +340,9 @@ def _extract_table_facts(
         col0 = row[0].strip()
         if not col0:
             continue
+        if reviewed_pdf:
+            # Do not turn a zero-padded identifier in a reviewed PDF into a count.
+            row = [row[0], *("" if re.fullmatch(r"0\d+", s) else s for s in row[1:])]
         if kv_layout:
             val_parsed = _parse_value_cell(row[1], header_hint=col0)
             if val_parsed is None:

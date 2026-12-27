@@ -34,7 +34,8 @@ param(
     [string]$SourcePgUser = 'evidence_dev_admin',
     [switch]$SkipWebBuild,
     [switch]$Force,
-    [switch]$Zip
+    [switch]$Zip,
+    [string]$ScanOcrRoot = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -182,6 +183,12 @@ Copy-Tree $distDir (Join-Path $package 'app\web') @() @('*.map', 'config.example
 # ---- 4. backend ----------------------------------------------------------------------------------
 Say 'Copying the backend...'
 Copy-Tree (Join-Path $repo 'backend\app') (Join-Path $package 'app\backend\app') @('__pycache__')
+if ($ScanOcrRoot) {
+    $scanTarget = Join-Path $package 'app\backend\scan-ocr'
+    Copy-Tree $ScanOcrRoot $scanTarget
+    & (Join-Path $venv 'Scripts\python.exe') -B (Join-Path $PSScriptRoot 'prepare_scan_ocr.py') $scanTarget --verify
+    if ($LASTEXITCODE -ne 0) { throw 'Scan OCR module verification failed.' }
+}
 
 # ---- 5. runtimes ---------------------------------------------------------------------------------
 Say 'Copying Python...'
@@ -274,7 +281,8 @@ foreach ($file in Get-ChildItem -LiteralPath $package -Recurse -File | Where-Obj
 if ($leaks.Count -gt 0) { $leaks | Select-Object -First 15 | ForEach-Object { Write-Host "  $_" }; throw 'Package contains paths of the build machine.' }
 # certifi\cacert.pem is the public CA bundle of the HTTP library, not a secret.
 $secretLike = @(Get-ChildItem -LiteralPath $package -Recurse -File | Where-Object {
-        $_.Name -match '(?i)(\.password|\.pem|\.key|id_ed25519|first-login|\.local)$' -and $_.FullName -notlike '*\site-packages\certifi\*' })
+        $_.Name -match '(?i)(\.password|\.pem|\.key|id_ed25519|first-login|\.local)$' -and $_.FullName -notlike '*\site-packages\certifi\*' -and
+        $_.FullName -ne (Join-Path $package 'app\backend\scan-ocr\packages\certifi\cacert.pem') })
 if ($secretLike.Count -gt 0) { throw ("Secret-looking files in package: " + (($secretLike | ForEach-Object { $_.FullName }) -join ', ')) }
 
 # ---- 8. manifest and checksums -------------------------------------------------------------------------

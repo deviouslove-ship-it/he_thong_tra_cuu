@@ -1,0 +1,193 @@
+{
+  "benchmark": {
+    "lines": [
+      "THÔNG BÁO SỐ {number:03d}/TB-VP",
+      "Hà Nội, ngày {number:02d} tháng 08 năm 2026",
+      "Đề nghị các đơn vị kiểm tra, đối chiếu số liệu.",
+      "Kết quả rà soát hồ sơ tại địa bàn số {number}.",
+      "Thời hạn tiếp nhận ý kiến của tổ chức và cá nhân.",
+      "Quy định về quản lý, lưu trữ tài liệu điện tử."
+    ],
+    "cells": [
+      ["Đơn vị", "Kỳ trước", "Kỳ này", "Đã xử lý"],
+      ["Đơn vị A", "", 125, "0"],
+      ["Đơn vị B", 48, 63, ""],
+      ["Đơn vị C", "0", "120", 32],
+      ["Đơn vị D", 300, "125", "100"]
+    ],
+    "columnEdges": [90, 470, 790, 1100, 1390]
+  },
+  "browser": {
+    "scanMarker": "| Mẫu số 05 |",
+    "overviews": [
+      {"question": "Bộ Công Thương có chức năng gì?", "document": "351/2026/NĐ-CP"},
+      {"question": "Bộ Công Thương có những nhiệm vụ và quyền hạn nào?", "document": "351/2026/NĐ-CP"},
+      {"question": "Số liệu kỳ này của Tỉnh C là bao nhiêu?", "document": "007/2026/QĐ-TN"},
+      {"question": "Tỉnh C có số liệu kỳ này là bao nhiêu trong bảng thử nghiệm tra cứu số liệu theo tỉnh?", "document": "007/2026/QĐ-TN"}
+    ],
+    "questions": [
+      {
+        "search": "năng lượng tái tạo",
+        "question": "Bộ Công Thương có chức năng gì theo Điều 1 Nghị định 351/2026/NĐ-CP?",
+        "document": "351/2026/NĐ-CP",
+        "section": "Điều 1",
+        "quote": "công nghiệp và thương mại"
+      },
+      {
+        "search": "tỉnh c",
+        "question": "Theo Quyết định 007/2026/QĐ-TN, số liệu kỳ này của Tỉnh C là bao nhiêu?",
+        "document": "007/2026/QĐ-TN",
+        "section": "Tỉnh C",
+        "quote": "0012 | 12,5%",
+        "scan": true
+      },
+      {
+        "search": "trách nhiệm thi hành",
+        "question": "Điều 3 Nghị định 351/2026/NĐ-CP quy định cơ cấu tổ chức ra sao?",
+        "document": "351/2026/NĐ-CP",
+        "section": "Điều 3",
+        "quote": "Tạp chí Công Thương"
+      },
+      {
+        "search": "tỉnh a",
+        "question": "Theo Quyết định 007/2026/QĐ-TN, số liệu kỳ này của Tỉnh A là bao nhiêu?",
+        "document": "007/2026/QĐ-TN",
+        "section": "Tỉnh A",
+        "quote": "Tỉnh A | | 125",
+        "scan": true
+      },
+      {
+        "search": "hiệu lực thi hành",
+        "question": "Điều 4 Nghị định 351/2026/NĐ-CP quy định ngày hiệu lực thế nào?",
+        "document": "351/2026/NĐ-CP",
+        "section": "Điều 4",
+        "quote": "15 tháng 9 năm 2026"
+      },
+      {
+        "search": "tỉnh b",
+        "question": "Theo Quyết định 007/2026/QĐ-TN, số liệu kỳ trước của Tỉnh B là bao nhiêu?",
+        "document": "007/2026/QĐ-TN",
+        "section": "Tỉnh B",
+        "quote": "Tỉnh B | 0 |",
+        "scan": true
+      },
+      {
+        "search": "quản lý nhà nước",
+        "question": "Điều 1 Nghị định 351/2026/NĐ-CP quy định vị trí và chức năng gì?",
+        "document": "351/2026/NĐ-CP",
+        "section": "Điều 1",
+        "quote": "Bộ Công Thương là cơ quan của Chính phủ"
+      },
+      {
+        "search": "kỳ trước",
+        "question": "Theo Quyết định 007/2026/QĐ-TN, số liệu kỳ trước của Tỉnh C là bao nhiêu?",
+        "document": "007/2026/QĐ-TN",
+        "section": "Tỉnh C",
+        "quote": "0012 | 12,5%",
+        "scan": true
+      },
+      {
+        "search": "điều khoản chuyển tiếp",
+        "question": "Điều 5 Nghị định 351/2026/NĐ-CP quy định điều khoản chuyển tiếp thế nào?",
+        "document": "351/2026/NĐ-CP",
+        "section": "Điều 5",
+        "quote": "Bộ Công Thương tiếp tục thực hiện"
+      },
+      {
+        "search": "kỳ này",
+        "displayedTerm": "kỳ",
+        "question": "Quyết định 007/2026/QĐ-TN có số liệu kỳ này của những tỉnh nào?",
+        "document": "007/2026/QĐ-TN",
+        "section": "Tỉnh A",
+        "quote": "0012 | 12,5%",
+        "scan": true
+      }
+    ]
+  },
+  "mixedPdf": {
+    "native": {
+      "document": "351/2026/NĐ-CP",
+      "page": 1
+    },
+    "scans": [
+      {
+        "document": "348/2026/NĐ-CP",
+        "page": 10,
+        "columns": 2,
+        "rowLabels": [
+          "Mẫu số 01",
+          "Mẫu số 02",
+          "Mẫu số 03",
+          "Mẫu số 04",
+          "Mẫu số 05"
+        ]
+      },
+      {
+        "document": "348/2026/NĐ-CP",
+        "page": 13,
+        "columns": 6,
+        "rows": 3,
+        "blankAfterFirst": true
+      }
+    ]
+  },
+  "review": {
+    "title": "Bảng kiểm thử hư cấu",
+    "type": "decision",
+    "editFrom": "125",
+    "editTo": "126",
+    "cells": [
+      [
+        "Đơn vị",
+        "Kỳ trước",
+        "Kỳ này"
+      ],
+      [
+        "Tỉnh A",
+        "",
+        "125"
+      ],
+      [
+        "",
+        "48",
+        "63"
+      ],
+      [
+        "Tỉnh B",
+        "0",
+        ""
+      ],
+      [
+        "Tỉnh C",
+        "0012",
+        "12,5%"
+      ]
+    ]
+  },
+  "server": [
+    {
+      "document": "381/2026/NĐ-CP",
+      "search": "phụ cấp",
+      "quote": "Mức phụ cấp được xác định theo quy định tại Điều 3.",
+      "question": "Điều 3 Nghị định 381/2026/NĐ-CP quy định thế nào?"
+    },
+    {
+      "document": "382/2026/NĐ-CP",
+      "search": "kinh phí",
+      "quote": "Mức kinh phí được xác định theo quy định tại Điều 3.",
+      "question": "Điều 3 Nghị định 382/2026/NĐ-CP quy định thế nào?"
+    },
+    {
+      "document": "383/2026/NĐ-CP",
+      "search": "ngân sách",
+      "quote": "Mức ngân sách được xác định theo quy định tại Điều 3.",
+      "question": "Điều 3 Nghị định 383/2026/NĐ-CP quy định thế nào?"
+    },
+    {
+      "document": "384/2026/NĐ-CP",
+      "search": "học phí",
+      "quote": "Mức học phí được xác định theo quy định tại Điều 3.",
+      "question": "Điều 3 Nghị định 384/2026/NĐ-CP quy định thế nào?"
+    }
+  ]
+}

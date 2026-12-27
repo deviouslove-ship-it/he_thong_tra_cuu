@@ -222,7 +222,10 @@ async def test_resolve_token_single_read_and_throttles_last_activity_update() ->
     assert json.dumps(list(user2.roles)) == '["USER"]'
 
 
-async def test_audit_batch_writer_wait_timeout_persists_without_drop_count() -> None:
+@pytest.mark.parametrize("queued_wait", [None, 0.01])
+async def test_audit_batch_writer_wait_timeout_persists_without_drop_count(
+    queued_wait: float | None,
+) -> None:
     pool = _FakePool(fail=False)
     writer = AuditBatchWriter(pool, batch_size=50, flush_interval_ms=120)
     writer.start()
@@ -235,7 +238,8 @@ async def test_audit_batch_writer_wait_timeout_persists_without_drop_count() -> 
                     target_type="search",
                     metadata={"idx": idx},
                     durable=False,
-                    timeout_seconds=0.01,
+                    timeout_seconds=0.01 if queued_wait is None else 1.0,
+                    queued_wait_seconds=queued_wait,
                 )
                 for idx in range(5)
             ]
@@ -247,6 +251,26 @@ async def test_audit_batch_writer_wait_timeout_persists_without_drop_count() -> 
 
     assert len(pool.rows) == 5
     assert writer.flushed_events == 5
+
+
+async def test_short_queue_wait_never_applies_to_classified_or_direct_writes() -> None:
+    pool = _FakePool()
+    writer = AuditBatchWriter(pool, flush_interval_ms=40)
+    await writer.enqueue(
+        principal_id=uuid4(), action="search.comprehensive", target_type="search",
+        queued_wait_seconds=0,
+    )
+    assert len(pool.rows) == 1
+    writer.start()
+    try:
+        await writer.enqueue(
+            principal_id=uuid4(), action="search.comprehensive", target_type="search",
+            durable=True, queued_wait_seconds=0,
+        )
+        assert len(pool.rows) == 2
+        assert writer.wait_timed_out_non_durable == 0
+    finally:
+        await writer.stop()
 
 
 async def test_sliding_window_rate_limiter_refund_restores_quota_on_busy() -> None:

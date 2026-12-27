@@ -25,7 +25,8 @@ param(
     [string]$OllamaModelsDir = '',
     [switch]$SkipWebBuild,
     [switch]$Force,
-    [switch]$Zip
+    [switch]$Zip,
+    [string]$ScanOcrRoot = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -133,6 +134,12 @@ Copy-Tree $distDir (Join-Path $package 'app\web') @() @('*.map', 'config.example
 # ---- 2. backend & clean bootstrap scripts ----
 Say 'Copying backend & scripts...'
 Copy-Tree (Join-Path $repo 'backend\app') (Join-Path $package 'app\backend\app') @('__pycache__')
+if ($ScanOcrRoot) {
+    $scanTarget = Join-Path $package 'app\backend\scan-ocr'
+    Copy-Tree $ScanOcrRoot $scanTarget
+    & (Join-Path $PythonVenv 'Scripts\python.exe') -B (Join-Path $PSScriptRoot 'prepare_scan_ocr.py') $scanTarget --verify
+    if ($LASTEXITCODE -ne 0) { throw 'Scan OCR module verification failed.' }
+}
 New-Item -ItemType Directory -Force (Join-Path $package 'app\scripts') | Out-Null
 foreach ($script in 'bootstrap_clean_portable.py', 'seed_local_runtime.py', 'sync_vietnam_categories.py', 'import_official_corpus.py', 'rebuild_node_tree.py') {
     Copy-Item -LiteralPath (Join-Path $repo "scripts\$script") -Destination (Join-Path $package 'app\scripts') -Force
@@ -497,7 +504,8 @@ foreach ($file in Get-ChildItem -LiteralPath $package -Recurse -File | Where-Obj
 if ($leaks.Count -gt 0) { $leaks | Select-Object -First 15 | ForEach-Object { Write-Host "  $_" }; throw 'Package contains build-machine paths.' }
 
 $secretLike = @(Get-ChildItem -LiteralPath $package -Recurse -File | Where-Object {
-    $_.Name -match '(?i)(\.password|\.pem|\.key|id_ed25519|first-login|\.local)$' -and $_.FullName -notlike '*\site-packages\certifi\*'
+    $_.Name -match '(?i)(\.password|\.pem|\.key|id_ed25519|first-login|\.local)$' -and $_.FullName -notlike '*\site-packages\certifi\*' -and
+        $_.FullName -ne (Join-Path $package 'app\backend\scan-ocr\packages\certifi\cacert.pem')
 })
 if ($secretLike.Count -gt 0) { throw ("Secret-looking files in package: " + (($secretLike | ForEach-Object { $_.FullName }) -join ', ')) }
 

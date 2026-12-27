@@ -520,12 +520,14 @@ WITH number_docs AS MATERIALIZED (
         LIMIT 1
     ) src
     CROSS JOIN LATERAL (
-        -- Computed once per candidate and reused for matching and ranking.
+        -- Keep PostgreSQL from inlining the title + text vector at each use.
+        -- The folded vector is already generated from text_folded on write.
         SELECT
             to_tsvector('simple'::regconfig, {lower(
                 "concat_ws(' ', d.document_number, d.title, n.label_original, n.text_indexed)"
             )}) AS exact,
-            to_tsvector('simple'::regconfig, n.text_folded) AS folded
+            n.tsv_folded AS folded
+        LIMIT 1
     ) lex
     LEFT JOIN LATERAL ({EFFECTIVE_STATUS_LATERAL.format(as_of="$2")}
     ) eff ON TRUE

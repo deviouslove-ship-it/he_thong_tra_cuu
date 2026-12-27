@@ -10,5 +10,12 @@ def test_fold_text_handles_dong_banh() -> None:
     assert fold_text("Đặng") == "dang"
 
 
+def test_fold_text_preserves_mixed_script_and_numeric_boundaries() -> None:
+    assert fold_text("  Đa\u0306\u0323ng\t 0012 | 12,5%\nStraße 北京 ") == (
+        "dang 0012 | 12,5%\nstrasse 北京"
+    )
+    assert fold_text(" A\t BC ") == "a bc"
+
+
 def test_canonical_document_number_preserves_source_and_creates_key() -> None:
     assert canonical_document_number("NĐ  12/2024/NĐ-CP") == "nd12/2024/nd-cp"

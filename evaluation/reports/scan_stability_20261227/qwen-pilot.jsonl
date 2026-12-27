@@ -1,0 +1,4 @@
+{"name":"json-pilot-0","mode":"tables","from":1798378976481,"until":1798379022989,"code":200,"start":1798378977578.6,"early":888.5,"status":"answered","source":"ai","citations":6,"elapsed":37478.4,"verification":"4/6 ý khớp · 2 cần đối chiếu"}
+{"name":"json-pilot-1","mode":"legacy","from":1798379023847,"until":1798379033034,"code":200,"start":1798379024943.9,"early":841.0,"status":"answered","source":"ai","citations":7,"elapsed":41355.3,"verification":"5/7 ý khớp · 2 cần đối chiếu"}
+{"name":"json-pilot-2","mode":"legacy","from":1798379067290,"until":1798379078246,"code":200,"start":1798379068374.4,"early":646.0,"status":"answered","source":"ai","citations":7,"elapsed":46759.4,"verification":"3/7 ý khớp · 4 cần đối chiếu"}
+{"name":"json-pilot-3","mode":"tables","from":1798379116123,"until":1798379167630,"code":200,"start":1798379117188.3,"early":632.4,"status":"answered","source":"ai","citations":7,"elapsed":42174.1,"verification":"4/7 ý khớp · 3 cần đối chiếu"}

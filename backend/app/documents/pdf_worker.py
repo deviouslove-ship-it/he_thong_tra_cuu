@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from .native_pdf import extract_native_pdf, sha256_file
-from .ocr import configured_ocr_engine
+from .ocr import OcrEngine, configured_ocr_engine
 
 
 def _render_single_page(
@@ -84,9 +84,21 @@ def main() -> None:
     in_memory = sys.argv[1] == "report"
     source, output, max_pages, mode = sys.argv[1:]
     try:
+        engine: OcrEngine | None = None
+        if not in_memory and mode in {"ocr", "text", "tables"}:
+            base = configured_ocr_engine()
+            engine = base
+            if base is not None and mode != "ocr":
+                from .scan_ocr import ScanOcr
+
+                if mode == "tables":
+                    from .scan_ocr.resources import configure_scan_process
+
+                    configure_scan_process()
+                engine = ScanOcr(base, mode, Path(output).parent)
         pages, digest = extract_native_pdf(
             sys.stdin.buffer.read() if in_memory else Path(source), max_pages=int(max_pages),
-            ocr_engine=configured_ocr_engine() if mode == "ocr" else None,
+            ocr_engine=engine,
         )
         # Character boxes are only needed for the quality check done above; they are
         # ~10x the page text in JSON, so they are not sent back to the API process.

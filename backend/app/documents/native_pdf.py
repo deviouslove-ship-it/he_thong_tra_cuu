@@ -165,7 +165,8 @@ def _extract_locked(
                         # S01: a ruled table page must say so, and the junk lines that
                         # column interleaving produces stay out of the page text.
                         if diagnostics.get("table_risk"):
-                            recognized, diagnostics["garbage_lines"] = split_garbage(recognized)
+                            if not diagnostics.get("structured_rows"):
+                                recognized, diagnostics["garbage_lines"] = split_garbage(recognized)
                             diagnostics["warnings"] = [TABLE_PAGE_WARNING]
                         if recognized:
                             text = recognized

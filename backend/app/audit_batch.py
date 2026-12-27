@@ -86,6 +86,7 @@ class AuditBatchWriter:
         metadata: dict[str, Any] | None = None,
         durable: bool = False,
         timeout_seconds: float | None = None,
+        queued_wait_seconds: float | None = None,
     ) -> None:
         """Queue one audit event and await commit confirmation.
 
@@ -117,6 +118,10 @@ class AuditBatchWriter:
             _LOG.warning("non-durable audit event dropped: queue full")
             return
 
+        # Only a successfully queued, best-effort event can finish in the
+        # background. Direct writes and fail-closed events keep their full wait.
+        if not durable and queued_wait_seconds is not None:
+            wait = min(wait, queued_wait_seconds)
         try:
             await asyncio.wait_for(asyncio.shield(future), timeout=wait)
         except TimeoutError as exc:
@@ -125,6 +130,9 @@ class AuditBatchWriter:
             # Item is already enqueued; background _run_loop() still flushes it to DB.
             # Track caller wait timeouts separately from actual drops (QueueFull/write error).
             self.wait_timed_out_non_durable += 1
+            # The writer logs a later database failure. Consume the exception
+            # here as well because the caller is no longer awaiting the future.
+            future.add_done_callback(lambda done: None if done.cancelled() else done.exception())
             _LOG.warning(
                 "non-durable audit event wait timed out; event remains queued for background flush"
             )

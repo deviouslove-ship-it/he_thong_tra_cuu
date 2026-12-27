@@ -189,12 +189,14 @@ def _clean_cell(value: str) -> str:
     return text.replace("|", "\\|")
 
 
-def _rows_to_markdown_table(rows: list[list[str]]) -> tuple[str, bool]:
+def _rows_to_markdown_table(
+    rows: list[list[str]], *, keep_empty: bool = False,
+) -> tuple[str, bool]:
     """Format rectangular cell rows into a compact Markdown table."""
     non_empty = [
         [_clean_cell(cell) for cell in row[:MAX_TABLE_COLS]]
         for row in rows
-        if any(str(cell).strip() for cell in row[:MAX_TABLE_COLS])
+        if keep_empty or any(str(cell).strip() for cell in row[:MAX_TABLE_COLS])
     ]
     if not non_empty:
         return "", False
@@ -848,6 +850,47 @@ def _extract_pdf_page_segments(
     return segments
 
 
+def pipe_cells(line: str) -> list[str]:
+    """Remove a single frame, preserving blank edge cells and quoted pipes."""
+    body = line.strip().removeprefix("|").removesuffix("|")
+    return [s.strip().replace(r"\|", "|") for s in re.split(r"(?<!\\)\|", body)]
+
+
+def _framed_segments(raw_lines: list[str]) -> list[tuple[bool, str]]:
+    # Use only the reviewed node text. A second header starts a new table even
+    # if a page break has disappeared during legal-tree segmentation.
+    result: list[tuple[bool, str]] = []
+    pending: list[str] = []
+    i = 0
+    while i < len(raw_lines):
+        if not (raw_lines[i].startswith("|") and raw_lines[i].endswith("|")):
+            pending.append(raw_lines[i])
+            i += 1
+            continue
+        if pending:
+            result.append((False, "\n".join(pending)))
+            pending.clear()
+        start = i
+        rows: list[list[str]] = []
+        while i < len(raw_lines) and raw_lines[i].startswith("|") and raw_lines[i].endswith("|"):
+            if (rows and i+1 < len(raw_lines)
+                    and re.fullmatch(r"\|(?: *--- *\|){2,}", raw_lines[i+1])):
+                break
+            row = pipe_cells(raw_lines[i])
+            if len(rows) != 1 or not all(c == "---" for c in row):
+                rows.append(row)
+            i += 1
+        if (2 <= len(rows) <= MAX_TABLE_ROWS and 2 <= len(rows[0]) <= MAX_TABLE_COLS
+                and all(len(row) == len(rows[0]) for row in rows)
+                and any(rows[0])):
+            result.append((True, _rows_to_markdown_table(rows, keep_empty=True)[0]))
+        else:
+            result.append((False, "\n".join(raw_lines[start:i])))
+    if pending:
+        result.append((False, "\n".join(pending)))
+    return result
+
+
 def recover_node_table_segments(text: str) -> list[tuple[bool, str]]:
     """Read-only recovery of structured tables embedded in a system node's raw text.
 
@@ -855,6 +898,8 @@ def recover_node_table_segments(text: str) -> list[tuple[bool, str]]:
     verbatim when no structured table is detected so ordinary legal clauses are untouched.
     """
     raw_text = (text or "").replace("\r\n", "\n").replace("\r", "\n")
+    if re.search(r"(?m)^\|.*\|[ \t]*\n\|.*\|[ \t]*$", raw_text):
+        return _framed_segments([line.strip() for line in raw_text.splitlines()])
     raw_lines = [_preserve_col_sanitize_line(ln) for ln in raw_text.splitlines()]
     raw_lines = [
         ln

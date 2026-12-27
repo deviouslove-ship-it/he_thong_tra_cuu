@@ -19,7 +19,8 @@ param(
     [Parameter(Mandatory = $true)][string]$PackageDirectory,
     [switch]$SkipBuild,
     [switch]$Force,
-    [switch]$Zip
+    [switch]$Zip,
+    [string]$ScanOcrRoot = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -89,6 +90,12 @@ Copy-Tree $distDir (Join-Path $package 'web') @() @('*.map', 'config.example.jso
 # ---- 2. backend source (no tests, no caches) ----
 Write-Host 'Copying the backend...'
 Copy-Tree (Join-Path $projectRoot 'backend\app') (Join-Path $package 'app\backend\app') @('__pycache__')
+if ($ScanOcrRoot) {
+    $scanTarget = Join-Path $package 'app\backend\scan-ocr'
+    Copy-Tree $ScanOcrRoot $scanTarget
+    & (Join-Path $venv 'Scripts\python.exe') -B (Join-Path $PSScriptRoot 'prepare_scan_ocr.py') $scanTarget --verify
+    if ($LASTEXITCODE -ne 0) { throw 'Scan OCR module verification failed.' }
+}
 New-Item -ItemType Directory -Force (Join-Path $package 'app\scripts') | Out-Null
 foreach ($script in 'seed_local_runtime.py', 'import_official_corpus.py', 'rebuild_node_tree.py') {
     Copy-Item -LiteralPath (Join-Path $projectRoot "scripts\$script") -Destination (Join-Path $package 'app\scripts')

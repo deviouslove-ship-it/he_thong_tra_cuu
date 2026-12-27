@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
 import { BookOpen, CalendarDays, ChevronDown, ChevronLeft, ChevronRight, Plus, Search, Send, SlidersHorizontal } from "lucide-react";
 import {
   ApiRequestError,
@@ -303,25 +303,26 @@ interface ChatTurnProps {
   selected: boolean;
   accessToken?: string;
   autoAiOverview: boolean;
-  onSelect: () => void;
-  onCite: (n: number) => void;
-  onCiteEvidence: (evidenceId: string) => void;
-  onExpired: () => void;
-  onAiResultChange: (result: SynthesisResult | undefined) => void;
+  onSelect: (entryId: string) => void;
+  onCite: (entryId: string, n: number) => void;
+  onCiteEvidence: (entry: ChatEntry, evidenceId: string) => void;
+  onExpired: (entry: ChatEntry) => void;
+  onAiResultChange: (entryId: string, result: SynthesisResult | undefined) => void;
 }
 
 /** A question with its AI Overview + instant Tier 1 answer; selecting it shows sources on the right. */
-function ChatTurn({
+const ChatTurn = memo(function ChatTurn({
   entry,
   selected,
   accessToken,
   autoAiOverview,
   onSelect,
-  onCite,
+  onCite: cite,
   onCiteEvidence,
   onExpired,
   onAiResultChange,
 }: ChatTurnProps) {
+  const onCite = (n: number) => cite(entry.id, n);
   const views = useMemo(() => buildViews(entry.result), [entry.result]);
   const { evidence, mainDocuments } = views;
   const result = entry.result;
@@ -334,9 +335,9 @@ function ChatTurn({
   const handleAiResult = useCallback(
     (next: SynthesisResult | undefined) => {
       setAiResult(next);
-      onAiResultChange(next);
+      onAiResultChange(entry.id, next);
     },
-    [onAiResultChange],
+    [entry.id, onAiResultChange],
   );
   const tier1Body = (
     <>
@@ -367,7 +368,7 @@ function ChatTurn({
       <button
         aria-pressed={selected}
         className="chat-turn-question message-user"
-        onClick={onSelect}
+        onClick={() => onSelect(entry.id)}
         type="button"
       >
         {entry.question}
@@ -416,8 +417,8 @@ function ChatTurn({
               autoRun={autoAiOverview && !result.ai_disabled_by_classification}
               compactInline
               key={answer.result_set_id}
-              onCiteEvidence={onCiteEvidence}
-              onExpired={onExpired}
+              onCiteEvidence={(evId) => onCiteEvidence(entry, evId)}
+              onExpired={() => onExpired(entry)}
               onResultChange={handleAiResult}
               resultSetId={answer.result_set_id}
             />
@@ -443,7 +444,7 @@ function ChatTurn({
       )}
     </article>
   );
-}
+});
 
 export function EvidenceChat({
   accessToken, onViewAllResults, isLoggingOut,
@@ -918,9 +919,9 @@ export function EvidenceChat({
     }
   }
 
-  function patchEntry(id: string, patch: Partial<ChatEntry>) {
+  const patchEntry = useCallback((id: string, patch: Partial<ChatEntry>) => {
     setHistory((prev) => prev.map((entry) => entry.id === id ? { ...entry, ...patch } : entry));
-  }
+  }, []);
 
   function resetHistory() {
     setHistory([]);
@@ -936,9 +937,9 @@ export function EvidenceChat({
   }, []);
 
   const citeByEvidenceId = useCallback(
-    (entryId: string, evidenceId: string) => {
-      const targetEntry = history.find((item) => item.id === entryId);
-      if (!targetEntry?.result) return;
+    (targetEntry: ChatEntry, evidenceId: string) => {
+      if (!targetEntry.result) return;
+      const entryId = targetEntry.id;
       const docs = buildViews(targetEntry.result).mainDocuments;
       const idx = docs.findIndex((doc) =>
         doc.clauses.some((clause) => clause.key === evidenceId),
@@ -951,8 +952,25 @@ export function EvidenceChat({
         setTab("results");
       }
     },
-    [citeEntry, history],
+    [citeEntry],
   );
+
+  const selectEntry = useCallback((entryId: string) => {
+    setSelectedId(entryId);
+    setCited(undefined);
+    if (narrow) setTab("results");
+  }, [narrow]);
+
+  const expireEntry = useCallback((entry: ChatEntry) => {
+    lastTurnRef.current = null;
+    patchEntry(entry.id, { status: "error", error: EXPIRED_MESSAGE, result: undefined });
+    setQuestion(entry.question);
+  }, [patchEntry]);
+
+  const updateAiCitations = useCallback((entryId: string, next: SynthesisResult | undefined) => {
+    const ids = (next?.answer?.documents ?? []).map((doc) => doc.document_id);
+    setAiCitedDocIdsByEntry((prev) => ({ ...prev, [entryId]: ids }));
+  }, []);
 
   function cancelQueuedPageRead() {
     const active = activePageTaskRef.current;
@@ -1099,9 +1117,12 @@ export function EvidenceChat({
     const entryId = options.entryId ?? `entry-${entrySeq.current}`;
     const replaced = options.entryId !== undefined;
     setHistory((prev) => {
-      const settled = prev.map((entry) => ({
-        ...settleStoppedEntry(entry), autoOverview: false,
-      }));
+      // Preserve unchanged turns so typing or submitting another question
+      // doesn't re-render the entire history.
+      const settled = prev.map((entry) => {
+        const turn = settleStoppedEntry(entry);
+        return turn.autoOverview ? { ...turn, autoOverview: false } : turn;
+      });
       return replaced && settled.some((entry) => entry.id === entryId)
         ? settled.map((entry) => entry.id === entryId
           ? { ...entry, autoOverview: autoAiOverview, status: "loading" as const,
@@ -1497,24 +1518,11 @@ export function EvidenceChat({
                 autoAiOverview={Boolean(entry.autoOverview)}
                 entry={entry}
                 key={entry.id}
-                onAiResultChange={(next) => {
-                  const ids = (next?.answer?.documents ?? []).map((doc) => doc.document_id);
-                  setAiCitedDocIdsByEntry((prev) => ({ ...prev, [entry.id]: ids }));
-                }}
-                onCite={(n) => citeEntry(entry.id, n)}
-                onCiteEvidence={(evId) => citeByEvidenceId(entry.id, evId)}
-                onExpired={() => {
-                  lastTurnRef.current = null;
-                  patchEntry(entry.id, {
-                    status: "error", error: EXPIRED_MESSAGE, result: undefined,
-                  });
-                  setQuestion(entry.question);
-                }}
-                onSelect={() => {
-                  setSelectedId(entry.id);
-                  setCited(undefined);
-                  if (narrow) setTab("results");
-                }}
+                onAiResultChange={updateAiCitations}
+                onCite={citeEntry}
+                onCiteEvidence={citeByEvidenceId}
+                onExpired={expireEntry}
+                onSelect={selectEntry}
                 selected={entry.id === selectedEntry?.id}
               />
             ))}

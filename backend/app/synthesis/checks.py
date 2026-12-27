@@ -447,11 +447,58 @@ def ocr_noise_line(line: str) -> bool:
     return len(letters) >= 20 and accented == 0 and upper * 2 <= len(letters)
 
 
+_TABLE_RULE = re.compile(r"\|(?:[ \t]*---[ \t]*\|){2,}")
+
+
+def has_table_rule(cleaned: str) -> bool:
+    """Only complete tables retain their separator after OCR filtering."""
+    return "|" in cleaned and any(
+        _TABLE_RULE.fullmatch(row.strip()) for row in cleaned.splitlines()
+    )
+
+
+def _readable_table_end(lines: list[str], start: int) -> int | None:
+    """Recognize a complete framed table, checking the text inside its rows."""
+    if start + 2 >= len(lines) or not _TABLE_RULE.fullmatch(lines[start + 1].strip()):
+        return None
+    columns = lines[start + 1].count("|") - 1
+    end = start
+    while end < len(lines):
+        row = lines[end].strip()
+        if not (row.startswith("|") and row.endswith("|")) or row.endswith(r"\|"):
+            break
+        if (end > start + 1 and end + 1 < len(lines)
+                and _TABLE_RULE.fullmatch(lines[end + 1].strip())):
+            break  # A second header may immediately follow a table.
+        cells = re.split(r"(?<!\\)\|", row[1:-1])
+        if len(cells) != columns:
+            return None
+        if end != start + 1:
+            # Ignore only structural separators when judging OCR quality.
+            # Retain the original lines, including blank cells, in the prompt.
+            content = " ".join(cells).strip()
+            if not content or ocr_noise_line(content):
+                return None
+        end += 1
+    return end if end >= start + 3 else None
+
+
 def strip_ocr_noise(text: str) -> str:
     """``text`` without the lines that are broken OCR reading (never shown as evidence)."""
 
-    return "\n".join(line for line in str(text or "").splitlines()
-                     if not ocr_noise_line(line))
+    lines = str(text or "").splitlines()
+    kept: list[str] = []
+    i = 0
+    while i < len(lines):
+        end = _readable_table_end(lines, i) if lines[i].lstrip().startswith("|") else None
+        if end is not None:
+            kept.extend(lines[i:end])
+            i = end
+        else:
+            if not ocr_noise_line(lines[i]):
+                kept.append(lines[i])
+            i += 1
+    return "\n".join(kept)
 
 
 def has_evidence_text(text: str, minimum: int = MIN_EVIDENCE_LETTERS) -> bool:

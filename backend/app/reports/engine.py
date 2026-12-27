@@ -22,7 +22,7 @@ from ..storage.security_context import set_user_security_context
 from ..synthesis.checks import has_valid_vietnamese_diacritics
 from ..vietnamese_nlp.unicode_norm import fold_text
 from .discovery import discover_measure
-from .extractors import recover_node_table_segments
+from .extractors import pipe_cells, recover_node_table_segments
 from .facts import NumericFact, extract_facts_from_sources
 from .intent import (
     QuerySignals,
@@ -380,13 +380,16 @@ def _accept_reduce_payload(parsed: Any) -> bool:
     return True
 
 
-def _extract_markdown_table_data(markdown_text: str) -> tuple[list[str], list[list[str]]] | None:
+def _extract_markdown_table_data(
+    markdown_text: str, *, reviewed_pdf: bool = False,
+) -> tuple[list[str], list[list[str]]] | None:
     lines = [ln.strip() for ln in markdown_text.splitlines() if _TABLE_LINE_RE.match(ln)]
     if len(lines) < 3:
         return None
     parsed_rows: list[list[str]] = []
     for idx, line in enumerate(lines):
-        cells = [c.strip().replace("\\|", "|") for c in line.strip("|").split("|")]
+        cells = (pipe_cells(line) if reviewed_pdf else
+                 [c.strip().replace("\\|", "|") for c in line.strip("|").split("|")])
         if idx == 1 and all(set(c.replace(" ", "")) <= {"-", ":"} for c in cells if c):
             continue
         parsed_rows.append(cells)
@@ -619,7 +622,9 @@ def _deterministic_map_source(
 
     for chunk in selected:
         if chunk.is_table:
-            parsed_tbl = _extract_markdown_table_data(chunk.text)
+            parsed_tbl = _extract_markdown_table_data(
+                chunk.text, reviewed_pdf=source.origin == "system" and chunk.source_format == "pdf",
+            )
             if parsed_tbl is not None:
                 cols, rows = parsed_tbl
                 tbl_score = (
@@ -2328,7 +2333,10 @@ class ReportService:
                             # Preserve deterministic Markdown table if source had structured tables.
                             for chk in selected:
                                 if chk.is_table:
-                                    parsed_tbl = _extract_markdown_table_data(chk.text)
+                                    parsed_tbl = _extract_markdown_table_data(
+                                        chk.text, reviewed_pdf=source.origin == "system"
+                                        and chk.source_format == "pdf",
+                                    )
                                     if parsed_tbl is not None:
                                         cols, rows = parsed_tbl
                                         mapped.setdefault(

@@ -1,0 +1,6 @@
+{"index":0,"mode":"legacy","from":1798380702121,"until":1798380712704,"code":200,"start":1798380703218.3,"early":1116.1000000014901,"status":"answered","source":"ai","matched":true,"citations":6,"verification":"4/6 ý khớp · 2 cần đối chiếu","elapsed":38313,"ok":true}
+{"index":0,"mode":"tables","from":1798380741714,"until":1798380842527,"code":409,"start":1798380742791.1,"early":679.3999999985099,"status":"answered","source":"ai","matched":true,"citations":5,"verification":"Đã đối chiếu 5/5 ý","elapsed":40326.5,"ok":false}
+{"index":1,"mode":"tables","from":1798380842659,"until":1798380900977,"code":200,"start":1798380843744.2002,"early":498.29999999701977,"status":"answered","source":"ai","matched":true,"citations":7,"verification":"3/6 ý khớp · 3 cần đối chiếu","elapsed":56705.89999999851,"ok":true}
+{"index":1,"mode":"legacy","from":1798380901174,"until":1798380913322,"code":200,"start":1798380902255.7,"early":631,"status":"answered","source":"ai","matched":true,"citations":7,"verification":"3/6 ý khớp · 3 cần đối chiếu","elapsed":35766.30000000447,"ok":true}
+{"index":2,"mode":"legacy","from":1798380938196,"until":1798380946134,"code":200,"start":1798380939293,"ok":false}
+{"index":2,"mode":"tables","from":1798381189536,"until":1798381293978,"code":409,"start":1798381190617,"ok":false}

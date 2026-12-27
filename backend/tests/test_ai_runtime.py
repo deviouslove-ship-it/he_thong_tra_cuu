@@ -535,6 +535,54 @@ async def test_probe_does_not_mark_new_config_ready_after_concurrent_edit() -> N
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "stage,adapter,params,native,thinking,lan",
+    [
+        ("summarize", "ollama_local", {}, True, False, False),
+        ("summarize", "ollama_local", {}, False, None, True),
+        ("summarize", "ollama_local", {"think": True}, True, True, False),
+        ("summarize", "ollama_local",
+         {"response_format": {"schema": {"type": "object"}}}, True, False, False),
+        ("summarize", "ollama_local", {"ollama_native": False}, False, None, False),
+        ("summarize", "openai_compatible", {}, False, None, False),
+        ("answer", "ollama_local", {}, False, None, False),
+    ],
+)
+async def test_summary_transport_respects_provider_and_profile(
+    stage: str, adapter: str, params: dict[str, Any], native: bool, thinking: bool | None,
+    lan: bool,
+) -> None:
+    row = {**_profile(), "adapter": adapter, "params": params, "capabilities": [stage]}
+    policy = EndpointPolicy(timeout_seconds=5)
+    if lan:
+        row["endpoint"] = "http://10.0.0.5:8000/v1"
+        policy = EndpointPolicy(allowed_lan_endpoints=frozenset({row["endpoint"]}))
+    content = json.dumps({"value": "ok"})
+    message = {"role": "assistant", "content": content}
+    response = {"message": message} if native else {"choices": [{"message": message}]}
+    transport, requests = _transport(
+        lambda request, _: httpx.Response(200, json=response, request=request)
+    )
+    runtime = RegistryRuntime(
+        _Pool(_Connection({"p1": row}, _route())), OperatingMode.LOCAL,
+        attempt_limit=1, transport=transport, policy=policy,
+    )
+    outcome = await runtime.generate(
+        stage, [{"role": "user", "content": "test"}], principal_id=uuid4(),
+        document_ids=[uuid4()], parse=lambda text: text,
+    )
+    assert outcome.content == content
+    [request] = requests
+    assert request.url.path == ("/api/chat" if native else "/v1/chat/completions")
+    payload = json.loads(request.content)
+    assert payload.get("think") is thinking
+    if native:
+        assert payload["format"] == params.get("response_format", {}).get("schema", "json")
+    else:
+        assert "format" not in payload
+
+
+@pytest.mark.asyncio
 async def test_native_chat_preserves_model_and_disables_thinking() -> None:
     profile_row = {
         **_profile("native-qwen35"),

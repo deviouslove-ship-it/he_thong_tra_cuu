@@ -2129,12 +2129,12 @@ class ComprehensiveSearch:
               CROSS JOIN LATERAL (
                 SELECT n.id::text AS node_id, n.document_id::text AS document_id,
                        row_number() OVER (ORDER BY ts_rank_cd(
-                         to_tsvector('simple'::regconfig, n.text_folded),
+                         n.tsv_folded,
                          {ANY_TERM_TSQUERY}) DESC, n.path) AS rank
                 FROM document_nodes n
                 WHERE n.document_id = r.doc AND n.document_version_id = ANY($2::uuid[])
                   AND n.review_status = 'approved'
-                  AND to_tsvector('simple'::regconfig, n.text_folded) @@ {ANY_TERM_TSQUERY}
+                  AND n.tsv_folded @@ {ANY_TERM_TSQUERY}
                 LIMIT {RELATION_CLAUSES_PER_DOCUMENT}) x
               WHERE r.doc IS NOT NULL AND NOT (r.doc = ANY($1::uuid[]))
             ) found
@@ -2385,6 +2385,7 @@ class ComprehensiveSearch:
                     metadata=metadata,
                     durable=is_classified,
                     timeout_seconds=5.0 if is_classified else 0.5,
+                    queued_wait_seconds=0.05,
                 )
             except AuditUnavailableError as exc:
                 raise SearchQueryError("AUDIT_UNAVAILABLE", 503) from exc

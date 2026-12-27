@@ -6,6 +6,7 @@ import json
 import os
 import subprocess
 import sys
+import time
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Any
@@ -27,19 +28,41 @@ def extract_isolated(
         root = Path(folder)
         source = save_immutable_pdf(content, root)
         output = root / "result.json"
-        command = [sys.executable, "-m", "app.documents.pdf_worker", str(source.path),
-                   str(output), str(max_pages), "ocr" if enable_ocr else "native"]
-        try:
-            completed = subprocess.run(
-                command, cwd=Path(__file__).resolve().parents[2],
-                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                timeout=timeout_seconds, check=False,
-                creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
-            )
-        except subprocess.TimeoutExpired as exc:
-            raise ValueError("PDF_PARSE_TIMEOUT") from exc
-        if completed.returncode != 0 or not output.is_file():
-            raise ValueError("PDF_PARSE_FAILED")
+        mode = os.getenv("EVIDENCE_SCAN_OCR_MODE", "legacy")
+        enhanced = (enable_ocr and mode in {"text", "tables"}
+                    and os.getenv("EVIDENCE_OCR_EXECUTABLE"))
+        attempts = [mode, "ocr"] if enhanced else ["ocr" if enable_ocr else "native"]
+        deadline = time.monotonic() + timeout_seconds
+        for index, attempt in enumerate(attempts):
+            if index:
+                output = root / "fallback.json"
+            command = [sys.executable, "-m", "app.documents.pdf_worker", str(source.path),
+                       str(output), str(max_pages), attempt]
+            remaining = deadline - time.monotonic() if index else timeout_seconds
+            retry = index + 1 < len(attempts)
+            if remaining <= 0:
+                raise ValueError("PDF_PARSE_TIMEOUT")
+            flags = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
+            # IDLE can starve the table worker until the fallback deadline
+            # when a local model is generating an answer. Keep the worker
+            # below the API and retain the separate thread and CPU limits.
+            if retry and os.name == "nt":
+                flags |= subprocess.BELOW_NORMAL_PRIORITY_CLASS
+            try:
+                completed = subprocess.run(
+                    command, cwd=Path(__file__).resolve().parents[2],
+                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                    timeout=remaining * .8 if retry else remaining, check=False,
+                    creationflags=flags,
+                )
+            except subprocess.TimeoutExpired as exc:
+                if retry:
+                    continue
+                raise ValueError("PDF_PARSE_TIMEOUT") from exc
+            if completed.returncode == 0 and output.is_file():
+                break
+            if not retry:
+                raise ValueError("PDF_PARSE_FAILED")
         with output.open("rb") as stream:
             raw = stream.read(_MAX_RESULT_BYTES + 1)
         if len(raw) > _MAX_RESULT_BYTES:

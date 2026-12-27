@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
+from functools import lru_cache
 
 NORMALIZER_REVISION = "vietnamese-tone-v4"
 
@@ -100,18 +101,22 @@ def normalize_text(text: str) -> str:
     return re.sub(r"[ \t]+", " ", normalized).strip()
 
 
+@lru_cache(maxsize=1024)
+def _fold_character(char: str) -> str:
+    # Cache individual Unicode characters only, never a query or document.
+    if char in "đĐ":
+        return "d" if char == "đ" else "D"
+    decomposed = unicodedata.normalize("NFD", char)
+    return "".join(part for part in decomposed if unicodedata.category(part) != "Mn")
+
+
 def fold_text(text: str) -> str:
     """Remove accents while preserving the original character `đ` as `d`."""
 
     value = normalize_text(text)
-    result: list[str] = []
-    for char in value:
-        if char in "đĐ":
-            result.append("d" if char == "đ" else "D")
-            continue
-        decomposed = unicodedata.normalize("NFD", char)
-        result.append("".join(part for part in decomposed if unicodedata.category(part) != "Mn"))
-    return "".join(result).casefold()
+    if value.isascii():
+        return value.casefold()
+    return "".join(map(_fold_character, value)).casefold()
 
 
 def canonical_document_number(value: str) -> str:

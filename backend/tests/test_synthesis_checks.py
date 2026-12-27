@@ -117,6 +117,21 @@ def test_ocr_noise_lines_are_recognised_and_dropped() -> None:
     assert "Mức bồi dưỡng bằng hiện vật được tính theo ngày làm việc thực tế" in cleaned
 
 
+def test_framed_tables_retain_exact_cells_without_exempting_ocr_garbage() -> None:
+    from app.synthesis.checks import strip_ocr_noise
+
+    first = "| Mục | Giá trị | Ghi chú |\n| --- | --- | --- |\n| | 0007 | 3,2% |\n| Nhóm | 0 | |"
+    second = "| Mã | Tổng |\n|---|---|\n| 01 | 0 |"
+    text = f"Tiêu đề\n{first}\n{second}\nKết thúc"
+    assert strip_ocr_noise(text) == text
+    escaped = second.replace("01", r"0\|1")
+    assert strip_ocr_noise(escaped) == escaped
+    assert not strip_ocr_noise("| Mục | Giá trị |\n| 0 | 12 |")
+    assert not strip_ocr_noise("| Mục | Giá trị |\n|---|---|\n| 1 | 2 | 3 |")
+    assert not strip_ocr_noise(f"| Mục | Giá trị |\n|---|---|\n| {JUNK_LINE} | 1 |")
+    assert strip_ocr_noise(f"{JUNK_LINE}\n{first}\n{JUNK_LINE}") == first
+
+
 def test_normal_vietnamese_text_is_never_mistaken_for_noise() -> None:
     from app.synthesis.checks import ocr_noise_line
 

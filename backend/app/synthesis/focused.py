@@ -39,6 +39,7 @@ from .checks import (
     ClaimEvidence,
     clean_text,
     has_evidence_text,
+    has_table_rule,
     strip_ocr_noise,
     verify_claim,
 )
@@ -435,7 +436,20 @@ def messages_for(plan: FocusPlan, evidence_ids: Sequence[str], already_said: Seq
         payload["already_said"] = [text[:160] for text in already_said[-ALREADY_SAID_LIMIT:]]
     if not want_summary:
         payload["summary"] = "không cần"
-    return [{"role": "system", "content": _PROMPTS_BY_PROFILE[profile]},
+    system = _PROMPTS_BY_PROFILE[profile]
+    if want_summary and any(
+        has_table_rule(plan.prompt_items[item]["noi_dung"]) for item in evidence_ids
+    ):
+        system += (
+            "\nRiêng câu hỏi tra một ô trong bảng, áp dụng mẫu JSON ngắn dưới đây "
+            "thay cho mẫu diễn giải. Xác định vị trí cột bằng cách đếm cả ô trống. "
+            "Chép đúng nhãn hàng, tiêu đề cột và giá trị ô từ nội dung bảng, "
+            "giữ nguyên đơn vị, dấu thập phân, số 0 đầu. Không thêm từ khác. "
+            "Nếu thiếu dữ liệu thì nêu trong missing, không suy đoán.\n"
+            '{"summary":{"text":"<nhãn hàng> | <tiêu đề cột> | <giá trị ô>",'
+            '"evidence_ids":["<mã căn cứ>"]},"points":[],"missing":""}'
+        )
+    return [{"role": "system", "content": system},
             {"role": "user", "content": json.dumps(payload, ensure_ascii=False)}], keys
 
 

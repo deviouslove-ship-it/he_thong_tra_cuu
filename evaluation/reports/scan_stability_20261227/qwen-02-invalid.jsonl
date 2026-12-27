@@ -1,0 +1,8 @@
+{"index":0,"mode":"legacy","from":1798381532906,"until":1798381545028,"code":200,"start":1798381533987.3,"early":933.2000000029802,"status":"no_overview","matched":true,"citations":0,"elapsed":933.2000000029802,"ok":false}
+{"index":0,"mode":"tables","from":1798381545254,"until":1798381646810,"code":409,"start":1798381546338,"early":1693.8000000044703,"status":"no_overview","matched":true,"citations":0,"elapsed":1694.1000000014901,"ok":false}
+{"index":1,"mode":"tables","from":1798381646889,"until":1798381695557,"code":200,"start":1798381647987.7,"early":664.8999999985099,"status":"no_overview","matched":true,"citations":0,"elapsed":665.2000000029802,"ok":false}
+{"index":1,"mode":"legacy","from":1798381695739,"until":1798381707223,"code":200,"start":1798381696837.5,"early":683.5999999940395,"status":"no_overview","matched":true,"citations":0,"elapsed":683.6999999955297,"ok":false}
+{"index":2,"mode":"legacy","from":1798381707517,"until":1798381720594,"code":200,"start":1798381708621.5,"status":"no_evidence","matched":false,"citations":0,"elapsed":745.6999999955297,"ok":false}
+{"index":2,"mode":"tables","from":1798381720883,"until":1798381757500,"code":200,"start":1798381721968.0999,"status":"no_evidence","matched":false,"citations":0,"elapsed":743.8000000044703,"ok":false}
+{"index":3,"mode":"tables","from":1798381757687,"until":1798381803920,"code":200,"start":1798381758768,"early":447.90000000596046,"status":"no_overview","matched":true,"citations":0,"elapsed":448.20000000298023,"ok":false}
+{"index":3,"mode":"legacy","from":1798381803997,"until":1798381814544,"code":200,"start":1798381805083.5,"early":346.69999999552965,"status":"no_overview","matched":true,"citations":0,"elapsed":346.8999999985099,"ok":false}
