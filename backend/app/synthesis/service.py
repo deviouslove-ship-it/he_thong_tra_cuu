@@ -300,8 +300,13 @@ class SynthesisService:
             cost = focused.estimate_tokens(plan, evidence_ids)
             if spent and spent + cost > budget:
                 break
-            if done and time.monotonic() - started > RUN_SECONDS:
-                break  # answer now; "Diễn giải tiếp" continues with the next batch
+            elapsed = time.monotonic() - started
+            if done and elapsed > RUN_SECONDS:
+                break
+            if done and plan.topic_search and not expand and (state.lead or state.points):
+                # Give a topic search its first checked batch promptly. Continue
+                # from this position on request, or expand for multiple batches.
+                break
             await self.retrieval.comprehensive.assert_current(principal_id, result_set)
             await self._interpret_batch(
                 state, evidence_ids, principal_id, result_set,
@@ -343,9 +348,25 @@ class SynthesisService:
         window = [item for item in result_set.candidates
                   if item.tier in ("direct", "related")][:FOCUS_WINDOW]
         rows = await search.hydrate(principal_id, result_set, window)
+        count = len(rows)
+        rows = await self.retrieval.available_rows(rows)
+        sources_unavailable = len(rows) < count
         items = [(search.item_view(result_set, item, rows[item.node_id], position), item.ranks)
                  for position, item in enumerate(window, start=1) if item.node_id in rows]
         items = [(view, ranks) for view, ranks in items if check.supports(view)]
+        if check.short_number and any(check.scoped_heading(view) for view, _ in items):
+            # A named procedure can share its title with a repeal notice or a
+            # different procedure. Keep the operative article and its general rules.
+            items = [
+                (view, ranks) for view, ranks in items
+                if check.scoped_heading(view)
+                or "quy định chung" in (view.get("heading") or "").casefold()
+            ]
+            for view, _ in items:
+                if check.scoped_heading(view):
+                    # The matching heading anchors the entire clause, including
+                    # conditions at its beginning, not just a keyword near the end.
+                    view["excerpt"] = {**view["excerpt"], "start": 0}
         subject_source = (
             intent.cleaned_query
             if intent.has_structural_filter
@@ -374,12 +395,15 @@ class SynthesisService:
                 subject_plan = word_plan(subject_terms, weights)
         classified = focused.classify(focus, items, subject_terms, subject_plan)
         documents = {view["document_id"] for view, _ in items}
-        return focused.build_plan(
+        plan = focused.build_plan(
             focus, classified, rules=await self.retrieval.rules(),
             relations=await self.retrieval.relations(principal_id, documents, result_set.as_of),
             as_of=result_set.as_of,
             max_per_batch=max_per_batch, ocr_nodes=ocr_nodes,
+            exact_phrase=result_set.summary.get("understood", {}).get("mode") == "phrase",
         )
+        plan.sources_unavailable = sources_unavailable
+        return plan
 
     async def _check_revision(self, result_set: ResultSet) -> None:
         if await lookup_revision(self.pool) != result_set.lookup_revision:
@@ -397,15 +421,35 @@ class SynthesisService:
         messages, keys = focused.messages_for(plan, evidence_ids, previous,
                                               want_summary=state.lead is None)
         seen: dict[str, Any] = {}
+        parse = focused.parse_topic_output if plan.topic_search else focused.parse_output
         outcome = await self.runtime.generate(
             "summarize", messages, principal_id=principal_id,
             document_ids=list({str(plan.evidence[item].document_id) for item in evidence_ids}),
-            parse=focused.parse_output, accept=focused.accepts(plan, keys, seen),
+            parse=parse, accept=focused.accepts(plan, keys, seen),
         )
         state.model_calls += 1
         # L08: never substitute JSON that ``accepts()`` rejected.  If the model answer
         # was unusable, the batch keeps its clean "not interpreted" state.
         content = outcome.content
+        if (content is None and plan.topic_search and seen.get("reasons")
+                and outcome.error_code == "ai_output_rejected"):
+            # The runtime discards rejected output before the usual repair
+            # path. Retry once with the same evidence and full validation.
+            await self._check_revision(result_set)
+            explanation = ", ".join(seen["reasons"])
+            repair_prompt = (
+                f"Lỗi đối chiếu lần trước là {explanation}. "
+                "Hãy tóm lược bằng cách đổi cấu trúc câu, chỉ giữ ý chính, đủ điều kiện, "
+                "đối tượng và các số đi kèm. Chỉ trả JSON theo mẫu, một câu mỗi mã."
+            )
+            outcome = await self.runtime.generate(
+                "summarize", [*messages, {"role": "user", "content": repair_prompt}],
+                principal_id=principal_id, parse=parse, accept=focused.accepts(plan, keys, {}),
+                document_ids=list({str(plan.evidence[item].document_id)
+                                   for item in evidence_ids}),
+            )
+            state.model_calls += 1
+            content = outcome.content
         if content is None:
             state.model_error = state.model_error or (
                 outcome.error_code or "ai_output_invalid"
@@ -414,7 +458,7 @@ class SynthesisService:
         state.model_answers += 1
         summary, points, rejected, missing = focused.check_claims(
             plan, content, keys, previous)
-        if summary is None and not points and rejected:
+        if summary is None and not points and rejected and not seen.get("reasons"):
             # Nothing passed: ask once more, telling the model what the checks rejected
             # (a miscopied date or number is the usual cause with small models).
             await self._check_revision(result_set)
@@ -424,7 +468,7 @@ class SynthesisService:
                 "summarize", repair, principal_id=principal_id,
                 document_ids=list({str(plan.evidence[item].document_id)
                                    for item in evidence_ids}),
-                parse=focused.parse_output, accept=focused.accepts(plan, keys, retry_seen),
+                parse=parse, accept=focused.accepts(plan, keys, retry_seen),
             )
             state.model_calls += 1
             # L08: the repair attempt is held to the same rule as the first answer.
@@ -438,6 +482,15 @@ class SynthesisService:
                     plan, retried, keys, previous)
                 rejected = rejected + more
         batch = state.position + 1
+        # A model may return usable details but no supported overview. Show
+        # the first checked answer before any caveats, once, with its sources.
+        if state.lead is None and (summary is None or summary["status"] != "verified"):
+            for index, point in enumerate(points):
+                if point["status"] == "verified":
+                    if summary is not None:
+                        points.append(summary)
+                    summary = points.pop(index)
+                    break
         if summary is not None and state.lead is None:
             state.lead = summary
         elif summary is not None:

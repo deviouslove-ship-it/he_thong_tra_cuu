@@ -1,0 +1,185 @@
+{
+  "rerank-live": {
+    "query": "cấp hộ chiếu phổ thông",
+    "duration_ms": 35109.3,
+    "as_of_date": "2026-12-28",
+    "include_expired": false,
+    "totals": {
+      "clauses": 198,
+      "documents": 59,
+      "only_semantic": 3,
+      "only_relation": 0,
+      "only_concept": 0
+    },
+    "tiers": {
+      "direct": 165,
+      "related": 3,
+      "weak": 30,
+      "unscored": 0
+    },
+    "total_documents": 46,
+    "ranking": {
+      "reranked": true,
+      "reranked_count": 40,
+      "total": 198,
+      "batch_size": 10,
+      "backend": "llm",
+      "duration_ms": 34334.1
+    },
+    "scope": 720,
+    "semantic": {
+      "available": true,
+      "cap": 200,
+      "relative_threshold": 0.8,
+      "model": "qwen3-embedding:0.6b",
+      "note": null,
+      "nodes_without_vector": null,
+      "returned": 200,
+      "top_similarity": 0.7635,
+      "count": 10,
+      "enabled": true
+    },
+    "top": [
+      "08/2009/TTLT_BCA-BNG",
+      "29/2016/TT-BCA",
+      "27/2007/TT-BCA(A11)",
+      "1379/2021/TT-BTC"
+    ]
+  },
+  "exact-end": {
+    "query": "cấp hộ chiếu phổ thông",
+    "duration_ms": 123.4,
+    "as_of_date": "2026-12-28",
+    "include_expired": false,
+    "totals": {
+      "clauses": 9,
+      "documents": 4,
+      "only_semantic": 0,
+      "only_relation": 0,
+      "only_concept": 0
+    },
+    "tiers": {
+      "direct": 9,
+      "related": 0,
+      "weak": 0,
+      "unscored": 0
+    },
+    "total_documents": 4,
+    "ranking": {
+      "reranked": false,
+      "reranked_count": 0,
+      "total": 9,
+      "backend": "llm",
+      "duration_ms": 0
+    },
+    "scope": 189,
+    "semantic": {
+      "count": 0,
+      "enabled": false
+    },
+    "top": [
+      "08/2009/TTLT_BCA-BNG",
+      "118/2025_QH15",
+      "69/2026/TT-BCA"
+    ]
+  },
+  "full-off": {
+    "query": "45/2013/QH13",
+    "duration_ms": 195.3,
+    "as_of_date": "2026-12-28",
+    "include_expired": false,
+    "totals": {
+      "clauses": 0,
+      "documents": 0,
+      "only_semantic": 0,
+      "only_relation": 0,
+      "only_concept": 0
+    },
+    "tiers": {
+      "direct": 0,
+      "related": 0,
+      "weak": 0,
+      "unscored": 0
+    },
+    "total_documents": 0,
+    "ranking": {
+      "reranked": false,
+      "reranked_count": 0,
+      "total": 0,
+      "backend": "llm",
+      "duration_ms": 0
+    },
+    "scope": 720,
+    "semantic": {
+      "count": 0,
+      "enabled": false
+    },
+    "top": []
+  },
+  "full-off11": {
+    "query": "11/2015/TT-BCA",
+    "duration_ms": 362.4,
+    "as_of_date": "2026-12-28",
+    "include_expired": false,
+    "totals": {
+      "clauses": 0,
+      "documents": 0,
+      "only_semantic": 0,
+      "only_relation": 0,
+      "only_concept": 0
+    },
+    "tiers": {
+      "direct": 0,
+      "related": 0,
+      "weak": 0,
+      "unscored": 0
+    },
+    "total_documents": 0,
+    "ranking": {
+      "reranked": false,
+      "reranked_count": 0,
+      "total": 0,
+      "backend": "llm",
+      "duration_ms": 0
+    },
+    "scope": 720,
+    "semantic": {
+      "count": 0,
+      "enabled": false
+    },
+    "top": []
+  },
+  "full-empty": {
+    "query": "QAZX987654321 không tồn tại",
+    "duration_ms": 151.3,
+    "as_of_date": "2026-12-28",
+    "include_expired": false,
+    "totals": {
+      "clauses": 0,
+      "documents": 0,
+      "only_semantic": 0,
+      "only_relation": 0,
+      "only_concept": 0
+    },
+    "tiers": {
+      "direct": 0,
+      "related": 0,
+      "weak": 0,
+      "unscored": 0
+    },
+    "total_documents": 0,
+    "ranking": {
+      "reranked": false,
+      "reranked_count": 0,
+      "total": 0,
+      "backend": "llm",
+      "duration_ms": 0
+    },
+    "scope": 720,
+    "semantic": {
+      "count": 0,
+      "enabled": false
+    },
+    "top": []
+  }
+}

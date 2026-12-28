@@ -25,6 +25,7 @@ from ..analysis.signals import (
     stitch_logical_nodes,
 )
 from ..audit import append_audit
+from ..documents.tree_parser import source_label
 from ..effectivity.store import clause_view, load_effectivity
 from ..storage.authorized_search import ALLOWED_DOCUMENTS_SQL
 from ..storage.embeddings import EmbeddingIndexError, active_index, parse_vector, vector_type
@@ -65,6 +66,8 @@ class CompareSelection:
     right_version_id: UUID | None = None
     only_changes: bool = False
     include_embeddings: bool = True
+    left_article: str | None = None
+    right_article: str | None = None
 
 
 @dataclass(frozen=True)
@@ -178,12 +181,16 @@ async def _resolve_version(
 
 
 async def _load_side(
-    connection: Any, version_id: UUID, *, side: str, include_embeddings: bool
+    connection: Any, version_id: UUID, *, side: str, include_embeddings: bool,
+    article: str | None = None,
 ) -> list[LogicalNode]:
     """Approved, source-valid nodes of one version in reading order, stitched (C1)."""
 
     rows = await connection.fetch(
         """SELECT n.id, n.node_type, n.path, n.text_original, n.citation_label,
+                  substring(sp.text_original
+                  FROM greatest(1, ss.original_offset - 1999)
+                  FOR least(ss.original_offset, 2000)) AS page_prefix,
                   n.label_original, n.page_start, n.page_end,
                   COALESCE(sp.extraction_method IN ('local_ocr', 'ai_ocr', 'ocr'), FALSE) AS is_ocr
            FROM document_nodes n
@@ -191,17 +198,21 @@ async def _load_side(
            LEFT JOIN source_pages sp ON sp.id = ss.page_id
            WHERE n.document_version_id = $1 AND n.review_status = 'approved'
              AND node_source_text_valid(n.id)
+             AND ($3::text IS NULL OR lower(n.path) ~ (':dieu:' || lower($3) || '(/|$)')
+                  OR lower(n.path) ~ ('/dieu:' || lower($3) || '(/|$)'))
            ORDER BY n.path
            LIMIT $2""",
-        version_id, MAX_COMPARE_NODES + 1,
+        version_id, MAX_COMPARE_NODES + 1, article,
     )
     if len(rows) > MAX_COMPARE_NODES:
         raise CompareError(
             "COMPARE_DOCUMENT_TOO_LARGE", 422,
             details={"side": side, "max_nodes": MAX_COMPARE_NODES,
-                     "hint": "Chọn phạm vi hẹp hơn (Chương/Điều) rồi so sánh lại."},
+                     "hint": "Nhập số điều cho vế A hoặc vế B."},
         )
     if not rows:
+        if article:
+            raise CompareError("COMPARE_ARTICLE_NOT_FOUND", 422, details={"side": side})
         return []
     node_ids = [row["id"] for row in rows]
     embeddings: dict[UUID, tuple[float, ...]] = {}
@@ -225,7 +236,7 @@ async def _load_side(
             node_type=row["node_type"],
             path=row["path"],
             text_original=row["text_original"],
-            citation_label=row["citation_label"],
+            citation_label=source_label(row["citation_label"], row.get("page_prefix")),
             label_original=row["label_original"],
             page_start=row["page_start"],
             page_end=row["page_end"],
@@ -478,11 +489,11 @@ async def compare_documents(
             raise CompareError("COMPARE_SAME_TARGET", 422)
         left_nodes = await _load_side(
             connection, left_version["id"], side="left",
-            include_embeddings=selection.include_embeddings,
+            include_embeddings=selection.include_embeddings, article=selection.left_article,
         )
         right_nodes = await _load_side(
             connection, right_version["id"], side="right",
-            include_embeddings=selection.include_embeddings,
+            include_embeddings=selection.include_embeddings, article=selection.right_article,
         )
         links = await _amendment_links(
             connection,
@@ -527,6 +538,7 @@ async def compare_documents(
                 "as_of_date": selection.as_of_date.isoformat(),
                 "total_items": len(items), "only_changes": selection.only_changes,
                 "include_embeddings": selection.include_embeddings,
+                "left_article": selection.left_article, "right_article": selection.right_article,
             },
         )
     return {

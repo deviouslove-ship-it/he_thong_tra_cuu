@@ -22,7 +22,11 @@ from __future__ import annotations
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 
+from ..documents.doc_types import DOC_TYPE_LABELS
 from ..storage.relevance import analyze_terms, find_sequence, phrase_tokens, tokenize
+from ..vietnamese_nlp.unicode_norm import fold_text
+
+TYPE_LABELS = frozenset(fold_text(label) for label in DOC_TYPE_LABELS.values())
 
 
 @dataclass(frozen=True)

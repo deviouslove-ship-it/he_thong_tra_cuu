@@ -21,7 +21,7 @@ The browser tab and sidebar show **Hệ thống tra cứu**. The footer identifi
 - In **Hỏi đáp**, start at the bottom of the question pane. **Câu hỏi mới** clears a submitted question while retaining the session history and any unsent draft. Narrow screens use separate question and result tabs.
 - Navigation follows the signed-in roles. Reviewers see **Hiệu lực văn bản**. An auditor without the system administrator role opens **Nhật ký kiểm toán** directly.
 - Added the **All-in-One Clean Portable** packager (`scripts/build-clean-portable.ps1` + `scripts/bootstrap_clean_portable.py`) and zero-dependency ASP.NET 4.x **IIS HTTPS 443 (SNI) & internal DNS** automation (`deploy/lan-portable/tools/setup_iis_dns.ps1` + `EvidenceReverseProxy.cs`), defaulting to `https://tonghop.p11.bca` with HTTP `80` → HTTPS `443` `301` redirect while coexisting safely with other IIS/Python services on the same Windows Server.
-- [User and administration guide](docs/en/USER_ADMIN_AND_AI_GUIDE.md) · [UI plan and updates (Vietnamese)](docs/KE_HOACH_NANG_CAP_GIAO_DIEN.md) · [Chrome test report, 15 December](docs/KIEM_THU_GIAO_DIEN_CHROME_20261215.md)
+- [User and administration guide](docs/en/USER_ADMIN_AND_AI_GUIDE.md) · [100-question retest and screen checks (Vietnamese)](docs/kiem-thu-2026-12-28/kiem-tra-lai/Bao-cao.md) · [Chrome test report, 15 December](docs/KIEM_THU_GIAO_DIEN_CHROME_20261215.md)
 
 ## Run locally
 
@@ -151,8 +151,7 @@ Original files are Vietnamese unless stated; English counterparts are listed.
 | Document | Content | English |
 |---|---|---|
 | `AGENTS.md` | Minimal operational & invariant rules for developers and agents | – |
-| [Query and evidence plan](docs/PHUONG_AN_NANG_CAP_TRUY_VAN_VA_CAN_CU.md) | Design and acceptance criteria | Vietnamese |
-| [UI plan](docs/KE_HOACH_NANG_CAP_GIAO_DIEN.md) | Role-specific flows and acceptance criteria |
+| [100-question retest and screen checks (Vietnamese)](docs/kiem-thu-2026-12-28/kiem-tra-lai/Bao-cao.md) | Local models, citations and desktop layouts |
 | [QA results for 2026-12-14](docs/KET_QUA_TRUY_VAN_VA_CAN_CU_20261214.md) | 15 cases, source checks, tested build and limitations | Vietnamese |
 | `docs/TAI_LIEU_MO_TA_HE_THONG.md` | System description and document lifecycle | [`docs/en/SYSTEM_DESCRIPTION.md`](docs/en/SYSTEM_DESCRIPTION.md) |
 | `docs/HUONG_DAN_SU_DUNG_VA_CAU_HINH_AI.md` | User and administrator guide, including Document management | [`docs/en/USER_ADMIN_AND_AI_GUIDE.md`](docs/en/USER_ADMIN_AND_AI_GUIDE.md) |

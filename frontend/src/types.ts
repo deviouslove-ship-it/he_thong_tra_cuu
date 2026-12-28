@@ -54,6 +54,7 @@ export interface AnswerClause {
   label: string;
   heading?: string | null;
   page?: number | null;
+  page_start?: number | null;
   page_end?: number | null;
   tier: ClauseTier;
   match: string;
@@ -884,6 +885,8 @@ export interface CompareRequest {
   as_of_date?: string | null;
   only_changes?: boolean;
   include_embeddings?: boolean;
+  left_article?: string;
+  right_article?: string;
 }
 
 /** POST /api/v1/compare/documents response. */
@@ -987,8 +990,8 @@ export const COMPARE_MODE_LABELS: Record<CompareMode, string> = {
 };
 
 export const COMPARE_KIND_LABELS: Record<CompareChangeKind, string> = {
-  added: "Thêm mới",
-  removed: "Bị bãi bỏ/Xóa",
+  added: "Chỉ có ở vế B",
+  removed: "Chỉ có ở vế A",
   modified: "Sửa đổi",
   moved_or_renumbered: "Đổi vị trí/số Điều",
   unchanged: "Không đổi",

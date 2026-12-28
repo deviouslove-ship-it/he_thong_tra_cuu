@@ -1,0 +1,94 @@
+Hệ thống tra cứu
+TRA CỨU & PHÂN TÍCH
+Hỏi đáp
+Tìm kiếm văn bản
+So sánh văn bản
+Rà soát mâu thuẫn
+Tổng hợp & Báo cáo
+Thu gọn thanh bên
+Tra cứu
+Tổng hợp & Báo cáo
+CH
+chuyenvien
+Người tra cứu
+Nguồn dữ liệu
+2 / 20
+Kết hợp
+Kho hệ thống
+Tệp máy tính
+Yêu cầu tổng hợp
+Nội dung cần tổng hợp
+Chế độ xử lý
+AI cục bộ
+Trích xuất nhanh
+Tệp máy tính
+Xóa tất cả (2)
+Chọn tệp (PDF, Word, Excel, CSV, TXT)
+PDF scantable2025.pdf
+299.6 KB · 4 mục · 1 bảng số liệu
+ Trang 1 đọc bằng OCR. Đối chiếu số hiệu và số liệu với ảnh gốc.
+PDF scantable2026.pdf
+307.0 KB · 4 mục · 1 bảng số liệu
+ Trang 1 đọc bằng OCR. Đối chiếu số hiệu và số liệu với ảnh gốc.
+Dự kiến khoảng 1–3 giây (trích xuất nhanh)
+Bắt đầu tổng hợp (2 tài liệu)
+So sánh tăng trưởng GRDP và thu ngâ… (2)
+Tổng hợp các chỉ tiêu kinh tế, giáo… (2)
+Báo cáo tổng hợp: So sánh tăng trưởng GRDP và thu ngân sách nhà nước Hà Nội quý I/2025 với quý I/2026. Nêu số liệu từng kỳ…
+
+Tổng hợp từ 2 tài liệu (2 tệp cá nhân tạm).
+
+Khớp nội dung nguồn 6/6 ý
+Trích xuất xác định
+Sao chép báo cáo
+Trả lời nhanh
+Tính tự động từ nguồn
+
+Tăng trưởng GRDP quý I năm 2025 ghi nhận 7,41%, năm 2026 ghi nhận 7,87%, chênh lệch 0,46 điểm phần trăm. Thu ngân sách nhà nước quý I năm 2025 ghi nhận ước 172.000 tỷ đồng, năm 2026 ghi nhận ước 215.000 tỷ đồng, chênh lệch ước tính 43.000 tỷ đồng.
+
+7,87% − 7,41% = 0,46 điểm phần trăm
+ước 215.000 tỷ đồng − ước 172.000 tỷ đồng ≈ 43.000 tỷ đồng
+scantable2026.pdf · Trang 1 · Bảng 1scantable2025.pdf · Trang 1 · Bảng 1scantable2026.pdf · Trang 1 · Bảng 1scantable2025.pdf · Trang 1 · Bảng 1
+I. Khái quát chung
+
+Tăng trưởng GRDP quý I năm 2025 ghi nhận 7,41%, năm 2026 ghi nhận 7,87%, chênh lệch 0,46 điểm phần trăm. Thu ngân sách nhà nước quý I năm 2025 ghi nhận ước 172.000 tỷ đồng, năm 2026 ghi nhận ước 215.000 tỷ đồng, chênh lệch ước tính 43.000 tỷ đồng.
+
+[1] scantable2025.pdf: Sự tăng trưởng mạnh của thu ngân sách nhà nước và dòng vốn đầu tư xã hội tiếp tục tạo điều kiện vật chất trực tiếp để Thành phố ưu tiên bố trí vốn xây dựng trường học đạt chuẩn quốc gia, hiện đại hóa hạ tầng giao thông đô thị và đầu tư…
+
+[2] scantable2026.pdf: Sự tăng trưởng mạnh của thu ngân sách nhà nước và dòng vốn đầu tư xã hội tiếp tục tạo điều kiện vật chất trực tiếp để Thành phố ưu tiên bố trí vốn xây dựng trường học đạt chuẩn quốc gia, hiện đại hóa hạ tầng giao thông đô thị và đầu tư…
+
+II. Bảng tổng hợp số liệu từ 2 tài liệu
+Nguồn / Kỳ	Chỉ tiêu chính	Giá trị / Kết qua trong kỳ	Nguồn / Ghi chú
+scantable2025.pdf	Tăng trưởng GRDP quý I/2025	7,41% (cao nhất 5 năm)	Cục Thống kê / NSO
+scantable2025.pdf	Thu ngân sách nhà nước quý	ước 172.000 tỷ đồng (~33,5% dự toán)	Ước tính nội bộ
+scantable2025.pdf	Thu hút vốn FDI quý 1/2025	ước 1,05 tỷ USD	Ưóc tính nội bộ
+scantable2025.pdf	Khách du lịch quý 1/2025	ước 7,3 triệu lượt (quốc tế 1,85 triệu)	Ước tính từ cả năm 33,7 triệu
+scantable2025.pdf	Chỉ tiêu tuyển sinh lớp 10 công lập 2025-2026	gần 80.000 học sinh	hanoi.gov.vn / Sở GD&ĐT
+scantable2025.pdf	Tai nạn giao thông quý I/2025	giảm cả 3 tiêu chí so với cùng kỳ	Báo cáo ngành; ước tính
+scantable2026.pdf	Tăng trưởng GRDP quý I/2026	7,87% (cao hơn 7,41% Q1/2025)	hanoimoi.vn / hanoionline.vn
+scantable2026.pdf	Thu NSNN quý I/2026	ước 215.000 tỷ đồng (~33% dự toán)	Ước tính nội bộ
+scantable2026.pdf	Thu hút vốn FDI quý 1/2026	ước 1,18 tỷ USD	Ưóc tính nội bộ
+scantable2026.pdf	Học sinh giỏi quốc gia THPT 2025-2026	207/247 giải (83,81%): 26 Nhat, 89 Nhì	SGGP / daibieunhandan.vn / cand.vn
+scantable2026.pdf	An ninh Đại hội XIV của Dang	Bảo đảm an toàn tuyệt đối	nhandan.vn / nongnghiepmoitruong.vn
+scantable2026.pdf	Tội phạm trật tự xã hội quý I/2026	Giảm mạnh >20% so với cùng kỳ	Theo đà giảm 24,9% cả năm 2026
+Hiện trạng & Nội dung trọng tâm (3)
+2.1. Nhận định liên kết giữa ba lĩnh vực: Sự tăng trưởng mạnh của thu ngân sách nhà nước và dòng vốn đầu tư xã hội tiếp tục tạo điều kiện vật chất trực tiếp để Thành phố ưu tiên bố trí vốn xây dựng trường học đạt chuẩn quốc gia, hiện đại hóa hạ tầng giao thông đô thị và đầu tư các hệ thống công nghệ…
+scantable2025.pdf · Trang 1
+scantable2026.pdf · Trang 1
+scantable2025: Báo cáo tổng hợp Kinh té - Giáo dục - An ninh trật tự TP. Hà Nội (Quý 1/2025) | BC-HANOI-2025-Q1
+scantable2025.pdf · Trang 1
+scantable2026: Báo cáo tổng hợp Kinh té - Giáo dục - An ninh trật tự TP. Hà Nội (Quý 1/2026) | BC-HANOI-2026-Q1
+scantable2026.pdf · Trang 1
+Thuận lợi & Kết quả đạt được (1)
+2.1. Nhận định liên kết giữa ba lĩnh vực: Ngược lại, môi trường an ninh, trật tự an toàn xã hội ổn định tuyệt đối tại Thủ đô là yếu tố nền tảng thu hút mạnh mẽ khách du lịch quốc tế, nhà đầu tư nước ngoài (FDI) và tạo không gian học tập an toàn cho hơn 2,3 triệu học sinh các cấp trên toàn thành phó.
+scantable2025.pdf · Trang 1
+scantable2026.pdf · Trang 1
+Tài liệu nguồn đã sử dụng (2)
+Tệp cá nhân tạm
+4 mục/bảng đã đọc
+scantable2025.pdf
+Tệp cá nhân tạm
+4 mục/bảng đã đọc
+scantable2026.pdf
+© 2026 Tuấn Anh. Phát hành theo giấy phép Apache-2.0.
+Phiên bản 1.8.5 (14/12/2026)

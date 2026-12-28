@@ -38,6 +38,7 @@ from ..schemas import (
 )
 from ..storage.query_intent import extract_query_intent
 from ..storage.relevance import strip_distribution_footer
+from ..storage.search import _quoted_phrase
 from ..synthesis.evidence_check import EvidenceCheck
 from ..synthesis.land_use import LandUseQuestion
 from ..vietnamese_nlp.unicode_norm import canonical_document_number, fold_text
@@ -585,6 +586,20 @@ def compose(
             item = {**item, "tier": "related"}
         by_document.setdefault(item["document_id"], []).append(item)
 
+    if not land and not any(m["tier"] == "direct" for group in by_document.values() for m in group):
+        # Prefer an individually citable provision over the same words buried
+        # in a long, unstructured block. Keep effectivity ordering within each tier.
+        recovered = []
+        for group in by_document.values():
+            for index, item in enumerate(group):
+                if (not _inapplicable(item) and not _is_form_or_boilerplate_item(item)
+                        and check.close_subject_match(item) and check.supports(item)):
+                    recovered.append((group, index, item))
+        structured = any(not _is_unnumbered_paragraph(item) for _, _, item in recovered)
+        for group, index, item in recovered:
+            if not structured or not _is_unnumbered_paragraph(item):
+                group[index] = {**item, "tier": "direct"}
+
     asks_form = bool(question and _ASK_FORM_RE.search(question))
 
     def doc_status(members: list[dict[str, Any]]) -> AmendmentStatus | None:
@@ -772,7 +787,7 @@ def compose(
                 rules, _topic_heading(item), item["quote_exact"])]
             clause = AnswerClause(
                 evidence_id=evidence_id, node_id=UUID(item["node_id"]), label=short_label,
-                heading=heading, page=clause_page, page_end=page_end,
+                heading=heading, page=clause_page, page_start=base_page_start, page_end=page_end,
                 tier=tier, match=item.get("match") or "partial",
                 matched_terms=list(item.get("matched_terms") or []),
                 excerpt=Excerpt(
@@ -946,7 +961,7 @@ def _pick_clauses(
     members: list[dict[str, Any]], rules: Sequence[Rule], limit: int, *, keep_listing: bool,
     question: str = "",
 ) -> tuple[list[dict[str, Any]], dict[str, list[str]]]:
-    """At most ``limit`` clauses, one per Điều: the best one represents its article.
+    """Choose up to ``limit`` clauses, usually one representative per article.
 
     Order: direct before related, substantive articles before scope/definition/entry
     into force articles, then relevance and rank.  The other matching clauses of the
@@ -1015,6 +1030,8 @@ def _pick_clauses(
             and not _has_figure(text)
         )
 
+    target = EvidenceCheck.for_question(question) if question else None
+
     def order(item: dict[str, Any]) -> tuple[Any, ...]:
         unnumbered_pen = _is_unnumbered_paragraph(item) if has_articles else False
         eff_miss = (
@@ -1046,8 +1063,12 @@ def _pick_clauses(
                 -float(item.get("relevance") or 0.0),
                 int(item.get("rank") or 0),
             )
+        scoped = target is not None and target.scoped_heading(item)
         return (
             item.get("tier") != "direct",
+            not scoped,
+            scoped and not re.search(r"\b(?:ho so|giai quyet|thu tuc)\b",
+                                     fold_text(item.get("quote_exact") or "")[:120]),
             unnumbered_pen,
             short_section_header(item),
             eff_miss,
@@ -1064,6 +1085,14 @@ def _pick_clauses(
     for item in sorted(usable, key=order):
         by_article.setdefault(_article_key(item), []).append(item)
     groups = list(by_article.values())
+    # Two direct hits for the same specific subject may describe alternatives
+    # within an article. Keep the pair together without splitting the article.
+    subject = ""
+    if target and len(target.focus.subject) == 1 and not target.focus.aspects:
+        words = fold_text(target.focus.subject[0]).split()
+        if len(words) >= 4:
+            subject = " ".join(words)
+    paired: list[dict[str, Any]] | None = None
     picked: list[dict[str, Any]] = []
     also: dict[str, list[str]] = {}
     representative: dict[str, dict[str, Any]] = {}
@@ -1072,14 +1101,29 @@ def _pick_clauses(
             item["tier"] != "direct", heading_only(item) and len(group) > 1, order(item),
         ))
         group[:] = ordered
-    # First one clause per Điều, then a second clause of the same Điều if room is left.
-    for round_index in (0, 1):
+        if subject and paired is None and len(group) > 1 and all(
+            item["tier"] == "direct" and item.get("match") == "phrase"
+            and subject in " ".join(fold_text(item.get("quote_exact") or "").split())
+            for item in group[:2]
+        ):
+            paired = group
+    # A provision can occur multiple times in amendments and annexes.
+    # Keep the distinct matching passages, up to the usual citation limit.
+    rounds = limit if len(groups) == 1 and all(
+        item.get("match") == "article" for item in usable
+    ) else 2
+    for round_index in range(rounds):
         for group in groups:
             if len(picked) >= limit:
                 break
-            if round_index < len(group) and (round_index == 0 or group[round_index]["tier"]
-                                             == "direct"):
+            if group is paired and round_index == 1:
+                continue
+            if round_index < len(group) and (
+                round_index == 0 or rounds > 2 or group[round_index]["tier"] == "direct"
+            ):
                 picked.append(group[round_index])
+                if group is paired and round_index == 0 and len(picked) < limit:
+                    picked.append(group[1])
                 representative.setdefault(_article_key(group[0]), group[round_index])
     chosen = {item["node_id"] for item in picked}
     for group in groups:
@@ -1143,7 +1187,7 @@ def _best_excerpt(
     def clause_text(clause: AnswerClause) -> str:
         full = (quotes or {}).get(clause.evidence_id) or ""
         excerpt = (clause.excerpt.text or "").strip()
-        if full:
+        if full and asks_figure:
             ex_m, ex_rank, ex_prox = _find_figure_scored(
                 excerpt, query_tokens=q_tokens, unit_family=unit_family
             )
@@ -1451,6 +1495,15 @@ def _answer(
                 + (f" và {len(related)} văn bản có nội dung liên quan" if related else "")
                 + f" — Căn cứ nêu: “{quoted_summary}”."
             )
+            if len(direct) > 1 and _quoted_phrase(question):
+                # For a quoted lookup, naming just the lead instrument can hide
+                # equally direct sources. Use only documents already in the answer.
+                others = list(dict.fromkeys(
+                    doc.document_number for doc in direct
+                    if doc.document_number and doc.document_number != lead_doc.document_number
+                ))
+                if others:
+                    summary += " Các văn bản khác cùng khớp gồm " + ", ".join(others[:4]) + "."
             missing_in_lead = lead_cov[2]
             if missing_in_lead and not asks_figure:
                 missing_text = ", ".join(f"«{item}»" for item in missing_in_lead[:3])

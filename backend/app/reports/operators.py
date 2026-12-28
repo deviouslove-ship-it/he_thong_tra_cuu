@@ -502,6 +502,247 @@ def _compute_aggregate(
     )
 
 
+_QUARTER = re.compile(r"\bquy\s+(iv|i{1,3}|[1-4])\b")
+_ROMAN = {"1": "i", "2": "ii", "3": "iii", "4": "iv"}
+
+
+def _quarters(text: str) -> set[str]:
+    return {_ROMAN.get(q, q) for q in _QUARTER.findall(text)}
+
+
+def _quarterly_comparison(
+    signals: QuerySignals, facts: list[NumericFact],
+) -> DirectAnswer | None:
+    """Compare like-for-like table rows with exactly two requested periods."""
+    if signals.operation != "compare" or signals.relative_change:
+        return None
+    query = signals.folded
+    quarters = _quarters(query)
+    same_year = len(signals.years) == 1
+    if same_year:
+        # The second quarter may omit the shared prefix (e.g. "quý I và II").
+        for extra in re.finditer(_QUARTER.pattern + r"\s*(?:va|voi|[,–-])\s*(iv|i{1,3}|[1-4])\b",
+                                 query):
+            quarters.add(_ROMAN.get(extra[2], extra[2]))
+        if len(quarters) != 2:
+            return None
+        first, last = sorted(quarters, key=lambda q: list(_ROMAN.values()).index(q))
+    elif len(signals.years) == 2 and len(quarters) == 1:
+        first, last = sorted(signals.years)
+    else:
+        return None
+    table_quarters: dict[tuple[str, str], set[str]] = {}
+    for row in facts:
+        if row.indicator_row:
+            table_quarters.setdefault((row.source_id, row.chunk_id), set()).update(
+                _quarters(fold_text(row.metric))
+            )
+    groups: dict[tuple[str, str, str], dict[str, NumericFact]] = {}
+    ambiguous: set[tuple[str, str, str]] = set()
+    # Prefer the full row label. In prose require the requested measure to
+    # immediately precede an explicit quarter and year in the same sentence.
+    table_matched = False
+    for fact in sorted(facts, key=lambda row: not row.indicator_row):
+        if table_matched and not fact.indicator_row:
+            break
+        if (fact.period not in signals.years or fact.scope != "entity"
+                or not fact.unit or fact.approx in {"gt", "lt"}):
+            continue
+        metric = fold_text(fact.metric)
+        if not fact.indicator_row:
+            if not same_year or not re.search(
+                _QUARTER.pattern + rf"(?:\s*/\s*|\s+nam\s+){fact.period}\b", metric
+            ):
+                continue
+            metric = metric.rsplit(":", 1)[-1].strip()
+        quarter = _QUARTER.search(metric)
+        row_quarters = _quarters(metric)
+        if quarter and len(row_quarters) == 1 and row_quarters <= quarters:
+            name = metric[:quarter.start()].strip()
+        elif not same_year and metric.endswith(" quy") and table_quarters.get(
+            (fact.source_id, fact.chunk_id)
+        ) == quarters:
+            # A faint Roman numeral at the end of a scanned label can be lost.
+            # Use the period only if the same table has one unambiguous quarter.
+            name = metric.removesuffix(" quy").strip()
+        else:
+            continue
+        if not name:
+            continue
+        if not fact.indicator_row:
+            if len(name) < 3 or not re.search(rf"\b{re.escape(name)}\b", query):
+                continue
+        if not re.search(rf"\b{re.escape(name)}\b", query):
+            # Resolve an uppercase abbreviation only against a unique expansion
+            # in this query, with the rest of the metric matched literally.
+            raw = fact.metric.split()[:len(name.split())]
+            patterns = [
+                r"\s+".join(re.escape(c) + r"[a-z]*" for c in word)
+                if original.isupper() and 3 <= len(word) <= 8 and word.isalpha()
+                else re.escape(word)
+                for original, word in zip(raw, name.split())
+            ]
+            if len(patterns) != len(name.split()):
+                continue
+            pattern = r"\b" + r"\s+".join(patterns) + r"\b"
+            expansions = set(re.findall(pattern, query))
+            if len(expansions) == 1:
+                name = expansions.pop()
+            elif same_year:
+                # A short question can name the measure by its own acronym.
+                # Retain the full label as group key, and reject ambiguity below.
+                if not any(len(word) >= 3 and word.isupper() and word.isalpha()
+                           and re.search(rf"\b{re.escape(fold_text(word))}\b", query)
+                           for word in raw):
+                    continue
+            else:
+                continue
+        entity = re.sub(r"(?<!\d)(?:19|20)\d{2}(?!\d)", "", fold_text(fact.entity)).strip()
+        entity = re.sub(r"\b(?:q[1-4]|quy\s+(?:iv|i{1,3}|[1-4]))\b", "", entity)
+        key = (name, " ".join(entity.split()), fact.unit)
+        period = next(iter(row_quarters)) if same_year else str(fact.period)
+        pair = groups.setdefault(key, {})
+        if period in pair and pair[period].value != fact.value:
+            ambiguous.add(key)
+        pair[period] = fact
+        table_matched = fact.indicator_row
+    if not groups or ambiguous or any(len(pair) != 2 for pair in groups.values()):
+        return None
+    # Never silently pick one organization when the user selected several.
+    if len({key[1] for key in groups}) != 1 or (
+        len(groups) != 1 if same_year else len(groups) < 2
+    ):
+        return None
+    calculations = []
+    for pair in groups.values():
+        a, z = pair[first], pair[last]
+        metric_label = re.split(r"\s+quý\b", a.metric, flags=re.I)[0]
+        if not a.indicator_row:
+            metric_label = metric_label.rsplit(":", 1)[-1].strip()
+        difference = round(z.value - a.value, 6)
+        unit = _diff_unit_label(a.unit)
+        display = format_vietnamese_number(difference, unit)
+        estimate = any(x.approx != "exact" or "uoc " in fold_text(x.display_value)
+                       for x in (a, z))
+        qualifier = "ước tính " if estimate else ""
+        # Leave parenthesized comparisons and footnotes in the quoted source row.
+        earlier = a.display_value.split(" (", 1)[0]
+        later = z.display_value.split(" (", 1)[0]
+        sign = "≈" if estimate else "="
+        q1 = first if same_year else next(iter(quarters))
+        later_label = f"quý {last.upper()}" if same_year else f"năm {last}"
+        text = (f"{metric_label} quý {q1.upper()} năm {a.period} ghi nhận "
+                f"{earlier}, {later_label} ghi nhận {later}, "
+                f"chênh lệch {qualifier}{display}.")
+        calculations.append(DerivedCalculation(
+            operation="compare", summary_text=text,
+            formula=f"{later} − {earlier} {sign} {display}",
+            result_value=difference, result_display=display, unit=unit,
+            derived_from=(z.fact_id, a.fact_id),
+            citations=(_fact_citation(z), _fact_citation(a)),
+        ))
+    return DirectAnswer(
+        headline=" ".join(c.summary_text for c in calculations),
+        bullets=(), calculations=tuple(calculations),
+        citations=tuple(ref for calc in calculations for ref in calc.citations), mode="computed",
+    )
+
+
+def _annual_comparison(
+    signals: QuerySignals, facts: list[NumericFact], terms: tuple[str, ...],
+) -> DirectAnswer | None:
+    """Match annual table series by complete row labels, retaining numeric qualifiers."""
+    overview = (
+        signals.operation == "none" and len(signals.years) >= 3
+        and re.search(r"\btong hop\b", signals.folded)
+    )
+    if not overview and (signals.operation != "compare" or signals.relative_change):
+        return None
+    if signals.years and len(signals.years) < 3:
+        return None
+    rows = [f for f in facts if f.indicator_row and f.period
+            and (not signals.years or f.period in signals.years)]
+    years = sorted(signals.years or {f.period for f in rows if f.period})
+    if len(years) < 3 or not rows:
+        return None
+    labels = {tuple(re.findall(r"[a-z0-9]+", fold_text(f.metric))): f.metric for f in rows}
+    selected = {label for label in labels if label and covers_indicator(label, signals.folded)}
+    # A request listing several metrics may repeat a common prefix on its own
+    # to ask for the breakdown. Use only prefixes observed in the table.
+    if len(selected) > 1:
+        remainder = " ".join(re.findall(r"[a-z0-9]+", signals.folded))
+        for label in sorted(selected, key=len, reverse=True):
+            remainder = re.sub(r"\b" + re.escape(" ".join(label)) + r"\b", " ", remainder)
+        selected.update(label for label in labels if len(label) > 2
+                        and covers_indicator(label[:2], remainder)
+                        and any(other[:2] == label[:2] for other in selected))
+    elif not selected and overview:
+        # A general annual overview may describe the series in the title.
+        # Require the same set of row labels in every requested period.
+        selected = set(labels)
+        if any({f.metric for f in rows if f.period == year} != set(labels.values())
+               for year in years):
+            return None
+    elif not selected:
+        matches = {label for label in labels if terms and covers_indicator(terms, labels[label])}
+        if len(matches) != 1:
+            return None
+        selected = matches
+    series: dict[str, dict[str, NumericFact]] = {}
+    identities: set[tuple[str, str]] = set()
+    for f in rows:
+        key = tuple(re.findall(r"[a-z0-9]+", fold_text(f.metric)))
+        if key not in selected or not f.period:
+            continue
+        entity = re.sub(rf"\b{re.escape(f.period)}\b", " ", entity_key(f.entity))
+        identities.add((" ".join(entity.split()), f.scope))
+        group = series.setdefault(labels[key], {})
+        prior = group.get(f.period)
+        if prior and (prior.value, prior.unit, prior.approx) != (f.value, f.unit, f.approx):
+            return None
+        group[f.period] = f
+    if len(identities) != 1 or not series:
+        return None
+    if overview and not all(covers_indicator(tuple(identity.split()), signals.folded)
+                            for identity, _ in identities if identity):
+        return None
+    calculations: list[DerivedCalculation] = []
+    citations: list[dict[str, Any]] = []
+    bullets: list[str] = []
+    for metric, group in series.items():
+        if set(group) != set(years) or len({f.unit for f in group.values()}) != 1:
+            return DirectAnswer(
+                headline=f"Chưa đủ số liệu cùng đơn vị cho {metric} trong các năm được hỏi.",
+                bullets=(), calculations=(), citations=(), mode="extracted", missing_indicator=True,
+            )
+        ordered = [group[year] for year in years]
+        citations.extend(_fact_citation(f) for f in ordered)
+        bullet = metric + " — " + ", ".join(f"{f.period} đạt {f.display_value}" for f in ordered)
+        first, last = ordered[0], ordered[-1]
+        if all(f.approx == "exact" for f in ordered):
+            delta = round(last.value - first.value, 4)
+            unit = _diff_unit_label(first.unit)
+            display = format_vietnamese_number(delta, unit)
+            amount = format_vietnamese_number(abs(delta), unit)
+            change = ("tăng " if delta > 0 else "giảm ") + amount
+            bullet += f". So với {first.period}, năm {last.period} " + (
+                change if delta else "không đổi")
+            calculations.append(DerivedCalculation(
+                operation="compare", summary_text=bullet, result_value=delta,
+                formula=f"{metric} ({last.period} − {first.period})  "
+                        f"{last.display_value} − {first.display_value} = {display}",
+                result_display=display, unit=unit,
+                derived_from=tuple(f.fact_id for f in ordered),
+                citations=tuple(_fact_citation(f) for f in ordered),
+            ))
+        bullets.append(bullet + ".")
+    return DirectAnswer(
+        headline=f"Đối chiếu {len(series)} chỉ tiêu từ năm {years[0]} đến năm {years[-1]}.",
+        bullets=tuple(bullets), calculations=tuple(calculations), citations=tuple(citations),
+        mode="computed" if calculations else "extracted",
+    )
+
+
 def build_direct_answer(
     *,
     signals: QuerySignals,
@@ -520,8 +761,17 @@ def build_direct_answer(
             headline="Tên viết tắt trùng nhiều đơn vị. Hãy ghi đầy đủ tên đơn vị.",
             bullets=(), calculations=(), citations=(), mode="extracted", missing_indicator=True,
         )
-    for fact in facts:
-        if requested and entity_key(fact.entity) not in requested:
+    eligible = [f for f in facts if not requested or entity_key(f.entity) in requested]
+    quarterly = _quarterly_comparison(signals, eligible)
+    if quarterly:
+        return quarterly
+    annual = _annual_comparison(signals, eligible, terms)
+    if annual:
+        return annual
+    for fact in eligible:
+        if not terms and not fact.indicator_row and (
+            not re.match(r"^[^\W\d_]", fact.metric) or len(fact.metric) > 90
+        ):
             continue
         if not _matches_indicator(fact, signals, terms):
             continue
@@ -633,13 +883,25 @@ def build_direct_answer(
         or bool(signals.numeric_phrases)
         or (scored_facts and scored_facts[0][0] >= 7.0)
     ):
+        if not terms:
+            # Interleave periods and sources, preserving row order within each table.
+            rows: dict[str, list[NumericFact]] = {}
+            scored_ids = {f.fact_id for _, f in scored_facts}
+            for fact in eligible:
+                if (fact.indicator_row and fact.unit and fact.scope == "entity"
+                        and fact.fact_id in scored_ids):
+                    rows.setdefault(fact.source_id, []).append(fact)
+            if rows:
+                top_facts = [items[i] for i in range(4) for items in rows.values()
+                             if i < len(items)]
         lead = top_facts[0]
         if len(top_facts) == 1:
             lead_lbl = _fact_label_with_period(lead)
             headline = f"{lead_lbl} ghi nhận {lead.display_value} ({lead.metric})."
         else:
             parts = [
-                f"{_fact_label_with_period(f)}: {f.display_value}" for f in top_facts[:4]
+                f"{_fact_label_with_period(f)} — {f.metric}: {f.display_value}"
+                for f in top_facts[:4]
             ]
             headline = "Số liệu liên quan trực tiếp: " + "; ".join(parts) + "."
         bullets_q = tuple(

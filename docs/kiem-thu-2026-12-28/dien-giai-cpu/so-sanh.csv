@@ -1,0 +1,11 @@
+﻿lan,truy_van,so_van_ban_tim,so_doan_tim,thoi_gian_luot_ms,so_lan_goi_cong_don,van_ban_da_doc,van_ban_chon,doan_da_doc,doan_chon,y_doi_chieu,y_canh_bao,y_loai,bao_gom_het_hieu_luc
+before,cấp hộ chiếu phổ thông,39,44,65083,1,1,5,2,9,2,1,1,False
+before1,cấp hộ chiếu phổ thông,39,44,46823,2,3,5,4,9,5,2,1,False
+before2,cấp hộ chiếu phổ thông,39,44,54943,3,4,5,8,9,6,2,4,False
+before3,cấp hộ chiếu phổ thông,39,44,55430,4,5,5,9,9,6,2,4,False
+final,cấp hộ chiếu phổ thông,39,44,20986,1,3,3,3,3,3,0,0,False
+final-r2,cấp hộ chiếu phổ thông,39,44,9301,1,3,3,3,3,3,0,0,False
+other-before,cải cách hành chính,35,106,55706,1,1,28,3,60,2,2,0,False
+other-final,cải cách hành chính,35,106,32412,1,2,27,4,58,2,0,2,False
+other-final-more,cải cách hành chính,35,106,14028,2,3,27,5,58,3,0,2,False
+other-final-r2,cải cách hành chính,35,106,20539,1,2,27,4,58,2,0,2,False

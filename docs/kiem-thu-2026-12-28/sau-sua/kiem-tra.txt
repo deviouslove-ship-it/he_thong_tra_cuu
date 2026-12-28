@@ -1,0 +1,11 @@
+[0] python -m ruff check backend/app backend/tests scripts
+[0] python -m mypy --config-file backend/pyproject.toml backend/app
+[0] python scripts/validate_architecture_invariants.py
+[0] python scripts/validate_migrations.py
+[0] python scripts/validate_no_literal_runtime_paths.py
+[0] python scripts/export_openapi.py --check
+1031 passed, 100 skipped, 1 warning in 55.33s
+[0] python -m pytest backend/tests -q --tb=short
+1128 passed, 2 skipped, 1 warning in 340.30s (0:05:40)
+Test Files  33 passed (33)
+Tests  203 passed (203)

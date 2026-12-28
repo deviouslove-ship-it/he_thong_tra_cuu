@@ -319,11 +319,19 @@ class FixedPipeline:
                         reference_document_number(item.document_number) or item.document_number
                     ) == number_key:
                         direct.add(str(item.node_id))
-                return await chat.for_evidence(
+                result = await chat.for_evidence(
                     principal_id=principal_id, question=request.question,
                     evidence=[item for item in evidence if str(item.node_id) in direct],
                     direct_nodes=direct, as_of=request.scope.as_of_date,
                 )
+                if number_key and not direct and not request.scope.include_expired:
+                    answer = result.composition.answer
+                    if answer and answer.outcome == "not_found":
+                        result.composition.answer = answer.model_copy(update={
+                            "summary": answer.summary + " Để tra cứu lịch sử, bật "
+                            "“Bao gồm văn bản đã hết hiệu lực” trong Bộ lọc."
+                        })
+                return result
             return await chat.run(
                 principal_id=principal_id, scope=request.scope, question=effective_query,
             )

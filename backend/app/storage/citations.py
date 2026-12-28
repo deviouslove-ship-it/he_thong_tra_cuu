@@ -7,6 +7,7 @@ from datetime import date
 from typing import Any
 from uuid import UUID
 
+from ..documents.tree_parser import source_label
 from ..schemas import AmendmentStatus, CitationResponse, EvidenceRef
 from .security_context import set_user_security_context
 
@@ -31,6 +32,9 @@ _CITATION_SQL = """SELECT n.id AS node_id, d.id AS document_id,
           dv.id AS document_version_id, d.document_number,
           d.title, d.classification_level, d.classification_rank,
           COALESCE(dn.citation_label, n.label_original, n.node_type::text) AS label,
+          substring(sp.text_original
+                  FROM greatest(1, ss.original_offset - 1999)
+                  FOR least(ss.original_offset, 2000)) AS page_prefix,
           n.text_original AS quote_exact,
           sp.page_number AS original_page,
           dv.original_file_sha256 AS source_hash,
@@ -135,7 +139,7 @@ def _citation(citation_id: str, row: Any, as_of_date: date) -> AuthorizedCitatio
         node_id=row["node_id"],
         document_number=row["document_number"],
         title=row["title"],
-        label=row["label"],
+        label=source_label(row["label"], row.get("page_prefix")),
         quote_exact=row["quote_exact"],
         page=row["original_page"],
         source_hash=row["source_hash"],

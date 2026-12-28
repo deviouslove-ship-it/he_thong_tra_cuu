@@ -159,7 +159,15 @@ export function SearchPage({
   const [form, setForm] = useState<SearchForm>(() => readForm(initialQuery));
   const [categories, setCategories] = useState<AuthorizedCategory[]>([]);
   const [categoriesLoaded, setCategoriesLoaded] = useState(false);
-  const [filtersOpen, setFiltersOpen] = useState(true);
+  const [filtersOpen, setFiltersOpen] = useState(
+    () => !window.matchMedia?.("(max-width: 1180px)").matches,
+  );
+  const filterButton = useRef<HTMLButtonElement>(null);
+  const filterChange = useRef(false);
+  useEffect(() => {
+    if (filterChange.current) filterButton.current?.focus();
+    filterChange.current = false;
+  }, [filtersOpen]);
   const [statusFilter, setStatusFilter] = useState("");
   const [verificationFilter, setVerificationFilter] = useState("");
   const [excluded, setExcluded] = useState<string[]>([]);
@@ -437,7 +445,11 @@ export function SearchPage({
                 aria-controls="search-filters"
                 aria-expanded={filtersOpen}
                 className="secondary-button btn-compact"
-                onClick={() => setFiltersOpen(false)}
+                ref={filterButton}
+                onClick={() => {
+                  filterChange.current = true;
+                  setFiltersOpen(false);
+                }}
                 type="button"
               >
                 Ẩn bộ lọc
@@ -664,7 +676,11 @@ export function SearchPage({
                   aria-controls="search-filters"
                   aria-expanded={filtersOpen}
                   className="secondary-button search-filter-toggle"
-                  onClick={() => setFiltersOpen(true)}
+                  ref={filterButton}
+                  onClick={() => {
+                    filterChange.current = true;
+                    setFiltersOpen(true);
+                  }}
                   type="button"
                 >
                   <SlidersHorizontal aria-hidden="true" className="ui-icon" size={15} strokeWidth={1.75} />

@@ -1275,29 +1275,28 @@ def _shares_equivalent_authority(keys_a: set[str], keys_b: set[str]) -> bool:
     return any(_authorities_equivalent(ka, kb) for ka in keys_a for kb in keys_b)
 
 
-def _authority_action_groups(node: LogicalNode) -> list[tuple[str, frozenset[str]]]:
-    """Map each authority mentioned in a sentence to the action words of that sentence."""
-
-    authority_map = _extract_authority_map(node)
-    if not authority_map:
-        return []
-    clean_orig = _strip_recipient_block(node.text_original)
-    if not clean_orig:
-        return []
-    groups: list[tuple[str, frozenset[str]]] = []
-    for raw_sentence in _SENTENCE_BOUNDARY.split(fold_text(clean_orig)):
-        norm_sentence = normalize_issuing_authority(raw_sentence)
-        present = [key for key in authority_map if key and key in norm_sentence]
-        if not present:
-            continue
-        words = set(_domain_content_words(raw_sentence))
-        for key in present:
-            words -= set(key.split())
-        action = frozenset(words - _AUTHORITY_GENERIC_WORDS)
-        if not action:
-            continue
-        for key in present:
-            groups.append((key, action))
+def _authority_action_groups(
+    text: str, authorities: dict[str, str],
+) -> dict[str, set[str]]:
+    """Bind an agency to its own operative predicate, retaining scope and period."""
+    groups: dict[str, set[str]] = {}
+    # A name in a bibliography, a cited issuer or a recipient is not an
+    # assignment. Require a subject at the start of a clause and a governing
+    # verb immediately after it (possibly separated by a modal).
+    for clause in re.split(r"(?<=[.;!?])\s+|\n+", text):
+        sentence = normalize_issuing_authority(clause)
+        for key in authorities:
+            if not sentence.startswith(key + " "):
+                continue
+            tail = sentence[len(key):].strip()
+            verb = _AUTHORITY_VERBS_RE.search(tail)
+            if not verb or set(tail[:verb.start()].split()) - _AUTHORITY_GENERIC_WORDS:
+                continue
+            if not _domain_content_words(tail[verb.end():]):
+                continue
+            # A shared word alone does not establish the same task. Preserve
+            # numbers, qualifiers and the order of words in the assignment.
+            groups.setdefault(tail[verb.start():], set()).add(key)
     return groups
 
 
@@ -1306,43 +1305,20 @@ def _has_authority_divergence(
 ) -> tuple[bool, tuple[str, ...], tuple[str, ...]]:
     map_a = _extract_authority_map(pair.node_a.node)
     map_b = _extract_authority_map(pair.node_b.node)
-    auth_a = tuple(map_a[k] for k in sorted(map_a))
-    auth_b = tuple(map_b[k] for k in sorted(map_b))
-    if not map_a or not map_b or set(map_a) == set(map_b):
-        return (False, auth_a, auth_b)
-
+    if not map_a or not map_b:
+        return False, (), ()
     text_a = fold_text(_strip_recipient_block(pair.node_a.node.text_original))
     text_b = fold_text(_strip_recipient_block(pair.node_b.node.text_original))
-    # L17 precision: "Bộ X hướng dẫn; UBND tỉnh tổ chức kiểm tra" is a division of
-    # labour, not a conflicting assignment.
     if _COORDINATION_RE.search(text_a) or _COORDINATION_RE.search(text_b):
-        return (False, auth_a, auth_b)
-    # L17 Stage 2: only the same action group assigned to two different agencies is a
-    # conflict; different actions or equivalent subordinate/parent forms are not.
-    groups_a = _authority_action_groups(pair.node_a.node)
-    groups_b = _authority_action_groups(pair.node_b.node)
-    if groups_a and groups_b:
-        shared_a = {
-            authority_a
-            for authority_a, action_a in groups_a
-            if any(action_a & action_b for _, action_b in groups_b)
-        }
-        shared_b = {
-            authority_b
-            for authority_b, action_b in groups_b
-            if any(action_a & action_b for _, action_a in groups_a)
-        }
-        if not shared_a or not shared_b:
-            return (False, auth_a, auth_b)
-        if _shares_equivalent_authority(shared_a, shared_b):
-            return (False, auth_a, auth_b)
-        return (True, auth_a, auth_b)
-    if _shares_equivalent_authority(set(map_a), set(map_b)):
-        return (False, auth_a, auth_b)
-    has_authority_context = "tham_quyen_trach_nhiem" in pair.shared_labels or (
-        bool(_AUTHORITY_VERBS_RE.search(text_a)) and bool(_AUTHORITY_VERBS_RE.search(text_b))
-    )
-    return (has_authority_context, auth_a, auth_b)
+        return False, (), ()
+    groups_a = _authority_action_groups(text_a, map_a)
+    groups_b = _authority_action_groups(text_b, map_b)
+    for action, keys_a in groups_a.items():
+        keys_b = groups_b.get(action)
+        if keys_b and not _shares_equivalent_authority(keys_a, keys_b):
+            return (True, tuple(map_a[k] for k in sorted(keys_a)),
+                    tuple(map_b[k] for k in sorted(keys_b)))
+    return False, (), ()
 
 
 def _matching_amendment_actions(

@@ -1,0 +1,103 @@
+Hệ thống tra cứu
+TRA CỨU & PHÂN TÍCH
+Hỏi đáp
+Tìm kiếm văn bản
+So sánh văn bản
+Rà soát mâu thuẫn
+Tổng hợp & Báo cáo
+Thu gọn thanh bên
+Tra cứu
+So sánh văn bản
+CH
+chuyenvien
+Người tra cứu
+Chế độ so sánh
+So sánh phiên bản
+So sánh gốc – sửa đổi/bổ sung
+So sánh 2 văn bản cùng chủ đề
+Văn bản cần so sánh phiên bản
+Loại văn bản
+Tất cả loại văn bản
+Hiến pháp
+Bộ luật
+Luật
+Pháp lệnh
+Sắc lệnh
+Lệnh
+Nghị quyết liên tịch
+Nghị định
+Thông tư
+Thông tư liên tịch
+Quyết định
+Nghị quyết
+Chỉ thị
+Văn bản hợp nhất
+Công điện
+Thông cáo
+Công văn
+Thông báo
+Hướng dẫn
+Báo cáo
+Tờ trình
+Biên bản
+Kết luận
+Quy định
+Quy chế
+Điều lệ
+Chương trình
+Đề án
+Phương án
+Kế hoạch
+Văn bản khác
+Danh mục
+Tất cả danh mục
+Hiến pháp
+Bộ luật
+Luật
+Pháp lệnh
+Sắc lệnh
+Lệnh
+Nghị quyết liên tịch
+Nghị định
+Thông tư
+Thông tư liên tịch
+Quyết định
+Văn bản hợp nhất
+Nghị quyết
+Chỉ thị
+Công điện
+Công văn
+Thông báo
+Hướng dẫn
+Báo cáo
+Tờ trình
+Biên bản
+Thông cáo
+Kết luận
+Quy định
+Quy chế
+Điều lệ
+Chương trình
+Đề án
+Phương án
+Kế hoạch
+Các loại văn bản khác
+Thử nghiệm OCR (văn bản công khai, chưa xác minh nghiệp vụ)
+Tài liệu thử chưa duyệt
+Tìm văn bản
+Bao gồm văn bản đã hết hiệu lực
+Kho văn bản được phép: hiển thị 1/1 văn bản
+43/VBHN-BCA (Đã chọn)
+Thông tư
+Thông Tư Quy định chi tiết một số điều và biện pháp thi hành Luật Cư trú Thông tư số 55/2021/TT-BCA ngày 15 tháng 5 năm 2021 của Bộ trưởng Bộ Công an quy định chi tiết một số điều và biện pháp thi hành Luật Cư trú, có hiệu lực kể từ ngày 01 tháng 7 năm 2021, được sửa đổi, bổ sung bởi:
+
+Văn bản này chỉ có một phiên bản đã duyệt và kiểm chứng nguồn trong kho; không thể so sánh phiên bản.
+
+Vế A: 43/VBHN-BCA — Thông Tư Quy định chi tiết một số điều và biện pháp thi hành Luật Cư trú Thông tư số 55/2021/TT-BCA ngày 15 tháng 5 năm 2021 của Bộ trưởng Bộ Công an quy định chi tiết một số điều và biện pháp thi hành Luật Cư trú, có hiệu lực kể từ ngày 01 tháng 7 năm 2021, được sửa đổi, bổ sung bởi:
+
+Số điều vế A
+Số điều vế B
+Hiệu lực tại ngày
+So sánh
+© 2026 Tuấn Anh. Phát hành theo giấy phép Apache-2.0.
+Phiên bản 1.8.5 (14/12/2026)

@@ -11,20 +11,25 @@
 
 from __future__ import annotations
 
+import asyncio
 import re
 import time
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date
+from pathlib import Path
 from typing import Any
 from uuid import UUID
 
+from ..documents.provenance import verify_immutable_pdf
 from ..effectivity.node_paths import parse_target_path
 from ..schemas import DocumentRelation, EvidenceRef, Scope, ScopeMode
 from ..synthesis.land_use import LandUseQuestion
 from ..workflow.chat_answer import Composition, Rule, compose
-from .authorized_search import ALLOWED_DOCUMENTS_SQL
+from .authorized_search import ALLOWED_DOCUMENTS_SQL, query_short_document_number
 from .comprehensive import (
     _HYDRATE_SQL,
+    CHANNELS,
     ComprehensiveRequest,
     ComprehensiveSearch,
     _span_page_list,
@@ -32,7 +37,7 @@ from .comprehensive import (
     resolve_focus_page,
 )
 from .relevance import analyze_terms, assess, unit_weights, word_plan
-from .search import MAX_QUERY_CHARS, MAX_TERMS, SearchQueryError
+from .search import MAX_QUERY_CHARS, MAX_TERMS, SearchQueryError, _quoted_phrase
 from .security_context import set_user_security_context
 
 _TOKEN_RE = re.compile(r"[0-9A-Za-zÀ-ỹĐđ]+")
@@ -54,6 +59,24 @@ class ChatRetrievalResult:
         return self.composition.evidence
 
 
+def _outside_quoted_blocks(keys: set[str], siblings: Sequence[Any]) -> set[str]:
+    """Legacy trees can number the clauses of a quoted amendment as siblings."""
+    closing = ""
+    nested: set[str] = set()
+    for row in siblings:
+        text = row["text_original"].strip()
+        if closing:
+            nested.add(row["node_id"])
+            if text.endswith(closing):
+                closing = ""
+        elif opening := re.search(r':\s*(["“«])\s*\d+[.)]\s', text):
+            mark = {'"': '"', '“': '”', '«': '»'}[opening[1]]
+            if mark not in text[opening.end():]:
+                closing = mark
+    # An unmatched quotation is not enough to discard a competing citation.
+    return keys if closing else (keys - nested or keys)
+
+
 def keyword_query(question: str) -> str:
     """Bounded keyword form of a question for the exact channel (≤ 20 terms, 500 chars)."""
 
@@ -72,7 +95,10 @@ class ChatRetrieval:
     def __init__(
         self, comprehensive: ComprehensiveSearch, *, max_documents: int = 8,
         max_clauses: int = 4, rerank_enabled: bool = False,
+        store_root: Path | None = None, max_bytes: int = 0,
     ) -> None:
+        self.store_root = store_root
+        self.max_bytes = max_bytes
         self.comprehensive = comprehensive
         self.max_documents = max_documents
         self.max_clauses = max_clauses
@@ -83,12 +109,47 @@ class ChatRetrieval:
     def _pool(self) -> Any:
         return self.comprehensive.search._pool
 
+    async def available_rows(self, rows: dict[str, Any]) -> dict[str, Any]:
+        """Keep only backed, authorized rows. Replay still rechecks each citation."""
+        root = self.store_root
+        if root is None or not rows:
+            return rows
+
+        def verified() -> dict[str, Any]:
+            checked: dict[tuple[str, str], bool] = {}
+            kept = {}
+            for node_id, row in rows.items():
+                key = row["original_file_path"], row["source_hash"]
+                if key not in checked:
+                    try:
+                        verify_immutable_pdf(root, *key, max_bytes=self.max_bytes)
+                    except ValueError:
+                        checked[key] = False
+                    else:
+                        checked[key] = True
+                if checked[key]:
+                    kept[node_id] = row
+            return kept
+
+        return await asyncio.to_thread(verified)
+
+    @staticmethod
+    def _warn_incomplete(composition: Composition) -> None:
+        if composition.answer:
+            note = "Một số nguồn không thể đối chiếu với tệp gốc nên đã được loại khỏi câu trả lời."
+            summary = composition.answer.summary + " " if composition.evidence else ""
+            composition.answer.summary = summary + note
+
     async def run(
         self, *, principal_id: UUID, scope: Scope, question: str,
     ) -> ChatRetrievalResult:
-        land = LandUseQuestion.parse(question)
-        query = land.keywords if land else question.strip()
-        if len(query) > MAX_QUERY_CHARS or len(_TOKEN_RE.findall(query)) > MAX_TERMS:
+        phrase = _quoted_phrase(question)
+        land = None if phrase else LandUseQuestion.parse(question)
+        query = phrase or (land.keywords if land else question.strip())
+        # Keep short references (e.g. type + number/year) when reducing long questions.
+        if not phrase and (len(query) > MAX_QUERY_CHARS or (
+            len(_TOKEN_RE.findall(query)) > MAX_TERMS and not query_short_document_number(query)
+        )):
             query = keyword_query(question)
         result = await self.comprehensive.run(principal_id, ComprehensiveRequest(
             query=query or question[:MAX_QUERY_CHARS],
@@ -96,7 +157,9 @@ class ChatRetrieval:
             if scope.scope_mode == ScopeMode.SELECTED else None,
             doc_types=list(scope.document_types) or None,
             as_of_date=scope.as_of_date, display="default", rerank=self.rerank_enabled,
-            semantic_query=question, terms_query=query if land else question,
+            mode="phrase" if phrase else "auto",
+            channels=("exact",) if phrase else CHANNELS,
+            semantic_query=question, terms_query=query if land or phrase else question,
             classification_levels=tuple(getattr(scope, "classification_levels", ()) or ()),
             include_expired=bool(getattr(scope, "include_expired", False)),
         ))
@@ -112,8 +175,10 @@ class ChatRetrieval:
         for item in relevant:
             counts[item.document_id] = counts.get(item.document_id, 0) + 1
         # Date ranges and the qualifying article heading can rank far apart.
-        selected = relevant[:120] if land else self._select(relevant)
-        rows = await self.comprehensive.hydrate(principal_id, result, selected)
+        selected = (relevant[:120] if land or query_short_document_number(question)
+                    else self._select(relevant))
+        hydrated = await self.comprehensive.hydrate(principal_id, result, selected)
+        rows = await self.available_rows(hydrated)
         items = [self.comprehensive.item_view(result, item, rows[item.node_id], position)
                  for position, item in enumerate(selected, start=1) if item.node_id in rows]
         if land:
@@ -130,6 +195,12 @@ class ChatRetrieval:
             documents_in_scope=result.summary.get("scope", {}).get("documents_in_scope"),
             document_counts=counts,
         )
+        empty = result.summary.get("empty_message")
+        if (not items and empty and composition.answer is not None
+                and composition.answer.outcome == "not_found"):
+            composition.answer = composition.answer.model_copy(update={"summary": empty})
+        if len(rows) < len(hydrated):
+            self._warn_incomplete(composition)
         return ChatRetrievalResult(composition, result.id, list(
             result.summary.get("understood", {}).get("phrases", [])))
 
@@ -161,12 +232,51 @@ class ChatRetrieval:
             rows = {row["node_id"]: row for row in await connection.fetch(
                 _HYDRATE_SQL, [item.node_id for item in evidence], versions)}
             weights = await unit_weights(connection, versions, terms) if not terms.empty else {}
+        before = len(rows)
+        rows = await self.available_rows(rows)
         # A point cites its parent clause in its label. If the clause itself
         # was retrieved, do not let one of its points stand in for that clause.
         paths = parse_target_path(question)
+        ambiguous_reference = False
+        appendix_only = False
+        page_filter = re.search(r"\btrang\s+(\d{1,6})\b", question, re.IGNORECASE)
         if len(paths) == 1 and "/khoan:" in paths[0]:
             exact = {key for key, row in rows.items() if re.search(paths[0], row["path"] or "")}
             if exact & direct_nodes:
+                exact &= direct_nodes
+                main = {key for key in exact if "phuluc:" not in rows[key]["path"]}
+                if page_filter:
+                    page = int(page_filter[1])
+                    exact = {key for key in exact if page in (
+                        _span_page_list(rows[key].get("span_pages")) or (rows[key]["page_number"],)
+                    )}
+                elif main:
+                    exact = main
+                    parents = {rows[key]["parent_id"] for key in main}
+                    if len(main) > 1 and len(parents) == 1 and None not in parents:
+                        # Only inspect siblings from the same authorized parent.
+                        async with self._pool.acquire() as conn, conn.transaction():
+                            await set_user_security_context(conn, principal_id)
+                            siblings = await conn.fetch(
+                                """
+                                SELECT n.id::text AS node_id, n.text_original
+                                FROM document_nodes n
+                                JOIN document_versions v ON v.id = n.document_version_id
+                                JOIN documents d ON d.id = n.document_id
+                                WHERE n.parent_id = $1 AND v.id = $2
+                                  AND n.review_status = 'approved' AND v.review_status = 'approved'
+                                  AND v.retired_at IS NULL AND d.suspended_at IS NULL
+                                  AND d.deleted_at IS NULL AND node_source_text_valid(n.id)
+                                  AND EXISTS (SELECT 1 FROM source_provenance pr
+                                      WHERE pr.document_version_id = v.id
+                                        AND pr.verified_at IS NOT NULL)
+                                ORDER BY n.path, n.id
+                                """, next(iter(parents)),
+                                rows[next(iter(main))]["document_version_id"],
+                            )
+                        exact = _outside_quoted_blocks(main, siblings)
+                appendix_only = bool(exact) and exact.isdisjoint(main)
+                ambiguous_reference = len(exact) > 1 or (appendix_only and not page_filter)
                 evidence = [ref for ref in evidence if str(ref.node_id) in exact]
         plan = word_plan(terms, weights)
         items: list[dict[str, Any]] = []
@@ -180,7 +290,7 @@ class ChatRetrieval:
             tier = found.tier
             match = found.match
             if str(ref.node_id) in direct_nodes:
-                tier, match = "direct", "article"
+                tier, match = ("related" if ambiguous_reference else "direct"), "article"
             elif plan.total <= 0:
                 tier = "related"
             text = row["text_original"]
@@ -234,6 +344,27 @@ class ChatRetrieval:
                 principal_id, {item["document_id"] for item in items}, as_of),
             max_documents=self.max_documents, max_clauses=self.max_clauses,
         )
+        if ambiguous_reference and composition.answer and composition.evidence:
+            pages = sorted({item["page"] for item in items if item["page"]})
+            location = " tại trang " + ", ".join(map(str, pages)) if pages else ""
+            detail = ("Chỉ tìm thấy mục mang số này trong phụ lục. "
+                      "Chưa có căn cứ để trích điều khoản trong phần chính của văn bản."
+                      if appendix_only else "Có nhiều mục trùng số điều, khoản.")
+            composition.answer.summary = (
+                f"{detail} Tìm thấy {len(items)} mục{location}. "
+                "Vui lòng bổ sung số trang hoặc nội dung cần tra cứu để phân biệt."
+            )
+        elif appendix_only and page_filter and composition.answer and composition.evidence:
+            ref = composition.evidence[0]
+            excerpt = " ".join(ref.quote_exact.split())
+            composition.answer.summary = (
+                f"Trong phụ lục, trang {ref.page}, {ref.label} ghi “"
+                + excerpt[:240].rstrip()
+                + ("…" if len(excerpt) > 240 else "")
+                + "”."
+            )
+        if len(rows) < before:
+            self._warn_incomplete(composition)
         return ChatRetrievalResult(composition, None, terms.phrases)
 
     async def rules(self) -> list[Rule]:

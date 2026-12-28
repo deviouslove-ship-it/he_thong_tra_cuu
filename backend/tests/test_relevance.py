@@ -190,12 +190,13 @@ def test_number_only_query_marks_direct_without_words() -> None:
     assert terms.empty
     connection = _RelevanceRows([row])
 
-    count = asyncio.run(
-        ComprehensiveSearch._assess(
-            None, connection, terms, [candidate], [uuid4()], [],
-            query_document_number_key(number),
-        )
-    )
+    key = query_document_number_key(number)
+    inputs = asyncio.run(ComprehensiveSearch._fetch_assess_inputs(
+        connection, terms, [candidate], [uuid4()], number_key=key,
+    ))
+    count = asyncio.run(ComprehensiveSearch._score_assess_inputs(
+        inputs, terms, [candidate], [], number_key=key,
+    ))
     assert count == 1
     assert candidate.tier == "direct"
     assert candidate.match == "number"
@@ -234,3 +235,7 @@ def test_interrogative_phrases_and_vietnamese_compounds_not_broken() -> None:
     assert any("không quá" in p for p in t_dur.phrases), t_dur.phrases
 
 
+def test_reference_only_question_does_not_require_request_words_in_source() -> None:
+    assert analyze_terms("Tóm tắt khoản 3 Điều 8 của 15/2030/TT-XY.").empty
+    assert not analyze_terms("Khoản 3 Điều 8 có nêu thời hạn nộp hồ sơ không?").empty
+    assert analyze_terms("Van ban nao quy dinh ve luu tru ho so?").phrases == ["luu tru ho so"]

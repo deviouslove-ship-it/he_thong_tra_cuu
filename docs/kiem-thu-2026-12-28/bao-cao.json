@@ -1,0 +1,238 @@
+[
+  {
+    "question": "Giấy bán xe của cá nhân có cần chứng thực không?",
+    "modeAI": false,
+    "seconds": 0.0,
+    "status": "completed",
+    "map": 0,
+    "reduce": false,
+    "answer": null
+  },
+  {
+    "question": "So sánh tăng trưởng GRDP và thu ngân sách nhà nước Hà Nội quý I/2025 với quý I/2026. Nêu số liệu từng kỳ, chênh lệch và nguồn.",
+    "modeAI": false,
+    "seconds": 0.4,
+    "status": "completed",
+    "map": 0,
+    "reduce": false,
+    "answer": {
+      "headline": "Chưa đủ căn cứ cho chỉ tiêu được hỏi trong các nguồn đã chọn.",
+      "bullets": [],
+      "calculations": [],
+      "citations": [],
+      "mode": "extracted"
+    }
+  },
+  {
+    "question": "Luật 43/2024/QH15 do cơ quan nào ban hành, ngày nào?",
+    "modeAI": false,
+    "seconds": 0.0,
+    "status": "completed",
+    "map": 0,
+    "reduce": false,
+    "answer": {
+      "headline": "CƠ QUAN BAN HÀNH: Quốc hội",
+      "bullets": [
+        "[43_2024_QH15]_Luật sửa đổi Luật Đất đai 2024.txt: TRÍCH YẾU: Luật 43/2024/QH15 sửa đổi Luật Đất đai và các luật liên quan",
+        "[43_2024_QH15]_Luật sửa đổi Luật Đất đai 2024.txt: LINK TRA CỨU: https://datafiles.chinhphu.vn/cpp/files/vbpq/2024/9/43-2024-qh15.pdf"
+      ],
+      "calculations": [],
+      "citations": [
+        {
+          "source_id": "tmp_02643540b70e438b",
+          "origin": "personal_temp",
+          "source_label": "[43_2024_QH15]_Luật sửa đổi Luật Đất đai 2024.txt",
+          "location": "Mục 1",
+          "quote_snippet": "TRÍCH YẾU: Luật 43/2024/QH15 sửa đổi Luật Đất đai và các luật liên quan CƠ QUAN BAN HÀNH: Quốc hội NGÀY BAN HÀNH: 29/06/2024 LINK TRA CỨU: https://datafiles.chinhphu.vn/cpp/files/vbpq/2024/9/43-2024-qh15.pdf",
+          "page": null,
+          "source_format": "pdf",
+          "viewer_url": null
+        },
+        {
+          "source_id": "tmp_02643540b70e438b",
+          "origin": "personal_temp",
+          "source_label": "[43_2024_QH15]_Luật sửa đổi Luật Đất đai 2024.txt",
+          "location": "Mục 1",
+          "quote_snippet": "TRÍCH YẾU: Luật 43/2024/QH15 sửa đổi Luật Đất đai và các luật liên quan CƠ QUAN BAN HÀNH: Quốc hội NGÀY BAN HÀNH: 29/06/2024 LINK TRA CỨU: https://datafiles.chinhphu.vn/cpp/files/vbpq/2024/9/43-2024-qh15.pdf",
+          "page": null,
+          "source_format": "pdf",
+          "viewer_url": null
+        },
+        {
+          "source_id": "tmp_02643540b70e438b",
+          "origin": "personal_temp",
+          "source_label": "[43_2024_QH15]_Luật sửa đổi Luật Đất đai 2024.txt",
+          "location": "Mục 1",
+          "quote_snippet": "TRÍCH YẾU: Luật 43/2024/QH15 sửa đổi Luật Đất đai và các luật liên quan CƠ QUAN BAN HÀNH: Quốc hội NGÀY BAN HÀNH: 29/06/2024 LINK TRA CỨU: https://datafiles.chinhphu.vn/cpp/files/vbpq/2024/9/43-2024-qh15.pdf",
+          "page": null,
+          "source_format": "pdf",
+          "viewer_url": null
+        }
+      ],
+      "mode": "qualitative"
+    }
+  },
+  {
+    "question": "Luật 43/2024/QH15 do cơ quan nào ban hành, ngày nào?",
+    "modeAI": true,
+    "seconds": 104.7,
+    "status": "completed",
+    "map": 1,
+    "reduce": true,
+    "answer": {
+      "headline": "Luật 43/2024/QH15 do Quốc hội ban hành.",
+      "bullets": [
+        "29/06/2024: Luật được Quốc hội thông qua ngày 29 tháng 6 năm 2024."
+      ],
+      "calculations": [],
+      "citations": [
+        {
+          "source_id": "tmp_02643540b70e438b",
+          "origin": "personal_temp",
+          "source_label": "[43_2024_QH15]_Luật sửa đổi Luật Đất đai 2024.txt",
+          "location": "Mục 1",
+          "quote_snippet": "TRÍCH YẾU: Luật 43/2024/QH15 sửa đổi Luật Đất đai và các luật liên quan CƠ QUAN BAN HÀNH: Quốc hội NGÀY BAN HÀNH: 29/06/2024 LINK TRA CỨU: https://datafiles.chinhphu.vn/cpp/files/vbpq/2024/9/43-2024-qh15.pdf",
+          "page": null,
+          "source_format": "pdf",
+          "viewer_url": null
+        },
+        {
+          "source_id": "tmp_02643540b70e438b",
+          "origin": "personal_temp",
+          "source_label": "[43_2024_QH15]_Luật sửa đổi Luật Đất đai 2024.txt",
+          "location": "Mục 1",
+          "quote_snippet": "TRÍCH YẾU: Luật 43/2024/QH15 sửa đổi Luật Đất đai và các luật liên quan CƠ QUAN BAN HÀNH: Quốc hội NGÀY BAN HÀNH: 29/06/2024 LINK TRA CỨU: https://datafiles.chinhphu.vn/cpp/files/vbpq/2024/9/43-2024-qh15.pdf",
+          "page": null,
+          "source_format": "pdf",
+          "viewer_url": null
+        }
+      ],
+      "mode": "qualitative"
+    }
+  },
+  {
+    "question": "cư trú",
+    "modeAI": false,
+    "seconds": 0.1,
+    "status": "completed",
+    "map": 0,
+    "reduce": false,
+    "answer": {
+      "headline": "Căn cứ Luật Cư trú ngày 13 tháng 11 năm 2020;",
+      "bullets": [
+        "Thông tư 43/VBHN-BCA: Quy định chi tiết một số điều và biện pháp thi hành Luật Cư trú",
+        "Thông tư 43/VBHN-BCA: Bộ Công an quy định chi tiết một số điều và biện pháp thi hành Luật Cư trú; Thông tư số"
+      ],
+      "calculations": [],
+      "citations": [
+        {
+          "source_id": "sys_3d2b8247-dec1-44ea-a648-8570335295e1",
+          "origin": "system",
+          "source_label": "Thông tư 43/VBHN-BCA",
+          "location": "Đoạn nội dung · Tr.1",
+          "quote_snippet": "CỘNG HOÀ XÃ HỘI CHỦ NGHĨA VIỆT NAM Độc lập - Tự do - Hạnh phúc THÔNG TƯ Quy định chi tiết một số điều và biện pháp thi hành Luật Cư trú Thông tư số 55/2021/TT-BCA ngày 15 tháng 5 năm 2021 của Bộ trưởng Bộ Công an quy định chi tiết một số điều và biện pháp…",
+          "page": 1,
+          "source_format": "doc",
+          "viewer_url": "/api/v1/citations/ev_130c8034-5429-4ebd-a7e1-504933ed94b3/pdf?as_of_date=2026-12-28"
+        },
+        {
+          "source_id": "sys_3d2b8247-dec1-44ea-a648-8570335295e1",
+          "origin": "system",
+          "source_label": "Thông tư 43/VBHN-BCA",
+          "location": "Đoạn nội dung · Tr.1",
+          "quote_snippet": "CỘNG HOÀ XÃ HỘI CHỦ NGHĨA VIỆT NAM Độc lập - Tự do - Hạnh phúc THÔNG TƯ Quy định chi tiết một số điều và biện pháp thi hành Luật Cư trú Thông tư số 55/2021/TT-BCA ngày 15 tháng 5 năm 2021 của Bộ trưởng Bộ Công an quy định chi tiết một số điều và biện pháp…",
+          "page": 1,
+          "source_format": "doc",
+          "viewer_url": "/api/v1/citations/ev_130c8034-5429-4ebd-a7e1-504933ed94b3/pdf?as_of_date=2026-12-28"
+        },
+        {
+          "source_id": "sys_3d2b8247-dec1-44ea-a648-8570335295e1",
+          "origin": "system",
+          "source_label": "Thông tư 43/VBHN-BCA",
+          "location": "Đoạn nội dung · Tr.1",
+          "quote_snippet": "CỘNG HOÀ XÃ HỘI CHỦ NGHĨA VIỆT NAM Độc lập - Tự do - Hạnh phúc THÔNG TƯ Quy định chi tiết một số điều và biện pháp thi hành Luật Cư trú Thông tư số 55/2021/TT-BCA ngày 15 tháng 5 năm 2021 của Bộ trưởng Bộ Công an quy định chi tiết một số điều và biện pháp…",
+          "page": 1,
+          "source_format": "doc",
+          "viewer_url": "/api/v1/citations/ev_130c8034-5429-4ebd-a7e1-504933ed94b3/pdf?as_of_date=2026-12-28"
+        }
+      ],
+      "mode": "qualitative"
+    }
+  },
+  {
+    "question": "So sánh tăng trưởng GRDP và thu ngân sách nhà nước Hà Nội quý I/2025 với quý I/2026. Nêu số liệu từng kỳ, chênh lệch và nguồn.",
+    "modeAI": true,
+    "seconds": 210.8,
+    "status": "completed",
+    "map": 1,
+    "reduce": false,
+    "answer": {
+      "headline": "Chưa đủ căn cứ cho chỉ tiêu được hỏi trong các nguồn đã chọn.",
+      "bullets": [],
+      "calculations": [],
+      "citations": [],
+      "mode": "extracted"
+    }
+  },
+  {
+    "question": "Tổng hợp các chỉ tiêu kinh tế, giáo dục và an ninh trật tự trong hai báo cáo",
+    "modeAI": false,
+    "seconds": 0.6,
+    "status": "completed",
+    "map": 0,
+    "reduce": false,
+    "answer": {
+      "headline": "Số liệu liên quan trực tiếp: BC HANOI 2025 Q1: 7,41%; BC HANOI 2026 Q1: hơn 2,3 triệu; BC HANOI 2026 Q1 (2025): 26; BC HANOI 2026 Q1: > 20%.",
+      "bullets": [
+        "BC HANOI 2025 Q1 — Điểm nổi bật: GRDP quý I/2025 tăng (%): 7,41% (BC-HANOI-2025-Q1.pdf).",
+        "BC HANOI 2026 Q1 — Ngược lại, môi trường an ninh, trật tự an toàn xã hội ổn định tuyệt đối tại Thủ đô là yếu tố nền tản: hơn 2,3 triệu (BC-HANOI-2026-Q1.pdf).",
+        "BC HANOI 2026 Q1 (2025) — ), gồm: 26 (BC-HANOI-2026-Q1.pdf).",
+        "BC HANOI 2026 Q1 — Nhì SGGP / daibieunhandan.vn / cand.vn An ninh Đại hội XIV của Đảng Bảo đảm an toàn tuyệt đối nhanda: > 20% (BC-HANOI-2026-Q1.pdf)."
+      ],
+      "calculations": [],
+      "citations": [
+        {
+          "source_id": "tmp_19cf3c7fedbd46ee",
+          "origin": "personal_temp",
+          "source_label": "BC-HANOI-2025-Q1.pdf",
+          "location": "Trang 1",
+          "quote_snippet": "Điểm nổi bật: GRDP quý I/2025 tăng 7,41% (cao nhất 5 năm đầu năm); giáo dục hoàn tất công bố phương án tuyển sinh lớp 10; an ninh trật tự dịp Tết Ất Tỵ 2025 được bảo đảm ổn định.",
+          "viewer_url": null,
+          "page": null,
+          "source_format": "pdf"
+        },
+        {
+          "source_id": "tmp_4dc9ca5efc184493",
+          "origin": "personal_temp",
+          "source_label": "BC-HANOI-2026-Q1.pdf",
+          "location": "Trang 2",
+          "quote_snippet": "Ngược lại, môi trường an ninh, trật tự an toàn xã hội ổn định tuyệt đối tại Thủ đô là yếu tố nền tảng thu hút mạnh mẽ khách du lịch quốc tế, nhà đầu tư nước ngoài (FDI) và tạo không gian học tập an toàn cho hơn 2,3 triệu học sinh các cấp tr",
+          "viewer_url": null,
+          "page": null,
+          "source_format": "pdf"
+        },
+        {
+          "source_id": "tmp_4dc9ca5efc184493",
+          "origin": "personal_temp",
+          "source_label": "BC-HANOI-2026-Q1.pdf",
+          "location": "Trang 1",
+          "quote_snippet": "Giáo dục mũi nhọn Hà Nội lập thành tích dẫn đầu toàn quốc tại Kỳ thi chọn học sinh giỏi quốc gia THPT năm học 2025-2026: 207/247 thí sinh đoạt giải (tỷ lệ 83,81%), gồm 26 giải Nhất, 89 giải Nhì, 54 giải Ba và 38 giải Khuyến khích (nguồn: SG",
+          "viewer_url": null,
+          "page": null,
+          "source_format": "pdf"
+        },
+        {
+          "source_id": "tmp_4dc9ca5efc184493",
+          "origin": "personal_temp",
+          "source_label": "BC-HANOI-2026-Q1.pdf",
+          "location": "Trang 2",
+          "quote_snippet": "hanoionline.vn Thu NSNN quý I/2026 ước 215.000 tỷ đồng (~33% dự toán) Ước tính nội bộ Thu hút vốn FDI quý I/2026 ước 1,18 tỷ USD Ước tính nội bộ Học sinh giỏi quốc gia THPT 2025-2026 207/247 giải (83,81%): 26 Nhất, 89 Nhì SGGP / daibieunhan",
+          "viewer_url": null,
+          "page": null,
+          "source_format": "pdf"
+        }
+      ],
+      "mode": "extracted"
+    }
+  }
+]

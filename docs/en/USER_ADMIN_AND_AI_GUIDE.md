@@ -2,7 +2,7 @@
 
 **Language / Ngôn ngữ:** [Tiếng Việt](../HUONG_DAN_SU_DUNG_VA_CAU_HINH_AI.md) · English
 
-English counterpart of `docs/HUONG_DAN_SU_DUNG_VA_CAU_HINH_AI.md` (the Vietnamese original). Q&A updated on 2026-12-22, packaging reviewed on 2026-12-16 (version `1.8.5` — local/LAN-only AI). Button names below follow the Vietnamese interface in the current source, given in English with the Vietnamese label in quotes where it helps; a running package may be a different build. See the [system description](SYSTEM_DESCRIPTION.md) for architecture and limits. Perform administration, model changes, restore or configuration changes only with the right permission and after understanding their effect on the system.
+English counterpart of `docs/HUONG_DAN_SU_DUNG_VA_CAU_HINH_AI.md` (the Vietnamese original). Q&A updated on 2026-12-28, packaging reviewed on 2026-12-16 (version `1.8.5` — local/LAN-only AI). Button names below follow the Vietnamese interface in the current source, given in English with the Vietnamese label in quotes where it helps; a running package may be a different build. See the [system description](SYSTEM_DESCRIPTION.md) for architecture and limits. Perform administration, model changes, restore or configuration changes only with the right permission and after understanding their effect on the system.
 
 ## Contents
 
@@ -33,6 +33,13 @@ English counterpart of `docs/HUONG_DAN_SU_DUNG_VA_CAU_HINH_AI.md` (the Vietnames
 5. Choose **Mở văn bản gốc** (Open original) on an evidence card. A PDF opens separately at the source page; Word/TXT downloads the original file. A refusal does not mean the file was deleted: the session, permission, source state or integrity check may have failed.
 
 **Reading citations.** “Trích đoạn liên quan” provides context. For direct evidence, check the subject and scope in the sentence or provision containing the figure. Relevance and verified legal status are separate. Check effectivity before relying on an unverified provision.
+
+### Choosing a source when matches overlap
+
+- On narrow screens use **Bộ lọc** beside the search modes. Expired documents remain excluded by default.
+- For a literal string containing a slash, select **Tìm chính xác cụm từ**. Use **Tìm theo nghĩa** for a complete question. Check the numbered provision and the quoted text before relying on the result.
+- When forms reuse the same clause number, add **trang** followed by the PDF page number to the document, clause and article numbers. If several entries share the page, check the original form. An appendix entry is distinct from the main provision.
+- **Diễn giải AI** checks each statement against its cited passage. If an interpretation is withheld, open the original. Automated text checks alone cannot verify legal status.
 
 ### Document comparison
 

@@ -1,0 +1,138 @@
+{
+  "quick-end": {
+    "status": "completed",
+    "elapsed_seconds": 0.2,
+    "ai_stats": {
+      "map_succeeded": 0,
+      "map_total": 0,
+      "reduce_succeeded": false,
+      "circuit_broken": false
+    },
+    "ai_used": false,
+    "verification_summary": {
+      "checked": 32,
+      "needs_review": 0,
+      "total": 32
+    },
+    "headline": "Tăng trưởng GRDP quý I năm 2025 ghi nhận 7,41%, năm 2026 ghi nhận 7,87%, chênh lệch 0,46 điểm phần trăm. Thu ngân sách nhà nước quý I năm 2025 ghi nhận ước 172.000 tỷ đồng, năm 2026 ghi nhận ước 215.000 tỷ đồng, chênh lệch ước tính 43.000 tỷ đồng."
+  },
+  "ai-end": {
+    "status": "completed",
+    "elapsed_seconds": 11.7,
+    "ai_stats": {
+      "map_succeeded": 0,
+      "map_total": 0,
+      "reduce_succeeded": true,
+      "circuit_broken": false
+    },
+    "ai_used": true,
+    "verification_summary": {
+      "checked": 32,
+      "needs_review": 0,
+      "total": 32
+    },
+    "headline": "Tăng trưởng GRDP quý I năm 2025 ghi nhận 7,41%, năm 2026 ghi nhận 7,87%, chênh lệch 0,46 điểm phần trăm. Thu ngân sách nhà nước quý I năm 2025 ghi nhận ước 172.000 tỷ đồng, năm 2026 ghi nhận ước 215.000 tỷ đồng, chênh lệch ước tính 43.000 tỷ đồng."
+  },
+  "broad-end": {
+    "status": "completed",
+    "elapsed_seconds": 0.1,
+    "ai_stats": {
+      "map_succeeded": 0,
+      "map_total": 0,
+      "reduce_succeeded": false,
+      "circuit_broken": false
+    },
+    "ai_used": false,
+    "verification_summary": {
+      "checked": 34,
+      "needs_review": 0,
+      "total": 34
+    },
+    "headline": "Số liệu liên quan trực tiếp: BC HANOI 2025 Q1 — Tăng trưởng GRDP quý I/2025: 7,41%; BC HANOI 2026 Q1 — Tăng trưởng GRDP quý I/2026: 7,87%; BC HANOI 2025 Q1 — Thu ngân sách nhà nước quý I: ước 172.000 tỷ đồng; BC HANOI 2026 Q1 — Thu NSNN quý I/2026: ước 215.000 tỷ đồng."
+  },
+  "scanfinal": {
+    "status": "completed",
+    "elapsed_seconds": 0.1,
+    "ai_stats": {
+      "map_succeeded": 0,
+      "map_total": 0,
+      "reduce_succeeded": false,
+      "circuit_broken": false
+    },
+    "ai_used": false,
+    "verification_summary": {
+      "checked": 13,
+      "needs_review": 0,
+      "total": 13
+    },
+    "headline": "\"3.1.7. Giấy bán, cho, tặng xe của cá nhân phải có chứng thực hoặc công chứng theo quy định của pháp luật.\""
+  },
+  "tables-review": {
+    "status": "completed",
+    "elapsed_seconds": 0.1,
+    "ai_stats": {
+      "map_succeeded": 0,
+      "map_total": 0,
+      "reduce_succeeded": false,
+      "circuit_broken": false
+    },
+    "ai_used": false,
+    "verification_summary": {
+      "checked": 6,
+      "needs_review": 0,
+      "total": 6
+    },
+    "headline": "Tăng trưởng GRDP quý I năm 2025 ghi nhận 7,41%, năm 2026 ghi nhận 7,87%, chênh lệch 0,46 điểm phần trăm. Thu ngân sách nhà nước quý I năm 2025 ghi nhận ước 172.000 tỷ đồng, năm 2026 ghi nhận ước 215.000 tỷ đồng, chênh lệch ước tính 43.000 tỷ đồng."
+  },
+  "txt": {
+    "status": "completed",
+    "elapsed_seconds": 0.0,
+    "ai_stats": {
+      "map_succeeded": 0,
+      "map_total": 0,
+      "reduce_succeeded": false,
+      "circuit_broken": false
+    },
+    "ai_used": false,
+    "verification_summary": {
+      "checked": 4,
+      "needs_review": 0,
+      "total": 4
+    },
+    "headline": "CƠ QUAN BAN HÀNH: Quốc hội"
+  },
+  "txtai": {
+    "status": "completed",
+    "elapsed_seconds": 83.5,
+    "ai_stats": {
+      "map_succeeded": 1,
+      "map_total": 1,
+      "reduce_succeeded": true,
+      "circuit_broken": false
+    },
+    "ai_used": true,
+    "verification_summary": {
+      "checked": 1,
+      "needs_review": 0,
+      "total": 1
+    },
+    "headline": "Luật 43/2024/QH15 là văn bản sửa đổi Luật Đất đai và các luật liên quan, được Quốc hội ban hành vào ngày 29/06/2024."
+  },
+  "mixed": {
+    "status": "completed",
+    "elapsed_seconds": 0.0,
+    "ai_stats": {
+      "map_succeeded": 0,
+      "map_total": 0,
+      "reduce_succeeded": false,
+      "circuit_broken": false
+    },
+    "ai_used": false,
+    "verification_summary": {
+      "checked": 9,
+      "needs_review": 0,
+      "total": 9
+    },
+    "headline": "Căn cứ Luật Cư trú ngày 13 tháng 11 năm 2020;"
+  }
+}

@@ -19,7 +19,7 @@ Tên trên tab trình duyệt và thanh bên là **Hệ thống tra cứu**. Ch�
 - Ở **Hỏi đáp**, nhập câu hỏi ở cuối khung bên trái. **Câu hỏi mới** bỏ chọn kết quả cũ, giữ lịch sử trong phiên và nội dung đang soạn. Màn hình hẹp có hai thẻ **Hỏi đáp** và **Kết quả**.
 - Thanh bên hiển thị chức năng theo vai trò. Người có vai trò thẩm định thấy **Hiệu lực văn bản**. Kiểm toán viên không kiêm quản trị hệ thống vào thẳng **Nhật ký kiểm toán**.
 - Bổ sung bộ đóng gói **All-in-One Clean Portable** (`scripts/build-clean-portable.ps1` + `scripts/bootstrap_clean_portable.py`) kèm trình tự động cấu hình **IIS HTTPS 443 (SNI) & DNS nội bộ** (`deploy/lan-portable/tools/setup_iis_dns.ps1` + `EvidenceReverseProxy.cs`), mặc định tên miền `https://tonghop.p11.bca` với chuyển hướng `301` từ HTTP `80`, chạy song song an toàn với các dịch vụ IIS/Python khác trên cùng Windows Server.
-- [Hướng dẫn người dùng và quản trị](docs/HUONG_DAN_SU_DUNG_VA_CAU_HINH_AI.md) · [Kế hoạch & cập nhật giao diện](docs/KE_HOACH_NANG_CAP_GIAO_DIEN.md) · [Nghiệm thu Chrome ngày 15/12](docs/KIEM_THU_GIAO_DIEN_CHROME_20261215.md)
+- [Hướng dẫn người dùng và quản trị](docs/HUONG_DAN_SU_DUNG_VA_CAU_HINH_AI.md) · [Đối chiếu tìm kiếm, hỏi đáp và rerank CPU trên 100 câu](docs/kiem-thu-2026-12-28/toi-uu-truy-xuat/Bao-cao.md) · [Kiểm tra lại 100 câu và giao diện ngày 28/12](docs/kiem-thu-2026-12-28/kiem-tra-lai/Bao-cao.md) · [Nghiệm thu Chrome ngày 15/12](docs/KIEM_THU_GIAO_DIEN_CHROME_20261215.md)
 
 ## Chạy cục bộ
 
@@ -201,8 +201,8 @@ $env:EVIDENCE_TEST_DATABASE_URL = "postgresql://evidence_dev_admin:$pw@127.0.0.1
 | Tài liệu | Nội dung |
 |---|---|
 | `AGENTS.md` | Nguyên tắc vận hành và bất biến hệ thống ngắn gọn cho công cụ/lập trình viên |
-| [Phương án truy vấn và căn cứ](docs/PHUONG_AN_NANG_CAP_TRUY_VAN_VA_CAN_CU.md) | Thiết kế, thứ tự triển khai và tiêu chí nghiệm thu |
-| [Kế hoạch giao diện](docs/KE_HOACH_NANG_CAP_GIAO_DIEN.md) | Luồng thao tác và tiêu chí nghiệm thu theo vai trò |
+| [Đối chiếu tìm kiếm, hỏi đáp và rerank CPU trên 100 câu](docs/kiem-thu-2026-12-28/toi-uu-truy-xuat/Bao-cao.md) | Đo trước và sau sửa, kèm kiểm tra trích dẫn và diễn giải AI |
+| [Kiểm tra lại 100 câu và giao diện ngày 28/12](docs/kiem-thu-2026-12-28/kiem-tra-lai/Bao-cao.md) | AI cục bộ, căn cứ và hiển thị theo kích thước màn hình |
 | [Kết quả QA ngày 14/12/2026](docs/KET_QUA_TRUY_VAN_VA_CAN_CU_20261214.md) | Bộ 15 câu, đối chứng PDF, bản web đã kiểm tra và giới hạn còn lại |
 | `docs/TAI_LIEU_MO_TA_HE_THONG.md` | Mô tả hệ thống và vòng đời văn bản (bản tiếng Anh: [`docs/en/SYSTEM_DESCRIPTION.md`](docs/en/SYSTEM_DESCRIPTION.md)) |
 | `docs/HUONG_DAN_SU_DUNG_VA_CAU_HINH_AI.md` | Hướng dẫn sử dụng và quản trị, gồm Quản lý văn bản (bản tiếng Anh: [`docs/en/USER_ADMIN_AND_AI_GUIDE.md`](docs/en/USER_ADMIN_AND_AI_GUIDE.md)) |

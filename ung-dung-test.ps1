@@ -96,9 +96,16 @@ try {
 } finally { $repoHash.Dispose() }
 $ownerPrefix = Join-Path $logDir ("test-app-$ownerKey-$Port")
 $backendRunner = Join-Path $repo 'scripts\run_test_backend.py'
-# OCR (optional): newest Tesseract under <Programs>\EvidenceRAG\tools\tesseract\<version>.
-$ocrExe = Get-ChildItem -Path (Join-Path $erag 'tools\tesseract') -Filter 'tesseract.exe' -Recurse -Depth 1 -ErrorAction SilentlyContinue |
-    Sort-Object FullName -Descending | Select-Object -First 1 -ExpandProperty FullName
+# Prefer explicit configuration, then managed and portable local installations.
+$ocrExe = $env:EVIDENCE_OCR_EXECUTABLE
+if (-not $ocrExe) {
+    $ocrExe = Get-ChildItem -Path (Join-Path $erag 'tools\tesseract') -Filter 'tesseract.exe' -Recurse -Depth 1 -ErrorAction SilentlyContinue |
+        Sort-Object FullName -Descending | Select-Object -First 1 -ExpandProperty FullName
+}
+if (-not $ocrExe) {
+    $portableOcr = Join-Path $repoParent 'EvidenceRAG_Portable\runtime\tesseract\tesseract.exe'
+    if (Test-Path -LiteralPath $portableOcr -PathType Leaf) { $ocrExe = $portableOcr }
+}
 $pgPort = 55432
 $ollamaPort = 11434
 $url = "http://127.0.0.1:$Port/"
@@ -428,6 +435,10 @@ if (-not ($health -and $health.status -eq 'ok')) {
     $env:DATABASE_URL = "postgresql://evidence_dev_admin:$([uri]::EscapeDataString($pgPassword))@127.0.0.1:$pgPort/$Database"
     $env:EVIDENCE_PROGRAMS_ROOT = $programs
     $env:EVIDENCE_DOCUMENT_STORE_ROOT = $docStore
+    # Read existing approved PDFs up to 64 MiB without raising the upload limit.
+    if (-not $env:EVIDENCE_MAX_STORED_PDF_BYTES) {
+        $env:EVIDENCE_MAX_STORED_PDF_BYTES = [string](64MB)
+    }
     $env:EVIDENCE_WEB_ROOT = $webRoot
     $env:AI_OPERATING_MODE = 'LOCAL'
     $env:DEV_ALLOW_IN_MEMORY_STORE = 'false'

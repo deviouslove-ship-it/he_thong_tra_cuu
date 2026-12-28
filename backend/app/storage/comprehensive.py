@@ -27,12 +27,14 @@ from collections.abc import AsyncIterator, Sequence
 from contextlib import asynccontextmanager, suppress
 from dataclasses import dataclass, field, replace
 from datetime import date
+from functools import lru_cache
 from typing import Any
 from uuid import UUID, uuid4
 
 from ..audit import append_audit
 from ..audit_batch import AuditBatchWriter, AuditUnavailableError
 from ..documents.doc_types import DOC_TYPE_LABELS
+from ..documents.tree_parser import source_label
 from ..effectivity.resolver import EXPIRED_STATUSES
 from ..effectivity.store import CLAUSE_LEVEL_WARNING, clause_view, load_effectivity
 from ..schemas import EffectivityView
@@ -44,7 +46,17 @@ from .cross_encoder import CrossEncoderClient, CrossEncoderError
 from .embeddings import active_index, format_query_for_embedding, semantic_candidates
 from .lookup_visibility import lookup_revision
 from .query_intent import QueryIntent, plan_query
-from .relevance import TIER_ORDER, QueryTerms, analyze_terms, assess, unit_weights, word_plan
+from .relevance import (
+    TIER_ORDER,
+    QueryTerms,
+    analyze_terms,
+    assess,
+    find_sequence,
+    phrase_tokens,
+    tokenize,
+    unit_weights,
+    word_plan,
+)
 from .search import SearchQuery, SearchQueryError, SearchService, parse_search_query
 from .search_paging import (
     ANY_TERM_TSQUERY,
@@ -68,6 +80,32 @@ SEMANTIC_MIN_COSINE = 0.45
 # L06: the concept channel used to call the exact channel once per expansion (up to
 # six sequential round trips).  This single query ORs every expansion; the OR-tsquery
 # is an uncorrelated InitPlan, so the GIN indexes on text_folded/text_indexed apply.
+def _rank_question_spans(question: str, candidates: list[Candidate], rows: dict[str, Any]) -> None:
+    """Keep a substantial contiguous passage visible even if question words dilute IDF."""
+    words = re.findall(r"[a-z0-9]+", fold_text(question))
+    if len(words) < 4:
+        return
+    # Ignore repeated fragments with no content support. No word overlap alone
+    # can promote an item to a direct answer.
+    spans = {" ".join(words[i:i + 4]) for i in range(len(words) - 3)}
+    coverage: dict[str, tuple[int, int]] = {}
+    for item in candidates:
+        row = rows.get(item.node_id)
+        if not row or item.listing or item.relevance < 0.3 or "exact" not in item.ranks:
+            continue
+        content = " " + " ".join(re.findall(r"[a-z0-9]+", fold_text(row["text_original"]))) + " "
+        matches = sum(" " + span + " " in content for span in spans)
+        if matches and item.tier == "weak" and len(item.matched) >= 2:
+            item.tier = "related"
+        if matches:
+            overlap = len(set(words).intersection(content.split()))
+            coverage[item.node_id] = (matches, overlap)
+    # The following stable sort by effectivity and tier still takes precedence.
+    # Leave an explicit model ranking intact.
+    if coverage and not any(item.rerank_score is not None for item in candidates):
+        candidates.sort(key=lambda item: coverage.get(item.node_id, (0, 0)), reverse=True)
+
+
 def _concept_hits_sql(mode: str) -> str:
     """``mode`` is an internal constant: ``phrase`` or ``terms``."""
 
@@ -168,6 +206,98 @@ class Candidate:
     date_match: bool = False
     metadata_match: int = 0
     publication_date: date | None = None
+
+
+def _rank_phrase_examples(
+    candidates: list[Candidate], rows: dict[str, Any], phrase: str,
+) -> None:
+    """Keep the best hit, then show complementary contexts within tied documents.
+
+    Frequency alone favors long blocks repeating a noun. Include a self-contained
+    clause with corroborating word pairs and one with context on both sides.
+    Leave all remaining hits accessible in their original relative order.
+    """
+    query = phrase_tokens(phrase)
+    if len(query) < 2:
+        return
+    groups: dict[tuple[str, str, int, float], list[int]] = {}
+    for i, item in enumerate(candidates):
+        if item.tier == "direct" and "exact" in item.ranks and not item.listing:
+            key = item.document_id, item.section, item.metadata_match, item.relevance
+            groups.setdefault(key, []).append(i)
+    for positions in groups.values():
+        if len(positions) <= 3:
+            continue
+        support: dict[int, float] = {}
+        balance: dict[int, int] = {}
+        for i in positions[1:]:
+            row = rows.get(candidates[i].node_id)
+            if not row or row["node_type"] not in {"clause", "paragraph"}:
+                continue
+            tokens = tokenize(row["text_original"])
+            matches = find_sequence(tokens, query, folded=True)
+            if len(matches) != 1:
+                continue
+            start = matches[0]
+            end = start + len(query)
+            words = tokens.folds
+            left, right = words[:start], words[end:]
+            if not left or not right:
+                continue
+            inside = set(zip(words[start:end], words[start + 1:end]))
+            outside = set(zip(left, left[1:])) | set(zip(right, right[1:]))
+            support[i] = len(inside & outside) / (len(left) + len(right))
+            balance[i] = abs(len(left) - len(right))
+        if not support:
+            continue
+        # max/min preserve the original order on equal scores.
+        best = max(support, key=support.__getitem__)
+        preferred = [best]
+        del balance[best]
+        if balance:
+            preferred.append(min(balance, key=balance.__getitem__))
+        rest = positions[1:]
+        order = preferred + [i for i in rest if i not in preferred]
+        for i, item in zip(rest, [candidates[j] for j in order]):
+            candidates[i] = item
+
+
+def _rerank_passage(item: Candidate, text: str, limit: int = 280) -> str:
+    """Bound CPU prefill around the densest cluster of query highlights.
+
+    Offsets refer to the original text. Only the model input is shortened.
+    """
+    width = min(limit, 160)
+    if len(text) <= width:
+        return " ".join(text.split())
+    if item.highlights:
+        left = best = 0
+        spans = sorted(item.highlights)
+        first, last = spans[0]
+        for right, (_, end) in enumerate(spans):
+            while left < right and end - spans[left][0] > limit:
+                left += 1
+            if right - left + 1 > best:
+                best = right - left + 1
+                first, last = spans[left][0], end
+        # Keep qualifiers on both sides without losing dense clusters.
+        width = min(limit, max(width, last - first + 80))
+        start = first - max(0, width - (last - first)) // 2
+    else:
+        # A semantic match may have a relevant excerpt but no marked terms.
+        start = first = last = item.excerpt[0]
+    start = max(0, min(start, len(text) - width))
+    stop = start + width
+    # Avoid showing a partial number or identifier at the edge to the model.
+    if start > 0 and not text[start - 1].isspace():
+        while start < first and not text[start].isspace():
+            start += 1
+    if stop < len(text) and not text[stop].isspace():
+        while stop > max(last, start) and not text[stop - 1].isspace():
+            stop -= 1
+    if stop == start:
+        stop = start + width
+    return " ".join(text[start:stop].split())
 
 
 @dataclass
@@ -313,6 +443,13 @@ class ComprehensiveSearch:
         parsed = parse_search_query(
             request.query, request.mode if request.mode in {"auto", "phrase", "keywords"}
             else "auto")
+        if parsed.literal_phrase:
+            request = replace(request, mode="phrase", channels=("exact",))
+        elif (request.mode == "auto" and not request.semantic_query
+              and request.query.rstrip().endswith("?") and not parsed.is_phrase):
+            # A question pasted into the search box needs the same lexical
+            # candidates as chat, even when the semantic channel has hits.
+            request = replace(request, semantic_query=request.query)
         intent = (
             plan_query(
                 request.terms_query or request.query,
@@ -528,6 +665,19 @@ class ComprehensiveSearch:
                                 lead_extra + ranked["exact"] + tail_extra
                             )[: self.search._count_cap]
                 if (
+                    request.semantic_query and not parsed.is_phrase
+                    and not doc_number_filter and not parsed.short_document_number
+                    and not intent.has_structural_filter and len(parsed.terms) >= 4
+                ):
+                    # Natural questions often contain words absent from the
+                    # answer. Prefer multiple distinct adjacent pairs over a
+                    # long passage repeating a single common word.
+                    pairs = [u.folded_text for u in terms.units if len(u.tokens) == 2]
+                    if len(pairs) >= 2 and len(ranked["exact"]) < 10:
+                        additional = await self._question_hits(connection, versions, pairs)
+                        seen = {node for node, _ in ranked["exact"]}
+                        ranked["exact"].extend(hit for hit in additional if hit[0] not in seen)
+                if (
                     not ranked["exact"]
                     and request.mode != "phrase"
                     and not doc_number_filter
@@ -641,7 +791,10 @@ class ComprehensiveSearch:
                 force_fetch=bool(structural_node_ids or intent.sort_latest),
             )
             hidden_expired_probe = 0
-            if not effective_include_expired and not fused and allowed:
+            number_missing = bool(parsed.document_number and not doc_number_filter) if (
+                versions and "exact" in channels
+            ) else False
+            if not effective_include_expired and (not fused or number_missing) and allowed:
                 all_versions = await self.search._selected_version_ids(
                     connection, allowed, as_of, classification_ranks=rank_filter,
                     publication_date_from=effective_pub_from,
@@ -650,7 +803,8 @@ class ComprehensiveSearch:
                     doc_types=effective_doc_types,
                     include_expired=True,
                 )
-                expired_only = [vid for vid in all_versions if vid not in set(versions)]
+                active_versions = set(versions)
+                expired_only = [vid for vid in all_versions if vid not in active_versions]
                 if expired_only:
                     if parsed.document_number:
                         hidden_expired_probe = len(
@@ -691,6 +845,11 @@ class ComprehensiveSearch:
                                 structural_only=not parsed.terms and intent.has_structural_filter,
                             )
                         hidden_expired_probe = len(expired_hits)
+            if number_missing and hidden_expired_probe:
+                # A full, authorized but expired identifier takes precedence over
+                # loose token matches from unrelated in-force documents.
+                fused = []
+                assess_inputs = None
             max_result_rank = 0
             if eff_clearance >= 1 and fused:
                 doc_uuids = list({UUID(item.document_id) for item in fused})
@@ -725,6 +884,17 @@ class ComprehensiveSearch:
             )
         ):
             fused = []
+        if request.semantic_query and not parsed.is_phrase and assess_inputs:
+            _rank_question_spans(request.semantic_query, fused, assess_inputs[1])
+        if parsed.literal_phrase and parsed.phrase:
+            for item in fused:
+                item.tier, item.match = "direct", "phrase"
+                row = assess_inputs[1].get(item.node_id) if assess_inputs else None
+                if row:
+                    span = search_module._find_phrase_span(row["text_original"], parsed.phrase)
+                    if span:
+                        item.highlights = (span,)
+                        item.excerpt = (max(0, span[0] - 105), span[1] + 105)
         # If one or more documents matched a short doc number (e.g. "Thông tư 01/2024"
         # across multiple ministries), promote their matched candidates to direct number matches.
         if short_matched_doc_numbers and terms.empty:
@@ -738,6 +908,8 @@ class ComprehensiveSearch:
         rerank_started = time.perf_counter()
         ranking = await self._rerank(
             parsed.original, fused, principal_id, request.rerank,
+            structural_query=bool(intent.has_structural_filter or intent.sort_latest
+                                  or parsed.document_number or parsed.short_document_number),
             clearance_rank=max(0, eff_clearance),
             prefetched_rows=prefetched_rows,
         )
@@ -798,6 +970,8 @@ class ComprehensiveSearch:
                 order.index(item.section),
                 TIER_ORDER.get(item.tier, 3),
             ))
+        if parsed.is_phrase and parsed.phrase and prefetched_rows and not ranking["reranked"]:
+            _rank_phrase_examples(fused, prefetched_rows, parsed.phrase)
         only = {name: sum(1 for item in fused if set(item.ranks) == {name}) for name in CHANNELS}
         has_user_filters = bool(
             request.category_ids
@@ -910,18 +1084,6 @@ class ComprehensiveSearch:
         self.store.put(result)
         return result
 
-    async def _assess(
-        self, connection: Any, terms: QueryTerms, fused: list[Candidate],
-        versions: list[UUID], concepts: list[dict[str, Any]], number_key: str | None = None,
-        query_text: str = "",
-    ) -> int:
-        inputs = await ComprehensiveSearch._fetch_assess_inputs(
-            connection, terms, fused, versions, number_key=number_key
-        )
-        return await ComprehensiveSearch._score_assess_inputs(
-            inputs, terms, fused, concepts, number_key=number_key, query_text=query_text
-        )
-
     @staticmethod
     async def _fetch_assess_inputs(
         connection: Any, terms: QueryTerms, fused: list[Candidate],
@@ -972,6 +1134,9 @@ class ComprehensiveSearch:
         query_years = {tok for tok in query_folded.split() if re.fullmatch(r"(?:19|20)\d{2}", tok)}
 
         def work() -> int:
+            # Reuse headings, dates and titles only within this scoring request.
+            metadata_tokens = lru_cache(maxsize=512)(tokenize)
+            title_matches: dict[str, bool] = {}
             count = 0
             for item in head:
                 row = rows.get(item.node_id)
@@ -1003,7 +1168,7 @@ class ComprehensiveSearch:
                                    ranks=item.ranks, approved_concept=approved,
                                    semantic_similarity=item.semantic_similarity,
                                    rerank_score=item.rerank_score,
-                                   metadata_texts=metadata_texts)
+                                   metadata_texts=metadata_texts, metadata_tokens=metadata_tokens)
                     item.tier, item.match = found.tier, found.match
                     item.relevance = found.score
                     item.matched = tuple(found.matched)
@@ -1011,17 +1176,13 @@ class ComprehensiveSearch:
                     item.listing = found.listing
                     item.excerpt = (found.excerpt_start, found.excerpt_end)
                     item.highlights = tuple(found.highlights)
-                if (
-                    (
-                        query_folded
-                        and _is_title_match(query_folded, query_tokens, row["title"] or "")
+                title = row["title"] or ""
+                if title not in title_matches:
+                    title_matches[title] = _is_title_match(query_folded, query_tokens, title) or (
+                        cleaned_folded != query_folded
+                        and _is_title_match(cleaned_folded, cleaned_tokens, title)
                     )
-                    or (
-                        cleaned_folded
-                        and cleaned_folded != query_folded
-                        and _is_title_match(cleaned_folded, cleaned_tokens, row["title"] or "")
-                    )
-                ):
+                if title_matches[title]:
                     item.title_match = True
                     if item.tier != "direct":
                         item.tier = "direct"
@@ -1209,6 +1370,8 @@ class ComprehensiveSearch:
             principal_id, clearance_rank=result_set.clearance_rank
         ) as connection:
             allowed = await self._check_current(connection, result_set)
+            requested = {item.document_id for item in window}
+            allowed = [doc for doc in allowed if str(doc) in requested]
             versions = (
                 await self.search._selected_version_ids(
                     connection, allowed, result_set.as_of,
@@ -1295,7 +1458,8 @@ class ComprehensiveSearch:
             "source_format": row["source_format"], "original_filename": row["original_filename"],
             # local_ocr: the quote is OCR text of a scan page a reviewer confirmed.
             "extraction_method": row.get("extraction_method"),
-            "label": row["label"], "heading": heading_of(row),
+            "label": source_label(row["label"], row.get("page_prefix")),
+            "heading": heading_of(row),
             "node_type": row["node_type"], "path": row["path"], "page": focus_page,
             "page_start": row["page_number"], "page_end": row["page_end"],
             "first_span_len": first_span_len,
@@ -1309,7 +1473,10 @@ class ComprehensiveSearch:
                                for s, e in item.highlights if start <= s and e <= end],
             },
             "viewer_url": f"/api/v1/citations/ev_{item.node_id}/pdf?as_of_date={as_of}",
-            "original_url": f"/api/v1/citations/ev_{item.node_id}/original?as_of_date={as_of}",
+            "original_url": (
+                f"/api/v1/citations/ev_{item.node_id}/original?as_of_date={as_of}"
+                if row["source_format"] == "pdf" or row.get("source_file_sha256") else ""
+            ),
             "source_hash": row["source_hash"],
             "classification_level": row.get("classification_level") or "THUONG",
             "classification_rank": int(row.get("classification_rank") or 0),
@@ -1517,7 +1684,7 @@ class ComprehensiveSearch:
         )
         window = (*params, number_param, 1, 1, 1, 1,
                   fold_text(parsed.terms_text))
-        kind = "phrase" if parsed.is_phrase else "terms"
+        kind = parsed.match_kind
         base_sql = getattr(search_module, "_FAST_EXACT_BASE_SQL", search_module._BASE_SQL)
         if number_param and parsed.article_paths:
             base_sql = search_module.restrict_to_paths(base_sql)
@@ -1532,6 +1699,8 @@ class ComprehensiveSearch:
             )
         capped = len(rows) > cap
         hits = [(str(row["node_id"]), str(row["document_id"])) for row in rows[:cap]]
+        if kind == "literal":
+            kind = "phrase"
         return hits, {"count": len(hits), "capped": capped, "count_cap": cap, "mode": kind}
 
     async def _date_exact_hits(
@@ -1895,6 +2064,29 @@ class ComprehensiveSearch:
         )
         return [(str(row["node_id"]), str(row["document_id"])) for row in rows]
 
+    async def _question_hits(
+        self, connection: Any, versions: list[UUID], pairs: list[str],
+    ) -> list[tuple[str, str]]:
+        # A folded phrase already requires all its words. Avoid a second
+        # plain-text lookup per pair. Keep the span filter before the limit.
+        rows = await self.search._fetch_rows(
+            connection,
+            """WITH hits AS (
+                 SELECT h.node_id, count(*) AS matched
+                 FROM unnest($2::text[]) AS phrase
+                 CROSS JOIN LATERAL app_search_concept_node_ids(
+                     $1::uuid[], ARRAY[phrase], 'phrase'
+                 ) h
+                 GROUP BY h.node_id HAVING count(*) >= 2
+               )
+               SELECT n.id, n.document_id FROM hits h JOIN document_nodes n ON n.id = h.node_id
+               WHERE n.document_version_id = ANY($1::uuid[]) AND n.review_status = 'approved'
+                 AND n.source_span_id IS NOT NULL
+               ORDER BY h.matched DESC, length(n.text_original), n.path, n.id LIMIT 80""",
+            (versions, pairs[:search_module.MAX_TERMS]),
+        )
+        return [(str(row["id"]), str(row["document_id"])) for row in rows]
+
     async def _relaxed_exact_hits(
         self,
         connection: Any,
@@ -2209,7 +2401,7 @@ class ComprehensiveSearch:
 
     async def _rerank(
         self, question: str, fused: list[Candidate], principal_id: UUID, enabled: bool,
-        *, clearance_rank: int | None = None,
+        *, clearance_rank: int | None = None, structural_query: bool = False,
         prefetched_rows: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         """D6: batches over the first N candidates; the rest keep their RRF order."""
@@ -2228,9 +2420,22 @@ class ComprehensiveSearch:
             principal_id, head, clearance_rank=clearance_rank,
             prefetched_rows=prefetched_rows,
         )
-        scored = 0
-        for start in range(0, len(head), self.rerank_batch_size):
-            batch = head[start: start + self.rerank_batch_size]
+        # Duplicate boilerplate can occupy most of the CPU rerank window. For
+        # content-only queries, score identical full text and label once. Do not
+        # merge matches by truncated excerpts, across requests or for references.
+        content_only = not structural_query and not re.search(r"\d", question)
+        groups: dict[tuple[str, str, str], list[Candidate]] = {}
+        for candidate in head:
+            row = texts.get(candidate.node_id) or {}
+            body = row.get("text_original") or ""
+            label = row.get("label") or ""
+            identity = "" if content_only and body else candidate.node_id
+            groups.setdefault((identity, label, body), []).append(candidate)
+        members = {group[0].node_id: group for group in groups.values()}
+        unique = [group[0] for group in members.values()]
+        scored_ids: set[str] = set()
+        for start in range(0, len(unique), self.rerank_batch_size):
+            batch = unique[start: start + self.rerank_batch_size]
             keys = {f"c{index}": item for index, item in enumerate(batch, 1)}
 
             def parse(raw: str, allowed: frozenset[str] = frozenset(keys)) -> str | None:
@@ -2257,27 +2462,34 @@ class ComprehensiveSearch:
                      "candidates": [{
                          "id": key,
                          "label": (texts.get(item.node_id) or {}).get("label"),
-                         "document": (texts.get(item.node_id) or {}).get("document_number"),
-                         "text": " ".join(str((texts.get(item.node_id) or {}).get(
-                             "text_original", "")).split())[:600],
+                         "document": ((texts.get(item.node_id) or {}).get("document_number")
+                                      if len(members[item.node_id]) == 1 else None),
+                         "text": _rerank_passage(item, str(
+                             (texts.get(item.node_id) or {}).get("text_original") or ""
+                         )),
                      } for key, item in keys.items()]}, ensure_ascii=False)}],
-                principal_id=principal_id, document_ids=list({item.document_id for item in batch}),
+                principal_id=principal_id, document_ids=list({
+                    member.document_id for item in batch for member in members[item.node_id]
+                }),
                 parse=parse,
             )
             if outcome.content is None:
                 break
             for key, value in json.loads(outcome.content).items():
-                keys[key].rerank_score = float(value)
-            scored += len(batch)
+                for member in members[keys[key].node_id]:
+                    member.rerank_score = float(value)
+                    scored_ids.add(member.node_id)
+        # On a failed batch only reorder a fully scored prefix, as before.
+        scored = next((i for i, c in enumerate(head) if c.node_id not in scored_ids), len(head))
         if not scored:
             return {"reranked": False, "reranked_count": 0, "total": total,
-                    "note": "Không có model rerank sẵn sàng; giữ thứ tự RRF."}
+                    "note": "Không nhận được điểm xếp hạng hợp lệ, giữ thứ tự RRF."}
         reranked = head[:scored]
         order = {id(item): position for position, item in enumerate(fused)}
         reranked.sort(key=lambda item: (-(item.rerank_score or 0), order[id(item)]))
         fused[:scored] = reranked
         return {"reranked": True, "reranked_count": scored, "total": total,
-                "batch_size": self.rerank_batch_size}
+                "batch_size": self.rerank_batch_size, "unique_passages": len(unique)}
 
     async def _head_texts(
         self, principal_id: UUID, head: list[Candidate], *, clearance_rank: int | None = None
@@ -2291,7 +2503,10 @@ class ComprehensiveSearch:
                        JOIN document_versions v ON v.id = n.document_version_id
                        WHERE n.id = ANY($1::uuid[]) AND n.review_status = 'approved'
                          AND d.deleted_at IS NULL AND d.suspended_at IS NULL
-                         AND v.review_status = 'approved' AND v.retired_at IS NULL""",
+                         AND v.review_status = 'approved' AND v.retired_at IS NULL
+                         AND node_source_text_valid(n.id)
+                         AND EXISTS (SELECT FROM source_provenance pr
+                             WHERE pr.document_version_id=v.id AND pr.verified_at IS NOT NULL)""",
                     [UUID(item.node_id) for item in head],
                 )
             }
@@ -2482,6 +2697,9 @@ SELECT n.id::text AS node_id, n.parent_id, n.document_version_id,
        d.document_number, d.title, d.doc_type,
        d.classification_level, d.classification_rank,
        COALESCE(n.citation_label, n.label_original, n.node_type::text) AS label,
+       substring(sp.text_original
+                  FROM greatest(1, ss.original_offset - 1999)
+                  FOR least(ss.original_offset, 2000)) AS page_prefix,
        n.text_original, COALESCE(sp.page_number, n.page_start) AS page_number,
        n.page_end, length(ss.text_original) AS first_span_len,
        COALESCE(
@@ -2493,8 +2711,9 @@ SELECT n.id::text AS node_id, n.parent_id, n.document_version_id,
          ARRAY[COALESCE(sp.page_number, n.page_start)]
        ) AS span_pages,
        n.node_type::text AS node_type, n.label_original, n.path,
-       dv.original_file_sha256 AS source_hash, d.issuing_body, dv.publication_date,
-       dv.source_format, dv.original_filename, sp.extraction_method,
+       dv.original_file_sha256 AS source_hash, dv.original_file_path,
+       d.issuing_body, dv.publication_date,
+       dv.source_format, dv.original_filename, dv.source_file_sha256, sp.extraction_method,
        p1.node_type::text AS parent1_type, p1.label_original AS parent1,
        p2.node_type::text AS parent2_type, p2.label_original AS parent2
 FROM document_nodes n
@@ -2513,6 +2732,8 @@ JOIN source_pages sp
      = ss.text_original
 WHERE n.id = ANY($1::uuid[]) AND n.document_version_id = ANY($2::uuid[])
   AND n.review_status = 'approved' AND node_source_text_valid(n.id)
+  AND EXISTS (SELECT 1 FROM source_provenance pr
+              WHERE pr.document_version_id = dv.id AND pr.verified_at IS NOT NULL)
 """
 
 # Texts used only to judge relevance inside the server; nothing here is returned.

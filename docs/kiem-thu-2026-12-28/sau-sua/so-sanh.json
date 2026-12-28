@@ -1,0 +1,50 @@
+{
+  "same-final": {
+    "total_items": 247,
+    "added": 94,
+    "removed": 120,
+    "modified": 31,
+    "moved_or_renumbered": 2,
+    "unchanged": 0,
+    "high_impact_changes": 62,
+    "explicit_amendment_links": 0
+  },
+  "unlinked": {
+    "total_items": 247,
+    "added": 94,
+    "removed": 120,
+    "modified": 31,
+    "moved_or_renumbered": 2,
+    "unchanged": 0,
+    "high_impact_changes": 62,
+    "explicit_amendment_links": 0
+  },
+  "law-final": {
+    "total_items": 11,
+    "added": 6,
+    "removed": 4,
+    "modified": 1,
+    "moved_or_renumbered": 0,
+    "unchanged": 0,
+    "high_impact_changes": 1,
+    "explicit_amendment_links": 1
+  },
+  "summary": {
+    "mode": "ai",
+    "reason": null,
+    "points": [
+      {
+        "text": "Vế A nêu quy định về việc công dân cung cấp thông tin và nộp hồ sơ trực tiếp hoặc trực tuyến để đăng ký cư trú, vế B nêu chức năng của tờ khai thay đổi thông tin cư trú dành cho người Việt Nam định cư ở nước ngoài.",
+        "status": "verified"
+      },
+      {
+        "text": "Vế A nêu yêu cầu về bản quét hoặc bản chụp giấy tờ hợp lệ để đăng ký cư trú, vế B nêu chức năng của phiếu tiếp nhận hồ sơ và hẹn trả kết quả liên quan đến các thủ tục hành chính về cư trú.",
+        "status": "verified"
+      },
+      {
+        "text": "Vế A nêu trường hợp không yêu cầu công dân nộp giấy tờ khi thông tin đã được chia sẻ từ cơ sở dữ liệu, vế B nêu chức năng của phiếu hướng dẫn bổ sung, hoàn thiện hồ sơ để giải quyết các thủ tục liên quan đến cư trú.",
+        "status": "verified"
+      }
+    ]
+  }
+}

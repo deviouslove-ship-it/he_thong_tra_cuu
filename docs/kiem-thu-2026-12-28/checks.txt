@@ -1,0 +1,7 @@
+-m ruff check backend/app backend/tests scripts 0
+-m mypy --config-file backend/pyproject.toml backend/app 0
+scripts/validate_architecture_invariants.py 0
+scripts/validate_migrations.py 0
+scripts/validate_no_literal_runtime_paths.py 0
+scripts/export_openapi.py --check 0
+-m pytest backend/tests -q 0

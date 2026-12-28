@@ -222,6 +222,9 @@ export function ReportSynthesisPage({ accessToken }: ReportSynthesisPageProps) {
     [sourceMode, selectedTempIds],
   );
   const totalSelectedSources = effectiveDocIds.length + effectiveTempIds.length;
+  const hasUnreadableFile = tempFiles.some(
+    (file) => effectiveTempIds.includes(file.file_id) && file.section_count === 0,
+  );
   const isOverLimit = totalSelectedSources > MAX_SOURCES;
   const isRunning = activeRun?.status === "queued" || activeRun?.status === "running";
 
@@ -359,6 +362,10 @@ export function ReportSynthesisPage({ accessToken }: ReportSynthesisPageProps) {
     const q = prompt.trim();
     if (q.length < 3) {
       setError("Vui lòng nhập yêu cầu tổng hợp báo cáo chi tiết hơn.");
+      return;
+    }
+    if (hasUnreadableFile) {
+      setError("Hãy bỏ chọn tệp không có nội dung đọc được.");
       return;
     }
     if (totalSelectedSources === 0) {
@@ -527,7 +534,7 @@ export function ReportSynthesisPage({ accessToken }: ReportSynthesisPageProps) {
     <div className="report-page">
       <div className="report-layout">
         <aside aria-label="Thiết lập nguồn và yêu cầu tổng hợp" className="report-left-pane">
-          <form className="report-form" onSubmit={(event) => void handleStartReport(event)}>
+          <form id="report-request" className="report-form" onSubmit={(event) => void handleStartReport(event)}>
             <div className="report-card">
               <div className="report-card-head">
                 <h2>Nguồn dữ liệu</h2>
@@ -867,46 +874,48 @@ export function ReportSynthesisPage({ accessToken }: ReportSynthesisPageProps) {
               </p>
             )}
 
-            <div className="report-submit-bar">
-              {preRunEtaText && totalSelectedSources > 0 && !isOverLimit && (
-                <div className="report-estimate-line" role="status">
-                  <Clock aria-hidden="true" className="ui-icon" size={13} strokeWidth={1.8} />
-                  <span>
-                    Dự kiến khoảng <strong>{preRunEtaText}</strong>
-                    {runEstimate?.use_ai && runEstimate.ai_available
-                      ? " (AI)"
-                      : " (trích xuất nhanh)"}
-                  </span>
-                  {runEstimate?.suggest_fast_mode && useAi && (
-                    <button
-                      className="link-button"
-                      onClick={() => setUseAi(false)}
-                      type="button"
-                    >
-                      Chuyển trích xuất nhanh
-                    </button>
-                  )}
-                </div>
-              )}
-              <button
-                className="primary-button report-submit-btn"
-                disabled={
-                  startingRun ||
-                  isRunning ||
-                  !accessToken ||
-                  prompt.trim().length < 3 ||
-                  totalSelectedSources === 0 ||
-                  isOverLimit
-                }
-                type="submit"
-              >
-                <Sparkles aria-hidden="true" className="ui-icon" size={15} strokeWidth={1.75} />
-                {startingRun
-                  ? "Đang khởi tạo…"
-                  : `Bắt đầu tổng hợp (${totalSelectedSources} tài liệu)`}
-              </button>
-            </div>
           </form>
+          <div className="report-submit-bar">
+            {preRunEtaText && totalSelectedSources > 0 && !isOverLimit && (
+              <div className="report-estimate-line" role="status">
+                <Clock aria-hidden="true" className="ui-icon" size={13} strokeWidth={1.8} />
+                <span>
+                  Dự kiến khoảng <strong>{preRunEtaText}</strong>
+                  {runEstimate?.use_ai && runEstimate.ai_available
+                    ? " (AI)"
+                    : " (trích xuất nhanh)"}
+                </span>
+                {runEstimate?.suggest_fast_mode && useAi && (
+                  <button
+                    className="link-button"
+                    onClick={() => setUseAi(false)}
+                    type="button"
+                  >
+                    Chuyển trích xuất nhanh
+                  </button>
+                )}
+              </div>
+            )}
+            <button
+              className="primary-button report-submit-btn"
+              form="report-request"
+              disabled={
+                startingRun ||
+                isRunning ||
+                !accessToken ||
+                prompt.trim().length < 3 ||
+                hasUnreadableFile ||
+                totalSelectedSources === 0 ||
+                isOverLimit
+              }
+              type="submit"
+            >
+              <Sparkles aria-hidden="true" className="ui-icon" size={15} strokeWidth={1.75} />
+              {startingRun
+                ? "Đang khởi tạo…"
+                : `Bắt đầu tổng hợp (${totalSelectedSources} tài liệu)`}
+            </button>
+          </div>
         </aside>
 
         <section aria-label="Kết quả báo cáo tổng hợp" className="report-right-pane">
@@ -1034,8 +1043,9 @@ export function ReportSynthesisPage({ accessToken }: ReportSynthesisPageProps) {
                     )}
                     <span className="report-origin-badge">
                       {report.ai_stats
-                        ? report.ai_stats.map_total > 0 &&
-                          report.ai_stats.map_succeeded === report.ai_stats.map_total &&
+                        ? report.ai_stats.map_total === 0 && report.ai_stats.reduce_succeeded
+                          ? "AI tổng hợp từ số liệu trích xuất trực tiếp"
+                          : report.ai_stats.map_succeeded === report.ai_stats.map_total &&
                           report.ai_stats.reduce_succeeded
                           ? "Tổng hợp bằng AI cục bộ"
                           : report.ai_stats.map_succeeded > 0 || report.ai_stats.reduce_succeeded

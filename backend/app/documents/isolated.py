@@ -87,7 +87,7 @@ def extract_report_pdf(
     try:
         completed = subprocess.run(
             [sys.executable, "-m", "app.documents.pdf_worker", "report", "-",
-             str(max_pages), "native"],
+             str(max_pages), "ocr" if os.getenv("EVIDENCE_OCR_EXECUTABLE") else "native"],
             input=content, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
             cwd=Path(__file__).resolve().parents[2], timeout=timeout_seconds, check=False,
             creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,

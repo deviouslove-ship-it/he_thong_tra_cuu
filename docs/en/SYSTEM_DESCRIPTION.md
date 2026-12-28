@@ -2,7 +2,7 @@
 
 **Language / Ngôn ngữ:** [Tiếng Việt](../TAI_LIEU_MO_TA_HE_THONG.md) · English
 
-This document covers the `1.8.5` codebase (Q&A and retrieval updated on 2026-12-22, deployment reviewed on 2026-12-16). The app uses local or LAN AI, a browser interface and migrations `0001` through `0031`. Deployment contents and data may differ. See the [user guide](USER_ADMIN_AND_AI_GUIDE.md) and [QA evidence in Vietnamese](../KET_QUA_TRUY_VAN_VA_CAN_CU_20261214.md).
+This document covers the `1.8.5` codebase (Q&A and retrieval updated on 2026-12-28, deployment reviewed on 2026-12-16). The app uses local or LAN AI, a browser interface and migrations `0001` through `0031`. Deployment contents and data may differ. See the [user guide](USER_ADMIN_AND_AI_GUIDE.md) and [QA evidence in Vietnamese](../KET_QUA_TRUY_VAN_VA_CAN_CU_20261214.md).
 
 ## Contents
 
@@ -205,7 +205,7 @@ Backup creates a snapshot of the database and file store with hashes; restore ve
 
 ## 10. Limits and verification
 
-The [query and evidence plan](../PHUONG_AN_NANG_CAP_TRUY_VAN_VA_CAN_CU.md) defines acceptance criteria. The [QA report](../KET_QUA_TRUY_VAN_VA_CAN_CU_20261214.md) records case results, PDF comparisons, session limits and outstanding work. Local tests alone cannot establish PostgreSQL, AI model, sustained load or LAN Portable acceptance.
+The [28 December retest](../kiem-thu-2026-12-28/kiem-tra-lai/Bao-cao.md) compares the same 100 queries across two runs. The [QA report](../KET_QUA_TRUY_VAN_VA_CAN_CU_20261214.md) records case results, PDF comparisons, session limits and outstanding work. Local tests alone cannot establish PostgreSQL, AI model, sustained load or LAN Portable acceptance.
 
 Earlier milestones introduced page reading and OCR, comparison, conflict review, internal AI, classification levels and LAN HTTPS. December updates added indexes, document type recognition, effectivity relationships, hierarchy rules and report synthesis. See the [migration list](../../backend/app/migrations/README.md) for the schema history.
 

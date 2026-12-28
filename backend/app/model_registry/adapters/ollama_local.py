@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import io
 import json
+import math
 import re
 from collections.abc import Sequence
 from typing import Any
@@ -117,6 +118,56 @@ class OllamaLocalAdapter(OpenAICompatibleAdapter):
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
         self.last_model_digest: str | None = None
+
+    async def rerank(
+        self, messages: Sequence[dict[str, str]], profile: ModelProfile,
+    ) -> str:
+        """Qwen3-Reranker predicts one yes/no token per query–passage pair."""
+        try:
+            request = json.loads(messages[-1]["content"])
+            query = request["query"]
+            candidates = request["candidates"]
+            scores: dict[str, float] = {}
+            tokens = 0
+            for item in candidates:
+                body = str(item.get("text") or "")
+                label = str(item.get("label") or "")
+                if body.startswith(label):
+                    label = ""
+                passage = " ".join(filter(None, (str(item.get("document") or ""), label, body)))
+                prompt = (
+                    "<|im_start|>system\nJudge whether the Document meets the requirements "
+                    "based on the Query and the Instruct provided. Note that the answer can "
+                    'only be "yes" or "no".<|im_end|>\n<|im_start|>user\n'
+                    "<Instruct>: Retrieve relevant Vietnamese legal passages answering the query."
+                    f"\n<Query>: {query.replace('<|', '< |')}\n"
+                    f"<Document>: {passage.replace('<|', '< |')}<|im_end|>\n"
+                    "<|im_start|>assistant\n<think>\n\n</think>\n\n"
+                )
+                data = await self._request(
+                    "POST", f"{native_base_url(profile.endpoint)}/api/generate",
+                    headers=self._headers(), json_body={
+                        "model": profile.model_id, "prompt": prompt, "raw": True,
+                        "stream": False, "logprobs": True, "top_logprobs": 10,
+                        "options": {"num_predict": 1, "temperature": 0},
+                    },
+                )
+                result = json.loads(data)
+                top = result["logprobs"][0]["top_logprobs"]
+                probs = {"yes": 0.0, "no": 0.0}
+                for token in top:
+                    key = token["token"].strip().lower()
+                    if key in probs:
+                        probs[key] += math.exp(token["logprob"])
+                total = sum(probs.values())
+                if not 0 < total <= 1.00001:
+                    raise ValueError
+                scores[item["id"]] = 3 * probs["yes"] / total
+                tokens += int(result.get("prompt_eval_count", 0))
+        except (ValueError, TypeError, KeyError, IndexError, AttributeError, OverflowError) as exc:
+            raise AdapterError("MODEL_RESPONSE_INVALID") from exc
+        self.last_usage = (tokens, len(scores))
+        return json.dumps({"scores": scores})
 
     async def generate(
         self,

@@ -34,7 +34,7 @@ from app.reports.engine import (
     _verify_numbers_against_source,
 )
 from app.reports.extractors import _extract_pdf_page_segments, extract_temp_upload
-from app.reports.facts import extract_facts_from_sources, parse_vietnamese_number
+from app.reports.facts import NumericFact, extract_facts_from_sources, parse_vietnamese_number
 from app.reports.intent import classify_source_relevance, extract_query_signals
 from app.reports.operators import build_direct_answer
 from app.reports.progress import RunProgressTracker, estimate_before_run
@@ -111,6 +111,8 @@ async def test_pre_run_estimate_endpoint_and_fast_mode_skips_ai() -> None:
         )
         assert up.status_code == 201
         fid = up.json()["uploaded"][0]["file_id"]
+        uploaded = service.build_temp_sources(str(user.id), [fid])
+        assert uploaded[0].chunks[0].source_format == "csv"
 
         run_resp = await client.post(
             "/api/v1/reports/runs",
@@ -305,6 +307,42 @@ def test_vietnamese_number_parsing_and_multi_domain_operators() -> None:
     )
     assert da_max is not None
     assert "Huyện C" in da_max.headline and "620" in da_max.headline
+
+
+def test_annual_indicators_keep_middle_period_and_distinguish_numeric_labels() -> None:
+    from dataclasses import replace
+
+    rows = [
+        NumericFact(
+            fact_id=f"{year}-{metric}", source_id=str(year), entity=f"Xưởng A {year}",
+            period=str(year), metric=metric, metric_norm=metric, display_value=f"{value} kg",
+            value=value, unit="kg", confidence=1, source_label=str(year), chunk_id="c",
+            location="Bảng", approx="exact", quote=f"{metric} | {value} kg", indicator_row=True,
+        )
+        for year, amount in [(2033, 8), (2031, 10), (2032, 19)]
+        for metric, value in [("Lượng mẫu 1", amount), ("Lượng mẫu 2", 4), ("Lượng mẫu 10", 1)]
+    ]
+
+    def compare(facts: list[NumericFact]):
+        return build_direct_answer(
+            signals=extract_query_signals(
+                "So sánh lượng mẫu 1 và lượng mẫu 2 trong các năm 2031, 2032, 2033."
+            ), facts=facts, qualitative_items=[], source_relevance={},
+        )
+
+    answer = compare(rows)
+    assert answer and len(answer.citations) == 6
+    assert [c.result_value for c in answer.calculations] == [-2, 0]
+    assert "19 kg" in answer.bullets[0]
+    from app.reports.engine import _reduce_messages, _unbacked_comparison_number
+
+    assert _unbacked_comparison_number("Có 7 xưởng tham gia.", answer)
+    assert not _unbacked_comparison_number("Lượng mẫu 1 năm 2032 đạt 19 kg.", answer)
+    prompt = _reduce_messages("So sánh các năm", False, [], direct_answer_hint=answer)
+    assert "19 kg" in prompt[-1]["content"] and "Lượng mẫu 2" in prompt[-1]["content"]
+    for invalid in [rows[1:], [replace(rows[0], unit="g"), *rows[1:]]]:
+        result = compare(invalid)
+        assert result and result.missing_indicator and not result.calculations
 
 
 def test_approximate_values_never_emit_hard_subtraction_and_mixed_units_do_not_mix() -> None:

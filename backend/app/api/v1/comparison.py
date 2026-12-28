@@ -8,7 +8,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import Response
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 from ...auth_acl.policy import Principal
 from ...comparison.service import (
@@ -46,6 +46,8 @@ class CompareRequest(BaseModel):
     as_of_date: date | None = None
     only_changes: bool = False
     include_embeddings: bool = True
+    left_article: str | None = Field(default=None, pattern=r"^[0-9]{1,5}[a-zA-ZđĐ]?$")
+    right_article: str | None = Field(default=None, pattern=r"^[0-9]{1,5}[a-zA-ZđĐ]?$")
 
 
 class DocumentMeta(BaseModel):
@@ -237,6 +239,8 @@ def _selection(body: CompareRequest) -> CompareSelection:
         right_version_id=body.right_version_id,
         only_changes=body.only_changes,
         include_embeddings=body.include_embeddings,
+        left_article=body.left_article,
+        right_article=body.right_article,
     )
 
 

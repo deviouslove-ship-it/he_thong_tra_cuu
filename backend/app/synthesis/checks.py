@@ -131,13 +131,18 @@ COPY_RUN_TOKENS = 30
 
 _NEGATION = ("không", "chưa", "cấm", "nghiêm cấm", "không được", "không phải")
 _EXCEPTION = ("trừ trường hợp", "ngoại trừ", "trừ khi", "trừ các trường hợp", "không áp dụng")
+_EXCEPTION_MARKER = re.compile(r"\b(?:" + "|".join(map(re.escape, _EXCEPTION)) + r")\b", re.I)
 _CONDITION = ("trong trường hợp", "trường hợp", "nếu", "chỉ được", "chỉ khi", "với điều kiện")
 _OBLIGATION = ("phải", "có trách nhiệm", "bắt buộc")
+_DUTY_SUBJECT = re.compile(
+    r"^(\w+(?:\s+\w+){0,5})\s+(?:" + "|".join(map(re.escape, _OBLIGATION)) + r")\b", re.I,
+)
 _PERMISSION = ("có thể", "được phép", "có quyền")
 _EFFECTIVITY = ("còn hiệu lực", "hết hiệu lực", "có hiệu lực", "bị bãi bỏ", "bị thay thế",
                 "đã bãi bỏ", "đã thay thế")
 
 REASON_TEXT = {
+    "QUOTE_BOUNDARY": "ý nối hai phần bị ngăn cách bởi một trích dẫn, cần xem nguyên văn",
     "QUOTE_NOT_IN_EVIDENCE": "đoạn trong ngoặc kép không có nguyên văn trong căn cứ",
     "NOT_SUPPORTED_BY_EVIDENCE": "nội dung không có trong căn cứ được dẫn",
     "WEAK_SUPPORT": "chỉ một phần nội dung có trong căn cứ",
@@ -146,8 +151,10 @@ REASON_TEXT = {
     "NEGATION_REVERSED": "ngược nghĩa phủ định so với căn cứ",
     "NEGATION_OMITTED": "căn cứ có phủ định/cấm mà ý này không nêu",
     "EXCEPTION_OMITTED": "căn cứ có ngoại lệ chưa được nêu",
+    "EXCEPTION_REFERENCE_OMITTED": "ngoại lệ chưa giữ đúng dẫn chiếu trong cùng câu nguồn",
     "CONDITION_OMITTED": "căn cứ có điều kiện áp dụng chưa được nêu",
     "MODALITY_MISMATCH": "khác căn cứ về bắt buộc/được phép",
+    "UNSUPPORTED_SUBJECT": "chủ thể chịu nghĩa vụ không khớp với căn cứ",
     "EFFECTIVITY_NOT_VERIFIED": "hiệu lực chưa được xác minh trong kho",
     "DUPLICATE": "trùng ý đã trình bày",
     "TOO_LONG": "quá dài",
@@ -157,6 +164,7 @@ REASON_TEXT = {
     "REFERENCE_NOT_IN_EVIDENCE": "Điều/Khoản/Điểm không có trong căn cứ",
     "NUMBER_NOT_IN_EVIDENCE": "con số không có trong căn cứ",
     "BUSINESS_CONCLUSION": "kết luận nghiệp vụ",
+    "UNSUPPORTED_EXCLUSIVITY": "thêm giới hạn không có trong căn cứ",
     "UNKNOWN_EVIDENCE_ID": "dẫn căn cứ không được cung cấp",
     "NO_EVIDENCE": "không gắn căn cứ",
 }
@@ -229,6 +237,25 @@ def similarity(left: str, right: str) -> float:
     return len(a & b) / len(a | b)
 
 
+def has_negation(text: str) -> bool:
+    return _has_accented(text, _NEGATION)
+
+
+def condition_hint(text: str) -> str:
+    marker = next((cue for cue in _CONDITION if _has_accented(text, (cue,))), None)
+    if not marker:
+        return ""
+    refs = list(_PART.finditer(text))
+    if refs:
+        span = text[refs[0].start():refs[-1].end()]
+        if len(refs) > 1 and len(span) <= 90 and not re.search(r"[.;:]", span):
+            return (f'Đưa mục đích lên đầu câu. Giữ “{marker}” và giữ nguyên cả cụm '
+                    f'dẫn chiếu “{span}”, không tách rời số điều và số khoản. ')
+        return (f'Đưa mục đích lên đầu câu. Giữ “{marker}” và ghi đủ từng tham chiếu '
+                f'theo thứ tự: {", ".join(part[0] for part in refs)}. ')
+    return f'Giữ nguyên cụm dẫn điều kiện “{marker}” và các tham chiếu đi kèm. '
+
+
 def _has_accented(text: str, cues: Sequence[str]) -> bool:
     words = re.findall(r"[0-9a-zà-ỹđ]+", normalize_text(text).casefold())
     padded = f" {' '.join(words)} "
@@ -236,7 +263,21 @@ def _has_accented(text: str, cues: Sequence[str]) -> bool:
 
 
 def _sentences(text: str) -> list[str]:
+    # PDF line wrapping must not detach a trailing condition or negation.
+    # Keep paragraph, list, table and sentence boundaries intact.
+    text = re.sub(r"(?<=[^\s.;:!?|])[ \t]*\r?\n[ \t]*(?=[a-zà-ỹđ](?![.)]))", " ", text)
     return [part for part in re.split(r"(?<=[.;:!?])\s+|\n+", text) if part.strip()]
+
+
+def exception_references(text: str) -> list[set[tuple[str, str]]]:
+    """Extract only references following an exception within its sentence."""
+    groups = []
+    for sentence in _sentences(text):
+        line = " ".join(normalize_text(sentence).casefold().split())
+        marker = _EXCEPTION_MARKER.search(line)
+        if marker:
+            groups.append(set(_PART.findall(line[marker.end():])))
+    return groups
 
 
 def _closest_sentence(claim: str, source: str) -> str:
@@ -299,6 +340,13 @@ def verify_claim(
     support = support_score(text, quote)
     if support < SUPPORT_DROP:
         return ClaimCheck(False, "needs_review", ("NOT_SUPPORTED_BY_EVIDENCE",), support)
+    # A long matching predicate can hide a new actor. Check short, explicit
+    # duty subjects against the cited text and heading, allowing abbreviations.
+    actor = _DUTY_SUBJECT.match(text)
+    if actor and not any(word.isupper() for word in actor[1].split()):
+        names = set(actor[1].casefold().split())
+        if not any(names.issubset(re.findall(r"\w+", item.given.casefold())) for item in cited):
+            return ClaimCheck(False, "needs_review", ("UNSUPPORTED_SUBJECT",), support)
     on_topic = True
     if isinstance(focus, QuestionFocus) and (focus.subject or focus.aspects):
         on_topic = mentions_focus(focus, text)
@@ -310,20 +358,34 @@ def verify_claim(
     for aspect in ASPECTS:
         if not aspect.strict or aspect.code in regulated:
             continue
-        if _has_accented(text, aspect.question_cues) and not _has_accented(
-                quote, aspect.evidence_cues):
+        # An ambiguous cue may describe the procedure itself. Repeating it
+        # is supported, but a different, stronger cue still needs evidence.
+        if (not _has_accented(quote, aspect.evidence_cues)
+                and any(_has_accented(text, (cue,)) and not _has_accented(quote, (cue,))
+                        for cue in aspect.question_cues)):
             return ClaimCheck(False, "needs_review", ("ASPECT_NOT_IN_EVIDENCE",), support)
     if _has_accented(text, _EFFECTIVITY) and not (
             any(item.effectivity_verified for item in cited)
             or _has_accented(quote, _EFFECTIVITY)):
         return ClaimCheck(False, "needs_review", ("EFFECTIVITY_NOT_VERIFIED",), support)
     sentence = _closest_sentence(text, quote)
-    claim_negated = _has_accented(_QUOTED.sub(" ", text), _NEGATION)
+    # Lexical overlap alone can join a quoted title's description with the
+    # next item in an enumeration. Never certify such a join automatically.
+    for match in _QUOTED.finditer(sentence):
+        if (_longest_copy(text, match[0]) < 2
+                and _longest_copy(text, sentence[:match.start()]) >= 3
+                and _longest_copy(text, sentence[match.end():]) >= 3):
+            reasons.append("QUOTE_BOUNDARY")
+            break
+    if (_has_accented(text, ("chỉ áp dụng", "chỉ được", "chỉ khi", "duy nhất"))
+            and not _has_accented(sentence, ("chỉ", "duy nhất"))):
+        return ClaimCheck(False, "needs_review", ("UNSUPPORTED_EXCLUSIVITY",), support)
+    claim_negated = has_negation(_QUOTED.sub(" ", text))
     # L08: negation is judged on the closest source sentence, not on the whole
     # (up to 900-character) quote.  A claim "không quy định mức ..." is a reversed
     # claim when that sentence states a positive rule or a number, even if some
     # unrelated negation exists elsewhere in the quote.
-    sentence_negated = _has_accented(sentence, _NEGATION)
+    sentence_negated = has_negation(sentence)
     if claim_negated and not sentence_negated:
         return ClaimCheck(False, "needs_review", ("NEGATION_REVERSED",), support)
     if sentence_negated and not claim_negated:
@@ -331,9 +393,22 @@ def verify_claim(
     if _has_accented(sentence, _EXCEPTION) and not _has_accented(
             text, ("trừ", "ngoại trừ", "không áp dụng", "ngoại lệ")):
         reasons.append("EXCEPTION_OMITTED")
-    if _has_accented(sentence, _CONDITION) and not _has_accented(
-            text, ("trường hợp", "nếu", "khi", "chỉ", "điều kiện", "đối với")):
-        reasons.append("CONDITION_OMITTED")
+    if _has_accented(text, _EXCEPTION):
+        # The nearest sentence can be a general condition immediately before
+        # an exception. Do not substitute that condition for the cited scope.
+        groups = exception_references(quote)
+        if groups and all(groups) and any(
+            refs not in groups for refs in exception_references(text)
+        ):
+            return ClaimCheck(False, "needs_review", ("EXCEPTION_REFERENCE_OMITTED",), support)
+    if _has_accented(sentence, _CONDITION):
+        # An existing temporal phrase in the source cannot also stand in for
+        # its separate condition just because the answer repeats that phrase.
+        conditional = _has_accented(text, ("trường hợp", "nếu", "chỉ", "điều kiện", "đối với"))
+        if not conditional and (
+            not _has_accented(text, ("khi",)) or _has_accented(sentence, ("khi",))
+        ):
+            reasons.append("CONDITION_OMITTED")
     if (_has_accented(sentence, _OBLIGATION) and _has_accented(text, ("có thể",))
             and not _has_accented(sentence, ("có thể",))) or (
             _has_accented(sentence, _PERMISSION) and _has_accented(text, ("bắt buộc", "phải"))

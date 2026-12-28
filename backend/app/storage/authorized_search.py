@@ -18,6 +18,7 @@ from typing import Any, Protocol
 from uuid import UUID
 
 from ..auth_acl.classification import normalize_classification
+from ..documents.tree_parser import source_label
 from ..effectivity.node_paths import parse_target_path
 from ..effectivity.store import (
     DOC_NOT_EXPIRED_SQL,
@@ -424,7 +425,9 @@ WITH number_docs AS MATERIALIZED (
      WHERE n.document_version_id IN (SELECT version_id FROM number_docs)
        AND n.review_status = 'approved'
      ORDER BY {provision} DESC,
-              n.page_start NULLS LAST, n.id
+              CASE WHEN $8::text = '' AND $6::text <> '' THEN
+                  ts_rank_cd(n.tsv_folded, to_tsquery('simple'::regconfig, $6::text), 2)
+              END DESC, n.page_start NULLS LAST, n.id
      LIMIT $9)
     UNION ALL
     (SELECT n.id, 2
@@ -481,7 +484,7 @@ WITH number_docs AS MATERIALIZED (
         d.document_number, d.title,
         d.classification_level, d.classification_rank,
         COALESCE(n.citation_label, n.label_original, n.node_type::text) AS label,
-        n.text_original,
+        n.text_original, src.page_prefix,
         COALESCE(src.page_number, n.page_start) AS original_page,
         n.path,
         dv.original_file_sha256,
@@ -494,6 +497,10 @@ WITH number_docs AS MATERIALIZED (
             OR ci.channel = 3)) AS all_terms,
         ($3::text <> '' AND lex.exact @@ plainto_tsquery('simple'::regconfig, $3::text))
             AS all_terms_exact,
+        CASE WHEN $7::text <> '' AND $8::text = '' THEN
+            (SELECT count(*) FROM unnest($13::text[]) AS phrase
+             WHERE lex.folded @@ phraseto_tsquery('simple'::regconfig, phrase))
+        ELSE 0 END AS phrase_hits,
         CASE WHEN $5::text = '' THEN 0 ELSE
             ts_rank_cd(lex.exact, to_tsquery('simple'::regconfig, $5::text))
             + ts_rank_cd(lex.folded, to_tsquery('simple'::regconfig, $6::text))
@@ -505,7 +512,9 @@ WITH number_docs AS MATERIALIZED (
       AND d.deleted_at IS NULL AND d.suspended_at IS NULL
     -- Per-candidate span/page verification; LIMIT keeps it a keyed lookup.
     CROSS JOIN LATERAL (
-        SELECT sp.page_number
+        SELECT sp.page_number, substring(sp.text_original
+                  FROM greatest(1, ss.original_offset - 1999)
+                  FOR least(ss.original_offset, 2000)) AS page_prefix
         FROM source_spans ss
         JOIN source_pages sp ON sp.id = ss.page_id
         -- A clause continuing on the next page is checked by its first-page span
@@ -538,13 +547,13 @@ WITH number_docs AS MATERIALIZED (
     SELECT * FROM scored
     ORDER BY (number_match AND article_match) DESC, number_match DESC,
              article_match DESC, all_terms DESC, all_terms_exact DESC,
-             score DESC, document_id, original_page NULLS LAST, path, node_id
+             phrase_hits DESC, score DESC, document_id, original_page NULLS LAST, path, node_id
     LIMIT $10
 )
 SELECT
     r.node_id::text AS node_id, r.document_id::text AS document_id,
     r.document_version_id::text AS document_version_id,
-    r.document_number, r.title, r.label, r.text_original, r.original_page,
+    r.document_number, r.title, r.label, r.page_prefix, r.text_original, r.original_page,
     r.original_file_sha256, r.amendment_state,
     r.classification_level, r.classification_rank,
     COALESCE(ARRAY(
@@ -559,7 +568,8 @@ SELECT
 FROM ranked r
 ORDER BY (r.number_match AND r.article_match) DESC, r.number_match DESC,
          r.article_match DESC, r.all_terms DESC, r.all_terms_exact DESC,
-         r.score DESC, r.document_id, r.original_page NULLS LAST, r.path, r.node_id
+         r.phrase_hits DESC, r.score DESC, r.document_id,
+         r.original_page NULLS LAST, r.path, r.node_id
 """
 
 
@@ -655,7 +665,7 @@ class PostgresAuthorizedNodeSearch:
         category_ids = list(scope.category_ids)
         document_types = list(scope.document_types)
         as_of_date = scope.as_of_date
-        from .relevance import normalize_query_dates
+        from .relevance import analyze_terms, normalize_query_dates
 
         query = normalize_query_dates(query)
         parsed = parse_legal_references(query)
@@ -736,6 +746,9 @@ class PostgresAuthorizedNodeSearch:
                                 limit,
                                 category_ids or None,
                                 bool(scope.include_expired),
+                                [u.folded_text for u in analyze_terms(query).units
+                                 if len(u.tokens) > 1]
+                                if number_key and not article_pattern else [],
                             )
                             refs = [to_evidence_ref(self._to_node(row, as_of_date))
                                     for row in rows]
@@ -757,7 +770,7 @@ class PostgresAuthorizedNodeSearch:
             node_id=UUID(row["node_id"]),
             document_number=row["document_number"],
             title=row["title"],
-            label=row["label"],
+            label=source_label(row["label"], row.get("page_prefix")),
             quote_exact=row["text_original"],
             page=row["original_page"],
             source_hash=row["original_file_sha256"],

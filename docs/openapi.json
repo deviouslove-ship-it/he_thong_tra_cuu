@@ -317,6 +317,17 @@
             ],
             "title": "Page End"
           },
+          "page_start": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Page Start"
+          },
           "same_as": {
             "items": {
               "type": "string"
@@ -1313,6 +1324,18 @@
             "title": "Include Embeddings",
             "type": "boolean"
           },
+          "left_article": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9]{1,5}[a-zA-ZđĐ]?$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Left Article"
+          },
           "left_document_id": {
             "format": "uuid",
             "title": "Left Document Id",
@@ -1343,6 +1366,18 @@
             "default": false,
             "title": "Only Changes",
             "type": "boolean"
+          },
+          "right_article": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9]{1,5}[a-zA-ZđĐ]?$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Right Article"
           },
           "right_document_id": {
             "format": "uuid",

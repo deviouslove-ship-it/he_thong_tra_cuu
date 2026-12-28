@@ -14,6 +14,8 @@ export interface DocClauseView {
   label: string;
   heading?: string | null;
   page?: number | null;
+  viewerUrl?: string;
+  pageStart?: number | null;
   pageEnd?: number | null;
   tier: string;
   match: string;
@@ -359,6 +361,8 @@ export function fromAnswerDocument(
       label: clause.label,
       heading: clause.heading,
       page: clause.page,
+      viewerUrl: document.viewer_url,
+      pageStart: clause.page_start,
       pageEnd: clause.page_end,
       tier: clause.tier,
       match: clause.match,
@@ -442,6 +446,8 @@ export function fromSearchItem(item: ComprehensiveItem): DocClauseView {
     label: split.label,
     heading: item.heading ?? split.heading,
     page: item.page,
+    viewerUrl: item.viewer_url,
+    pageStart: item.page_start,
     pageEnd: item.page_end,
     tier: item.listing ? "reference" : item.tier ?? "unscored",
     match: item.match ?? "none",

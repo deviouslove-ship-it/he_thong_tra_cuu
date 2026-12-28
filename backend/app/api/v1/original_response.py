@@ -8,6 +8,7 @@ from typing import Any
 from fastapi.responses import Response
 from starlette.concurrency import run_in_threadpool
 
+from ...config import stored_pdf_limit
 from ...documents.encryption import configured_key_provider
 from ...documents.provenance import (
     PDF_CONTENT_SECURITY_POLICY,
@@ -37,7 +38,8 @@ async def original_file_response(
             source_hash=source.source_hash,
             source_format=source.source_format,
             source_file_sha256=source.source_file_sha256,
-            max_bytes=settings.max_upload_bytes,
+            max_bytes=stored_pdf_limit(settings) if source.source_format == "pdf"
+            else settings.max_upload_bytes,
             key_provider=configured_key_provider(settings),
         )
     except ValueError as exc:

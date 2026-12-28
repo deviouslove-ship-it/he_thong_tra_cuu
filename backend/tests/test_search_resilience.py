@@ -12,8 +12,12 @@ from app.storage.search import SearchQueryError, SearchService
 
 
 class WaitingPool:
+    def __init__(self) -> None:
+        self.waiting = asyncio.Event()
+
     @asynccontextmanager
     async def acquire(self):
+        self.waiting.set()
         await asyncio.Event().wait()
         yield None
 
@@ -41,11 +45,13 @@ async def test_overload_is_rejected_instead_of_queuing_unbounded_searches() -> N
 
 
 async def test_cancelled_pool_wait_releases_its_search_slot() -> None:
-    service = SearchService(WaitingPool(), audit_enabled=False)
+    pool = WaitingPool()
+    service = SearchService(pool, audit_enabled=False)
     pending = asyncio.create_task(service.search_documents(
         principal_id=uuid4(), raw_query="báo cáo",
     ))
-    await asyncio.sleep(0.02)
+    await asyncio.wait_for(pool.waiting.wait(), timeout=5)
+    assert service._search_slots._value == 3
     pending.cancel()
     with pytest.raises(asyncio.CancelledError):
         await pending

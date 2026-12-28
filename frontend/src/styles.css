@@ -828,9 +828,9 @@ div.status-pill {
 
 .scope-line {
   min-width: 0;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.35;
 }
 
 .scope-selector {
@@ -2512,8 +2512,34 @@ select option {
   line-height: 1.6;
 }
 
+.ai-key-answer {
+  color: var(--color-text-primary);
+  background-color: var(--color-brand-subtle);
+  padding: 0.1em 0.16em;
+  border-radius: 0.2em;
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+}
+
+.ai-point-heading {
+  margin: 14px 0 0;
+  line-height: 1.5;
+  font-size: 0.95rem;
+}
+
+.ai-point-heading + .ai-answer-points {
+  margin-top: 4px;
+}
+
+.ai-answer-lead,
+.ai-point-heading,
 .ai-answer-points {
-  margin: 4px 0 8px;
+  overflow-wrap: anywhere;
+  text-wrap: pretty;
+}
+
+.ai-answer-points {
+  margin: 10px 0 8px;
   padding-left: 1.25rem;
   font-size: 0.95rem;
   line-height: 1.6;
@@ -3361,21 +3387,6 @@ select option {
   gap: var(--space-4);
 }
 
-.compare-header h1 {
-  margin: 0;
-  font-family: var(--font-reading);
-  font-size: 1.3rem;
-  line-height: 1.3;
-  color: var(--color-text-primary);
-}
-
-.compare-header p {
-  margin: 4px 0 0;
-  color: var(--color-text-secondary);
-  font-size: 0.88rem;
-  line-height: 1.45;
-}
-
 .compare-modes {
   display: flex;
   flex-wrap: wrap;
@@ -3965,21 +3976,6 @@ select option {
   display: flex;
   flex-direction: column;
   gap: var(--space-4);
-}
-
-.conflict-header h1 {
-  margin: 0;
-  font-family: var(--font-reading);
-  font-size: 1.3rem;
-  line-height: 1.3;
-  color: var(--color-text-primary);
-}
-
-.conflict-header p {
-  margin: 4px 0 0;
-  color: var(--color-text-secondary);
-  font-size: 0.88rem;
-  line-height: 1.45;
 }
 
 .conflict-form-card,
@@ -4719,11 +4715,12 @@ select option {
     grid-template-columns: minmax(0, 1fr);
   }
 
+  .search-main-col { display: contents; }
+  .search-form { grid-row: 1; }
   .search-filter-rail {
     position: static;
-    max-height: none;
-    order: 2;
-    overflow-y: visible;
+    grid-row: 2;
+    max-height: min(45dvh, 420px);
   }
 }
 
@@ -5409,9 +5406,7 @@ select option {
   font-weight: 600;
   line-height: 1.25;
   color: var(--color-text-primary);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 
 .admin-cat-card.is-empty .admin-cat-card-name {
@@ -5427,9 +5422,7 @@ select option {
   line-height: 1.2;
   color: var(--color-text-secondary);
   opacity: 0.85;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 
 .admin-cat-card-tail {
@@ -5617,11 +5610,6 @@ select option {
     padding-block: 10px;
   }
 
-  .admin-cat-card-name,
-  .admin-cat-code-text {
-    white-space: normal;
-    overflow-wrap: anywhere;
-  }
 }
 
 /* Shared GroupedCategoryPicker (synchronized group accents & icons across app) */
@@ -6344,8 +6332,7 @@ select option {
   flex-direction: column;
 }
 
-/* The submit bar sticks to its own scroll pane. Keep that pane inside the
-   usable viewport even when the ETA or a long report changes its content. */
+/* Scroll the fields independently so the submit action cannot cover an input. */
 @media (min-width: 1121px) {
   .user-view:has(.report-page) {
     flex: 1 1 0;
@@ -6357,13 +6344,15 @@ select option {
     grid-template-rows: minmax(0, 1fr);
   }
 
-  .report-left-pane {
-    scroll-padding-bottom: 6rem;
+  .report-form {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    padding: 4px;
+    scroll-padding-block: 12px;
   }
 
-  .report-form {
-    flex: 0 0 auto;
-  }
+  .report-form > * { flex-shrink: 0; }
 }
 
 .report-layout {
@@ -6589,9 +6578,7 @@ select option {
 }
 
 .report-submit-bar {
-  position: sticky;
-  bottom: 0;
-  z-index: 12;
+  flex-shrink: 0;
   padding: 10px 0 4px;
   margin-top: 4px;
   background: var(--color-background);

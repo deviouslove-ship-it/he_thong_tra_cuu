@@ -70,11 +70,12 @@ function ClauseItem({ clause, sourceFormat, accessToken }: {
   const [expanded, setExpanded] = useState(false);
   const canExpand = Boolean(clause.fullText) &&
     (clause.excerpt.truncated_before || clause.excerpt.truncated_after);
-  const pageText = sourceFormat === "pdf" && clause.page
-    ? clause.pageEnd && clause.pageEnd > clause.page
-      ? `Trang ${clause.page}–${clause.pageEnd}`
-      : `Trang ${clause.page}`
-    : undefined;
+  // Opening the best match and displaying the full citation use different pages.
+  const preview = sourceFormat === "pdf" ? clause.originalUrl : clause.viewerUrl;
+  const start = clause.pageStart ?? clause.page;
+  const pageText = start && clause.pageEnd && clause.pageEnd > start
+    ? `${sourceFormat === "pdf" ? "" : "Bản PDF chuyển đổi · "}Trang ${start}–${clause.pageEnd}`
+    : sourceFormat === "pdf" && start ? `Trang ${start}` : undefined;
   return (
     <li className="doc-clause" data-tier={clause.tier}>
       <div className="doc-clause-head">
@@ -137,8 +138,9 @@ function ClauseItem({ clause, sourceFormat, accessToken }: {
           />
         )}
       </div>
-      {sourceFormat === "pdf" && clause.originalUrl && accessToken && !!clause.page && (
-        <InlinePdf url={clause.originalUrl} page={clause.page} accessToken={accessToken} />
+      {preview && accessToken && !!clause.page && (
+        <InlinePdf url={preview} page={clause.page} accessToken={accessToken}
+                   converted={sourceFormat !== "pdf"} />
       )}
     </li>
   );
@@ -247,12 +249,16 @@ export function DocumentCard({
               So sánh
             </button>
           )}
-          <OpenOriginalButton
-            accessToken={accessToken}
-            page={document.sourceFormat === "pdf" ? firstPage : undefined}
-            sourceFormat={document.sourceFormat}
-            url={document.originalUrl}
-          />
+          {document.originalUrl ? (
+            <OpenOriginalButton
+              accessToken={accessToken}
+              page={document.sourceFormat === "pdf" ? firstPage : undefined}
+              sourceFormat={document.sourceFormat}
+              url={document.originalUrl}
+            />
+          ) : document.clauses.some((c) => c.viewerUrl) && (
+            <span className="muted">Chỉ có bản PDF để đối chiếu</span>
+          )}
         </div>
       </header>
       <p className="doc-card-title">{document.title}</p>

@@ -131,6 +131,8 @@ def _reflow_pdf_lines(cleaned_page_text: str) -> list[str]:
         )
         starts_new = (
             _LIST_ITEM_RE.match(ln) is not None
+            or re.match(r'^[“"]?\d+(?:\.\d+)*[.)]\s+', ln) is not None
+            or re.match(r"^Điều\s+\d+[a-zđ]?\.", ln) is not None
             or _is_top_heading(ln)
             or _is_sub_heading(ln)
             or _META_PREFIX_RE.match(ln) is not None
@@ -627,7 +629,7 @@ def _is_generic_col_header(cell: str) -> bool:
 def _split_aligned_columns(raw_line: str) -> list[str] | None:
     """Split a line into table cells using pipe or >=2 whitespace / tab runs."""
     if "|" in raw_line and raw_line.count("|") >= 2:
-        cells = [c.strip() for c in raw_line.strip("| ").split("|")]
+        cells = pipe_cells(raw_line)
         if 2 <= len(cells) <= MAX_TABLE_COLS and sum(1 for c in cells if c) >= 2:
             return cells
     parts = [p.strip() for p in re.split(r"\t+|\s{2,}", raw_line) if p.strip()]
@@ -642,6 +644,16 @@ def _parse_header_tokens_from_single_line(line: str) -> list[str] | None:
         return None
     # Match known multi-word or single-word column headers greedily left-to-right.
     folded = fold_text(line)
+    # PDF text can lose the gaps between columns. Use case transitions in
+    # mixed-case headers and keep slash-separated phrases in the same cell.
+    words = line.split()
+    if (words and words[0][0].isupper() and any(c.islower() for c in line)
+            and not any(c.isdigit() for c in line)):
+        starts = [i for i, word in enumerate(words) if word[0].isupper()
+                  and (not i or not words[i - 1].endswith("/"))]
+        if (len(starts) == 3 and
+                all(any(c.islower() for c in words[i]) for i in starts)):
+            return [" ".join(words[i:j]) for i, j in zip(starts, [*starts[1:], len(words)])]
     # Sort longest keywords first so "chi tieu" wins over "chi".
     ordered_kws = sorted(_TABLE_COL_KEYWORDS, key=len, reverse=True)
     matches: list[tuple[int, int, str]] = []
@@ -682,6 +694,7 @@ def _split_row_against_3col_header(line: str, col_count: int) -> list[str] | Non
         return None
     folded = fold_text(line)
     date_re = r"(?<!\d)\d{1,2}\s*[-–/]\s*\d{1,2}(?:\s*/\s*(?:19|20)?\d{2})?(?!\d)"
+    date_re += r"|\b(?:19|20)\d{2}\s*[-–]\s*(?:19|20)\d{2}\b"
     date_spans = [(dm.start(), dm.end()) for dm in re.finditer(date_re, folded)]
 
     def _inside_date(start: int, end: int) -> bool:
@@ -691,7 +704,7 @@ def _split_row_against_3col_header(line: str, col_count: int) -> list[str] | Non
         m
         for m in re.finditer(
             r"(?<![0-9a-z])"
-            r"(?:(?:hon|tren|duoi|gan|khoang|tu|>|<|~)\s+)?"
+            r"(?:(?:uoc|hon|tren|duoi|gan|khoang|tu|>|<|~)\s+)?"
             r"\d+(?:[.,]\d+)?(?:/\d+)?\s*"
             r"(?:%|diem\s*10|diem\s*thi|diem\s*phan\s*tram|diem|truong|thi\s*sinh|bai\s*thi|"
             r"bai|vu|nguoi|ty\s*dong|trieu\s*dong|nghin\s*ty\s*dong|dong|ha|km|mon)?",
@@ -777,7 +790,7 @@ def _extract_pdf_page_segments(
             has_num_row = any(
                 any(re.search(r"\d", cell) for cell in r) for r in tbl_rows[1:]
             )
-            if len(tbl_rows) >= 2 and has_num_row:
+            if len(tbl_rows) >= 2 and (has_num_row or raw.startswith("|")):
                 _flush_prose()
                 segments.append((True, tbl_rows))
                 idx = j
@@ -834,6 +847,13 @@ def _extract_pdf_page_segments(
                     break
                 split_row = _split_row_against_3col_header(row_line, len(hdr_cols))
                 if split_row is None:
+                    # A URL in the source column may wrap to a separate line.
+                    if (len(parsed_rows) > 1 and len(hdr_cols) == 3
+                            and parsed_rows[-1][-1].endswith("/")
+                            and re.fullmatch(r"[\w.-]+\.[a-zA-Z]{2,}", row_line)):
+                        parsed_rows[-1][-1] += " " + row_line
+                        j += 1
+                        continue
                     break
                 parsed_rows.append(split_row)
                 j += 1
@@ -979,6 +999,13 @@ def _extract_pdf(content: bytes, filename: str) -> tuple[list[TempSection], list
 
     cleaned_pages: list[tuple[int, list[str]]] = []
     for page in pages:
+        if page.extraction_method == "local_ocr":
+            warnings.append(
+                f"Trang {page.page_number} đọc bằng OCR. Đối chiếu số hiệu và số liệu với ảnh gốc."
+            )
+            info = page.ocr_diagnostics or {}
+            if "OCR_DATE_UNREADABLE" in info.get("flags", []):
+                warnings.extend(info.get("warnings", []))
         raw_text = (page.text or "").replace("\r\n", "\n").replace("\r", "\n")
         cleaned_lines = [
             _preserve_col_sanitize_line(ln) for ln in raw_text.splitlines()

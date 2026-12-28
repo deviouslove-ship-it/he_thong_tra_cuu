@@ -19,7 +19,7 @@ from .doc_types import (
     doc_type_from_filename_stem,
     doc_type_from_number,
 )
-from .native_pdf import _PDFIUM_LOCK
+from .native_pdf import _OCR_RENDER_DPI, _PDFIUM_LOCK, _preprocess_scan_image
 from .ocr import TesseractOcr, configured_ocr_engine
 
 # "Số: 545/BC-VPUBND", "Số: 28 / BC - UBND", "Số: 79/2024/TT-BCA".
@@ -544,11 +544,12 @@ def _ocr_first_page_preview(pdf: Any) -> str:
     page = pdf[0]
     try:
         width, height = page.get_size()
-        longest = max(float(width), float(height), 1.0)
-        scale = min(200.0 / 72.0, 2200.0 / longest)
-        bitmap = page.render(scale=scale, grayscale=True)
+        # Use the same rendering and seal masking as ingestion. Lower preview
+        # resolution can change digits in a scan even when the PDF is identical.
+        scale = min(_OCR_RENDER_DPI / 72.0, 4000.0 / max(width, height, 1))
+        bitmap = page.render(scale=scale, grayscale=False)
         try:
-            pil_image = bitmap.to_pil()
+            pil_image = _preprocess_scan_image(bitmap.to_pil())
             buf = io.BytesIO()
             pil_image.save(buf, format="PNG")
             png_bytes = buf.getvalue()

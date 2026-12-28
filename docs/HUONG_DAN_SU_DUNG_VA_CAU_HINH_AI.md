@@ -2,7 +2,7 @@
 
 **Ngôn ngữ / Language:** Tiếng Việt · [English](en/USER_ADMIN_AND_AI_GUIDE.md)
 
-Cập nhật phần hỏi đáp ngày 22/12/2026, đối chiếu đóng gói ngày 16/12/2026 (phiên bản `1.8.5` — chỉ dùng AI cục bộ/LAN). Tên nút dưới đây thuộc source hiện tại; gói đang chạy có thể là bản khác. Xem [mô tả hệ thống](TAI_LIEU_MO_TA_HE_THONG.md) để hiểu kiến trúc và giới hạn. Chỉ thực hiện các thao tác quản trị, thay model, phục hồi hoặc thay cấu hình khi có quyền và sau khi hiểu ảnh hưởng tới hệ thống.
+Cập nhật phần hỏi đáp ngày 28/12/2026, đối chiếu đóng gói ngày 16/12/2026 (phiên bản `1.8.5` — chỉ dùng AI cục bộ/LAN). Tên nút dưới đây thuộc source hiện tại; gói đang chạy có thể là bản khác. Xem [mô tả hệ thống](TAI_LIEU_MO_TA_HE_THONG.md) để hiểu kiến trúc và giới hạn. Chỉ thực hiện các thao tác quản trị, thay model, phục hồi hoặc thay cấu hình khi có quyền và sau khi hiểu ảnh hưởng tới hệ thống.
 
 ## Mục lục
 
@@ -33,6 +33,13 @@ Cập nhật phần hỏi đáp ngày 22/12/2026, đối chiếu đóng gói ng�
 5. Chọn **Mở văn bản gốc** trên thẻ căn cứ. PDF mở riêng tại trang nguồn; Word/TXT tải đúng tệp gốc. Nếu bị từ chối, không có nghĩa tệp bị xóa: phiên, quyền, trạng thái nguồn hoặc kiểm tra toàn vẹn có thể không đạt.
 
 **Đọc căn cứ.** “Trích đoạn liên quan” chỉ giúp tìm thêm thông tin. Với trích đoạn trực tiếp, kiểm tra chủ thể và phạm vi áp dụng ngay trong câu hoặc điều khoản chứa số liệu. Hiệu lực và mức độ liên quan là hai thông tin riêng. Nếu chưa có xác minh, hãy xem tình trạng hiệu lực trước khi sử dụng.
+
+### Khi có nhiều đoạn cùng số điều, khoản
+
+- Ở màn hình hẹp, bấm **Bộ lọc** cạnh các cách tìm để mở tùy chọn. Mặc định ứng dụng loại văn bản hết hiệu lực. Thu gọn bộ lọc vẫn giữ lựa chọn hiện tại.
+- Để tra nguyên cụm có dấu gạch chéo, chọn **Tìm chính xác cụm từ**. Với câu hỏi đầy đủ, dùng **Tìm theo nghĩa**. Kiểm tra nhãn điều, khoản và câu trích trước khi sử dụng.
+- Khi nhiều mẫu dùng cùng số khoản, ghi số hiệu, khoản, điều và thêm **trang** kèm số trang PDF. Nếu một trang vẫn có nhiều mục, mở bản gốc để phân biệt biểu mẫu. Mục trong phụ lục không thay cho điều khoản ở phần chính.
+- **Diễn giải AI** đối chiếu từng ý với đoạn được dẫn. Nếu ứng dụng ẩn một ý vì thiếu căn cứ, hãy đọc bản gốc. Kiểm tra nội dung tự động không xác nhận hiệu lực văn bản.
 
 ### So sánh văn bản
 

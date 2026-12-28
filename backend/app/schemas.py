@@ -166,6 +166,7 @@ class AnswerClause(BaseModel):
     label: str
     heading: str | None = None
     page: int | None = None
+    page_start: int | None = None
     page_end: int | None = None
     # direct: the question's phrases are in the clause; related: shares the rarest
     # phrases or was found by meaning; reference: a list naming other documents.

@@ -76,7 +76,7 @@ Một lượt chọn căn cứ gồm khoảng 4.000 token đầu vào và dướ
   `prompt eval rate` và `eval rate`.
 - CPU thường đọc prompt ở mức vài chục đến vài trăm token/giây, nên bậc A có nguy cơ vượt giới hạn. Khi model **không thể kết nối** (`unreachable`), app tạm bỏ qua hồ sơ đó trong 60 giây (`UNREACHABLE_COOLDOWN_SECONDS`); nếu chỉ quá thời gian đọc (`ai_timeout`), lượt đó vẫn trả căn cứ theo xếp hạng tìm kiếm mà không treo và không khóa 60 giây.
 
-## 5. Tham khảo embedding, rerank (Local-only) và giai đoạn chưa nối mã
+## 5. Tham khảo embedding, rerank (Local-only)
 
 | Giai đoạn | Đề xuất Local | Cấu hình máy Local | Ghi chú |
 |---|---|---|---|
@@ -93,3 +93,7 @@ Một lượt chọn căn cứ gồm khoảng 4.000 token đầu vào và dướ
 | Vận hành thật, dữ liệu tại cơ quan | `gemma4:31b` hoặc `qwen3.6:35b` trên vLLM |
 
 Mọi hồ sơ nên đặt một hồ sơ dự phòng cục bộ cùng vùng dữ liệu (`internal` hoặc `restricted`) và bấm **Kiểm tra & Lưu** sau khi nhập.
+
+### Xếp hạng lại trên CPU ngày 28/12/2026
+
+Tìm kiếm và Hỏi đáp có cấu hình xếp hạng lại độc lập, mặc định đều tắt. Với Qwen3-Reranker qua Ollama trong danh mục mô hình, ứng dụng chấm từng cặp câu hỏi và đoạn theo xác suất yes/no. Mặc định xét 40 ứng viên theo nhóm 10. Đầu vào lấy tối đa 280 ký tự quanh nơi tập trung nhiều vị trí khớp nhất. Nếu thiếu vị trí khớp, ứng dụng lấy phần đầu đoạn. Văn bản trích dẫn và tọa độ PDF vẫn giữ nguyên. Dịch vụ cross-encoder riêng có đầu vào riêng. Khi so sánh thời gian, giữ nguyên mô hình, số đoạn và tải CPU.

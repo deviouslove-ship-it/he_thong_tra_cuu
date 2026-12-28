@@ -31,6 +31,23 @@ function effectivityText(document: AnswerDocument): string {
   return "Chưa xác minh trong kho";
 }
 
+/** Display shared scope once, using the source heading without inferring a new label. */
+function commonPointHeading({ points, documents }: FocusedAnswer): string | undefined {
+  if (points.length < 2 || points.some((point) => point.label || !point.evidence_ids.length)) {
+    return undefined;
+  }
+  const ids = new Set(points.flatMap((point) => point.evidence_ids));
+  for (const document of documents) {
+    const clauses = document.clauses.filter((clause) => ids.has(clause.evidence_id));
+    if (clauses.length !== ids.size) continue;
+    const heading = clauses[0]?.heading?.trim();
+    if (heading && heading.length <= 110 && clauses.every((c) => c.heading?.trim() === heading)) {
+      return heading;
+    }
+  }
+  return undefined;
+}
+
 interface EvidencePillInfo {
   shortLabel: string;
   preview: string;
@@ -138,6 +155,7 @@ function Cites({
 
 function Claim({
   claim,
+  lead = false,
   numbers,
   anchor,
   pills,
@@ -145,15 +163,19 @@ function Claim({
   onCiteEvidence,
 }: {
   claim: FocusedClaim;
+  lead?: boolean;
   numbers: Map<string, number>;
   anchor: string;
   pills: Map<string, EvidencePillInfo>;
   compactInline?: boolean;
   onCiteEvidence?: (evidenceId: string) => void;
 }) {
+  const content = <FormattedClaimText label={claim.label} text={claim.text} />;
+  const highlight = lead && claim.source === "ai" && claim.status === "verified"
+    && claim.evidence_ids.some((id) => numbers.has(id));
   return (
     <>
-      <FormattedClaimText label={claim.label} text={claim.text} />{" "}
+      {highlight ? <mark className="ai-key-answer">{content}</mark> : content}{" "}
       <Cites
         anchor={anchor}
         compactInline={compactInline}
@@ -273,6 +295,7 @@ export function AiAnswerView({
   const anchor = `${anchorPrefix}${result.result_set_id.slice(0, 8)}-`;
   const numbers = citationNumbers(answer.documents);
   const pills = buildEvidencePills(answer);
+  const pointHeading = commonPointHeading(answer);
   const focusText = [
     answer.focus.aspects.length ? `Vấn đề hỏi: ${answer.focus.aspects.join(", ")}` : undefined,
     answer.focus.subject.length ? `Nội dung: ${answer.focus.subject.join(", ")}` : undefined,
@@ -305,7 +328,8 @@ export function AiAnswerView({
       <header className="ai-answer-header">
         <h3 className="ai-overview-title">
           {compactInline && <Sparkles aria-hidden="true" className="ai-overview-icon" size={15} strokeWidth={2} />}
-          {compactInline ? "Thông tin tổng quan do AI tạo" : "Diễn giải AI"}
+          {answer.status === "model_unavailable" ? "Chưa có tổng quan AI"
+            : compactInline ? "Thông tin tổng quan do AI tạo" : "Diễn giải AI"}
         </h3>
         {isAnswered && totalClaims > 0 && (
           <span
@@ -322,20 +346,24 @@ export function AiAnswerView({
               : `${verifiedCount}/${totalClaims} ý khớp · ${reviewCount} cần đối chiếu`}
           </span>
         )}
-        {!compactInline && focusText && <span className="ai-answer-focus">{focusText}</span>}
+        {!compactInline && !isAnswered && focusText && (
+          <span className="ai-answer-focus">{focusText}</span>
+        )}
       </header>
       <p className="ai-answer-lead" data-source={answer.lead.source}>
         <Claim
           anchor={anchor}
           claim={answer.lead}
+          lead
           compactInline={compactInline}
           numbers={numbers}
           onCiteEvidence={onCiteEvidence}
           pills={pills}
         />
       </p>
+      {pointHeading && <p className="ai-point-heading"><strong>{pointHeading}</strong></p>}
       {answer.points.length > 0 && (
-        <ul className="ai-answer-points">
+        <ul className="ai-answer-points" aria-label={pointHeading}>
           {answer.points.map((point, index) => (
             <li data-status={point.status} key={`${index}-${point.text.slice(0, 24)}`}>
               <Claim
@@ -368,7 +396,7 @@ export function AiAnswerView({
           </button>
         )}
       </div>
-      {compactInline && result.disclaimer && (
+      {compactInline && isAnswered && result.disclaimer && (
         <p className="ai-overview-disclaimer">{result.disclaimer}</p>
       )}
       {!compactInline && answer.documents.length > 0 && (

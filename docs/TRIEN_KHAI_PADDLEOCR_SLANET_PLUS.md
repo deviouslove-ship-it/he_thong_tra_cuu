@@ -2,7 +2,7 @@
 
 **Cập nhật 27/12/2026** · Xem [kết quả bấm tìm và hỏi trên Chrome khi trích xuất PDF scan](TOI_UU_DO_TRE_OCR_BANG.md). Phép đo cũ trực tiếp qua ASGI ở dưới chỉ dùng để đối chiếu kỹ thuật. Đợt Chrome cuối đạt mục tiêu p95 cho tìm kiếm và câu trả lời trực tiếp trên kho thử. Phần tổng quan Qwen có lỗi quá giờ và chưa đạt điều kiện nghiệm thu.
 
-Tài liệu vận hành và kết quả thử theo [kế hoạch sáu giai đoạn](KE_HOACH_TICH_HOP_PADDLEOCR_SLANET_PLUS.md). Mốc so sánh là bản gốc `590a98f` trên Windows x64.
+Tài liệu vận hành và kết quả thử sau sáu giai đoạn triển khai. Mốc so sánh là bản gốc `590a98f` trên Windows x64.
 
 **Trạng thái thí điểm** · Mặc định chạy `legacy`. Bộ bổ sung chỉ phục vụ nhập và rà soát PDF. OCR AI qua Qwen tiếp tục mặc định tắt. Không tự bật mô hình khi mở hồ sơ, tra cứu, hỏi đáp hoặc lập báo cáo. Chưa đủ căn cứ để bật đại trà.
 

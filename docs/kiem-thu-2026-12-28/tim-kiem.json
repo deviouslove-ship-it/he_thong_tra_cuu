@@ -1,0 +1,52 @@
+{
+  "query": "cấp hộ chiếu phổ thông",
+  "duration_ms": 24113.6,
+  "channels": {
+    "exact": {
+      "count": 195,
+      "capped": false,
+      "count_cap": 8000,
+      "mode": "terms",
+      "enabled": true
+    },
+    "semantic": {
+      "available": true,
+      "cap": 200,
+      "relative_threshold": 0.8,
+      "model": "qwen3-embedding:0.6b",
+      "note": null,
+      "nodes_without_vector": null,
+      "returned": 200,
+      "top_similarity": 0.7635,
+      "count": 10,
+      "enabled": true
+    },
+    "concept": {
+      "terms": [],
+      "count": 0,
+      "timed_out": false,
+      "note": null,
+      "enabled": true
+    },
+    "relation": {
+      "documents_considered": 20,
+      "count": 0,
+      "enabled": true
+    }
+  },
+  "ranking": {
+    "reranked": false,
+    "reranked_count": 0,
+    "total": 198,
+    "note": "Không có model rerank sẵn sàng; giữ thứ tự RRF.",
+    "backend": "llm",
+    "duration_ms": 23304.2
+  },
+  "totals": {
+    "clauses": 198,
+    "documents": 59,
+    "only_semantic": 3,
+    "only_relation": 0,
+    "only_concept": 0
+  }
+}

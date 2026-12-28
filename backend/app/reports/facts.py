@@ -110,6 +110,7 @@ class NumericFact:
     source_format: str = "pdf"
     scope: FactScope = "entity"
     source_title: str = ""
+    indicator_row: bool = False
 
 
 def parse_vietnamese_number(raw: str) -> float | None:
@@ -258,7 +259,7 @@ def _parse_markdown_table(
     if len(lines) < 3:
         return None
     def columns(line: str) -> list[str]:
-        return pipe_cells(line) if reviewed_pdf else [c.strip() for c in line.strip("|").split("|")]
+        return pipe_cells(line)
 
     header = columns(lines[0])
     if len(header) < 2:
@@ -284,9 +285,17 @@ def _parse_value_cell(
     clean = cell.strip()
     if not clean or _DATE_RE.fullmatch(clean) or _RATIO_RE.fullmatch(clean):
         return None
-    # Strip trailing parenthetical dates or notes if numeric value leads.
-    m = _NUMBER_EXPR_RE.search(clean)
-    if not m:
+    # Notes may contain another period, a historical value or a range.
+    # Prefer a measured quantity over a number embedded in a description.
+    main = clean.partition("(")[0].strip()
+    if re.search(r"\d\s*[-–]\s*\d", main):
+        return None
+    matches = list(_NUMBER_EXPR_RE.finditer(main))
+    measured = [item for item in matches if item.group("unit")]
+    if len(measured) > 1 or not matches:
+        return None
+    m = measured[0] if measured else matches[0]
+    if not measured and m.start() and not m.group("approx") and main[m.end():].strip():
         return None
     raw_num = m.group("num")
     # Skip standalone 4-digit year values unless accompanied by a unit.
@@ -297,6 +306,12 @@ def _parse_value_cell(
         return None
     approx = _classify_approx(m.group("approx"))
     unit = _normalize_unit(m.group("unit"))
+    # Preserve compound units as written in the cell, including currencies
+    # and counts not in the prose normalizer. Never borrow from the next cell.
+    suffix = main[m.end("num"):].strip()
+    if unit != "%" and re.fullmatch(r"[^\W\d_]+(?:\s+[^\W\d_]+){0,2}", suffix):
+        if not unit or (m.group("unit") and suffix != m.group("unit")):
+            unit = suffix
     if not unit and header_hint:
         if "%" in header_hint or "ty le" in fold_text(header_hint):
             unit = "%"
@@ -372,6 +387,7 @@ def _extract_table_facts(
                     display_value=display,
                     unit=unit,
                     approx=approx,
+                    indicator_row=True,
                     confidence=0.95 if fact_scope == "entity" else 0.65,
                     source_id=source.source_id,
                     source_label=source.label,

@@ -23,7 +23,7 @@ from .native_pdf import ExtractedPage
 # "Điều 3 của Nghị định này, ..." (PDF/OCR line breaks) does not: there the number is
 # followed by a lowercase word or a comma.
 # (Case-sensitive on purpose: the lookahead must see lowercase letters only.)
-_ARTICLE_RE = re.compile(r"^\s*(?:Điều|ĐIỀU|điều)\s+(\d+)\b(?!\s*[,;]|\s+[a-zà-ỹđ])")
+_ARTICLE_RE = re.compile(r"^\s*(?:Điều|ĐIỀU|điều)\s+(\d+[a-zA-ZđĐ]?)\b(?!\s*[,;]|\s+[a-zà-ỹđ])")
 _CLAUSE_RE = re.compile(r"^\s*(\d+)[.)]\s+")
 _POINT_RE = re.compile(r"^\s*([a-zà-ỹ])\)\s+", re.IGNORECASE)
 _HEADING_RE = re.compile(
@@ -176,6 +176,27 @@ def _match_numbered_section(line: str) -> str | None:
         return None
     match = _NUMBERED_SECTION_RE.match(line)
     return match.group(1) if match else None
+
+
+def source_label(label: str, prefix: str | None) -> str:
+    """Disambiguate an embedded article on the same approved page.
+
+    Older trees assigned the enclosing article to the clauses inside a quoted
+    amendment. Do not alter the reviewed node, offsets, quote or evidence ID.
+    """
+    if not prefix or not re.fullmatch(
+        r"(?:Điểm \w+ khoản|Khoản) \d+ Điều \d+[a-zđ]?", label or ""
+    ):
+        return label
+    opening = max(prefix.rfind("“"), prefix.rfind('«'))
+    if opening < 0 or re.search(r'[”»]', prefix[opening:]):
+        return label
+    nested = _ARTICLE_RE.match(prefix[opening + 1:])
+    outer = re.search(r"(?:^|\n)(\d+)[.)]\s+[^\n]{0,350}như sau:\s*\Z", prefix[:opening])
+    if not nested or not outer:
+        return label
+    base, article = label.rsplit(" Điều ", 1)
+    return f"{base} Điều {nested[1]} (khoản {outer[1]} Điều {article})"
 
 
 def parse_legal_tree(pages: list[ExtractedPage]) -> list[ParsedNode]:

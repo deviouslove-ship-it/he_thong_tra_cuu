@@ -2,7 +2,7 @@
 
 **Ngôn ngữ / Language:** Tiếng Việt · [English](en/SYSTEM_DESCRIPTION.md)
 
-Tài liệu mô tả mã nguồn phiên bản `1.8.5` (cập nhật hỏi đáp và truy xuất ngày 22/12/2026, đối chiếu triển khai ngày 16/12/2026). Hệ thống dùng AI cục bộ hoặc trong LAN, giao diện web và các migration từ `0001` đến `0031`. Phiên bản và dữ liệu của một gói triển khai có thể khác. Xem [hướng dẫn sử dụng](HUONG_DAN_SU_DUNG_VA_CAU_HINH_AI.md) và [kết quả kiểm thử](KET_QUA_TRUY_VAN_VA_CAN_CU_20261214.md).
+Tài liệu mô tả mã nguồn phiên bản `1.8.5` (cập nhật hỏi đáp và truy xuất ngày 28/12/2026, đối chiếu triển khai ngày 16/12/2026). Hệ thống dùng AI cục bộ hoặc trong LAN, giao diện web và các migration từ `0001` đến `0031`. Phiên bản và dữ liệu của một gói triển khai có thể khác. Xem [hướng dẫn sử dụng](HUONG_DAN_SU_DUNG_VA_CAU_HINH_AI.md) và [kết quả kiểm thử](KET_QUA_TRUY_VAN_VA_CAN_CU_20261214.md).
 
 ## Mục lục
 
@@ -228,7 +228,7 @@ Backup tạo bản chụp DB và kho tệp kèm hash; restore kiểm bản sao, 
 
 ## 10. Giới hạn và kiểm chứng
 
-[Phương án nâng cấp](PHUONG_AN_NANG_CAP_TRUY_VAN_VA_CAN_CU.md) ghi tiêu chí nghiệm thu. [Báo cáo kiểm thử](KET_QUA_TRUY_VAN_VA_CAN_CU_20261214.md) lưu kết quả theo từng câu, số liệu PDF, giới hạn của từng phiên và các việc còn mở. Không suy rộng kết quả kiểm thử cục bộ sang PostgreSQL, mô hình AI, tải dài hoặc gói LAN Portable chưa thử.
+[Lượt kiểm tra ngày 28/12](kiem-thu-2026-12-28/kiem-tra-lai/Bao-cao.md) đối chiếu kết quả trên cùng bộ 100 câu. [Báo cáo kiểm thử](KET_QUA_TRUY_VAN_VA_CAN_CU_20261214.md) lưu kết quả theo từng câu, số liệu PDF, giới hạn của từng phiên và các việc còn mở. Không suy rộng kết quả kiểm thử cục bộ sang PostgreSQL, mô hình AI, tải dài hoặc gói LAN Portable chưa thử.
 
 Các mốc trước tháng 12 bổ sung đọc trang và OCR, so sánh, rà soát mâu thuẫn, AI nội bộ, phân cấp độ mật và HTTPS LAN. Các cập nhật tháng 12 bổ sung chỉ mục, nhận diện loại văn bản, quan hệ hiệu lực và quy tắc thứ bậc. Xem [danh sách migration](../backend/app/migrations/README.md) để đối chiếu lược đồ.
 

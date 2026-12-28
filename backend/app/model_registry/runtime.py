@@ -861,7 +861,12 @@ class RegistryRuntime:
         # params.max_tokens (e.g. 1024) silently truncate the report stage.
         force_max_tokens = stage == "report"
         adapter: OpenAICompatibleAdapter
-        if _uses_ollama_native(profile, stage):
+        binary_rerank = (
+            stage == "rerank" and profile.adapter == "ollama_local"
+            and profile.model_id.lower().split(":")[0] == "qwen3-reranker"
+            and _is_loopback_endpoint(profile.endpoint)
+        )
+        if binary_rerank or _uses_ollama_native(profile, stage):
             # Summaries are parsed as JSON. Constrain decoding only for this
             # call, preserving any more specific schema supplied by the profile.
             if stage == "summarize" and "response_format" not in profile.params:
@@ -899,7 +904,11 @@ class RegistryRuntime:
 
         try:
             async with self._semaphore(stage, stage_policy):
-                content = await adapter.generate(messages, profile, stream=False)
+                if binary_rerank and isinstance(adapter, OllamaLocalAdapter):
+                    async with asyncio.timeout(timeout):
+                        content = await adapter.rerank(messages, profile)
+                else:
+                    content = await adapter.generate(messages, profile, stream=False)
         except asyncio.CancelledError:
             # L07: cancellation is not an unreachable profile; no cooldown.
             task = asyncio.ensure_future(record("cancelled"))

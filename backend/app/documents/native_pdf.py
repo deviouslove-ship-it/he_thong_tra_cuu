@@ -80,11 +80,12 @@ def extract_native_pdf(
     ocr_engine: OcrEngine | None = None,
     *,
     max_pages: int | None = None,
+    report_layout: bool = False,
 ) -> tuple[list[ExtractedPage], str]:
     # PDFium forbids simultaneous calls, even for different documents. API
     # intake additionally isolates this code in a bounded child process.
     with _PDFIUM_LOCK:
-        return _extract_locked(path, ocr_engine, max_pages=max_pages)
+        return _extract_locked(path, ocr_engine, max_pages=max_pages, report_layout=report_layout)
 
 
 def _extract_locked(
@@ -92,6 +93,7 @@ def _extract_locked(
     ocr_engine: OcrEngine | None = None,
     *,
     max_pages: int | None = None,
+    report_layout: bool = False,
 ) -> tuple[list[ExtractedPage], str]:
     """Extract text and character boxes using pypdfium2.
 
@@ -122,6 +124,15 @@ def _extract_locked(
                             or total_characters > document_limit):
                         raise ValueError("PDF_RESOURCE_LIMIT_EXCEEDED")
                     text = text_page.get_text_range(0, char_count, errors="replace")
+                    layout_text = text
+                    if report_layout and text.strip() and len(text) == char_count:
+                        from .pdf_tables import report_table_text
+
+                        try:
+                            layout_text = report_table_text(page, text_page, text)
+                        except pdfium.PdfiumError:
+                            # A malformed drawing need not discard readable page text.
+                            layout_text = text
                     boxes: list[CharacterBox] = []
                     for index in range(0 if isinstance(path, bytes) else char_count):
                         box = text_page.get_charbox(index, loose=False)
@@ -185,7 +196,7 @@ def _extract_locked(
                         width=float(width),
                         height=float(height),
                         rotation=int(page.get_rotation()),
-                        text=text,
+                        text=layout_text if method == "native_text" else text,
                         character_boxes=tuple(boxes) if method == "native_text" else (),
                         extraction_method=method,
                         text_quality=quality,

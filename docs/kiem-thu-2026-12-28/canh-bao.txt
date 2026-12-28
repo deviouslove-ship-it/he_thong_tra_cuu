@@ -1,0 +1,6 @@
+search normalization is stale: 7447 node(s) at vietnamese-tone-v4
+AI rerank attempt returned an unusable answer
+AI summarize attempt failed (timeout): MODEL_REQUEST_TIMEOUT
+AI report attempt failed (timeout): MODEL_REQUEST_TIMEOUT
+AI summarize attempt failed (timeout): MODEL_REQUEST_TIMEOUT
+AI rerank attempt returned an unusable answer

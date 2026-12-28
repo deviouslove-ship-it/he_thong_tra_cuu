@@ -75,14 +75,32 @@ def _view(node: str, document: str, text: str, *, tier: str = "direct",
     }
 
 
-def _plan(question: str, views: list[dict]) -> focused.FocusPlan:
+def _plan(question: str, views: list[dict], *, exact: bool = False) -> focused.FocusPlan:
     focus = analyze_question(question)
     terms = analyze_terms(focus.subject_text)
     weights = {unit.tokens: 1.0 for unit in terms.units}
     classified = focused.classify(focus, [(view, {"exact": 1}) for view in views], terms,
                                   word_plan(terms, weights))
     return focused.build_plan(focus, classified, rules=[], relations={}, as_of=date(2030, 1, 1),
-                              max_per_batch=focused.BATCH_CLAUSES)
+                              max_per_batch=focused.BATCH_CLAUSES, exact_phrase=exact)
+
+
+def test_literal_passages_are_interpreted_with_separate_sources() -> None:
+    doc = str(uuid4())
+    snippets = ["Bộ phận kiểm kê thiết bị trong kho vào tháng 5.",
+                "Nhóm kiểm kê thiết bị ngoài trời vào tháng 9."]
+    plan = _plan("kiểm kê thiết bị", [
+        _view(str(uuid4()), doc, text, label=f"Khoản {i} Điều 2")
+        for i, text in enumerate(snippets, 1)
+    ], exact=True)
+    messages, keys = focused.messages_for(plan, plan.batch_evidence(0), [], want_summary=True)
+    payload = json.loads(messages[-1]["content"])
+    assert set(payload["evidence"].values()) == set(snippets)
+    parsed = focused.parse_topic_output(json.dumps(payload["evidence"]))
+    assert parsed
+    result = json.loads(parsed)
+    refs = [part["evidence_ids"] for part in [result["summary"], *result["points"]]]
+    assert refs == [[k] for k in keys] and len(keys) == 2
 
 
 def test_no_penalty_clause_means_not_found_and_no_model_batch() -> None:
@@ -125,6 +143,153 @@ def test_partial_subject_is_used_only_when_nothing_has_all_of_it() -> None:
               tier="related"),
     ])
     assert list(plan.claim_evidence) == [f"ev_{whole}"] and not plan.subject_partial
+
+
+def test_cannot_verify_a_subject_attached_to_a_different_quoted_title() -> None:
+    source = "Thực hiện chương trình đào tạo “Kỹ năng thực hành”, bảo dưỡng máy theo lịch."
+    refs = {"a": ClaimEvidence(given=source, quote=source)}
+    joined = verify_claim("Bảo dưỡng máy là chương trình đào tạo.", ["a"], refs)
+    assert "QUOTE_BOUNDARY" in joined.reasons and joined.status == "needs_review"
+    intact = verify_claim("Thực hiện chương trình đào tạo “Kỹ năng thực hành”.", ["a"], refs)
+    assert "QUOTE_BOUNDARY" not in intact.reasons
+
+
+def test_soft_line_break_preserves_a_separate_condition_after_time_phrase() -> None:
+    source = "Sau khi nhận hồ sơ, bộ phận tiếp nhận gửi phiếu hẹn\r\nnếu hồ sơ đầy đủ."
+    evidence = {"a": ClaimEvidence(given=source, quote=source)}
+    claim = "Bộ phận tiếp nhận gửi phiếu hẹn sau khi nhận hồ sơ"
+    assert "CONDITION_OMITTED" in verify_claim(claim, ["a"], evidence).reasons
+    assert verify_claim(claim + " nếu hồ sơ đầy đủ.", ["a"], evidence).status == "verified"
+    rows = "Sau khi nhận hồ sơ, bộ phận tiếp nhận gửi phiếu hẹn.\nb) Nếu cần, gửi bản sao."
+    assert "CONDITION_OMITTED" not in verify_claim(
+        claim, ["a"], {"a": ClaimEvidence(given=rows, quote=rows)},
+    ).reasons
+
+
+def test_split_topic_does_not_connect_documents_by_a_short_fragment_alone() -> None:
+    first = _view(str(uuid4()), str(uuid4()),
+                  "Đơn vị được vận chuyển hàng lạnh phải giữ nhật ký nhiệt độ.")
+    other = _view(str(uuid4()), str(uuid4()),
+                  "Đơn vị phải báo cáo việc vận chuyển hàng hóa và sửa chữa tủ lạnh.")
+    plan = _plan("Đơn vị được vận chuyển hàng lạnh", [first, other])
+    assert set(plan.claim_evidence) == {f"ev_{first['node_id']}"}
+    assert plan.topic_search and plan.counts["mentioned"] == 1
+
+
+def test_topic_separates_replacement_reference_from_direct_provisions() -> None:
+    direct = _view(str(uuid4()), str(uuid4()),
+                   "Kho vận chuyển hàng lạnh cần theo dõi nhiệt độ trong cả hành trình.")
+    reference = _view(str(uuid4()), str(uuid4()),
+                      "Văn bản có hiệu lực từ hôm nay và thay thế Quyết định số "
+                      "17/2020/QĐ-ABC về vận chuyển hàng lạnh.")
+    plan = _plan("vận chuyển hàng lạnh", [reference, direct])
+    assert plan.topic_search and len(plan.claim_evidence) == 1
+    assert f"ev_{direct['node_id']}" in plan.claim_evidence
+    assert plan.counts["mentioned"] == 1
+    explicit = _plan("Hiệu lực của quy định vận chuyển hàng lạnh", [reference, direct])
+    assert not explicit.topic_search
+    assert f"ev_{reference['node_id']}" in explicit.claim_evidence
+
+
+def test_topic_prioritizes_direct_subject_over_recurring_name_but_keeps_sources() -> None:
+    views = [
+        _view(str(uuid4()), str(uuid4()), text)
+        for text in (
+            "Gửi về Trung tâm vận hành kho lạnh để tổng hợp kế hoạch năm.",
+            "Trung tâm vận hành kho lạnh tổ chức cuộc họp về điều độ xe.",
+            "Kho lạnh cần kiểm tra nhiệt độ định kỳ và ghi kết quả vào sổ.",
+        )
+    ]
+    plan = _plan("kho lạnh", views)
+    assert plan.batches[0][0] == views[-1]["document_id"]
+    assert len(plan.claim_evidence) == 3
+
+
+def test_matching_duty_does_not_justify_a_new_subject() -> None:
+    action = "ghi lại nhiệt độ trong kho lạnh sau khi hoàn tất kiểm tra."
+    source = {"a": ClaimEvidence(given=f"Nhân viên trực kho\n{action}", quote=action)}
+    assert verify_claim(f"Nhân viên trực kho phải {action}", ["a"], source).keep
+    wrong = verify_claim(f"Nhân viên vận tải phải {action}", ["a"], source)
+    assert not wrong.keep and "UNSUPPORTED_SUBJECT" in wrong.reasons
+
+
+def test_exception_retains_its_own_references_across_pdf_line_breaks() -> None:
+    source = ("Kho vận hành nếu có người trực ca. Quy định này không áp dụng với "
+              "kho tại khoản 2\r\nđiều 8 và khoản 4 Điều 9.")
+    cited = {"a": evidence(source)}
+    for scope in ("kho có người trực ca", "kho tại khoản 2 Điều 8"):
+        result = verify_claim(f"Quy định không áp dụng với {scope}.", ["a"], cited)
+        assert not result.keep and "EXCEPTION_REFERENCE_OMITTED" in result.reasons
+    correct = "Quy định không áp dụng với kho tại khoản 2 Điều 8 và khoản 4 Điều 9."
+    assert verify_claim(correct, ["a"], cited).keep
+
+
+def test_literal_list_item_keeps_scope_and_unfinished_introduction_is_dropped() -> None:
+    doc = str(uuid4())
+    item = _view(str(uuid4()), doc, "1. Vận hành kho lạnh khi hệ thống báo lỗi.")
+    item["heading"] = "Các thao tác bị cấm"
+    intro = _view(str(uuid4()), doc, "Điều 8. Kiểm tra\nKho lạnh cần kiểm tra các mục sau:",
+                  label="Điều 8")
+    plan = _plan("kho lạnh", [item, intro], exact=True)
+    keys = {f"e{i}": ref for i, ref in enumerate(plan.batch_evidence(0), 1)}
+    raw = focused.parse_topic_output(json.dumps({
+        key: plan.claim_evidence[ref].quote.splitlines()[-1].rstrip(":")
+        for key, ref in keys.items()
+    }))
+    assert raw
+    lead, kept, rejected, _ = focused.check_claims(plan, raw, keys, [])
+    assert len(rejected) == 1 and "các mục sau" in rejected[0]["text"]
+    assert [p["label"] for p in [lead, *kept] if p] == [item["heading"]]
+
+
+def test_overview_cannot_join_independent_conditions_from_different_documents() -> None:
+    plan = _plan("kho lạnh", [
+        _view(str(uuid4()), str(uuid4()), "Kho lạnh của xưởng vận hành 12 giờ mỗi ngày."),
+        _view(str(uuid4()), str(uuid4()), "Kho lạnh của cảng duy trì nhiệt độ 10 độ."),
+    ])
+    _, keys = focused.messages_for(plan, plan.batch_evidence(0), [], want_summary=True)
+    payload = json.dumps({
+        "summary": {"text": "Kho lạnh vận hành 12 giờ mỗi ngày ở nhiệt độ 10 độ.",
+                    "evidence_ids": list(keys)},
+        "points": [
+            {"text": plan.claim_evidence[ref].quote, "evidence_ids": [key]}
+            for key, ref in keys.items()
+        ],
+    })
+    summary, kept, rejected, _ = focused.check_claims(plan, payload, keys, [])
+    assert summary is None and rejected
+    assert len(kept) == 2 and all(len(item["evidence_ids"]) == 1 for item in kept)
+
+
+def test_compact_answers_still_bind_each_claim_to_its_own_source() -> None:
+    first = _view(str(uuid4()), str(uuid4()),
+                  "Mỗi kho lạnh duy trì nhiệt độ 10 độ trong phòng vận hành.")
+    second = _view(str(uuid4()), str(uuid4()),
+                   "Kho lạnh ở khu sản xuất vận hành trong 12 giờ mỗi ngày.")
+    plan = _plan("kho lạnh", [first, second])
+    assert plan.topic_search
+    _, keys = focused.messages_for(plan, plan.batch_evidence(0), [], want_summary=True)
+    wrong = "Kho lạnh phải duy trì nhiệt độ 12 độ."
+    correct = "Kho lạnh khu sản xuất vận hành 12 giờ mỗi ngày."
+    payload = focused.parse_topic_output(json.dumps({"e1": wrong, "e2": correct, "e99": wrong}))
+    assert payload is not None
+    summary, kept, rejected, _ = focused.check_claims(plan, payload, keys, [])
+    assert summary is None and len(rejected) == 2
+    assert [p["evidence_ids"] for p in kept] == [[keys["e2"]]]
+    for malformed in ('[]', '{"e1":null}', '{"e1":""}', '{"e2":{}}', '{"name":"abc"}'):
+        assert focused.parse_topic_output(malformed) is None
+
+
+def test_long_passages_split_between_documents_without_losing_evidence() -> None:
+    first, second = str(uuid4()), str(uuid4())
+    views = [
+        _view(str(uuid4()), doc, f"{i}. Báo cáo định kỳ " + f"hoạt động nhóm {i} " * 60,
+              label=f"Khoản {i} Điều 1")
+        for i, doc in enumerate((first, first, second), 1)
+    ]
+    plan = _plan("báo cáo định kỳ", views)
+    assert [len(plan.batch_evidence(i)) for i in range(len(plan.batches))] == [2, 1]
+    assert set(plan.batch_evidence(0) + plan.batch_evidence(1)) == set(plan.claim_evidence)
 
 
 def test_continue_interprets_next_documents_without_repeating() -> None:
@@ -205,6 +370,17 @@ def test_quotes_negation_exceptions_conditions_and_modality() -> None:
     full = verify_claim("Cơ quan cấp giấy phép khi hồ sơ đầy đủ, trừ trường hợp người đề nghị "
                         "đang bị xử lý kỷ luật.", ["r"], given, focus=focus)
     assert full.keep and full.status == "verified"
+
+    plan = focused.FocusPlan(focus=focus, status="ready", topic_search=True, claim_evidence=given)
+    raw = focused.parse_topic_output(json.dumps({
+        "e1": "Cơ quan cấp giấy phép khi hồ sơ đầy đủ.",
+        "e2": "Cơ quan cấp giấy phép khi hồ sơ đầy đủ, trừ trường hợp người đề nghị "
+              "đang bị xử lý kỷ luật.",
+    }))
+    assert raw
+    lead, kept, rejected, _ = focused.check_claims(plan, raw, {"e1": "r", "e2": "r"}, [])
+    assert lead is None and len(rejected) == 1 and len(kept) == 1
+    assert kept[0]["status"] == "verified" and "trừ trường hợp" in kept[0]["text"]
     must = {"m": evidence("Cơ quan phải trả lời bằng văn bản cho người đề nghị cấp giấy phép.")}
     may = verify_claim("Cơ quan có thể trả lời bằng văn bản cho người đề nghị cấp giấy phép.",
                        ["m"], must, focus=focus)

@@ -436,6 +436,24 @@ def test_deadline_convertible_equivalents_not_false_contradiction() -> None:
     assert "deadline_divergence" not in finding.signals_json["signals"]
 
 
+@pytest.mark.parametrize(("left", "right"), [
+    ("Nguồn thống kê quý I của UBND tỉnh về việc cấp phép kinh doanh dịch vụ vận tải.",
+     "Nguồn thống kê quý II của Bộ Tài chính về việc cấp phép kinh doanh dịch vụ vận tải."),
+    ("Theo UBND tỉnh, số hồ sơ cấp phép kinh doanh dịch vụ vận tải đã tăng.",
+     "Theo Bộ Tài chính, số hồ sơ cấp phép kinh doanh dịch vụ vận tải đã tăng."),
+    ("UBND tỉnh cấp phép kinh doanh dịch vụ vận tải trong quý I.",
+     "Bộ Tài chính cấp phép kinh doanh dịch vụ vận tải trong quý II."),
+    ("UBND tỉnh cấp phép kinh doanh dịch vụ vận tải trong khu vực A.",
+     "Bộ Tài chính cấp phép kinh doanh dịch vụ vận tải trong khu vực B."),
+])
+def test_authority_requires_the_same_assignment(left: str, right: str) -> None:
+    nodes = [_single_scoped(t, taxonomy_codes=("tham_quyen_trach_nhiem",))
+             for t in (left, right)]
+    pair = generate_candidate_pairs(nodes)[0]
+    finding = classify_candidate_pair(pair)
+    assert not finding or "authority_divergence" not in finding.signals_json["signals"]
+
+
 def test_authority_divergence_medium() -> None:
     node_a = _single_scoped(
         "UBND tỉnh quyết định phê duyệt quy hoạch chi tiết khu công nghiệp trên địa bàn.",

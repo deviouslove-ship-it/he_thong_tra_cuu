@@ -85,7 +85,7 @@ def main() -> None:
     source, output, max_pages, mode = sys.argv[1:]
     try:
         engine: OcrEngine | None = None
-        if not in_memory and mode in {"ocr", "text", "tables"}:
+        if mode == "ocr" or (not in_memory and mode in {"text", "tables"}):
             base = configured_ocr_engine()
             engine = base
             if base is not None and mode != "ocr":
@@ -98,7 +98,7 @@ def main() -> None:
                 engine = ScanOcr(base, mode, Path(output).parent)
         pages, digest = extract_native_pdf(
             sys.stdin.buffer.read() if in_memory else Path(source), max_pages=int(max_pages),
-            ocr_engine=engine,
+            ocr_engine=engine, report_layout=in_memory,
         )
         # Character boxes are only needed for the quality check done above; they are
         # ~10x the page text in JSON, so they are not sent back to the API process.

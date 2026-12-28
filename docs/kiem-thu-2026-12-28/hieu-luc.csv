@@ -1,0 +1,7 @@
+﻿"case","date","expired","scope","results","status","verification"
+"after45","2024-08-01","False","189","","",""
+"all45","2026-12-28","True","191","45/2013/QH13","replaced","unverified"
+"before45","2024-07-31","False","190","45/2013/QH13","active","verified"
+"default45","2026-12-28","False","189","","",""
+"off11","2026-12-28","False","189","12/2024/NQ-HĐND, 01/VBHN-BCA, 41/VBHN-BCA","unknown, unknown, unknown","not_found, not_found, not_found"
+"on11","2026-12-28","True","191","11/2015/TT-BCA","replaced","unverified"

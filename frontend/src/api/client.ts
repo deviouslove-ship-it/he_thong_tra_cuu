@@ -691,6 +691,13 @@ async function fetchSourcePdf(
   }
 }
 
+export function fetchCitationPdf(viewerUrl: string, accessToken: string): Promise<Blob> {
+  if (!/^\/api\/v1\/citations\/ev_[0-9a-fA-F-]+\/pdf(?:\?as_of_date=\d{4}-\d{2}-\d{2})?$/.test(viewerUrl)) {
+    throw new ApiRequestError("Đường dẫn PDF không hợp lệ.", 400, "SOURCE_URL_INVALID");
+  }
+  return fetchSourcePdf(viewerUrl, { accessToken });
+}
+
 const ORIGINAL_SOURCE_PATH =
   /^(?:\/api\/v1\/citations\/ev_[0-9a-fA-F-]+\/original(?:\?as_of_date=\d{4}-\d{2}-\d{2})?|\/api\/v1\/compare\/nodes\/[0-9a-fA-F-]+\/original)$/;
 
@@ -1453,6 +1460,7 @@ export interface ComprehensiveItem {
   node_type?: string;
   path?: string;
   page?: number | null;
+  page_start?: number | null;
   page_end?: number | null;
   quote_exact: string;
   snippet: string;

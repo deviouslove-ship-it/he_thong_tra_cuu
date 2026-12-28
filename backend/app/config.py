@@ -12,6 +12,11 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 
+def stored_pdf_limit(settings: Settings) -> int:
+    """Older deployments use the upload limit for reads as well."""
+    return getattr(settings, "max_stored_pdf_bytes", None) or settings.max_upload_bytes
+
+
 @dataclass(frozen=True)
 class Settings:
     database_url: str | None
@@ -23,6 +28,7 @@ class Settings:
     dev_allow_in_memory_store: bool
     allowed_origins: tuple[str, ...]
     max_upload_bytes: int = 32 * 1024 * 1024
+    max_stored_pdf_bytes: int | None = None
     max_preview_pages: int = 200
     document_store_root: str | None = None
     auth_ttl_seconds: int = 8 * 60 * 60
@@ -111,6 +117,8 @@ class Settings:
             in {"1", "true", "yes"},
             allowed_origins=origins,
             max_upload_bytes=int(os.getenv("EVIDENCE_MAX_UPLOAD_BYTES", str(32 * 1024 * 1024))),
+            max_stored_pdf_bytes=(int(os.environ["EVIDENCE_MAX_STORED_PDF_BYTES"])
+                                  if os.getenv("EVIDENCE_MAX_STORED_PDF_BYTES") else None),
             max_preview_pages=int(os.getenv("EVIDENCE_MAX_PREVIEW_PAGES", "200")),
             document_store_root=os.getenv("EVIDENCE_DOCUMENT_STORE_ROOT"),
             auth_ttl_seconds=int(os.getenv("EVIDENCE_AUTH_TTL_SECONDS", str(8 * 60 * 60))),
@@ -204,6 +212,8 @@ class Settings:
             raise ValueError("LLM_ATTEMPT_BUDGET must be between 1 and 10")
         if not 60 <= self.auth_ttl_seconds <= 30 * 24 * 60 * 60:
             raise ValueError("EVIDENCE_AUTH_TTL_SECONDS must be between 60 and 2592000")
+        if self.max_stored_pdf_bytes is not None and self.max_stored_pdf_bytes < 1:
+            raise ValueError("EVIDENCE_MAX_STORED_PDF_BYTES must be positive")
         if self.max_upload_bytes < 1 or self.max_preview_pages < 1:
             raise ValueError("PDF preview limits must be positive")
         if not 1 <= self.session_ttl_seconds <= 86400:

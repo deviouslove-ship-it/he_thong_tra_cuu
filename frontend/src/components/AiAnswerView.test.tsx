@@ -77,6 +77,8 @@ it("puts the answer first and links each statement to a numbered supporting clau
       element?.tagName === "P" &&
       Boolean(element.textContent?.includes("Thời hạn là 10 ngày làm việc.")),
   );
+  expect(lead.querySelector("mark")).toHaveTextContent("Thời hạn là 10 ngày làm việc.");
+  expect(lead.querySelector("mark a")).toBeNull();
   expect(within(lead).getByText("10 ngày làm việc", { selector: "strong" })).toBeInTheDocument();
   expect(within(lead).getByRole("link", { name: "[1]" }))
     .toHaveAttribute("href", "#ai-rs_12345-ev_" + NODE);
@@ -102,6 +104,33 @@ it("shows the classification badge on evidence cards of classified documents (L3
   })} />);
   const support = screen.getByRole("region", { name: "Căn cứ hỗ trợ" });
   expect(within(support).getByText(/Tối mật/)).toBeInTheDocument();
+});
+
+it("shows a common heading only for details with the same source scope", () => {
+  const doc = document("X", "Thời gian thực hiện.");
+  const first = doc.clauses[0];
+  const second = { ...first, evidence_id: "other", label: "Khoản 2 Điều 5" };
+  const points = [first, second].map(({ evidence_id, label }) => ({
+    text: label, evidence_ids: [evidence_id], notes: [],
+  }));
+  const show = (documents: AnswerDocument[]) => (
+    <AiAnswerView compactInline result={result({ points, documents })} />
+  );
+  const view = render(show([{ ...doc, clauses: [first, second] }]));
+  expect(screen.getByRole("list", { name: "Điều 5. Thời hạn" })).toBeInTheDocument();
+  view.rerender(show([doc, document("Y", "Mục khác", { clauses: [second] })]));
+  expect(screen.queryByRole("list", { name: "Điều 5. Thời hạn" })).not.toBeInTheDocument();
+});
+
+it("does not emphasize a claim pending review as a checked answer", () => {
+  render(<AiAnswerView compactInline result={result({
+    lead: { text: "Mốc thời gian chưa rõ.", source: "ai", status: "needs_review",
+            evidence_ids: [`ev_${NODE}`], notes: ["Cần đối chiếu thời điểm."] },
+    documents: [document("X", "Thời gian dự kiến.")],
+  })} />);
+  const view = screen.getByRole("region", { name: "Diễn giải bằng AI" });
+  expect(view.querySelector("mark")).toBeNull();
+  expect(view).toHaveTextContent("Cần đối chiếu thời điểm.");
 });
 
 it("does not render follow-up prompts returned by the server in the overview", () => {

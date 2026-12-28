@@ -102,8 +102,7 @@ _EXACT = f"""(
         {_CONTENT_LOWER}, '[^0-9a-zA-ZÀ-ỹĐđ]+', ' ', 'g')) || ' ') > 0
 )"""
 _FOLDED = """(
-    tsv_folded @@ phraseto_tsquery('simple'::regconfig, $2)
-    AND position(' ' || $2 || ' ' in ' ' || trim(regexp_replace(
+    position(' ' || $2 || ' ' in ' ' || trim(regexp_replace(
         text_folded, '[^0-9a-zA-ZÀ-ỹĐđ]+', ' ', 'g')) || ' ') > 0
 )"""
 _ALL_TERMS = """(
@@ -130,9 +129,28 @@ def _render_node_filter(
     """Push the node-only tier condition into the ``matched_nodes`` CTE (L06)."""
 
     rendered = (
-        base_sql.replace(TIER_KIND, kind)
+        base_sql.replace(TIER_KIND, "phrase" if kind == "literal" else kind)
         .replace(TERMS_FOLDED_EXPR, terms_folded_expr)
     )
+    if kind in {"phrase", "literal"}:
+        # The simple text index can attach punctuation to either edge token.
+        # Fetch on the inner phrase when possible. For one or two words include
+        # the curly quote forms in a single GIN lookup. The node condition below
+        # always checks the full phrase and boundaries against the source text.
+        inner = "substring($2::text from '^[^ ]+ (.+) [^ ]+$')"
+        rendered = rendered.replace(
+            "$2::text, $3::text[],",
+            f"""COALESCE({inner}, $2::text),
+            CASE WHEN {inner} IS NULL THEN
+                ARRAY[split_part($2, ' ', 1), '“' || split_part($2, ' ', 1),
+                      $2 || '”', '“' || $2 || '”']
+            ELSE $3::text[] END,""",
+        ).replace(
+            f"$10::text, {terms_folded_expr}, $12::text, 'phrase',",
+            f"""$10::text, COALESCE({inner}, {terms_folded_expr}), $12::text,
+            CASE WHEN $12::text <> '' OR {inner} IS NOT NULL
+                 THEN 'phrase' ELSE 'approximate' END,""",
+        )
     if NODE_FILTER not in rendered:
         return rendered
     return rendered.replace(NODE_FILTER, node_condition)
@@ -235,6 +253,15 @@ ORDER BY COALESCE($12::text <> '' AND EXISTS (
 """
 
 
+def _literal_match(column: str, param: str) -> str:
+    # Escape every non-word before testing boundaries. Only whitespace may
+    # vary (including soft line breaks). The GIN candidate check runs first.
+    return rf"""regexp_replace({column}, '\s+', ' ', 'g') ~
+        ('(^|[^0-9a-zA-ZÀ-ỹĐđ])' ||
+         regexp_replace({param}, '([^0-9a-zA-ZÀ-ỹĐđ ])', '\\\1', 'g') ||
+         '($|[^0-9a-zA-ZÀ-ỹĐđ])')"""
+
+
 def _tier_parts(kind: str) -> tuple[str, str, str, str]:
     """Return ``(condition, node_condition, tier, score)`` for one internal tier.
 
@@ -242,13 +269,23 @@ def _tier_parts(kind: str) -> tuple[str, str, str, str]:
     ``node_condition`` is a node-only superset pushed into ``matched_nodes`` (L06).
     """
 
+    if kind == "literal":
+        folded = _literal_match("text_folded", "$2")
+        exact = _literal_match(_CONTENT_LOWER, "$1")
+        return ("TRUE", folded, f"CASE WHEN {exact} THEN 1 ELSE 2 END",
+                "ts_rank_cd(tsv_folded, phraseto_tsquery('simple'::regconfig, $2))")
     if kind == "phrase":
+        # Keep any additional terms outside a quoted phrase mandatory.
+        terms = f"""({_ALL_TERMS} OR NOT EXISTS (
+            SELECT 1 FROM unnest(string_to_array($17::text, ' ')) AS term
+            WHERE NOT term = ANY(string_to_array($2::text, ' '))
+        ))"""
         condition = (
-            f"($1::text <> '' AND {_FOLDED} AND {_ALL_TERMS}) "
+            f"($1::text <> '' AND {_FOLDED} AND {terms}) "
             f"OR ($12::text <> '' AND {_NUMBER_MATCH})"
         )
         node_condition = (
-            f"($1::text <> '' AND {_FOLDED} AND {_ALL_TERMS}) OR ($12::text <> '')"
+            f"($1::text <> '' AND {_FOLDED} AND {terms}) OR ($12::text <> '')"
         )
         tier = (
             f"CASE WHEN $12::text <> '' AND {_NUMBER_MATCH} THEN 1 "

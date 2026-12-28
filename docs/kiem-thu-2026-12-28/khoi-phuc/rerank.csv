@@ -1,0 +1,11 @@
+﻿Giai đoạn,Lượt,Số văn bản trong phạm vi,Tổng điều khoản,Số đoạn được xếp lại,Đoạn chấm riêng,Rerank (ms),Toàn bộ (ms),Trùng tập 10 đầu,Trùng tập 40 đầu,Trùng vị trí 1,Gồm hết hiệu lực
+Trước,1,720,198,40,40,28645.2,33706.9,10,40,True,False
+"Sau tối ưu, trước khôi phục liên kết",1,720,198,40,15,16461.9,19912.8,10,40,True,False
+"Sau tối ưu, trước khôi phục liên kết",2,720,198,40,15,7711.3,8631.9,10,40,True,False
+"Sau tối ưu, trước khôi phục liên kết",3,720,198,40,15,6183.1,6941.6,10,40,True,False
+Sau khôi phục liên kết,1,720,198,40,15,5006.4,8762.3,10,40,True,False
+Sau khôi phục liên kết,2,720,198,40,15,4806.0,5853.6,10,40,True,False
+Sau khôi phục liên kết,3,720,198,40,15,5837.0,6131.3,10,40,True,False
+Bản cuối,1,720,198,40,15,7484.2,8680.5,10,40,True,False
+Bản cuối,2,720,198,40,15,5373.7,5925.5,10,40,True,False
+Bản cuối,3,720,198,40,15,5458.7,5846.2,10,40,True,False

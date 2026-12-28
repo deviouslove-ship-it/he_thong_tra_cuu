@@ -43,7 +43,7 @@ from .api.v1.user import require_user
 from .api.v1.user import router as user_router
 from .audit_batch import AuditBatchWriter
 from .auth_acl.policy import Principal
-from .config import Settings
+from .config import Settings, stored_pdf_limit
 from .conflicts.worker import ConflictScanWorker
 from .documents.encryption import configured_key_provider
 from .documents.ocr_ai_jobs import OcrAiWorker
@@ -157,6 +157,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         ChatRetrieval(
             app.state.comprehensive_search,
             rerank_enabled=settings.chat_rerank_enabled,
+            store_root=Path(settings.document_store_root) if settings.document_store_root else None,
+            max_bytes=stored_pdf_limit(settings),
         )
         if app.state.comprehensive_search is not None else None
     )
@@ -912,7 +914,7 @@ def create_app() -> FastAPI:
                         Path(settings.document_store_root),
                         found.original_file_path,
                         found.source_hash,
-                        max_bytes=settings.max_upload_bytes,
+                        max_bytes=stored_pdf_limit(settings),
                         key_provider=configured_key_provider(settings),
                     )
                 finally:
@@ -920,6 +922,8 @@ def create_app() -> FastAPI:
                         serve_slots.release()
             except ValueError as exc:
                 raise api_error(503, "CITATION_SOURCE_UNAVAILABLE") from exc
+            if content is None:
+                raise api_error(503, "CITATION_SOURCE_UNAVAILABLE")
             if cache is not None:
                 cache.put(cache_key, content)
         if found.classification_rank >= 1:
@@ -1186,7 +1190,7 @@ async def _validate_replay_evidence(
                         await asyncio.to_thread(
                             verify_immutable_pdf, Path(store_root),
                             current.original_file_path, current.source_hash,
-                            max_bytes=app.state.settings.max_upload_bytes,
+                            max_bytes=stored_pdf_limit(app.state.settings),
                         )
                         checked_files.add(current.source_hash)
             if events and events[0].lookup_revision is not None:

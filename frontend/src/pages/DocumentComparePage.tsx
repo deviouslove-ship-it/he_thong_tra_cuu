@@ -177,12 +177,18 @@ function quoteBlock(text: string | null): string {
   return text.split("\n").map((line) => `> ${line}`).join("\n");
 }
 
+function articleScope(articles: string[]): string {
+  return articles.map((value, i) =>
+    (i ? "Vế B" : "Vế A") + (value ? " · Điều " + value : " · Toàn văn")
+  ).join(" — ");
+}
+
 /** Plain-text Markdown report: document numbers, Điều/Khoản labels and pages of both sides. */
 function buildMarkdownReport(
   result: CompareResponse,
   items: ComparisonItem[],
   ai: SummarizeResponse | undefined,
-  filters: { onlyChanges: boolean; impactFilter: "all" | "high" },
+  filters: { onlyChanges: boolean; impactFilter: "all" | "high"; articles: string[] },
 ): string {
   const summary = result.summary;
   const lines: string[] = [
@@ -193,9 +199,15 @@ function buildMarkdownReport(
     `- Vế A: ${[result.left_doc.document_number, result.left_doc.title].filter(Boolean).join(" — ")} (phiên bản ${result.left_doc.version_number})`,
     `- Vế B: ${[result.right_doc.document_number, result.right_doc.title].filter(Boolean).join(" — ")} (phiên bản ${result.right_doc.version_number})`,
     `- Bộ lọc khi sao chép: ${filters.onlyChanges ? "chỉ điểm thay đổi" : "tất cả các mục"}${filters.impactFilter === "high" ? ", chỉ tác động cốt lõi" : ""}`,
-    `- Tổng số mục: ${summary.total_items} — Thêm mới: ${summary.added}; Bị bãi bỏ/Xóa: ${summary.removed}; Sửa đổi: ${summary.modified}; Đổi vị trí/số Điều: ${summary.moved_or_renumbered}; Không đổi: ${summary.unchanged}`,
+    `- Tổng số mục: ${summary.total_items} — Chỉ có ở vế B: ${summary.added}; Chỉ có ở vế A: ${summary.removed}; Sửa đổi: ${summary.modified}; Đổi vị trí/số Điều: ${summary.moved_or_renumbered}; Không đổi: ${summary.unchanged}`,
     `- Thay đổi tác động cốt lõi (thời hạn/con số/nghĩa vụ – cấm đoán): ${summary.high_impact_changes}`,
   ];
+  if (filters.articles.some(Boolean)) {
+    lines.push(articleScope(filters.articles));
+  }
+  if (result.mode !== "versions" && !summary.explicit_amendment_links) {
+    lines.push("Khác biệt về nội dung không xác nhận việc sửa đổi hoặc bãi bỏ.");
+  }
   if (summary.explicit_amendment_links > 0) {
     lines.push(`- Căn chỉnh theo liên kết sửa đổi đã duyệt: ${summary.explicit_amendment_links}`);
   }
@@ -273,6 +285,7 @@ export function DocumentComparePage({ accessToken, preset }: DocumentComparePage
   const [versionsError, setVersionsError] = useState<string>();
   const [leftVersionId, setLeftVersionId] = useState("");
   const [rightVersionId, setRightVersionId] = useState("");
+  const [articles, setArticles] = useState(["", ""]);
   const [asOfDate, setAsOfDate] = useState("");
   const [onlyChanges, setOnlyChanges] = useState(true);
   const [impactFilter, setImpactFilter] = useState<"all" | "high">("all");
@@ -346,6 +359,7 @@ export function DocumentComparePage({ accessToken, preset }: DocumentComparePage
   // Quick-access preset: resolve the preselected document id(s) to metadata.
   useEffect(() => {
     if (!preset || !accessToken) return undefined;
+    setArticles(["", ""]);
     setMode(preset.mode);
     resetOutputs();
     let active = true;
@@ -409,12 +423,14 @@ export function DocumentComparePage({ accessToken, preset }: DocumentComparePage
       : [];
 
   function changeMode(next: CompareMode) {
+    setArticles(["", ""]);
     setMode(next);
     resetOutputs();
     if (next === "versions") setRightPick(undefined);
   }
 
   function pickLeft(document: PickedDocument) {
+    setArticles(["", ""]);
     setLeftPick(document);
     setVersions(undefined);
     setLeftVersionId("");
@@ -424,12 +440,14 @@ export function DocumentComparePage({ accessToken, preset }: DocumentComparePage
   }
 
   function pickRight(document: PickedDocument) {
+    setArticles(["", ""]);
     setRightPick(document);
     resetOutputs();
   }
 
   /** One-click suggestion: place the original on side A, the amending document on B. */
   function pickRelated(entry: RelatedAmendmentDocument) {
+    setArticles(["", ""]);
     const picked = metaToPick(entry);
     if (entry.directions.includes("amends_this_document")) {
       setRightPick(picked);
@@ -459,8 +477,10 @@ export function DocumentComparePage({ accessToken, preset }: DocumentComparePage
       // is instant and the reading order (and summary counts) stay stable.
       only_changes: false,
       include_embeddings: true,
+      ...(articles[0] && { left_article: articles[0] }),
+      ...(articles[1] && { right_article: articles[1] }),
     };
-  }, [mode, leftPick, rightPick, leftVersionId, rightVersionId, asOfDate]);
+  }, [mode, leftPick, rightPick, leftVersionId, rightVersionId, asOfDate, articles]);
 
   const canCompare = Boolean(
     accessToken && leftPick && !busy && (
@@ -567,7 +587,7 @@ export function DocumentComparePage({ accessToken, preset }: DocumentComparePage
 
   function copyReport() {
     if (!result) return;
-    const text = buildMarkdownReport(result, visibleItems, aiForCurrentResult, { onlyChanges, impactFilter });
+    const text = buildMarkdownReport(result, visibleItems, aiForCurrentResult, { onlyChanges, impactFilter, articles });
     const report = (ok: boolean) => {
       setCopied(ok);
       setCopyMessage(ok
@@ -795,6 +815,22 @@ export function DocumentComparePage({ accessToken, preset }: DocumentComparePage
         )}
 
         <div className="compare-run-row">
+          {articles.map((value, index) => (
+            <label key={index} className="field-label">
+              Số điều vế {index === 0 ? "A" : "B"}
+              <input
+                value={value}
+                placeholder="Toàn văn"
+                maxLength={6}
+                onChange={(event) => {
+                  const next = event.target.value.trim();
+                  if (!/^([0-9]{1,5}[a-zA-ZđĐ]?)?$/.test(next)) return;
+                  setArticles(articles.map((old, i) => i === index ? next : old));
+                  resetOutputs();
+                }}
+              />
+            </label>
+          ))}
           <label className="field-label">
             Hiệu lực tại ngày
             <input
@@ -821,7 +857,7 @@ export function DocumentComparePage({ accessToken, preset }: DocumentComparePage
       {error && (
         <p className="status-pill status-danger" role="alert">
           {error}
-          {errorHint ? ` ${errorHint}` : ""}
+          {errorHint && !error.includes(errorHint) ? ` ${errorHint}` : ""}
         </p>
       )}
       {busy && <p className="chat-progress" role="status">Đang so sánh…</p>}
@@ -850,6 +886,8 @@ export function DocumentComparePage({ accessToken, preset }: DocumentComparePage
             </div>
           </div>
 
+          {articles.some(Boolean) && <p>{articleScope(articles)}</p>}
+
           {(result.left_doc.has_ocr ||
             result.right_doc.has_ocr ||
             result.items.some((item) => item.left?.ocr || item.right?.ocr)) && (
@@ -863,11 +901,11 @@ export function DocumentComparePage({ accessToken, preset }: DocumentComparePage
           <div aria-label="Tổng hợp kết quả so sánh" className="compare-summary-cards" role="group">
             <div className="compare-count-card" data-kind="added">
               <strong>{result.summary.added}</strong>
-              <span>Thêm mới</span>
+              <span>Chỉ có ở vế B</span>
             </div>
             <div className="compare-count-card" data-kind="removed">
               <strong>{result.summary.removed}</strong>
-              <span>Bị bãi bỏ/Xóa</span>
+              <span>Chỉ có ở vế A</span>
             </div>
             <div className="compare-count-card" data-kind="modified">
               <strong>{result.summary.modified}</strong>
@@ -883,6 +921,10 @@ export function DocumentComparePage({ accessToken, preset }: DocumentComparePage
             </div>
           </div>
 
+          {result.mode !== "versions" && !result.summary.explicit_amendment_links && (
+            <p className="status-pill">Chưa có liên kết sửa đổi được duyệt giữa các mục đang so sánh.
+              Khác biệt về nội dung không xác nhận việc sửa đổi hoặc bãi bỏ.</p>
+          )}
           {result.summary.high_impact_changes > 0 && (
             <p className="status-pill status-warning" role="status">
               {result.summary.high_impact_changes} điểm thay đổi về thời hạn / con số /

@@ -30,6 +30,7 @@ from uuid import UUID
 
 from ..audit import append_audit
 from ..audit_batch import AuditBatchWriter, AuditUnavailableError
+from ..documents.tree_parser import source_label
 from ..effectivity.node_paths import parse_target_path
 from ..effectivity.store import (
     CLAUSE_LEVEL_WARNING,
@@ -133,6 +134,16 @@ class SearchQuery:
         return self.phrase is not None
 
     @property
+    def literal_phrase(self) -> bool:
+        return bool(self.phrase and _literal_phrase(self.phrase))
+
+    @property
+    def match_kind(self) -> str:
+        if self.literal_phrase:
+            return "literal"
+        return "phrase" if self.is_phrase else "terms"
+
+    @property
     def article_paths(self) -> list[str]:
         """Match the requested provision itself before ranking and paging."""
         if self.is_phrase or not (self.document_number or self.short_document_number):
@@ -144,14 +155,22 @@ class SearchQuery:
 
     @property
     def terms_text(self) -> str:
+        # PostgreSQL indexes paths and fractions as one lexeme. The terms
+        # prefilter must see exactly the same separators as the phrase query.
+        if self.literal_phrase:
+            return self.phrase_normalized
         return " ".join(self.terms)
 
     @property
     def phrase_normalized(self) -> str:
+        if self.literal_phrase and self.phrase:
+            return " ".join(normalize_text(self.phrase).casefold().split())
         return _normalize_content(self.phrase) if self.phrase else ""
 
     @property
     def phrase_folded(self) -> str:
+        if self.literal_phrase:
+            return fold_text(self.phrase_normalized)
         return _fold_content(self.phrase) if self.phrase else ""
 
 
@@ -180,6 +199,10 @@ class SearchHit:
     highlights: list[SearchHighlight] = field(default_factory=list)
     classification_level: str = "THUONG"
     classification_rank: int = 0
+
+
+def _literal_phrase(phrase: str) -> bool:
+    return bool(re.search(r"[/％%]|\d[.,]\d", phrase))
 
 
 def _tokens(text: str) -> list[str]:
@@ -217,6 +240,8 @@ def _verify_phrase(content: str, phrase: str) -> bool:
 
     if not phrase:
         return False
+    if _literal_phrase(phrase):
+        return _find_phrase_span(normalize_text(content), normalize_text(phrase)) is not None
     content_norm = _normalize_content(content)
     phrase_norm = _normalize_content(phrase)
     if not phrase_norm:
@@ -271,6 +296,9 @@ def parse_search_query(raw: str, mode: str = "auto") -> SearchQuery:
     )
     if resolved == "phrase":
         phrase = quoted or date_normalized
+        if _literal_phrase(phrase):
+            # A literal inside a clause is not a filter on the issuing document.
+            doc_num = short_doc_num = inferred_type = date_hint = date_doc_type = None
         if len(phrase) > MAX_PHRASE_CHARS:
             raise SearchQueryError("QUERY_TOO_LONG")
         phrase_tokens = tuple(dict.fromkeys(_tokens(phrase)))
@@ -321,6 +349,9 @@ def _query_document_number(raw: str) -> str | None:
 
 
 def _phrase_regex(phrase: str) -> re.Pattern[str] | None:
+    if _literal_phrase(phrase):
+        literal = r"\s+".join(re.escape(part) for part in phrase.split())
+        return re.compile(rf"(?<!\w){literal}(?!\w)", re.IGNORECASE)
     tokens = _tokens(phrase)
     if not tokens:
         return None
@@ -394,7 +425,7 @@ def _row_to_hit(row: Any, tier: int, score: float) -> SearchHit:
         issuing_body=row["issuing_body"],
         official_url=row["official_url"],
         source_hash=row["source_hash"],
-        label=row["label"] or "",
+        label=source_label(row["label"], row.get("page_prefix")) or "",
         page=row["page_number"],
         quote_exact=row["text_original"],
         text_normalized=row["text_normalized"],
@@ -496,6 +527,9 @@ WITH fts_ids AS MATERIALIZED (
 ), base AS (
     SELECT n.id AS node_id, n.document_id, n.document_version_id,
            COALESCE(n.citation_label, n.label_original) AS label,
+           substring(sp.text_original
+                  FROM greatest(1, ss.original_offset - 1999)
+                  FOR least(ss.original_offset, 2000)) AS page_prefix,
            n.text_original, n.text_normalized,
            n.text_folded, n.text_indexed, n.tsv_indexed, n.tsv_folded, n.page_start,
            d.document_number, d.title, d.doc_type, d.issuing_body,
@@ -562,6 +596,9 @@ WITH fts_ids AS MATERIALIZED (
 ), base AS (
     SELECT n.id AS node_id, n.document_id, n.document_version_id,
            COALESCE(n.citation_label, n.label_original) AS label,
+           substring(sp.text_original
+                  FROM greatest(1, ss.original_offset - 1999)
+                  FOR least(ss.original_offset, 2000)) AS page_prefix,
            n.text_original, n.text_normalized,
            n.text_folded, n.text_indexed, n.tsv_indexed, n.tsv_folded, n.page_start,
            d.document_number, d.title, d.doc_type, d.issuing_body,
@@ -640,6 +677,9 @@ _DATE_DIRECT_PAGE_SQL = """
 WITH base AS (
     SELECT n.id AS node_id, n.document_id, n.document_version_id,
            COALESCE(n.citation_label, n.label_original) AS label,
+           substring(sp.text_original
+                  FROM greatest(1, ss.original_offset - 1999)
+                  FOR least(ss.original_offset, 2000)) AS page_prefix,
            n.text_original, n.text_normalized, n.text_folded, n.page_start,
            d.document_number, d.title, d.doc_type, d.issuing_body,
            d.classification_level, d.classification_rank,
@@ -1074,7 +1114,7 @@ class SearchService:
             if paths:
                 base_sql = restrict_to_paths(base_sql)
                 window_params = (*window_params, paths)
-            kind = "approximate" if approximate_only else "phrase" if parsed.is_phrase else "terms"
+            kind = "approximate" if approximate_only else parsed.match_kind
             rows = await self._fetch_rows(
                 connection, document_page_sql(base_sql, kind, candidate_limit), window_params,
             )

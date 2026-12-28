@@ -1,0 +1,11 @@
+﻿Phiên bản,Cụm từ,Số văn bản,Khớp chính xác,Loại kết quả đầu,Trang,Tô sáng đầu tiên
+Trước,"GRDP quý I/2025 của Hà Nội ước tăng 7,41%",1,False,all_terms,1,QUÝ
+Trước,"GRDP quý III/2025 của Hà Nội ước tăng 7,41%",0,False,,,
+Trước,Luật này có hiệu lực thi hành từ ngày 01 tháng 8 năm 2024,1,True,exact_phrase,2,Luật này có hiệu lực thi hành từ ngày 01 tháng 8 năm 2024
+Trước,cấp/hộ chiếu,46,True,exact_phrase,1,cấp hộ chiếu
+Trước,Luật số 59/2024/QH15,0,False,,,
+Sau,"GRDP quý I/2025 của Hà Nội ước tăng 7,41%",1,True,exact_phrase,1,"GRDP quý I/2025 của Hà Nội ước tăng 7,41%"
+Sau,"GRDP quý III/2025 của Hà Nội ước tăng 7,41%",0,False,,,
+Sau,Luật này có hiệu lực thi hành từ ngày 01 tháng 8 năm 2024,1,True,exact_phrase,2,Luật này có hiệu lực thi hành từ ngày 01 tháng 8 năm 2024
+Sau,cấp/hộ chiếu,0,False,,,
+Sau,Luật số 59/2024/QH15,5,True,exact_phrase,124,Luật số 59/2024/QH15

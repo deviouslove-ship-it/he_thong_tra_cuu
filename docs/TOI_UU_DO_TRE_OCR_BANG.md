@@ -2,7 +2,7 @@
 
 Xem [kết quả kiểm tra tiếp theo với Qwen và hai đợt đảo thứ tự](DO_ON_DINH_TRA_CUU_VA_QWEN.md). Các số liệu dưới đây thuộc lần đo trước khi tối ưu tổng quan và lịch sử hỏi đáp.
 
-Ngày 27/12/2026, dự án gốc `he_thong_tra_cuu`, mốc mã nguồn `590a98f`. Tiêu chí của [kế hoạch](KE_HOACH_TICH_HOP_PADDLEOCR_SLANET_PLUS.md) là p95 từng chức năng tăng tối đa 5% so với Tesseract khi cùng xử lý tài liệu. P95 dùng mẫu thứ `ceil(0,95 × n)` trong danh sách tăng dần. So sánh trực tiếp hai p95, không lấy trung bình các phần trăm.
+Ngày 27/12/2026, dự án gốc `he_thong_tra_cuu`, mốc mã nguồn `590a98f`. Tiêu chí thử nghiệm là p95 từng chức năng tăng tối đa 5% so với Tesseract khi cùng xử lý tài liệu. P95 dùng mẫu thứ `ceil(0,95 × n)` trong danh sách tăng dần. So sánh trực tiếp hai p95, không lấy trung bình các phần trăm.
 
 ## Kết quả trên giao diện
 

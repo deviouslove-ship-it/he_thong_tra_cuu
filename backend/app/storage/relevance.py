@@ -32,7 +32,7 @@ from __future__ import annotations
 import math
 import re
 import unicodedata
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 from uuid import UUID
@@ -298,16 +298,22 @@ class QueryTerms:
         return not self.units
 
 
+_FOLDED_SPLIT_PHRASES = tuple(tuple(fold_token(t) for t in phrase) for phrase in _SPLIT_PHRASES)
+
+
 def _split_segment(tokens: list[str]) -> list[list[str]]:
     # Strip trailing yes/no interrogative particle "không" ("... có áp dụng không?")
     # without deleting semantic negation in mid-sentence ("không được phép", "không áp dụng").
     if len(tokens) >= 2 and tokens[-1] == "không":
         tokens = tokens[:-1]
+    # Use the same multi-word question markers in unaccented input. Folding
+    # individual words here would also strip meaningful homographs.
+    markers = _FOLDED_SPLIT_PHRASES if all(t.isascii() for t in tokens) else _SPLIT_PHRASES
     segments: list[list[str]] = []
     current: list[str] = []
     index = 0
     while index < len(tokens):
-        matched = next((phrase for phrase in _SPLIT_PHRASES
+        matched = next((phrase for phrase in markers
                         if tuple(tokens[index:index + len(phrase)]) == phrase), None)
         if matched is not None:
             if current:
@@ -349,6 +355,8 @@ def analyze_terms(question: str) -> QueryTerms:
     if symbol_number_key(question):
         return QueryTerms(original=normalize_text(question), segments=(), units=(), accented=False)
     text = normalize_query_dates(normalize_text(question))
+    # Keep a trailing request for the legal basis out of the subject.
+    text = re.sub(r"\bcăn cứ\s+(?=vào\b)", "", text, flags=re.IGNORECASE)
     text = strip_document_numbers(_REFERENCE_RE.sub(" | ", text))
     # Figures are masked before the phrase split: the split treats "." and "," as
     # sentence punctuation, which used to break "5.700.000" into three numbers and made
@@ -371,8 +379,9 @@ def analyze_terms(question: str) -> QueryTerms:
             key = tuple(words)
             if key and key not in segments:
                 segments.append(key)
-    if not segments and all_tokens:
-        # Only function words: keep what the user typed rather than nothing.
+    if not segments and all_tokens and not _REFERENCE_RE.search(question):
+        # A clause reference already identifies the subject. Restoring the
+        # request words here would make the clause have to contain them too.
         segments = [tuple(dict.fromkeys(all_tokens))]
     units: list[Unit] = []
     seen: set[tuple[str, ...]] = set()
@@ -585,8 +594,10 @@ def is_listing(text: str, title: str) -> bool:
     numbers = distinct_document_numbers(text)
     if numbers >= LISTING_MIN_NUMBERS:
         return True
+    if numbers < 2:
+        return False
     folded_title = " ".join(re.sub(r"[^0-9a-z]+", " ", fold_token(title.casefold())).split())
-    return numbers >= 2 and bool(_LISTING_TITLE_RE.search(folded_title))
+    return bool(_LISTING_TITLE_RE.search(folded_title))
 
 
 @dataclass(frozen=True)
@@ -676,6 +687,7 @@ def assess(
     semantic_similarity: float | None = None,
     rerank_score: float | None = None,
     metadata_texts: Iterable[str] = (),
+    metadata_tokens: Callable[[str], _Tokens] = tokenize,
 ) -> Assessment:
     """Tier, match kind, matched phrases and a verbatim excerpt of one clause.
 
@@ -691,8 +703,8 @@ def assess(
     scoring_text = text if asks_distribution else strip_distribution_footer(text)
     result.listing = is_listing(scoring_text or text, title)
     own = _tokens(scoring_text)
-    heading_tokens = [_tokens(item) for item in (*headings, *metadata_texts) if item]
-    title_tokens = _tokens(title)
+    heading_tokens = [metadata_tokens(item) for item in (*headings, *metadata_texts) if item]
+    title_tokens = metadata_tokens(title)
     occurrences: list[tuple[int, int, float, str]] = []  # start, end, weight, unit key
     found: dict[tuple[str, ...], tuple[float, list[int]]] = {
         unit.tokens: _credit(own, unit, terms.accented) for unit, _ in plan.owners

@@ -1,0 +1,31 @@
+{
+  "reason": "ai_timeout",
+  "mode": "deterministic_fallback",
+  "summary": {
+    "total_items": 247,
+    "added": 94,
+    "removed": 120,
+    "modified": 31,
+    "moved_or_renumbered": 2,
+    "unchanged": 0,
+    "high_impact_changes": 62,
+    "explicit_amendment_links": 0,
+    "deterministic_highlights": [
+      "Khoản 2 Điều 3: sửa đổi nội dung — thay đổi mức độ bắt buộc/cho phép/cấm",
+      "Khoản 3 Điều 3: sửa đổi nội dung — thay đổi mức độ bắt buộc/cho phép/cấm",
+      "Khoản 4 Điều 3: sửa đổi nội dung — thay đổi mức độ bắt buộc/cho phép/cấm; thay đổi ngoại lệ",
+      "Khoản 5 Điều 3: sửa đổi nội dung — thay đổi mức độ bắt buộc/cho phép/cấm",
+      "Khoản 7 Điều 3: sửa đổi nội dung — thay đổi mức độ bắt buộc/cho phép/cấm",
+      "Khoản 9 Điều 3: thêm mới — thay đổi mức độ bắt buộc/cho phép/cấm",
+      "Khoản 12 Điều 3: thêm mới — thời hạn: 06 tháng",
+      "Khoản 1 Điều 4: sửa đổi nội dung — thay đổi mức độ bắt buộc/cho phép/cấm",
+      "Điểm b khoản 2 Điều 4: sửa đổi nội dung — thay đổi mức độ bắt buộc/cho phép/cấm",
+      "Điểm c khoản 2 Điều 4: sửa đổi nội dung — thay đổi mức độ bắt buộc/cho phép/cấm",
+      "Khoản 3 Điều 4: sửa đổi nội dung — thay đổi mức độ bắt buộc/cho phép/cấm",
+      "Điều 5: sửa đổi nội dung — thay đổi mức độ bắt buộc/cho phép/cấm",
+      "Khoản 1 Điều 5: sửa đổi nội dung — thay đổi mức độ bắt buộc/cho phép/cấm; thay đổi ngoại lệ",
+      "Khoản 2 Điều 5: sửa đổi nội dung — thay đổi mức độ bắt buộc/cho phép/cấm",
+      "Khoản 3 Điều 5: sửa đổi nội dung — số liệu: 9; thay đổi mức độ bắt buộc/cho phép/cấm"
+    ]
+  }
+}

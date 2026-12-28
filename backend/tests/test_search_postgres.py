@@ -247,6 +247,18 @@ async def test_search_postgres_tiers_acl_and_pagination() -> None:
             for clause in item.clauses
         )
 
+        quoted_doc = await _seed_document(
+            connection, principal_id=principal, category_id=category,
+            document_number="QA-CURLY/2030", title="Tài liệu kiểm thử",
+            label="Điều 1", text="Thay tên “Bộ phận kiểm đếm thiết bị” bằng tên khác.",
+        )
+        for phrase in ("Bộ phận kiểm đếm", "kiểm đếm thiết bị", "bộ phận kiểm đếm thiết bị"):
+            result = await service.search_documents(
+                principal_id=principal, raw_query=phrase, mode="phrase", as_of_date=AS_OF,
+            )
+            assert result.phrase_found and result.totals.documents == 1
+            assert str(result.results[0].document_id) == str(quoted_doc)
+
         variant_old = await _seed_document(
             connection,
             principal_id=principal,
@@ -619,6 +631,27 @@ async def test_search_postgres_tiers_acl_and_pagination() -> None:
             query="labelOnlyMarker",
         )
         assert {item.document_id for item in label_only} == {numbered}
+
+        literal = "Sản lượng kỳ II/2030 tăng 3,25%"
+        doc = await _seed_document(
+            connection, principal_id=principal, category_id=category,
+            document_number="HC-A", title="Hư cấu", label="Mục 1",
+            text=f"1. {literal} trong ngày 12/03/2030. Xem 56/2030/HC và tỷ lệ 2/5.",
+        )
+        for phrase in (literal, "12/03/2030", "56/2030/HC", "tỷ lệ 2/5"):
+            result = await service.search_documents(
+                principal_id=principal, raw_query=phrase, mode="phrase", as_of_date=AS_OF,
+            )
+            assert result.phrase_found and result.results[0].document_id == str(doc)
+            hit = result.results[0].clauses[0]
+            assert hit.match_type.value == "exact_phrase" and hit.page == 1
+            span = hit.highlights[0]
+            assert hit.quote_exact[span.start:span.end] == phrase
+        for missing_phrase in ("Sản/lượng", "II/2030 tăng 3.25%", "tỷ lệ 2/50"):
+            result = await service.search_documents(
+                principal_id=principal, raw_query=missing_phrase, mode="phrase", as_of_date=AS_OF,
+            )
+            assert not result.results and not result.phrase_found
 
         migrations = Path(__file__).resolve().parents[1] / "app" / "migrations"
         await connection.execute(

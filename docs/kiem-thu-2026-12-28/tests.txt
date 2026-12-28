@@ -1,0 +1,7 @@
+1024 passed, 100 skipped, 1 warning in 32.25s
+
+ Test Files  33 passed (33)
+      Tests  203 passed (203)
+   Start at  09:48:08
+   Duration  36.78s (transform 3.66s, setup 29.31s, collect 157.39s, tests 45.25s, environment 107.89s, prepare 15.97s)
+

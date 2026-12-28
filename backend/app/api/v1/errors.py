@@ -199,8 +199,9 @@ _MESSAGES = {
     "COMPARE_VERSION_NOT_FOUND": (
         "Không tìm thấy phiên bản đã duyệt và kiểm chứng nguồn trong phạm vi của bạn."
     ),
+    "COMPARE_ARTICLE_NOT_FOUND": "Không tìm thấy điều đã chọn. Kiểm tra số điều ở mỗi vế.",
     "COMPARE_DOCUMENT_TOO_LARGE": (
-        "Văn bản vượt quá 1500 nút mỗi bên; hãy chọn phạm vi hẹp hơn (Chương/Điều) "
+        "Văn bản vượt quá 1.500 nút mỗi bên. Hãy thu hẹp phạm vi "
         "rồi so sánh lại."
     ),
     "COMPARE_MODE_MISMATCH": (

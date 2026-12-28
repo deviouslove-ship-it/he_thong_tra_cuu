@@ -67,7 +67,7 @@ One evidence-selection (căn cứ) turn is about 4,000 input tokens and under 10
 - Measure with `ollama run <mô hình> --verbose`. Paste a prompt of about 12,000 Vietnamese characters and read `prompt eval rate` and `eval rate`.
 - When a model host is unreachable (`AdapterError.unreachable`), the app applies a 60-second cooldown (`UNREACHABLE_COOLDOWN_SECONDS`); a plain read timeout (`ai_timeout`) falls back cleanly to deterministic search/diff output without hanging or triggering the 60-second cooldown.
 
-## 5. Embedding, rerank (Local-only), and unwired stages
+## 5. Embedding, rerank (Local-only)
 
 | Stage | Suggested Local option | Local machine configuration | Notes |
 |---|---|---|---|
@@ -84,3 +84,7 @@ One evidence-selection (căn cứ) turn is about 4,000 input tokens and under 10
 | Operational deployment within agency infrastructure | `gemma4:31b` or `qwen3.6:35b` on vLLM |
 
 Pair each profile with one local fallback in the same data zone (`internal` or `restricted`) and run **Kiểm tra & Lưu** after configuration.
+
+### CPU reranking on 28 December 2026
+
+Search and chat reranking are independent and both default to off. The registry route for Qwen3-Reranker via Ollama scores each query and passage using yes/no probabilities. The default window is 40 candidates in groups of 10. The model sees up to 280 source characters near the densest cluster of matches, or the beginning when no offsets exist. Citation text and PDF offsets remain intact. The separate cross-encoder service uses its own input. Compare timings with the same model, number of passages and CPU load.

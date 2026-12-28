@@ -1,6 +1,6 @@
 # Nghiệm thu giao diện Hệ thống tra cứu trên Chrome
 
-Ngày 15/12/2026. Máy thử nghiệm chạy tại `http://127.0.0.1:8000/`. Đối chiếu [kế hoạch nâng cấp](KE_HOACH_NANG_CAP_GIAO_DIEN.md). Cả 8 tài khoản đăng nhập được. Mỗi lần chuyển tài khoản đều đăng xuất. Bảng dưới đây chỉ đánh giá các thao tác đã thực hiện.
+Ngày 15/12/2026. Máy thử nghiệm chạy tại `http://127.0.0.1:8000/`. Xem [kiểm tra giao diện ngày 28/12](kiem-thu-2026-12-28/kiem-tra-lai/Bao-cao.md). Cả 8 tài khoản đăng nhập được. Mỗi lần chuyển tài khoản đều đăng xuất. Bảng dưới đây chỉ đánh giá các thao tác đã thực hiện.
 
 ## Kết quả hiện hành ngày 15/12/2026
 

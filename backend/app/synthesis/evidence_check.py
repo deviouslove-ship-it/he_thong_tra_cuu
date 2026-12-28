@@ -5,15 +5,15 @@ from __future__ import annotations
 import re
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
+from functools import cached_property
 from typing import Any
 
-from ..documents.doc_types import DOC_TYPE_LABELS
 from ..storage.query_intent import QueryPlan, plan_query
 from ..vietnamese_nlp.legal_citation_parser import reference_document_number
 from ..vietnamese_nlp.unicode_norm import canonical_document_number, fold_text, normalize_text
-from .focus import QuestionFocus, analyze_question, aspects_in
+from .checks import has_negation
+from .focus import TYPE_LABELS, QuestionFocus, analyze_question, aspects_in
 
-_TYPE_LABELS = frozenset(fold_text(label) for label in DOC_TYPE_LABELS.values())
 _RATE_CUE = re.compile(r"\b(?:thue suat|lai suat|ty le phan tram)\b")
 _PERCENT = re.compile(r"\b\d+(?:[.,]\d+)?\s*(?:%|phan tram\b)")
 
@@ -30,7 +30,7 @@ def _rate_topic(focus: QuestionFocus, cue: str) -> str:
             name = after.strip() or before.strip()
             if name:
                 return name
-        elif phrase not in _TYPE_LABELS and len(phrase.split()) >= 2:
+        elif phrase not in TYPE_LABELS and len(phrase.split()) >= 2:
             other.append(phrase)
     return max(other, key=len, default="")
 
@@ -69,13 +69,21 @@ def _subject_windows(quote: str, pattern: str) -> Iterator[str]:
 class EvidenceCheck:
     plan: QueryPlan
     focus: QuestionFocus
+    short_number: str = ""
 
     @classmethod
     def for_question(cls, question: str) -> EvidenceCheck:
-        return cls(plan_query(question), analyze_question(question))
+        from ..storage.authorized_search import query_short_document_number
+
+        short = query_short_document_number(question)
+        return cls(plan_query(question), analyze_question(question), short[0] if short else "")
 
     def matches_target(self, item: Mapping[str, Any]) -> bool:
         number = str(item.get("document_number") or "")
+        if self.short_number and (
+            number.strip().lstrip("0").split("/")[:2] != self.short_number.split("/")
+        ):
+            return False
         if self.plan.number and canonical_document_number(
             reference_document_number(number) or number
         ) != self.plan.number:
@@ -91,20 +99,88 @@ class EvidenceCheck:
                 return False
         return True
 
+    def scoped_heading(self, item: Mapping[str, Any]) -> bool:
+        """A named instrument may state scope in its title and the action in an article."""
+        if not self.short_number or self.focus.aspects or not self.matches_target(item):
+            return False
+        title = " ".join(fold_text(str(item.get("title") or "")).split())
+        heading = fold_text(str(item.get("heading") or ""))
+        if not re.search(r"\bdieu \d+", heading):
+            return False
+        topics = [fold_text(s).split() for s in self.focus.subject if len(s.split()) >= 2]
+        if not topics or not all(" ".join(words) in title for words in topics):
+            return False
+        # Allow actions listed together ("cấp, sửa đổi, bổ sung ...") but require
+        # both the verb and at least two consecutive subject words in this heading.
+        words = max(topics, key=len)
+        if words[0] == "viec":
+            words = words[1:]
+        return len(words) >= 3 and bool(re.search(
+            rf"\b{re.escape(words[0])}\b.{{0,36}}\b{re.escape(' '.join(words[1:3]))}\b", heading
+        ))
+
+    @cached_property
+    def _question_folded(self) -> str:
+        return fold_text(self.plan.question)
+
+    @cached_property
+    def _subjects(self) -> list[list[str]]:
+        # A single check scores many clauses for the same question.
+        return [
+            subject.split() for subject in map(fold_text, self.focus.subject)
+            if len(subject.split()) >= 2
+            and not (self.plan.number and subject == "quy dinh gi")
+            and subject not in TYPE_LABELS and subject not in {
+                "van ban moi nhat", "van ban", "bao cao", "de cap", "luat so",
+                "van ban so", "van ban gan day nhat",
+            }
+        ]
+
+    def close_subject_match(self, item: Mapping[str, Any]) -> bool:
+        """Recover a long quoted subject interrupted by a short qualifier.
+
+        A topic alone is insufficient for a multi-part question. Require both
+        ends of its final phrase nearby, in order, within the same sentence.
+        """
+        subjects = self._subjects
+        if not subjects or self.focus.aspects or self.plan.number or self.plan.intent.doc_types:
+            return False
+        if any(len(s.split()) == 1 for s in self.focus.subject):
+            return False
+        if len(subjects) == 1 and len(subjects[0]) >= 5:
+            first, *rest = subjects[0]
+            pattern = re.escape(first) + r"(?:\s+\w+){0,3}\s+" + r"\s+".join(map(re.escape, rest))
+        elif len(subjects) >= 2 and sum(map(len, subjects[:-1])) >= 6:
+            head = [r"\s+".join(map(re.escape, part)) for part in subjects[:-1]]
+            # Only one short intervening phrase may be question wording.
+            if len(head) > 2 and len(subjects[-2]) <= 2 and re.search(
+                rf"\b{head[-1]}\s+nao\b", self._question_folded
+            ):
+                head.pop()
+            if sum(map(len, subjects[:len(head)])) < 6 or len(subjects[-1]) < 3:
+                return False
+            pattern = (r"(?:\s+\w+){0,2}\s+".join(head)
+                       + r"(?:\s+\w+){0,2}\s+" + re.escape(subjects[-1][0])
+                       + r"(?:\s+\w+){0,5}\s+" + re.escape(subjects[-1][-1]))
+        else:
+            return False
+        for sentence in re.split(r"[.;!?\n]", str(item.get("quote_exact") or "")):
+            if (re.search(r"\b" + pattern + r"\b", fold_text(sentence).replace(",", " "))
+                    and has_negation(sentence) == has_negation(self.plan.question)):
+                return True
+        return False
+
     def supports(self, item: Mapping[str, Any]) -> bool:
         """Require evidence in the clause or heading for the requested aspect."""
         if not self.matches_target(item) or item.get("listing"):
             return False
-        question = fold_text(self.plan.question)
+        question = self._question_folded
         quote = str(item.get("quote_exact") or "")
         heading = str(item.get("heading") or "")
-        text = fold_text(quote)
-        context = fold_text(f"{heading} {quote}")
-        title = fold_text(str(item.get("title") or ""))
         strict = {a.code for a in self.focus.aspects if a.strict}
         duration = re.search(r"\b(?:bao nhieu|may) (ngay|gio|tuan|thang|nam)\b", question)
         if duration:
-            if not re.search(rf"\b\d+(?:[,.]\d+)?\s*{duration[1]}\b", text):
+            if not re.search(rf"\b\d+(?:[,.]\d+)?\s*{duration[1]}\b", fold_text(quote)):
                 return False
             strict.discard("thoi_han")
         rate = _RATE_CUE.search(question)
@@ -116,20 +192,13 @@ class EvidenceCheck:
         # Match the subject independently of generic aspect words. Allow
         # intervening words such as "kỳ" in a report title.
         intent = self.plan.intent
-        if intent.doc_types == ("report",):
+        subjects = self._subjects
+        context = "" if intent.sort_latest else fold_text(f"{heading} {quote}")
+        if intent.sort_latest or intent.doc_types == ("report",):
+            title = fold_text(str(item.get("title") or ""))
             issuer = fold_text(str(item.get("issuing_body") or ""))
-            context = f"{title} {issuer} {context}"
-        subjects = [
-            fold_text(s).split() for s in self.focus.subject
-            if len(s.split()) >= 2
-            and not (self.plan.number and fold_text(s) == "quy dinh gi")
-            and fold_text(s) not in _TYPE_LABELS and fold_text(s) not in {
-                "van ban moi nhat", "van ban", "bao cao", "de cap", "luat so",
-                "van ban so", "van ban gan day nhat",
-            }
-        ]
+            context = f"{title} {issuer} {context}".rstrip()
         if intent.sort_latest:
-            context = f"{title} {fold_text(str(item.get('issuing_body') or ''))}"
             subjects = [s for s in subjects if "moi nhat" not in " ".join(s)]
             if not item.get("publication_date"):
                 return False
@@ -140,6 +209,8 @@ class EvidenceCheck:
                 return False
         if self.plan.number and re.search(r"\b(?:sua doi|bo sung|thay the)\b", question):
             return bool(re.search(r"\b(?:sua doi|bo sung|thay the)\b", context))
+        if not duration and not rate and self.scoped_heading(item):
+            return True
         if (strict or duration or intent.doc_types or self.plan.number) and subjects:
             tokens = set(re.findall(r"[a-z0-9]+", context))
             # A city or a short legal subject is often a separate two-word phrase.

@@ -173,6 +173,10 @@ def extract_query_intent(
             if not (remainder == label_folded or remainder.startswith(label_folded + " ")):
                 continue
             after = remainder[len(label_folded) :].strip()
+            # A provision can occur in any instrument. Only constrain the
+            # document type on an explicit request to list regulations.
+            if code == "regulation" and not has_explicit_list_verb:
+                break
             if is_generic and not has_explicit_list_verb and not after.startswith("nao "):
                 break
             if label_folded in _AMBIGUOUS_SINGLE_WORD_TYPES and after and not (
